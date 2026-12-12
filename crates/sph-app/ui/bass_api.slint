@@ -1,0 +1,141 @@
+// Bass graphs view: contract between the Slint page (bass_analysis.slint) and Rust
+// (src/bass_view.rs). Rust populates `BassStudio` and handles live component mute/solo/tweak
+// callbacks for both Room Planner (predicted) and Measured positions.
+
+import { Curve, AxisTick, LegendItem } from "plot.slint";
+
+export struct BassComponentItem {
+    index: int,
+    label: string,
+    short-label: string,
+    color: color,
+    is-sub: bool,
+    enabled: bool,
+    soloed: bool,
+    focused: bool,
+    // Short impact badge, e.g. "Helps (−1.4 dB)", "Hurts (+0.9 dB)", "Cancels @ 64 Hz", "Muted".
+    verdict-text: string,
+    // 0 neutral/solo, 1 helps (green), 2 hurts (red/amber), 3 muted (faint)
+    verdict-kind: int,
+    // Secondary one-liner, e.g. "−1.4 dB smoother · +5.1 dB @ 42 Hz".
+    detail-text: string,
+    has-tweaks: bool,
+    tweak-summary: string,
+    gain-db: float,
+    delay-ms: float,
+    invert: bool,
+    base-info: string,
+    tip: string,
+}
+
+export global BassStudio {
+    // ---- Data source & status ----
+    // 0 = Room planner (predicted), 1 = Measured (selected position)
+    in-out property <int> source-mode: 0;
+    in property <bool> has-measured: false;
+    in property <bool> has-data: false;
+    in property <string> empty-title: "No bass speakers to plot yet";
+    in property <string> empty-hint: "Add speakers in Room planner or run a measurement in Measure to inspect how each component sums.";
+    in property <string> source-label: "";
+    in property <string> note: "";
+
+    in property <[string]> measured-positions: [];
+    in-out property <int> measured-position-index: 0;
+
+    // ---- Controls ----
+    in property <bool> has-subs: false;
+    in property <bool> can-align: false;
+    in-out property <bool> use-aligned: true;
+    in property <[string]> crossover-options: [];
+    in-out property <int> crossover-index: 0;
+    in property <bool> can-zoom-500: false;
+    // 0 = 20–250 Hz, 1 = 20–500 Hz
+    in-out property <int> range-index: 0;
+    in-out property <bool> show-target: true;
+    in-out property <bool> show-power-sum: true;
+    // 0 = Component impact, 1 = Phase interference, 2 = Relative phase (in 2-plot mode)
+    in-out property <int> bottom-mode: 0;
+    // 0 = 2 large stacked plots, 1 = 3-plot dashboard (Overlay + Impact/Interference + Phase)
+    in-out property <int> layout-mode: 0;
+    in property <bool> has-overrides: false;
+    in property <int> active-count: 0;
+
+    // ---- Summary readout ----
+    in property <string> roughness-text: "—";
+    in property <bool> has-roughness-delta: false;
+    in property <string> roughness-delta-text: "";
+    // 0 neutral, 1 better (green), 2 worse (red)
+    in property <int> roughness-delta-kind: 0;
+    in property <string> interference-badge: "";
+    // 0 neutral, 1 good (green), 2 warning/cancellation (red/amber)
+    in property <int> interference-badge-kind: 0;
+
+    // ---- Components & focused tweak controls ----
+    in property <[BassComponentItem]> components: [];
+    in property <int> focused-index: -1;
+    in property <string> focused-label: "";
+    in property <color> focused-color: #3b82f6;
+    in property <bool> focused-enabled: true;
+    in-out property <float> focused-gain-db: 0;
+    in-out property <float> focused-delay-ms: 0;
+    in-out property <bool> focused-invert: false;
+    in property <string> focused-base-info: "";
+
+    // ---- Plot 1: Component Overlay + Final Coherent Sum ----
+    in property <[Curve]> overlay-curves: [];
+    in property <string> overlay-grid: "";
+    in property <[AxisTick]> overlay-x-ticks: [];
+    in property <[AxisTick]> overlay-y-ticks: [];
+    in property <[LegendItem]> overlay-legend: [];
+    in property <float> overlay-log-f-min: 1.30103;
+    in property <float> overlay-log-f-max: 2.39794;
+    in property <float> overlay-y-top: 15;
+    in property <float> overlay-y-bottom: -25;
+    in property <string> overlay-y-unit: "dB";
+    in property <string> overlay-caption: "";
+
+    // ---- Plot 2: Component Impact / Phase Interference (Δ dB) ----
+    in property <[Curve]> impact-curves: [];
+    in property <string> impact-grid: "";
+    in property <[AxisTick]> impact-x-ticks: [];
+    in property <[AxisTick]> impact-y-ticks: [];
+    in property <[LegendItem]> impact-legend: [];
+    in property <float> impact-log-f-min: 1.30103;
+    in property <float> impact-log-f-max: 2.39794;
+    in property <float> impact-y-top: 12;
+    in property <float> impact-y-bottom: -12;
+    in property <string> impact-y-unit: "Δ dB";
+    in property <string> impact-caption: "";
+
+    // ---- Plot 3: Relative Phase (°) ----
+    in property <[Curve]> phase-curves: [];
+    in property <string> phase-grid: "";
+    in property <[AxisTick]> phase-x-ticks: [];
+    in property <[AxisTick]> phase-y-ticks: [];
+    in property <[LegendItem]> phase-legend: [];
+    in property <float> phase-log-f-min: 1.30103;
+    in property <float> phase-log-f-max: 2.39794;
+    in property <float> phase-y-top: 180;
+    in property <float> phase-y-bottom: -180;
+    in property <string> phase-y-unit: "°";
+    in property <string> phase-caption: "";
+
+    // ---- Callbacks ----
+    callback source-changed(int);
+    callback measured-position-changed(int);
+    callback crossover-changed(int);
+    callback align-toggled(bool);
+    callback range-changed(int);
+    callback display-changed();
+    callback bottom-mode-changed(int);
+    callback layout-mode-changed(int);
+    callback toggle-component(int);
+    callback solo-component(int);
+    callback focus-component(int);
+    callback set-focused-gain(float);
+    callback set-focused-delay(float);
+    callback toggle-focused-invert();
+    callback reset-focused();
+    callback reset-all();
+    callback enable-all();
+}

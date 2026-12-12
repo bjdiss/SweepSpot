@@ -85,6 +85,8 @@ pub struct AssessOptions {
     pub align_subs: bool,
     /// Stereo angle of the front pair, degrees, if the geometry is known.
     pub stereo_angle_deg: Option<f64>,
+    /// Include stereo image (L/R symmetry and stereo angle) in the placement score.
+    pub include_image: bool,
     /// Smoothing of the displayed system curve (1/N octave).
     pub display_smoothing: f64,
 }
@@ -99,6 +101,7 @@ impl Default for AssessOptions {
             shared_sub: false,
             align_subs: true,
             stereo_angle_deg: None,
+            include_image: true,
             display_smoothing: 12.0,
         }
     }
@@ -275,10 +278,14 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
     let tonal_rms = mean(mains().filter_map(|s| s.tonal.map(|t| t.target_rms_db)));
     let tilt = mean(mains().filter_map(|s| s.tonal.map(|t| t.tilt_vs_target_db_oct)));
     let sym = mean(takes.iter().flat_map(|t| t.report.pairs.iter().map(|p| p.symmetry)));
-    let image = match (sym, opts.stereo_angle_deg) {
-        (Some(s), Some(a)) => Some(0.75 * s + 0.25 * angle_quality(a)),
-        (Some(s), None) => Some(s),
-        (None, _) => None,
+    let image = if opts.include_image {
+        match (sym, opts.stereo_angle_deg) {
+            (Some(s), Some(a)) => Some(0.75 * s + 0.25 * angle_quality(a)),
+            (Some(s), None) => Some(s),
+            (None, _) => None,
+        }
+    } else {
+        None
     };
     let pair_detail = {
         let fp = takes.first().and_then(|t| t.report.front_pair());
@@ -293,6 +300,9 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
         };
         if let Some(a) = opts.stereo_angle_deg {
             d.push_str(&format!(" · angle {a:.0}°"));
+        }
+        if !opts.include_image && fp.is_some() {
+            d = format!("excluded from score · {d}");
         }
         d
     };

@@ -23,6 +23,7 @@
 pub mod acoustics;
 pub mod analysis;
 pub mod assess;
+pub mod bass_breakdown;
 pub mod calibration;
 pub mod chain;
 pub mod channels;

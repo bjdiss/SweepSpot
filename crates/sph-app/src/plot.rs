@@ -3,6 +3,7 @@
 use crate::{AxisTick, Curve, LegendItem};
 use slint::{Color, Image, Rgba8Pixel, SharedPixelBuffer};
 use sph_core::assess::SystemView;
+use sph_core::bass_breakdown::{BassBreakdown, ImpactVerdict};
 use sph_core::groupdelay::TimeFrequencyMap;
 use sph_core::insights::MeasurementReport;
 use sph_core::preference::TargetCurve;
@@ -131,18 +132,142 @@ impl Axes {
         ((self.top - v) / (self.top - self.bottom) * 1000.0).clamp(-200.0, 1200.0)
     }
 
-    /// Open polyline through the points inside the frequency range.
+    /// Open polyline through the points inside the frequency range, breaking across NaN gaps.
     fn path(&self, grid: &[f64], values: &[f64]) -> String {
         let mut s = String::with_capacity(values.len() * 16);
-        let mut first = true;
+        let mut open = false;
         for (f, v) in grid.iter().zip(values) {
-            if *f < self.f0 * 0.97 || *f > self.f1 * 1.03 || !v.is_finite() {
+            if *f < self.f0 * 0.97 || *f > self.f1 * 1.03 {
                 continue;
             }
-            let _ = write!(s, "{}{:.1} {:.1} ", if first { "M " } else { "L " }, self.x(*f), self.y(*v));
-            first = false;
+            if !v.is_finite() {
+                open = false;
+                continue;
+            }
+            let _ = write!(s, "{}{:.1} {:.1} ", if !open { "M " } else { "L " }, self.x(*f), self.y(*v));
+            open = true;
         }
         s
+    }
+
+    /// Open polyline for wrapped phase angles (degrees, −180..+180), breaking across ±180° wraps
+    /// and NaN gaps so no spurious vertical slash is drawn.
+    fn phase_path(&self, grid: &[f64], degs: &[f64]) -> String {
+        let mut s = String::with_capacity(degs.len() * 16);
+        let mut prev: Option<f64> = None;
+        for (f, v) in grid.iter().zip(degs) {
+            if *f < self.f0 * 0.97 || *f > self.f1 * 1.03 {
+                continue;
+            }
+            if !v.is_finite() {
+                prev = None;
+                continue;
+            }
+            let start_new = prev.is_none_or(|p| (v - p).abs() > 150.0);
+            let _ = write!(s, "{}{:.1} {:.1} ", if start_new { "M " } else { "L " }, self.x(*f), self.y(*v));
+            prev = Some(*v);
+        }
+        s
+    }
+
+    /// Dashed polyline (uniform dash/gap in 1000×1000 viewbox units) for comparison overlays.
+    fn dashed_path(&self, grid: &[f64], values: &[f64], dash: f64, gap: f64) -> String {
+        let pts: Vec<(f64, f64)> = grid
+            .iter()
+            .zip(values)
+            .filter(|(f, v)| **f >= self.f0 * 0.97 && **f <= self.f1 * 1.03 && v.is_finite())
+            .map(|(f, v)| (self.x(*f), self.y(*v)))
+            .collect();
+        if pts.len() < 2 {
+            return String::new();
+        }
+        let mut s = String::with_capacity(pts.len() * 20);
+        let mut drawing = true;
+        let mut rem = dash;
+        let mut open = false;
+        for w in pts.windows(2) {
+            let (mut x0, mut y0) = w[0];
+            let (x1, y1) = w[1];
+            let dx = x1 - x0;
+            let dy = y1 - y0;
+            let mut seg = (dx * dx + dy * dy).sqrt();
+            if seg < 1e-6 {
+                continue;
+            }
+            let (ux, uy) = (dx / seg, dy / seg);
+            while seg > 1e-6 {
+                let take = seg.min(rem);
+                let nx = x0 + ux * take;
+                let ny = y0 + uy * take;
+                if drawing {
+                    if !open {
+                        let _ = write!(s, "M {x0:.1} {y0:.1} ");
+                        open = true;
+                    }
+                    let _ = write!(s, "L {nx:.1} {ny:.1} ");
+                }
+                x0 = nx;
+                y0 = ny;
+                seg -= take;
+                rem -= take;
+                if rem <= 1e-6 {
+                    drawing = !drawing;
+                    rem = if drawing { dash } else { gap };
+                    open = false;
+                }
+            }
+        }
+        s
+    }
+
+    /// Closed positive (> 0) and negative (< 0) polygons between `values` and the 0 dB line.
+    fn zero_fills(&self, grid: &[f64], values: &[f64]) -> (String, String) {
+        let pts: Vec<(f64, f64)> = grid
+            .iter()
+            .zip(values)
+            .filter(|(f, v)| **f >= self.f0 * 0.97 && **f <= self.f1 * 1.03 && v.is_finite())
+            .map(|(f, v)| (self.x(*f), *v))
+            .collect();
+        if pts.len() < 2 {
+            return (String::new(), String::new());
+        }
+        let y0 = self.y(0.0);
+        let build = |sign: f64| -> String {
+            let mut s = String::new();
+            let mut in_run = false;
+            let mut last_x = 0.0;
+            for w in pts.windows(2) {
+                let (xa, va) = (w[0].0, w[0].1 * sign);
+                let (xb, vb) = (w[1].0, w[1].1 * sign);
+                if va > 0.0 && vb > 0.0 {
+                    if !in_run {
+                        let _ = write!(s, "M {xa:.1} {y0:.1} L {xa:.1} {:.1} ", self.y(w[0].1));
+                        in_run = true;
+                    }
+                    let _ = write!(s, "L {xb:.1} {:.1} ", self.y(w[1].1));
+                    last_x = xb;
+                } else if va > 0.0 && vb <= 0.0 {
+                    let t = va / (va - vb).max(1e-9);
+                    let xc = xa + (xb - xa) * t;
+                    if !in_run {
+                        let _ = write!(s, "M {xa:.1} {y0:.1} L {xa:.1} {:.1} ", self.y(w[0].1));
+                    }
+                    let _ = write!(s, "L {xc:.1} {y0:.1} Z ");
+                    in_run = false;
+                } else if va <= 0.0 && vb > 0.0 {
+                    let t = (-va) / (vb - va).max(1e-9);
+                    let xc = xa + (xb - xa) * t;
+                    let _ = write!(s, "M {xc:.1} {y0:.1} L {xb:.1} {:.1} ", self.y(w[1].1));
+                    in_run = true;
+                    last_x = xb;
+                }
+            }
+            if in_run {
+                let _ = write!(s, "L {last_x:.1} {y0:.1} Z ");
+            }
+            s
+        };
+        (build(1.0), build(-1.0))
     }
 
     /// Closed band between `lo` and `hi`.
@@ -160,11 +285,19 @@ impl Axes {
         s
     }
 
-    /// Frame, vertical lines at the view's ticks, horizontal lines every `step`.
-    fn grid(&self, view: View, step: f64, fmt: impl Fn(f64) -> String) -> (String, Vec<AxisTick>, Vec<AxisTick>) {
+    /// Frame, vertical lines at the given ticks, horizontal lines every `step`.
+    fn grid_with_ticks(
+        &self,
+        ticks: &[(f64, &str)],
+        step: f64,
+        fmt: impl Fn(f64) -> String,
+    ) -> (String, Vec<AxisTick>, Vec<AxisTick>) {
         let mut grid = String::from("M 0 0 L 1000 0 L 1000 1000 L 0 1000 Z ");
         let mut x_ticks = Vec::new();
-        for &(f, label) in view.ticks() {
+        for &(f, label) in ticks {
+            if f < self.f0 * 0.99 || f > self.f1 * 1.01 {
+                continue;
+            }
             let x = self.x(f);
             let _ = write!(grid, "M {x:.1} 0 L {x:.1} 1000 ");
             x_ticks.push(AxisTick { pos: (x / 1000.0) as f32, label: label.into() });
@@ -180,8 +313,14 @@ impl Axes {
         (grid, x_ticks, y_ticks)
     }
 
-    fn data(self, view: View, step: f64, unit: &'static str, fmt: impl Fn(f64) -> String) -> PlotData {
-        let (grid, x_ticks, y_ticks) = self.grid(view, step, fmt);
+    fn data_with_ticks(
+        self,
+        ticks: &[(f64, &str)],
+        step: f64,
+        unit: &'static str,
+        fmt: impl Fn(f64) -> String,
+    ) -> PlotData {
+        let (grid, x_ticks, y_ticks) = self.grid_with_ticks(ticks, step, fmt);
         PlotData {
             curves: Vec::new(),
             grid,
@@ -195,6 +334,10 @@ impl Axes {
             y_unit: unit,
             heatmap: None,
         }
+    }
+
+    fn data(self, view: View, step: f64, unit: &'static str, fmt: impl Fn(f64) -> String) -> PlotData {
+        self.data_with_ticks(view.ticks(), step, unit, fmt)
     }
 }
 
@@ -239,20 +382,31 @@ pub fn target_offset(report: &MeasurementReport, target: &TargetCurve) -> f64 {
     }
 }
 
-/// Frequency response of `report`, optionally with `compare` (another position) faded behind
-/// it and the preferred target (curve or range) underneath.
+/// Frequency response of `report`, optionally with `compare` (another position) dashed behind
+/// it, an optional `channel_filter` to focus on one channel, and the preferred target underneath.
 pub fn build_response(
     report: &MeasurementReport,
     compare: Option<(&MeasurementReport, &str)>,
     view: View,
     target: Option<(TargetCurve, TargetMode)>,
+    channel_filter: Option<usize>,
 ) -> PlotData {
     let (f0, f1) = view.range();
+    let keep = |ch: usize| channel_filter.is_none_or(|f| f == ch);
     let mut max = f64::NEG_INFINITY;
-    for s in &report.speakers {
+    for s in report.speakers.iter().filter(|s| keep(s.channel)) {
         for (f, v) in report.grid.iter().zip(&s.curve_db) {
             if *f >= f0 && *f <= f1 && v.is_finite() {
                 max = max.max(*v);
+            }
+        }
+    }
+    if let Some((cmp, _)) = compare {
+        for s in cmp.speakers.iter().filter(|s| keep(s.channel)) {
+            for (f, v) in cmp.grid.iter().zip(&s.curve_db) {
+                if *f >= f0 && *f <= f1 && v.is_finite() {
+                    max = max.max(*v);
+                }
             }
         }
     }
@@ -293,18 +447,23 @@ pub fn build_response(
         ));
     }
     if let Some((cmp, name)) = compare {
-        for s in &cmp.speakers {
-            curves.push(line(axes.path(&cmp.grid, &s.curve_db), channel_color(s.channel), 1.5, true));
+        for s in cmp.speakers.iter().filter(|s| keep(s.channel)) {
+            curves.push(line(
+                axes.dashed_path(&cmp.grid, &s.curve_db, 12.0, 9.0),
+                channel_color(s.channel).with_alpha(0.62),
+                1.7,
+                false,
+            ));
         }
         leg.push(legend_tip(
-            format!("{name} (faded)"),
-            format!("{name}, drawn faded for comparison"),
+            format!("{name} (dashed)"),
+            format!("{name}, drawn dashed for comparison"),
             Color::from_rgb_u8(150, 150, 150),
-            0,
+            2,
         ));
     }
-    for s in &report.speakers {
-        curves.push(line(axes.path(&report.grid, &s.curve_db), channel_color(s.channel), 2.0, false));
+    for s in report.speakers.iter().filter(|s| keep(s.channel)) {
+        curves.push(line(axes.path(&report.grid, &s.curve_db), channel_color(s.channel), 2.1, false));
         leg.push(legend_tip(crate::view::short_label(s), s.label.clone(), channel_color(s.channel), 0));
     }
 
@@ -312,6 +471,295 @@ pub fn build_response(
     data.curves = curves;
     data.legend = leg;
     data
+}
+
+const DELTA_POS_FILL: Color = Color::from_argb_u8(64, 59, 130, 246);
+const DELTA_NEG_FILL: Color = Color::from_argb_u8(64, 245, 158, 11);
+const DELTA_QUIET_BAND: Color = Color::from_argb_u8(28, 130, 130, 130);
+const DELTA_ZERO_LINE: Color = Color::from_argb_u8(170, 130, 130, 130);
+
+/// Sample `src_vals` (on `src_grid`) onto `dst_grid` via linear interpolation in frequency.
+fn interp_on_grid(src_grid: &[f64], src_vals: &[f64], dst_grid: &[f64]) -> Vec<f64> {
+    if src_grid.len() == dst_grid.len()
+        && src_grid.iter().zip(dst_grid).all(|(a, b)| (a - b).abs() <= 1e-6 * a.abs().max(1.0))
+    {
+        return src_vals.to_vec();
+    }
+    if src_grid.is_empty() || src_vals.is_empty() {
+        return vec![f64::NAN; dst_grid.len()];
+    }
+    let n = src_grid.len().min(src_vals.len());
+    let mut out = Vec::with_capacity(dst_grid.len());
+    let mut j = 0usize;
+    for &f in dst_grid {
+        while j + 1 < n && src_grid[j + 1] < f {
+            j += 1;
+        }
+        if f <= src_grid[0] {
+            out.push(src_vals[0]);
+        } else if j + 1 >= n {
+            out.push(src_vals[n - 1]);
+        } else {
+            let t = ((f - src_grid[j]) / (src_grid[j + 1] - src_grid[j]).max(1e-12)).clamp(0.0, 1.0);
+            out.push(src_vals[j] + (src_vals[j + 1] - src_vals[j]) * t);
+        }
+    }
+    out
+}
+
+fn format_freq(f: f64) -> String {
+    if f >= 1000.0 {
+        format!("{:.1} kHz", f / 1000.0)
+    } else {
+        format!("{f:.0} Hz")
+    }
+}
+
+fn delta_axes(view: View, series: &[(&[f64], &[f64])]) -> (Axes, f64) {
+    let (f0, f1) = view.range();
+    let mut max_abs = 0.0_f64;
+    for &(grid, vals) in series {
+        for (f, v) in grid.iter().zip(vals) {
+            if *f >= f0 && *f <= f1 && v.is_finite() {
+                max_abs = max_abs.max(v.abs());
+            }
+        }
+    }
+    let (half, step) = if max_abs <= 5.0 {
+        (6.0, 2.0)
+    } else if max_abs <= 9.0 {
+        (10.0, 5.0)
+    } else if max_abs <= 14.0 {
+        (15.0, 5.0)
+    } else if max_abs <= 19.0 {
+        (20.0, 5.0)
+    } else {
+        (30.0, 10.0)
+    };
+    (Axes { f0, f1, top: half, bottom: -half }, step)
+}
+
+fn delta_summary_line(label: &str, grid: &[f64], delta: &[f64], f0: f64, f1: f64) -> String {
+    let mut sq = 0.0;
+    let mut n = 0usize;
+    let mut max_pos = (0.0_f64, 0.0_f64);
+    let mut max_neg = (0.0_f64, 0.0_f64);
+    for (&f, &d) in grid.iter().zip(delta) {
+        if f < f0 || f > f1 || !d.is_finite() {
+            continue;
+        }
+        sq += d * d;
+        n += 1;
+        if d > max_pos.1 {
+            max_pos = (f, d);
+        }
+        if d < max_neg.1 {
+            max_neg = (f, d);
+        }
+    }
+    if n == 0 {
+        return String::new();
+    }
+    let rms = (sq / n as f64).sqrt();
+    if rms < 0.35 && max_pos.1 < 0.8 && max_neg.1 > -0.8 {
+        return format!("{label}: nearly identical (RMS {rms:.1} dB)");
+    }
+    let mut parts = vec![format!("RMS {rms:.1} dB")];
+    if max_pos.1 >= 0.8 {
+        parts.push(format!("+{:.1} dB @ {}", max_pos.1, format_freq(max_pos.0)));
+    }
+    if max_neg.1 <= -0.8 {
+        parts.push(format!("{:.1} dB @ {}", max_neg.1, format_freq(max_neg.0)));
+    }
+    format!("{label}: {}", parts.join(" · "))
+}
+
+/// Frequency response delta plot (`selected − compare`) per matching channel, centered at 0 dB.
+pub fn build_response_delta(
+    selected: &MeasurementReport,
+    selected_name: &str,
+    compare: &MeasurementReport,
+    compare_name: &str,
+    view: View,
+    channel_filter: Option<usize>,
+) -> (PlotData, Vec<String>) {
+    let (f0, f1) = view.range();
+    let keep = |ch: usize| channel_filter.is_none_or(|f| f == ch);
+    let mut pairs: Vec<(usize, String, String, Vec<f64>)> = Vec::new();
+    for s in selected.speakers.iter().filter(|s| keep(s.channel)) {
+        if let Some(c) = compare.speakers.iter().find(|c| c.channel == s.channel) {
+            let cmp_vals = interp_on_grid(&compare.grid, &c.curve_db, &selected.grid);
+            let delta: Vec<f64> = s.curve_db.iter().zip(&cmp_vals).map(|(a, b)| a - b).collect();
+            pairs.push((s.channel, crate::view::short_label(s), s.label.clone(), delta));
+        }
+    }
+    let refs: Vec<(&[f64], &[f64])> =
+        pairs.iter().map(|(_, _, _, d)| (selected.grid.as_slice(), d.as_slice())).collect();
+    let (axes, step) = delta_axes(view, &refs);
+    let mut curves = Vec::new();
+    let mut leg = Vec::new();
+
+    // Subtle ±1.5 dB reference band and 0 dB centerline.
+    let y_hi = axes.y(1.5);
+    let y_lo = axes.y(-1.5);
+    curves.push(Curve {
+        commands: format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z").into(),
+        color: Color::from_argb_u8(0, 0, 0, 0),
+        width: 0.0,
+        faded: false,
+        fill: DELTA_QUIET_BAND,
+    });
+    let y0 = axes.y(0.0);
+    curves.push(line(format!("M 0 {y0:.1} L 1000 {y0:.1}"), DELTA_ZERO_LINE, 1.4, false));
+
+    let single = pairs.len() == 1;
+    let mut summaries = Vec::new();
+    for (ch, short, full, delta) in &pairs {
+        if single {
+            let (pos, neg) = axes.zero_fills(&selected.grid, delta);
+            if !pos.is_empty() {
+                curves.push(Curve {
+                    commands: pos.into(),
+                    color: Color::from_argb_u8(0, 0, 0, 0),
+                    width: 0.0,
+                    faded: false,
+                    fill: DELTA_POS_FILL,
+                });
+            }
+            if !neg.is_empty() {
+                curves.push(Curve {
+                    commands: neg.into(),
+                    color: Color::from_argb_u8(0, 0, 0, 0),
+                    width: 0.0,
+                    faded: false,
+                    fill: DELTA_NEG_FILL,
+                });
+            }
+            leg.push(legend_tip(
+                format!("+ {selected_name} louder"),
+                format!("Above 0 dB: {selected_name} has more output than {compare_name}"),
+                DELTA_POS_FILL.with_alpha(0.75),
+                1,
+            ));
+            leg.push(legend_tip(
+                format!("− {selected_name} quieter"),
+                format!("Below 0 dB: {selected_name} has less output than {compare_name}"),
+                DELTA_NEG_FILL.with_alpha(0.75),
+                1,
+            ));
+        }
+        curves.push(line(axes.path(&selected.grid, delta), channel_color(*ch), 2.1, false));
+        leg.push(legend_tip(
+            format!("Δ {short}"),
+            format!("{full}: {selected_name} minus {compare_name} (dB)"),
+            channel_color(*ch),
+            0,
+        ));
+        let s = delta_summary_line(short, &selected.grid, delta, f0, f1);
+        if !s.is_empty() {
+            summaries.push(s);
+        }
+    }
+    if pairs.is_empty() {
+        summaries.push("No shared speaker channels between these two positions.".to_string());
+    }
+
+    let mut data = axes.data(view, step, "Δ dB", |v| if v.abs() < 1e-6 { "0".to_string() } else { format!("{v:+.0}") });
+    data.curves = curves;
+    data.legend = leg;
+    (data, summaries)
+}
+
+/// Summed bass delta plot (`selected − compare`), centered at 0 dB with shaded +/- fills.
+pub fn build_system_delta(
+    selected: &SystemView,
+    selected_name: &str,
+    compare: &SystemView,
+    compare_name: &str,
+) -> (PlotData, Vec<String>) {
+    let view = View::Bass;
+    let (f0, f1) = view.range();
+    let cmp_vals = interp_on_grid(&compare.grid, &compare.curve_db, &selected.grid);
+    let delta: Vec<f64> = selected.curve_db.iter().zip(&cmp_vals).map(|(a, b)| a - b).collect();
+    let (axes, step) = delta_axes(view, &[(&selected.grid, &delta)]);
+
+    let mut curves = Vec::new();
+    let mut leg = Vec::new();
+
+    let y_hi = axes.y(1.5);
+    let y_lo = axes.y(-1.5);
+    curves.push(Curve {
+        commands: format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z").into(),
+        color: Color::from_argb_u8(0, 0, 0, 0),
+        width: 0.0,
+        faded: false,
+        fill: DELTA_QUIET_BAND,
+    });
+    let y0 = axes.y(0.0);
+    curves.push(line(format!("M 0 {y0:.1} L 1000 {y0:.1}"), DELTA_ZERO_LINE, 1.4, false));
+
+    let (pos, neg) = axes.zero_fills(&selected.grid, &delta);
+    if !pos.is_empty() {
+        curves.push(Curve {
+            commands: pos.into(),
+            color: Color::from_argb_u8(0, 0, 0, 0),
+            width: 0.0,
+            faded: false,
+            fill: DELTA_POS_FILL,
+        });
+    }
+    if !neg.is_empty() {
+        curves.push(Curve {
+            commands: neg.into(),
+            color: Color::from_argb_u8(0, 0, 0, 0),
+            width: 0.0,
+            faded: false,
+            fill: DELTA_NEG_FILL,
+        });
+    }
+    curves.push(line(axes.path(&selected.grid, &delta), SYSTEM_COLOR, 2.4, false));
+    // Mark the bass score band along the top edge.
+    let (a, b) = (axes.x(selected.band.0.max(f0)), axes.x(selected.band.1.min(f1)));
+    curves.push(Curve {
+        commands: format!("M {a:.1} 0 L {b:.1} 0 L {b:.1} 12 L {a:.1} 12 Z").into(),
+        color: Color::from_argb_u8(0, 0, 0, 0),
+        width: 0.0,
+        faded: false,
+        fill: SYSTEM_COLOR.with_alpha(0.35),
+    });
+
+    leg.push(legend_tip(
+        format!("+ {selected_name} louder"),
+        format!("Above 0 dB: {selected_name} has more bass energy than {compare_name}"),
+        DELTA_POS_FILL.with_alpha(0.75),
+        1,
+    ));
+    leg.push(legend_tip(
+        format!("− {selected_name} quieter"),
+        format!("Below 0 dB: {selected_name} has less bass energy than {compare_name}"),
+        DELTA_NEG_FILL.with_alpha(0.75),
+        1,
+    ));
+    leg.push(legend_tip(
+        "Δ System",
+        format!("{selected_name} minus {compare_name} (summed bass, dB)"),
+        SYSTEM_COLOR,
+        0,
+    ));
+
+    let mut summaries = Vec::new();
+    let line_txt = delta_summary_line("Bass sum", &selected.grid, &delta, f0, f1);
+    if !line_txt.is_empty() {
+        summaries.push(format!(
+            "{line_txt} · smoothness ±{:.1} dB vs ±{:.1} dB",
+            selected.roughness_db, compare.roughness_db
+        ));
+    }
+
+    let mut data = axes.data(view, step, "Δ dB", |v| if v.abs() < 1e-6 { "0".to_string() } else { format!("{v:+.0}") });
+    data.curves = curves;
+    data.legend = leg;
+    (data, summaries)
 }
 
 /// Perceptual colormap (dark purple → orange → pale yellow), t in 0..1.
@@ -405,13 +853,22 @@ pub fn build_system(
 ) -> PlotData {
     let view = View::Bass;
     let (f0, f1) = view.range();
-    let max = sv
+    let mut max = sv
         .grid
         .iter()
         .zip(&sv.curve_db)
         .filter(|(f, v)| **f >= f0 && v.is_finite())
         .map(|(_, v)| *v)
         .fold(f64::NEG_INFINITY, f64::max);
+    if let Some((cmp, _)) = compare {
+        max = cmp
+            .grid
+            .iter()
+            .zip(&cmp.curve_db)
+            .filter(|(f, v)| **f >= f0 && v.is_finite())
+            .map(|(_, v)| *v)
+            .fold(max, f64::max);
+    }
     let max = if max.is_finite() { max } else { 0.0 };
     let step = 5.0;
     let top = ((max + 4.0) / step).ceil() * step;
@@ -459,12 +916,17 @@ pub fn build_system(
         leg.push(legend("seat-to-seat range", SPREAD_BAND.with_alpha(0.6), 1));
     }
     if let Some((cmp, name)) = compare {
-        curves.push(line(axes.path(&cmp.grid, &cmp.curve_db), SYSTEM_COLOR, 1.6, true));
+        curves.push(line(
+            axes.dashed_path(&cmp.grid, &cmp.curve_db, 12.0, 9.0),
+            SYSTEM_COLOR.with_alpha(0.65),
+            1.8,
+            false,
+        ));
         leg.push(legend_tip(
-            format!("{name} (faded)"),
-            format!("{name}, drawn faded for comparison"),
-            Color::from_rgb_u8(150, 150, 150),
-            0,
+            format!("{name} (dashed)"),
+            format!("{name}, drawn dashed for comparison"),
+            SYSTEM_COLOR.with_alpha(0.75),
+            2,
         ));
     }
     curves.push(line(axes.path(&sv.grid, &sv.power_sum_db), POWER_SUM_COLOR, 1.2, false));
@@ -506,6 +968,591 @@ pub fn build_system(
     data.curves = curves;
     data.legend = leg;
     data
+}
+
+// ------------------------------------------------------------------------------------------
+// Bass Graphs tab: component overlay, leave-one-out impact / interference, relative phase
+// ------------------------------------------------------------------------------------------
+
+const BASS_TICKS_250: &[(f64, &str)] = &[
+    (20.0, "20"),
+    (30.0, "30"),
+    (40.0, "40"),
+    (50.0, "50"),
+    (60.0, "60"),
+    (80.0, "80"),
+    (100.0, "100"),
+    (120.0, "120"),
+    (150.0, "150"),
+    (200.0, "200"),
+    (250.0, "250"),
+];
+
+const IMPACT_POS_FILL: Color = Color::from_argb_u8(62, 16, 185, 129);
+const IMPACT_NEG_FILL: Color = Color::from_argb_u8(68, 239, 68, 68);
+const PHASE_GOOD_BAND: Color = Color::from_argb_u8(26, 16, 185, 129);
+const PHASE_CANCEL_BAND: Color = Color::from_argb_u8(34, 239, 68, 68);
+
+fn bass_ticks_for(f_max: f64) -> &'static [(f64, &'static str)] {
+    if f_max <= 260.0 {
+        BASS_TICKS_250
+    } else {
+        View::Bass.ticks()
+    }
+}
+
+fn push_crossover_marker(
+    axes: &Axes,
+    curves: &mut Vec<Curve>,
+    leg: &mut Vec<LegendItem>,
+    fc: Option<f64>,
+    with_legend: bool,
+) {
+    let Some(fc) = fc.filter(|f| *f >= axes.f0 && *f <= axes.f1) else {
+        return;
+    };
+    let x = axes.x(fc);
+    let mut cmd = String::new();
+    let mut y = 20.0_f64;
+    while y < 1000.0 {
+        let y2 = (y + 20.0).min(1000.0);
+        let _ = write!(cmd, "M {x:.1} {y:.1} L {x:.1} {y2:.1} ");
+        y += 38.0;
+    }
+    curves.push(line(cmd, CROSSOVER_COLOR, 1.4, false));
+    if with_legend {
+        leg.push(legend_tip(
+            format!("XO {fc:.0} Hz"),
+            format!("Active 4th-order (LR24) crossover between mains and subwoofers ({fc:.0} Hz)"),
+            CROSSOVER_COLOR,
+            2,
+        ));
+    }
+}
+
+/// Visual options for [`build_bass_overlay`].
+#[derive(Clone, Copy, Debug)]
+pub struct BassOverlayOptions {
+    /// Optional focused component index (highlights that component and shows the "without X" curve).
+    pub focused: Option<usize>,
+    pub show_target: bool,
+    pub show_power_sum: bool,
+    pub show_baseline: bool,
+    pub dark: bool,
+    /// Upper plot frequency (250 Hz for Room Planner, 250 or 500 Hz for Measured).
+    pub f_max_hz: f64,
+}
+
+/// Large overlay plot of every bass component alongside the final coherent sum, power sum,
+/// optional preference target, and dashed "without focused component" / baseline reference curves.
+pub fn build_bass_overlay(bd: &BassBreakdown, opts: &BassOverlayOptions) -> PlotData {
+    let f0 = 20.0;
+    let f1 = opts.f_max_hz.max(200.0);
+    let ticks = bass_ticks_for(f1);
+
+    // Anchor Y-axis peak on baseline + active coherent sum + components so muting does not jump.
+    let mut max = f64::NEG_INFINITY;
+    let mut scan = |vals: &[f64]| {
+        for (&f, &v) in bd.grid.iter().zip(vals) {
+            if f >= f0 && f <= f1 && v.is_finite() {
+                max = max.max(v);
+            }
+        }
+    };
+    scan(&bd.baseline_sum_db);
+    scan(&bd.coherent_sum_db);
+    for c in &bd.components {
+        if c.enabled {
+            scan(&c.curve_db);
+        }
+    }
+    if !max.is_finite() {
+        max = 10.0;
+    }
+    let step = 5.0;
+    let top = ((max + 4.0) / step).ceil() * step;
+    let axes = Axes { f0, f1, top, bottom: top - 40.0 };
+
+    let mut curves = Vec::new();
+    let mut leg = Vec::new();
+
+    // Evaluation band marker along the top edge.
+    let (ba, bb) = (axes.x(bd.band.0.max(f0)), axes.x(bd.band.1.min(f1)));
+    curves.push(Curve {
+        commands: format!("M {ba:.1} 0 L {bb:.1} 0 L {bb:.1} 12 L {ba:.1} 12 Z").into(),
+        color: Color::from_argb_u8(0, 0, 0, 0),
+        width: 0.0,
+        faded: false,
+        fill: SYSTEM_COLOR.with_alpha(0.32),
+    });
+
+    if opts.show_target {
+        if let Some(target) = &bd.target_db {
+            curves.push(line(axes.dashed_path(&bd.grid, target, 10.0, 8.0), TARGET_LINE, 1.5, false));
+            leg.push(legend_tip("Target", "Preference curve aligned to baseline bass level", TARGET_LINE, 2));
+        }
+    }
+
+    if let Some((lo, hi)) = &bd.spread_db {
+        curves.push(Curve {
+            commands: axes.band(&bd.grid, lo, hi).into(),
+            color: Color::from_argb_u8(0, 0, 0, 0),
+            width: 0.0,
+            faded: false,
+            fill: SPREAD_BAND,
+        });
+        leg.push(legend_tip("Seat range", "Min–max spread across listening points", SPREAD_BAND.with_alpha(0.65), 1));
+    }
+
+    push_crossover_marker(&axes, &mut curves, &mut leg, bd.crossover_hz, true);
+
+    if opts.show_power_sum && bd.active_count >= 2 {
+        curves.push(line(axes.dashed_path(&bd.grid, &bd.power_sum_db, 7.0, 6.0), POWER_SUM_COLOR, 1.3, false));
+        leg.push(legend_tip(
+            "No interference",
+            "Power sum of enabled speakers — what you would get if they had zero phase interaction",
+            POWER_SUM_COLOR,
+            2,
+        ));
+    }
+
+    if opts.show_baseline && bd.has_overrides {
+        curves.push(line(
+            axes.dashed_path(&bd.grid, &bd.baseline_sum_db, 14.0, 9.0),
+            SYSTEM_COLOR.with_alpha(0.75),
+            1.7,
+            false,
+        ));
+        leg.push(legend_tip(
+            "Original sum",
+            "Baseline coherent sum before muting or gain/delay/polarity adjustments",
+            SYSTEM_COLOR.with_alpha(0.8),
+            2,
+        ));
+    }
+
+    // If a component is focused and enabled with >= 2 active, show the sum without it for instant A/B.
+    if let Some(fi) = opts.focused.filter(|&i| i < bd.components.len()) {
+        let comp = &bd.components[fi];
+        if comp.enabled && bd.active_count >= 2 {
+            let cmp_color = Color::from_argb_u8(190, 156, 163, 175);
+            curves.push(line(axes.dashed_path(&bd.grid, &comp.compare_sum_db, 10.0, 7.0), cmp_color, 1.7, false));
+            leg.push(legend_tip(
+                format!("Without {}", comp.short_label),
+                format!("Coherent sum of all other enabled speakers without {}", comp.label),
+                cmp_color,
+                2,
+            ));
+        }
+    }
+
+    // Individual component curves.
+    for (k, comp) in bd.components.iter().enumerate() {
+        let color = channel_color(k);
+        let is_focused = opts.focused == Some(k);
+        if !comp.enabled {
+            if is_focused {
+                curves.push(line(
+                    axes.dashed_path(&bd.grid, &comp.curve_db, 8.0, 8.0),
+                    color.with_alpha(0.6),
+                    1.6,
+                    false,
+                ));
+                leg.push(legend_tip(
+                    format!("{} (muted)", comp.short_label),
+                    format!("{} is muted (drawn dashed for reference)", comp.label),
+                    color.with_alpha(0.6),
+                    2,
+                ));
+            }
+            continue;
+        }
+        let (width, faded) = match opts.focused {
+            Some(fi) if fi == k => (2.4, false),
+            Some(_) => (1.3, true),
+            None => (1.7, false),
+        };
+        curves.push(line(axes.path(&bd.grid, &comp.curve_db), color, width, faded));
+        leg.push(legend_tip(comp.short_label.clone(), comp.label.clone(), color, 0));
+    }
+
+    // Final coherent sum drawn boldest on top.
+    if bd.active_count > 0 {
+        let sum_color = if opts.dark { Color::from_rgb_u8(248, 250, 252) } else { Color::from_rgb_u8(15, 23, 42) };
+        curves.push(line(axes.path(&bd.grid, &bd.coherent_sum_db), sum_color, 2.8, false));
+        leg.push(legend_tip(
+            "Final sum",
+            "Actual coherent bass response heard at the listening area (all enabled components summed in phase)",
+            sum_color,
+            0,
+        ));
+    }
+
+    let mut data = axes.data_with_ticks(ticks, step, "dB", |v| format!("{v:.0}"));
+    data.curves = curves;
+    data.legend = leg;
+    data
+}
+
+/// Which mode the lower Δ dB impact/interference plot displays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImpactPlotMode {
+    /// Leave-one-out component impact (`Final sum − Without X`), either for the focused component
+    /// (with green/red fills) or all enabled components overlaid.
+    ComponentImpact,
+    /// System-wide coherent interference (`Coherent sum − Power sum`), shaded green where speakers
+    /// add in phase and red where they cancel.
+    Interference,
+}
+
+impl ImpactPlotMode {
+    pub fn from_index(i: i32) -> Self {
+        if i == 1 {
+            ImpactPlotMode::Interference
+        } else {
+            ImpactPlotMode::ComponentImpact
+        }
+    }
+}
+
+/// 0 dB-centered impact or interference plot for the Bass Graphs tab, plus a concise summary caption.
+pub fn build_bass_impact(
+    bd: &BassBreakdown,
+    mode: ImpactPlotMode,
+    focused: Option<usize>,
+    f_max_hz: f64,
+) -> (PlotData, String) {
+    let f0 = 20.0;
+    let f1 = f_max_hz.max(200.0);
+    let ticks = bass_ticks_for(f1);
+
+    let focused_comp = focused.and_then(|i| bd.components.get(i));
+
+    // Determine Y-axis span from the series we are going to draw.
+    let mut max_abs = 4.0_f64;
+    let mut scan_abs = |vals: &[f64]| {
+        for (&f, &v) in bd.grid.iter().zip(vals) {
+            if f >= f0 && f <= f1 && v.is_finite() {
+                max_abs = max_abs.max(v.abs().min(28.0));
+            }
+        }
+    };
+    match mode {
+        ImpactPlotMode::Interference => scan_abs(&bd.interference_db),
+        ImpactPlotMode::ComponentImpact => {
+            if let Some(c) = focused_comp {
+                scan_abs(&c.impact_db);
+            } else {
+                for c in bd.components.iter().filter(|c| c.enabled) {
+                    scan_abs(&c.impact_db);
+                }
+            }
+        }
+    }
+    let (half, step) = if max_abs <= 6.0 {
+        (8.0, 2.0)
+    } else if max_abs <= 11.0 {
+        (12.0, 3.0)
+    } else if max_abs <= 16.0 {
+        (18.0, 6.0)
+    } else {
+        (24.0, 6.0)
+    };
+    let axes = Axes { f0, f1, top: half, bottom: -half };
+
+    let mut curves = Vec::new();
+    let mut leg = Vec::new();
+
+    // Evaluation band strip at top, subtle ±1.5 dB band, 0 dB line, crossover marker.
+    let (ba, bb) = (axes.x(bd.band.0.max(f0)), axes.x(bd.band.1.min(f1)));
+    curves.push(Curve {
+        commands: format!("M {ba:.1} 0 L {bb:.1} 0 L {bb:.1} 10 L {ba:.1} 10 Z").into(),
+        color: Color::from_argb_u8(0, 0, 0, 0),
+        width: 0.0,
+        faded: false,
+        fill: SYSTEM_COLOR.with_alpha(0.30),
+    });
+    let y_hi = axes.y(1.5);
+    let y_lo = axes.y(-1.5);
+    curves.push(Curve {
+        commands: format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z").into(),
+        color: Color::from_argb_u8(0, 0, 0, 0),
+        width: 0.0,
+        faded: false,
+        fill: DELTA_QUIET_BAND,
+    });
+    let y0 = axes.y(0.0);
+    curves.push(line(format!("M 0 {y0:.1} L 1000 {y0:.1}"), DELTA_ZERO_LINE, 1.4, false));
+    push_crossover_marker(&axes, &mut curves, &mut leg, bd.crossover_hz, false);
+
+    let caption = match mode {
+        ImpactPlotMode::Interference => {
+            if bd.active_count < 2 {
+                "Enable at least two components to measure coherent phase interference.".to_string()
+            } else {
+                let (pos, neg) = axes.zero_fills(&bd.grid, &bd.interference_db);
+                if !pos.is_empty() {
+                    curves.push(Curve {
+                        commands: pos.into(),
+                        color: Color::from_argb_u8(0, 0, 0, 0),
+                        width: 0.0,
+                        faded: false,
+                        fill: IMPACT_POS_FILL,
+                    });
+                }
+                if !neg.is_empty() {
+                    curves.push(Curve {
+                        commands: neg.into(),
+                        color: Color::from_argb_u8(0, 0, 0, 0),
+                        width: 0.0,
+                        faded: false,
+                        fill: IMPACT_NEG_FILL,
+                    });
+                }
+                curves.push(line(axes.path(&bd.grid, &bd.interference_db), SYSTEM_COLOR, 2.3, false));
+                leg.push(legend_tip(
+                    "+ in-phase boost",
+                    "Above 0 dB: speakers sum constructively above their power sum",
+                    IMPACT_POS_FILL.with_alpha(0.8),
+                    1,
+                ));
+                leg.push(legend_tip(
+                    "− cancellation",
+                    "Below 0 dB: speakers fight out of phase and cancel output",
+                    IMPACT_NEG_FILL.with_alpha(0.8),
+                    1,
+                ));
+                leg.push(legend_tip(
+                    "Coherent − Power",
+                    "Actual coherent sum minus incoherent power sum (dB)",
+                    SYSTEM_COLOR,
+                    0,
+                ));
+                match bd.worst_cancellation {
+                    Some((f, d)) => format!(
+                        "Phase interference (Coherent − Power): mean {:+.1} dB · worst cancellation {:.1} dB @ {:.0} Hz",
+                        bd.mean_interference_db, d, f
+                    ),
+                    None => format!(
+                        "Phase interference (Coherent − Power): mean {:+.1} dB · no significant cancellations in band",
+                        bd.mean_interference_db
+                    ),
+                }
+            }
+        }
+        ImpactPlotMode::ComponentImpact => {
+            if let Some(fi) = focused.filter(|&i| i < bd.components.len()) {
+                let c = &bd.components[fi];
+                let color = channel_color(fi);
+                let has_data = c.impact_db.iter().any(|v| v.is_finite());
+                if !has_data {
+                    format!("{}: enable another component to compare its impact against the rest.", c.label)
+                } else {
+                    let (pos, neg) = axes.zero_fills(&bd.grid, &c.impact_db);
+                    if !pos.is_empty() {
+                        curves.push(Curve {
+                            commands: pos.into(),
+                            color: Color::from_argb_u8(0, 0, 0, 0),
+                            width: 0.0,
+                            faded: false,
+                            fill: IMPACT_POS_FILL,
+                        });
+                    }
+                    if !neg.is_empty() {
+                        curves.push(Curve {
+                            commands: neg.into(),
+                            color: Color::from_argb_u8(0, 0, 0, 0),
+                            width: 0.0,
+                            faded: false,
+                            fill: IMPACT_NEG_FILL,
+                        });
+                    }
+                    let path = if c.enabled {
+                        axes.path(&bd.grid, &c.impact_db)
+                    } else {
+                        axes.dashed_path(&bd.grid, &c.impact_db, 10.0, 7.0)
+                    };
+                    curves.push(line(path, color, 2.3, false));
+                    leg.push(legend_tip(
+                        format!("+ {} adds output", c.short_label),
+                        format!("Above 0 dB: {} boosts the summed bass here", c.label),
+                        IMPACT_POS_FILL.with_alpha(0.8),
+                        1,
+                    ));
+                    leg.push(legend_tip(
+                        format!("− {} cancels output", c.short_label),
+                        format!("Below 0 dB: {} cancels the other speakers here", c.label),
+                        IMPACT_NEG_FILL.with_alpha(0.8),
+                        1,
+                    ));
+                    leg.push(legend_tip(
+                        format!("Δ {}", c.short_label),
+                        format!(
+                            "{}: {}",
+                            c.label,
+                            if c.enabled {
+                                "Final sum minus sum without this component (dB)"
+                            } else {
+                                "Preview: sum with this component minus current sum (dB)"
+                            }
+                        ),
+                        color,
+                        if c.enabled { 0 } else { 2 },
+                    ));
+                    let prefix = if c.enabled {
+                        format!("Impact of {} (with vs without)", c.label)
+                    } else {
+                        format!("Preview if {} were enabled", c.label)
+                    };
+                    let mut parts = Vec::new();
+                    if let Some(rd) = c.roughness_delta_db {
+                        if rd <= -0.15 {
+                            parts.push(format!("smooths bass by {:.1} dB", -rd));
+                        } else if rd >= 0.15 {
+                            parts.push(format!("roughens bass by +{:.1} dB", rd));
+                        } else {
+                            parts.push("neutral smoothness".to_string());
+                        }
+                    }
+                    if let Some((f, d)) = c.worst_cancel {
+                        parts.push(format!("cancels {:.1} dB @ {:.0} Hz", d, f));
+                    }
+                    if let Some((f, d)) = c.best_boost {
+                        parts.push(format!("boosts +{:.1} dB @ {:.0} Hz", d, f));
+                    }
+                    if parts.is_empty() {
+                        prefix
+                    } else {
+                        format!("{prefix}: {}", parts.join(" · "))
+                    }
+                }
+            } else if bd.active_count < 2 {
+                "Enable at least two components to see each speaker's leave-one-out impact.".to_string()
+            } else {
+                let mut hurting = Vec::new();
+                for (k, c) in bd.components.iter().enumerate() {
+                    if !c.enabled {
+                        continue;
+                    }
+                    let color = channel_color(k);
+                    curves.push(line(axes.path(&bd.grid, &c.impact_db), color, 2.0, false));
+                    leg.push(legend_tip(
+                        format!("Δ {}", c.short_label),
+                        format!("{} impact (Final sum minus sum without {})", c.label, c.label),
+                        color,
+                        0,
+                    ));
+                    if c.verdict == ImpactVerdict::Hurts {
+                        hurting.push(c.short_label.clone());
+                    }
+                }
+                if hurting.is_empty() {
+                    "Component impact (Final sum − Without speaker) · click any speaker card above to isolate its shaded +/- impact".to_string()
+                } else {
+                    format!(
+                        "Component impact (Final sum − Without speaker) · watch {} for roughness/cancellations — click a card to isolate",
+                        hurting.join(", ")
+                    )
+                }
+            }
+        }
+    };
+
+    let mut data =
+        axes.data_with_ticks(
+            ticks,
+            step,
+            "Δ dB",
+            |v| if v.abs() < 1e-6 { "0".to_string() } else { format!("{v:+.0}") },
+        );
+    data.curves = curves;
+    data.legend = leg;
+    (data, caption)
+}
+
+/// Relative phase plot (−180°..+180°) showing each component's phase against the rest of the
+/// enabled system, with shaded reinforcement (−60°..+60°) and cancellation (|Δφ| > 120°) bands.
+pub fn build_bass_phase(bd: &BassBreakdown, focused: Option<usize>, f_max_hz: f64) -> PlotData {
+    let f0 = 20.0;
+    let f1 = f_max_hz.max(200.0);
+    let ticks = bass_ticks_for(f1);
+    let axes = Axes { f0, f1, top: 180.0, bottom: -180.0 };
+
+    let mut curves = Vec::new();
+    let mut leg = Vec::new();
+
+    // Shaded cancellation danger zones (+120..+180 and -180..-120) and in-phase zone (-60..+60).
+    let band_rect = |hi: f64, lo: f64, fill: Color| Curve {
+        commands: format!(
+            "M 0 {:.1} L 1000 {:.1} L 1000 {:.1} L 0 {:.1} Z",
+            axes.y(hi),
+            axes.y(hi),
+            axes.y(lo),
+            axes.y(lo)
+        )
+        .into(),
+        color: Color::from_argb_u8(0, 0, 0, 0),
+        width: 0.0,
+        faded: false,
+        fill,
+    };
+    curves.push(band_rect(180.0, 120.0, PHASE_CANCEL_BAND));
+    curves.push(band_rect(-120.0, -180.0, PHASE_CANCEL_BAND));
+    curves.push(band_rect(60.0, -60.0, PHASE_GOOD_BAND));
+
+    let y0 = axes.y(0.0);
+    curves.push(line(format!("M 0 {y0:.1} L 1000 {y0:.1}"), DELTA_ZERO_LINE, 1.3, false));
+    push_crossover_marker(&axes, &mut curves, &mut leg, bd.crossover_hz, false);
+
+    leg.push(legend_tip(
+        "In phase (±60°)",
+        "Within ±60°: components reinforce constructively",
+        PHASE_GOOD_BAND.with_alpha(0.75),
+        1,
+    ));
+    leg.push(legend_tip(
+        "Cancel zone (>120°)",
+        "Beyond ±120°: components fight and cancel output",
+        PHASE_CANCEL_BAND.with_alpha(0.75),
+        1,
+    ));
+
+    for (k, c) in bd.components.iter().enumerate() {
+        let is_focused = opts_is_focused(focused, k);
+        if !c.enabled && !is_focused {
+            continue;
+        }
+        let path = axes.phase_path(&bd.grid, &c.phase_vs_rest_deg);
+        if path.is_empty() {
+            continue;
+        }
+        let color = channel_color(k);
+        let (width, faded) = match focused {
+            Some(fi) if fi == k => (2.4, false),
+            Some(_) => (1.2, true),
+            None => (1.9, false),
+        };
+        curves.push(line(path, color, width, faded));
+        if focused.is_none() || is_focused {
+            leg.push(legend_tip(
+                format!("∠ {}", c.short_label),
+                format!("Phase of {} relative to the sum of all other enabled speakers (at the main seat)", c.label),
+                color,
+                0,
+            ));
+        }
+    }
+
+    let mut data =
+        axes.data_with_ticks(ticks, 60.0, "°", |v| if v.abs() < 1e-6 { "0°".to_string() } else { format!("{v:+.0}°") });
+    data.curves = curves;
+    data.legend = leg;
+    data
+}
+
+#[inline]
+fn opts_is_focused(focused: Option<usize>, index: usize) -> bool {
+    focused == Some(index)
 }
 
 /// A speaker drawn on the room view.
@@ -971,5 +2018,84 @@ mod tests {
     fn colormap_ends() {
         assert_eq!(colormap(0.0), (8, 6, 28));
         assert_eq!(colormap(2.0), (252, 250, 190));
+    }
+
+    #[test]
+    fn delta_helpers_compute_exact_difference_and_symmetric_axes() {
+        let grid = vec![20.0, 50.0, 100.0, 200.0, 500.0];
+        let a = [-10.0, -4.0, -8.0, -12.0, -6.0];
+        let b = vec![-10.0, -10.0, -5.0, -12.0, -6.0];
+        let interp = interp_on_grid(&grid, &b, &grid);
+        assert_eq!(interp, b);
+        let delta: Vec<f64> = a.iter().zip(&interp).map(|(x, y)| x - y).collect();
+        assert!((delta[1] - 6.0).abs() < 1e-9);
+        assert!((delta[2] - (-3.0)).abs() < 1e-9);
+
+        let (axes, step) = delta_axes(View::Bass, &[(&grid, &delta)]);
+        assert_eq!(axes.top, 10.0);
+        assert_eq!(axes.bottom, -10.0);
+        assert_eq!(step, 5.0);
+
+        let (pos, neg) = axes.zero_fills(&grid, &delta);
+        assert!(!pos.is_empty());
+        assert!(!neg.is_empty());
+
+        let dashed = axes.dashed_path(&grid, &delta, 12.0, 9.0);
+        assert!(dashed.contains("M ") && dashed.contains("L "));
+
+        let summary = delta_summary_line("L", &grid, &delta, 20.0, 500.0);
+        assert!(summary.contains("+6.0 dB @ 50 Hz"), "{summary}");
+        assert!(summary.contains("-3.0 dB @ 100 Hz"), "{summary}");
+    }
+
+    #[test]
+    fn bass_breakdown_plots_generate_overlay_impact_and_phase() {
+        use sph_core::planner::{Layout, LayoutPreset, PlannerBassContext, SpeakerKind};
+        use sph_core::room::RoomDims;
+
+        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoTwoSubs);
+        for sp in &mut lay.speakers {
+            if !sp.role.is_sub() {
+                sp.kind = SpeakerKind::Tower;
+            }
+        }
+        let ctx = PlannerBassContext::new(&lay).unwrap();
+        let bd = ctx.evaluate(&[], None);
+
+        let ov = build_bass_overlay(
+            &bd,
+            &BassOverlayOptions {
+                focused: Some(3),
+                show_target: true,
+                show_power_sum: true,
+                show_baseline: true,
+                dark: true,
+                f_max_hz: 250.0,
+            },
+        );
+        assert_eq!(ov.y_unit, "dB");
+        assert!(ov.curves.len() >= 6, "expected band, target, crossover, power sum, components, final sum");
+        assert!(ov.legend.iter().any(|l| l.label.as_str() == "Final sum"));
+        assert!(ov.legend.iter().any(|l| l.label.as_str() == "Without Sub 2"));
+
+        let (imp_all, cap_all) = build_bass_impact(&bd, ImpactPlotMode::ComponentImpact, None, 250.0);
+        assert_eq!(imp_all.y_unit, "Δ dB");
+        assert!(!cap_all.is_empty());
+        assert!(imp_all.legend.iter().any(|l| l.label.as_str() == "Δ Sub 1"));
+        assert!(imp_all.legend.iter().any(|l| l.label.as_str() == "Δ Sub 2"));
+
+        let (imp_one, cap_one) = build_bass_impact(&bd, ImpactPlotMode::ComponentImpact, Some(3), 250.0);
+        assert!(cap_one.contains("Sub 2"));
+        assert!(imp_one.legend.iter().any(|l| l.label.as_str() == "Δ Sub 2"));
+
+        let (interf, cap_interf) = build_bass_impact(&bd, ImpactPlotMode::Interference, None, 250.0);
+        assert!(cap_interf.contains("Coherent"));
+        assert!(interf.legend.iter().any(|l| l.label.as_str() == "Coherent − Power"));
+
+        let ph = build_bass_phase(&bd, Some(3), 250.0);
+        assert_eq!(ph.y_unit, "°");
+        assert_eq!(ph.y_top, 180.0);
+        assert_eq!(ph.y_bottom, -180.0);
+        assert!(ph.legend.iter().any(|l| l.label.as_str() == "∠ Sub 2"));
     }
 }

@@ -6,7 +6,9 @@
 //! the room's decay. No attempt is made to align the two streams in time here: the
 //! analysis finds the latency and the clock drift from the recording itself.
 
-use crate::devices::{choose_input_config, choose_output_config, find_device, is_demo_id, DEMO_ID};
+use crate::devices::{
+    build_stream_with_fallback, choose_input_config, choose_output_config, find_device, is_demo_id, DEMO_ID,
+};
 use crate::meter::InputMeter;
 use crate::{demo, AudioError};
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -115,9 +117,8 @@ pub fn play_and_record_with(
     let in_rate = in_cfg.sample_rate();
 
     let status = Arc::new(Status::default());
-    let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(in_rate as usize * 30);
-
-    let in_stream = build_input(&in_dev, &in_cfg, producer, status.clone(), options.meter.clone())?;
+    let (in_stream, mut consumer) =
+        build_input(&in_dev, &in_cfg, in_rate as usize * 30, status.clone(), options.meter.clone())?;
     in_stream.play()?;
 
     let mut samples: Vec<f32> = Vec::with_capacity(((program.duration_s() + 4.0) * in_rate as f64) as usize);
@@ -210,47 +211,52 @@ macro_rules! with_sample_type {
 fn build_input(
     dev: &cpal::Device,
     cfg: &cpal::SupportedStreamConfig,
-    producer: rtrb::Producer<f32>,
+    ring_frames: usize,
     status: Arc<Status>,
     meter: Option<Arc<InputMeter>>,
-) -> Result<cpal::Stream, AudioError> {
-    with_sample_type!(cfg.sample_format(), build_input_typed, (dev, cfg.config(), producer, status, meter))
+) -> Result<(cpal::Stream, rtrb::Consumer<f32>), AudioError> {
+    with_sample_type!(cfg.sample_format(), build_input_typed, (dev, cfg, ring_frames, status, meter))
 }
 
 fn build_input_typed<T>(
     dev: &cpal::Device,
-    config: cpal::StreamConfig,
-    mut producer: rtrb::Producer<f32>,
+    cfg: &cpal::SupportedStreamConfig,
+    ring_frames: usize,
     status: Arc<Status>,
     meter: Option<Arc<InputMeter>>,
-) -> Result<cpal::Stream, AudioError>
+) -> Result<(cpal::Stream, rtrb::Consumer<f32>), AudioError>
 where
     T: SizedSample + Send + 'static,
     f32: FromSample<T>,
 {
-    let channels = (config.channels as usize).max(1);
-    let fs = config.sample_rate as f64;
-    let st = status.clone();
-    let stream = dev.build_input_stream::<T, _, _>(
-        config,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
-            let frames = data.len() / channels;
-            for f in 0..frames {
-                let v = <f32 as Sample>::from_sample(data[f * channels]);
-                if producer.push(v).is_err() {
-                    status.overflow.store(true, Ordering::Relaxed);
-                    break;
+    build_stream_with_fallback(cfg, |config| {
+        let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(ring_frames);
+        let channels = (config.channels as usize).max(1);
+        let fs = config.sample_rate as f64;
+        let status_data = status.clone();
+        let status_err = status.clone();
+        let meter = meter.clone();
+        let stream = dev.build_input_stream::<T, _, _>(
+            config,
+            move |data: &[T], _: &cpal::InputCallbackInfo| {
+                let frames = data.len() / channels;
+                for f in 0..frames {
+                    let v = <f32 as Sample>::from_sample(data[f * channels]);
+                    if producer.push(v).is_err() {
+                        status_data.overflow.store(true, Ordering::Relaxed);
+                        break;
+                    }
                 }
-            }
-            status.in_frames.fetch_add(frames, Ordering::Relaxed);
-            if let Some(m) = &meter {
-                m.feed(data.iter().step_by(channels).map(|v| <f32 as Sample>::from_sample(*v)), fs);
-            }
-        },
-        move |e| st.on_error(e),
-        Some(BUILD_TIMEOUT),
-    )?;
-    Ok(stream)
+                status_data.in_frames.fetch_add(frames, Ordering::Relaxed);
+                if let Some(m) = &meter {
+                    m.feed(data.iter().step_by(channels).map(|v| <f32 as Sample>::from_sample(*v)), fs);
+                }
+            },
+            move |e| status_err.on_error(e),
+            Some(BUILD_TIMEOUT),
+        )?;
+        Ok((stream, consumer))
+    })
 }
 
 fn build_output(
@@ -259,38 +265,41 @@ fn build_output(
     program: Arc<Program>,
     status: Arc<Status>,
 ) -> Result<cpal::Stream, AudioError> {
-    with_sample_type!(cfg.sample_format(), build_output_typed, (dev, cfg.config(), program, status))
+    with_sample_type!(cfg.sample_format(), build_output_typed, (dev, cfg, program, status))
 }
 
 fn build_output_typed<T>(
     dev: &cpal::Device,
-    config: cpal::StreamConfig,
+    cfg: &cpal::SupportedStreamConfig,
     program: Arc<Program>,
     status: Arc<Status>,
 ) -> Result<cpal::Stream, AudioError>
 where
     T: SizedSample + FromSample<f32> + Send + 'static,
 {
-    let channels = (config.channels as usize).max(1);
-    let st = status.clone();
-    let mut pos = 0usize;
-    let mut cursor = 0usize;
-    let stream = dev.build_output_stream::<T, _, _>(
-        config,
-        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-            for frame in data.chunks_mut(channels) {
-                frame.fill(T::EQUILIBRIUM);
-                if let Some((ch, v)) = program.sample_at(pos, &mut cursor) {
-                    if ch < frame.len() {
-                        frame[ch] = T::from_sample(v);
+    build_stream_with_fallback(cfg, |config| {
+        let channels = (config.channels as usize).max(1);
+        let program = program.clone();
+        let status_data = status.clone();
+        let status_err = status.clone();
+        let mut pos = 0usize;
+        let mut cursor = 0usize;
+        dev.build_output_stream::<T, _, _>(
+            config,
+            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                for frame in data.chunks_mut(channels) {
+                    frame.fill(T::EQUILIBRIUM);
+                    if let Some((ch, v)) = program.sample_at(pos, &mut cursor) {
+                        if ch < frame.len() {
+                            frame[ch] = T::from_sample(v);
+                        }
                     }
+                    pos += 1;
                 }
-                pos += 1;
-            }
-            status.out_pos.store(pos, Ordering::Relaxed);
-        },
-        move |e| st.on_error(e),
-        Some(BUILD_TIMEOUT),
-    )?;
-    Ok(stream)
+                status_data.out_pos.store(pos, Ordering::Relaxed);
+            },
+            move |e| status_err.on_error(e),
+            Some(BUILD_TIMEOUT),
+        )
+    })
 }

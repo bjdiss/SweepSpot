@@ -60,7 +60,7 @@ pub struct MemberCfg {
 }
 
 impl MemberCfg {
-    fn factor(&self, f: f64) -> Complex64 {
+    pub fn factor(&self, f: f64) -> Complex64 {
         let g = crate::db_to_lin(self.gain_db) * if self.invert { -1.0 } else { 1.0 };
         let phase = -2.0 * PI * f * self.delay_ms * 1e-3;
         self.xover.response(f) * Complex64::from_polar(g, phase)
@@ -155,6 +155,24 @@ impl Prepared {
                 }
             }
         }
+    }
+
+    /// Per-member complex spectra over bins `lo..=hi`, each weighted by its [`MemberCfg`].
+    /// Returned vectors have length `hi - lo + 1`, indexed by `k - lo`.
+    pub fn component_spectra(&self, cfg: &[MemberCfg], lo: usize, hi: usize) -> Vec<Vec<Complex64>> {
+        let df = self.df();
+        let len = hi.saturating_sub(lo) + 1;
+        self.spectra
+            .iter()
+            .zip(cfg)
+            .map(|(spec, c)| {
+                let mut out = Vec::with_capacity(len);
+                for (k, &s) in spec.iter().enumerate().take(hi + 1).skip(lo) {
+                    out.push(s * c.factor(k as f64 * df));
+                }
+                out
+            })
+            .collect()
     }
 
     /// Impulse response of the sum and the index of its arrival (first strong peak).

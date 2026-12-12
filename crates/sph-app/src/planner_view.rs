@@ -19,8 +19,8 @@ use sph_core::acoustics::{self, Acoustics, SimOptions, Surface, BAND_LABELS, NB}
 use sph_core::channels::Role;
 use sph_core::planner::{
     analyze, blocked_by_objects, heatmap, optimize, Analysis, Anchor, Boundary, Heatmap, Layout, LayoutPreset,
-    Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, Panel, PlannedSpeaker, RoomObject, SpeakerKind, TipKind,
-    Wall, PANEL_WIDTH_M,
+    Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, Panel, PlannedSpeaker, RoomObject, SeatStyle, SpeakerKind,
+    TipKind, Wall, PANEL_WIDTH_M,
 };
 use sph_core::room::{
     Ceiling, CutoutCorner, Footprint, Point3, RidgeAxis, RoomDims, SlopeWall, MIN_CUTOUT_M, MIN_WING_M,
@@ -28,7 +28,7 @@ use sph_core::room::{
 use sph_core::score::EqPlan;
 use sph_core::units;
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak as RcWeak};
@@ -218,6 +218,11 @@ impl SavedPlanner {
         self.eq_index = self.eq_index.clamp(0, 2);
         self.layout.area = self.area_index as u8;
         self.layout.eq = EqPlan::from_index(self.eq_index);
+        self.layout.bass_shelf_db = if self.layout.bass_shelf_db.is_finite() {
+            self.layout.bass_shelf_db.clamp(0.0, 10.0)
+        } else {
+            sph_core::planner::DEFAULT_BASS_SHELF_DB
+        };
     }
 
     pub fn save(&self) {
@@ -454,6 +459,39 @@ fn curve_path(curve: &[(f64, f64)]) -> String {
     s
 }
 
+/// Convert a target curve into a closed SVG polygon path for `±half_db` around it in the
+/// 1000 × 300 view box (`x = 1000 · log(f/20) / log(250/20)`, `y = 150 − 10 · dB`).
+fn curve_band_path(curve: &[(f64, f64)], half_db: f64) -> String {
+    let log_span = (250.0_f64 / 20.0).ln();
+    let pts: Vec<(f64, f64)> = curve
+        .iter()
+        .copied()
+        .filter(|&(f, db)| f.is_finite() && db.is_finite() && (19.5..=255.0).contains(&f))
+        .collect();
+    if pts.len() < 2 {
+        return String::new();
+    }
+    let mut s = String::with_capacity(pts.len() * 28);
+    let to_x = |f: f64| (1000.0 * (f / 20.0).ln() / log_span).clamp(0.0, 1000.0);
+    let to_y = |db: f64| (150.0 - 10.0 * db).clamp(0.0, 300.0);
+    for (i, &(f, db)) in pts.iter().enumerate() {
+        let x = to_x(f);
+        let y = to_y(db + half_db);
+        if i == 0 {
+            let _ = write!(s, "M {x:.1} {y:.1}");
+        } else {
+            let _ = write!(s, " L {x:.1} {y:.1}");
+        }
+    }
+    for &(f, db) in pts.iter().rev() {
+        let x = to_x(f);
+        let y = to_y(db - half_db);
+        let _ = write!(s, " L {x:.1} {y:.1}");
+    }
+    s.push_str(" Z");
+    s
+}
+
 fn verdict_text(overall: f64) -> &'static str {
     if overall >= 80.0 {
         "Excellent placement"
@@ -475,11 +513,10 @@ fn wall_name(w: Wall) -> &'static str {
     }
 }
 
-/// Parse a typed length (current units, or any unit typed with it) within `min..=max` m; text
-/// still showing `current` gives `current` back exactly.
+/// Parse a typed length (current units, arithmetic expression, explicit unit, or smart cm/in
+/// fallback) within `min..=max` m; text still showing `current` gives `current` back exactly.
 fn parse_len(text: &str, current: f64, min: f64, max: f64) -> Option<f64> {
-    let v = units::parse_field(text, current)?;
-    (v.is_finite() && (min..=max).contains(&v)).then_some(v)
+    units::parse_field_range(text, current, min, max)
 }
 
 fn parse_room_dims(w: &str, l: &str, h: &str, current: RoomDims) -> Option<RoomDims> {
@@ -688,11 +725,11 @@ fn shape_area_and_hint(r: RoomDims) -> (String, String) {
     (area_label, hint)
 }
 
-/// Parse a typed slope angle in degrees (e.g. `"13.1"`, `"13.1°"`, `"13,1 deg"`), `0..=75°`.
+/// Parse a typed slope angle in degrees (e.g. `"13.1"`, `"13.1°"`, `"13,1 deg"`, `"45/2"`), `0..=75°`.
 fn parse_angle_deg(text: &str) -> Option<f64> {
-    let cleaned = text.trim().replace(',', ".");
+    let cleaned = text.trim();
     let cleaned = cleaned.trim_end_matches(|c: char| c == '°' || c.is_ascii_alphabetic() || c.is_whitespace());
-    let v: f64 = cleaned.parse().ok()?;
+    let v = units::eval_number(cleaned)?;
     (v.is_finite() && (0.0..=75.0).contains(&v)).then_some(v)
 }
 
@@ -1155,12 +1192,26 @@ fn map_caption(kind: Option<MapKind>, layout: &Layout) -> String {
     }
 }
 
+fn item_locks(locks: &HashMap<usize, (bool, bool)>, idx: usize) -> (bool, bool) {
+    locks.get(&idx).copied().unwrap_or((false, false))
+}
+
+#[cfg(test)]
 fn build_items(layout: &Layout, selected: Option<usize>) -> Vec<PlannerItem> {
-    let mut items = Vec::with_capacity(1 + layout.speakers.len());
+    build_items_with_locks(layout, selected, &HashMap::new())
+}
+
+fn build_items_with_locks(
+    layout: &Layout,
+    selected: Option<usize>,
+    axis_locks: &HashMap<usize, (bool, bool)>,
+) -> Vec<PlannerItem> {
+    let mut items = Vec::with_capacity(1 + layout.speakers.len() + layout.objects.len());
+    let (seat_lx, seat_ly) = item_locks(axis_locks, 0);
     items.push(PlannerItem {
         kind: 0,
         label: SharedString::default(),
-        name: "Listening seat".into(),
+        name: if layout.seat_style.is_head() { "Head position" } else { "Listening seat" }.into(),
         color: seat_color(),
         x: layout.seat.x as f32,
         y: layout.seat.y as f32,
@@ -1173,8 +1224,12 @@ fn build_items(layout: &Layout, selected: Option<usize>) -> Vec<PlannerItem> {
         pinned: layout.seat_pinned,
         depth: 0.0,
         width: 0.0,
+        disabled: false,
+        lock_x: seat_lx,
+        lock_y: seat_ly,
     });
     for (i, sp) in layout.speakers.iter().enumerate() {
+        let (lx, ly) = item_locks(axis_locks, i + 1);
         items.push(PlannerItem {
             kind: if sp.role.is_sub() { 2 } else { 1 },
             label: sp.role.short().into(),
@@ -1188,9 +1243,14 @@ fn build_items(layout: &Layout, selected: Option<usize>) -> Vec<PlannerItem> {
             pinned: sp.pinned,
             depth: sp.depth() as f32,
             width: 0.0,
+            disabled: false,
+            lock_x: lx,
+            lock_y: ly,
         });
     }
     for (k, o) in layout.objects.iter().enumerate() {
+        let idx = object_item(layout, k);
+        let (lx, ly) = item_locks(axis_locks, idx);
         let (cx, cy) = o.centre();
         // Doors: hinge in the corner nearest a room corner (0 top-left, 90 top-right, …).
         let right = cx > layout.room.width * 0.5;
@@ -1201,6 +1261,7 @@ fn build_items(layout: &Layout, selected: Option<usize>) -> Vec<PlannerItem> {
             (true, true) => 180.0,
             (false, true) => 270.0,
         };
+        let name = if o.disabled { format!("{} (disabled)", o.kind.name()) } else { o.kind.name().to_string() };
         items.push(PlannerItem {
             kind: match o.kind {
                 ObjectKind::Rug => 4,
@@ -1208,16 +1269,19 @@ fn build_items(layout: &Layout, selected: Option<usize>) -> Vec<PlannerItem> {
                 _ => 3,
             },
             label: o.kind.name().into(),
-            name: o.kind.name().into(),
+            name: name.into(),
             color: Color::from_rgb_u8(100, 116, 139),
             x: cx as f32,
             y: cy as f32,
             angle,
-            selected: selected == Some(object_item(layout, k)),
+            selected: selected == Some(idx),
             mirrored: false,
             pinned: false,
             depth: o.d as f32,
             width: o.w as f32,
+            disabled: o.disabled,
+            lock_x: lx,
+            lock_y: ly,
         });
     }
     items
@@ -1232,12 +1296,19 @@ fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerScore> {
     let sc = &analysis.scores;
     let mut rows = Vec::with_capacity(4);
 
+    let shelf = layout.bass_shelf_db.clamp(0.0, 10.0);
+    let band_label = if layout.speakers.iter().any(|s| s.role.is_sub()) { "30–200 Hz" } else { "50–200 Hz" };
     rows.push(PlannerScore {
-        label: "Bass smoothness".into(),
+        label: "Bass at seat".into(),
         value: sc.bass.clamp(0.0, 100.0) as f32,
         available: true,
-        detail: format!("±{:.1} dB at the seat", sc.rough_db).into(),
-        tip: "Roughness of the predicted bass at the seat: deviation from a straight trend over 30–200 Hz, 1/6-octave smoothed, after the room EQ you plan. Lower ±dB means fewer peaks and dips.".into(),
+        detail: format!("±{:.1} dB vs +{shelf:.0} dB curve", sc.rough_db).into(),
+        tip: format!(
+            "How closely the predicted bass at the seat follows your Harman +{shelf:.0} dB preference curve over \
+             {band_label} (1/6-octave smoothed, after the room EQ you plan). Lower ±dB means smoother bass matching \
+             your preferred bass shelf."
+        )
+        .into(),
     });
 
     if layout.area > 0 {
@@ -1389,6 +1460,16 @@ struct SelectionCard {
     pinnable: bool,
     /// Furniture: its height in the current units ("" for the rest).
     height: String,
+    /// Furniture/objects: can be disabled or rotated 90°.
+    disableable: bool,
+    disabled: bool,
+    rotatable: bool,
+    /// Per-item axis drag locks.
+    lock_x: bool,
+    lock_y: bool,
+    /// Whether horizontal / vertical room-center snap buttons apply.
+    can_center_x: bool,
+    can_center_y: bool,
 }
 
 fn field_labels(depth: bool, seat: bool) -> ([String; 4], [String; 4]) {
@@ -1445,19 +1526,37 @@ fn cabinet_back_gap(room: RoomDims, seat: Point3, sp: &PlannedSpeaker) -> Option
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
+#[cfg(test)]
 fn build_selection_card(layout: &Layout, analysis: &Analysis, selected: Option<usize>) -> SelectionCard {
+    build_selection_card_with_locks(layout, analysis, selected, true, &HashMap::new())
+}
+
+fn build_selection_card_with_locks(
+    layout: &Layout,
+    analysis: &Analysis,
+    selected: Option<usize>,
+    mirror_lock: bool,
+    axis_locks: &HashMap<usize, (bool, bool)>,
+) -> SelectionCard {
     let Some(idx) = selected else {
         return SelectionCard::default();
     };
+    let (lock_x, lock_y) = item_locks(axis_locks, idx);
     let room = layout.room;
     if idx == 0 {
         let s = layout.seat;
         let (side_d, side_name) = if s.x <= room.width - s.x { (s.x, "left") } else { (room.width - s.x, "right") };
         let back_d = (room.length - s.y).max(0.0);
         let pct = (s.y / room.length.max(1e-6) * 100.0).round();
-        let seats = match layout.area {
-            0 => "One seat".to_string(),
-            n => format!(
+        let seats = match (layout.seat_style, layout.area) {
+            (SeatStyle::Head, 0) => "Single head position".to_string(),
+            (SeatStyle::Head, n) => format!(
+                "{} head positions, {} apart",
+                if n == 1 { 3 } else { 5 },
+                units::short(sph_core::planner::SEAT_PITCH_M)
+            ),
+            (SeatStyle::Seat, 0) => "One seat".to_string(),
+            (SeatStyle::Seat, n) => format!(
                 "{}-seat sofa, seats {} apart",
                 if n == 1 { 3 } else { 5 },
                 units::short(sph_core::planner::SEAT_PITCH_M)
@@ -1475,12 +1574,22 @@ fn build_selection_card(layout: &Layout, analysis: &Analysis, selected: Option<u
             units::len(back_d),
             layout.anchor().name()
         );
+        let (title, reference) = if layout.seat_style.is_head() {
+            (
+                "Head position",
+                "Distances are to your ears (centre of the head marker, where the microphone goes). Can sit at or over a desk whose top is below ear height.",
+            )
+        } else {
+            (
+                "Listening seat",
+                "Distances are to your ears: the middle seat's head position, where the microphone goes (not the chair back).",
+            )
+        };
         return SelectionCard {
-            title: "Listening seat".to_string(),
+            title: title.to_string(),
             detail,
             removable: false,
-            reference: "Distances are to your ears: the middle seat's head position, where the microphone goes (not the chair back)."
-                .to_string(),
+            reference: reference.to_string(),
             pinned: layout.seat_pinned,
             x: units::field(s.x),
             y: units::field(s.y),
@@ -1488,34 +1597,56 @@ fn build_selection_card(layout: &Layout, analysis: &Analysis, selected: Option<u
             labels: field_labels(false, true).0,
             tips: field_labels(false, true).1,
             pinnable: true,
+            lock_x,
+            lock_y,
+            can_center_x: true,
+            can_center_y: true,
             ..SelectionCard::default()
         };
     }
     if let Some(k) = object_index(layout, idx) {
         let o = layout.objects[k];
-        let what = match o.kind {
-            ObjectKind::Rug => {
-                "Speakers and the seat can stand on it. Where it lies under a floor reflection (the round dots) it softens \
-                 the mids and treble; the bass doesn't change."
+        let what = if o.disabled {
+            "Disabled: ignored by Auto-place, heatmaps and 3D acoustics. Toggle back on anytime to compare."
+        } else {
+            match o.kind {
+                ObjectKind::Rug => {
+                    "Speakers and the seat can stand on it. Where it lies under a floor reflection (the round dots) it softens \
+                     the mids and treble; the bass doesn't change."
+                }
+                ObjectKind::Sofa => "The seat can be on it; Auto-place keeps the speakers off it.",
+                ObjectKind::Desk => {
+                    if layout.seat_style.is_head() && layout.seat.z > o.height() {
+                        "Head position can sit over it (ears are above the desk top); Auto-place keeps the speakers off it."
+                    } else if layout.seat_style.is_head() {
+                        "Auto-place keeps the speakers and head off it (desk top is at or above ear height)."
+                    } else {
+                        "Auto-place keeps the speakers and the seat off it. Switch Listening location to Head position to sit at or over it."
+                    }
+                }
+                _ => "Auto-place keeps the speakers and the seat off it.",
             }
-            ObjectKind::Sofa => "The seat can be on it; Auto-place keeps the speakers off it.",
-            _ => "Auto-place keeps the speakers and the seat off it.",
         };
         let size = if o.kind.has_height() {
             format!("{} × {} × {} high", units::len(o.w), units::len(o.d), units::len(o.height()))
         } else {
             format!("{} × {}", units::len(o.w), units::len(o.d))
         };
-        let soaks = acoustics::object_absorption(&o)
-            .map(|a| 0.5 * (a[2] + a[3]))
-            .filter(|a| *a > 0.05)
-            .map(|a| {
-                let area = if units::imperial() { format!("{:.0} sq ft", a * 10.764) } else { format!("{a:.1} m²") };
-                format!("\nAbsorbs as much of the mids as {area} of open window.")
-            })
-            .unwrap_or_default();
+        let soaks = if o.disabled {
+            String::new()
+        } else {
+            acoustics::object_absorption(&o)
+                .map(|a| 0.5 * (a[2] + a[3]))
+                .filter(|a| *a > 0.05)
+                .map(|a| {
+                    let area =
+                        if units::imperial() { format!("{:.0} sq ft", a * 10.764) } else { format!("{a:.1} m²") };
+                    format!("\nAbsorbs as much of the mids as {area} of open window.")
+                })
+                .unwrap_or_default()
+        };
         return SelectionCard {
-            title: o.kind.name().to_string(),
+            title: if o.disabled { format!("{} (disabled)", o.kind.name()) } else { o.kind.name().to_string() },
             detail: format!(
                 "{size} · {} from the left wall, {} from the front wall\n{what}{soaks}",
                 units::len(o.x),
@@ -1529,12 +1660,19 @@ fn build_selection_card(layout: &Layout, analysis: &Analysis, selected: Option<u
             depth: units::field(o.d),
             labels: ["LEFT EDGE".into(), "FRONT EDGE".into(), "WIDTH".into(), "DEPTH".into()],
             tips: [
-                "Distance from the left wall to its left edge (Enter to apply)".into(),
-                "Distance from the front wall to its front edge (Enter to apply)".into(),
-                "Its size across the room, left to right".into(),
-                "Its size along the room, front to back".into(),
+                "Distance from the left wall to its left edge (Enter to apply; supports math like 4.5/2 and units like 90cm)".into(),
+                "Distance from the front wall to its front edge (Enter to apply; supports math and units)".into(),
+                "Its size across the room, left to right (e.g. 1.6, 160cm, 60in)".into(),
+                "Its size along the room, front to back (e.g. 0.9, 90cm, 36in)".into(),
             ],
             height: if o.kind.has_height() { units::field(o.height()) } else { String::new() },
+            disableable: true,
+            disabled: o.disabled,
+            rotatable: true,
+            lock_x,
+            lock_y,
+            can_center_x: true,
+            can_center_y: true,
             ..SelectionCard::default()
         };
     }
@@ -1580,6 +1718,7 @@ fn build_selection_card(layout: &Layout, analysis: &Analysis, selected: Option<u
         "Distances are to the middle of the front panel (the baffle, where the drivers are); height is the tweeter's."
             .to_string()
     };
+    let mirrored_locked = mirror_lock && layout.mirror_of(sp_idx).is_some();
     SelectionCard {
         title,
         detail: lines.join("\n"),
@@ -1597,6 +1736,13 @@ fn build_selection_card(layout: &Layout, analysis: &Analysis, selected: Option<u
         tips: field_labels(true, false).1,
         pinnable: true,
         height: String::new(),
+        disableable: false,
+        disabled: false,
+        rotatable: false,
+        lock_x,
+        lock_y,
+        can_center_x: !mirrored_locked,
+        can_center_y: true,
     }
 }
 
@@ -1787,8 +1933,8 @@ fn build_guides_and_markers(
             };
             actions.push(MarkerAction::TogglePanel { wall: refl.wall, coord: panel_coord, x: refl.x, y: refl.y });
         }
-        // Floor reflections, once there is a rug to put under them.
-        if layout.objects.iter().any(|o| o.kind == ObjectKind::Rug) {
+        // Floor reflections, once there is an active rug to put under them.
+        if layout.objects.iter().any(|o| !o.disabled && o.kind == ObjectKind::Rug) {
             for f in &analysis.floor_reflections {
                 let Some(sp) = layout.speakers.get(f.speaker) else { continue };
                 markers.push(PlannerMarker {
@@ -1956,6 +2102,8 @@ struct Controller {
     layout: Layout,
     analysis: Analysis,
     selected: Option<usize>,
+    /// Per-item `(lock_x, lock_y)` drag/nudge axis constraints (UI-only editing aid).
+    axis_locks: HashMap<usize, (bool, bool)>,
     map_mode: i32,
     map_freq: f64,
     wave_playing: bool,
@@ -2104,7 +2252,7 @@ struct UiPatch {
     heatmap_busy: Option<bool>,
     acoustics: Option<AcousticsPatch>,
     acoustics_busy: Option<bool>,
-    sync_options: Option<(i32, i32, i32)>,
+    sync_options: Option<(i32, i32, i32, i32)>,
     sync_map: Option<(i32, f32)>,
     sync_wave: Option<bool>,
     sync_intro: Option<bool>,
@@ -2122,6 +2270,9 @@ struct AnalysisPatch {
     tips: Vec<PlannerTip>,
     modes: Vec<PlannerMode>,
     curve_commands: String,
+    target_curve_commands: String,
+    target_band_commands: String,
+    target_curve_label: String,
     curve_caption: String,
 }
 
@@ -2263,6 +2414,13 @@ impl UiPatch {
             p.set_selected_kind_index(i32::from(card.tower));
             p.set_selected_woofer(card.woofer.into());
             p.set_selected_height(card.height.into());
+            p.set_selected_disableable(card.disableable);
+            p.set_selected_disabled(card.disabled);
+            p.set_selected_rotatable(card.rotatable);
+            p.set_selected_lock_x(card.lock_x);
+            p.set_selected_lock_y(card.lock_y);
+            p.set_selected_can_center_x(card.can_center_x);
+            p.set_selected_can_center_y(card.can_center_y);
             let strings = |v: [String; 4]| ModelRc::new(VecModel::from(v.map(SharedString::from).to_vec()));
             p.set_selected_field_labels(strings(card.labels));
             p.set_selected_field_tips(strings(card.tips));
@@ -2284,6 +2442,9 @@ impl UiPatch {
             p.set_tips(ModelRc::new(VecModel::from(a.tips)));
             p.set_modes(ModelRc::new(VecModel::from(a.modes)));
             p.set_curve_commands(a.curve_commands.into());
+            p.set_target_curve_commands(a.target_curve_commands.into());
+            p.set_target_band_commands(a.target_band_commands.into());
+            p.set_target_curve_label(a.target_curve_label.into());
             p.set_curve_caption(a.curve_caption.into());
         }
         if let Some(g) = self.ghost_curve {
@@ -2332,8 +2493,9 @@ impl UiPatch {
         if let Some(busy) = self.acoustics_busy {
             p.set_acoustics_busy(busy);
         }
-        if let Some((area, eq, live)) = self.sync_options {
+        if let Some((area, seat_style, eq, live)) = self.sync_options {
             p.set_area_index(area);
+            p.set_seat_style_index(seat_style);
             p.set_eq_index(eq);
             p.set_liveliness_index(live);
         }
@@ -2351,7 +2513,7 @@ impl UiPatch {
 }
 
 fn prepare_items_update(c: &mut Controller) -> ItemsUpdate {
-    let rows = build_items(&c.layout, c.selected);
+    let rows = build_items_with_locks(&c.layout, c.selected, &c.axis_locks);
     if rows.len() == c.items_model.row_count() {
         ItemsUpdate::InPlace { model: c.items_model.clone(), rows }
     } else {
@@ -2373,6 +2535,7 @@ fn transition_hz(c: &Controller) -> f64 {
 
 fn prepare_analysis_patch(c: &Controller) -> AnalysisPatch {
     let overall = c.analysis.scores.overall.clamp(0.0, 100.0);
+    let shelf = c.layout.bass_shelf_db.clamp(0.0, 10.0);
     AnalysisPatch {
         overall: overall as f32,
         verdict: verdict_text(overall),
@@ -2380,8 +2543,11 @@ fn prepare_analysis_patch(c: &Controller) -> AnalysisPatch {
         tips: build_tips(&c.analysis, c.banner_tip.as_ref()),
         modes: build_modes(&c.analysis),
         curve_commands: c.current_curve.clone(),
+        target_curve_commands: curve_path(&c.analysis.target_curve),
+        target_band_commands: curve_band_path(&c.analysis.target_curve, 3.0),
+        target_curve_label: format!("Harman +{shelf:.0} dB"),
         curve_caption: format!(
-            "±{:.1} dB at the seat · Schroeder ≈ {:.0} Hz",
+            "±{:.1} dB vs +{shelf:.0} dB curve · Schroeder ≈ {:.0} Hz",
             c.analysis.scores.rough_db,
             transition_hz(c)
         ),
@@ -2688,7 +2854,8 @@ fn prepare_full_patch(c: &mut Controller, include_room: bool) -> UiPatch {
     patch.items_update = Some(prepare_items_update(c));
     patch.orientation = Some(orientation_of(&c.layout));
     patch.selected = Some(c.selected.map_or(-1, |i| i as i32));
-    patch.selection_card = Some(build_selection_card(&c.layout, &c.analysis, c.selected));
+    patch.selection_card =
+        Some(build_selection_card_with_locks(&c.layout, &c.analysis, c.selected, c.mirror_lock, &c.axis_locks));
     let (guides, markers) = prepare_guides_and_markers(c);
     patch.guides = Some(guides);
     patch.markers = Some(markers);
@@ -3066,7 +3233,13 @@ fn start_move_animation(
                 if do_analyze {
                     c.run_analyze();
                     patch.analysis = Some(prepare_analysis_patch(&c));
-                    patch.selection_card = Some(build_selection_card(&c.layout, &c.analysis, c.selected));
+                    patch.selection_card = Some(build_selection_card_with_locks(
+                        &c.layout,
+                        &c.analysis,
+                        c.selected,
+                        c.mirror_lock,
+                        &c.axis_locks,
+                    ));
                     let (guides, markers) = prepare_guides_and_markers(&mut c);
                     patch.guides = Some(guides);
                     patch.markers = Some(markers);
@@ -3094,10 +3267,14 @@ fn start_move_animation(
 
 /// Wire the `Planner` global to the planner state and push the initial layout.
 pub fn setup(ui: &AppWindow) -> PlannerHandle {
-    let saved = SavedPlanner::load();
+    let mut saved = SavedPlanner::load();
+    // Follow the app-wide user preference curve (from Settings, already loaded in app::setup).
+    let shelf = ui.get_bass_shelf_index().clamp(0, 10);
+    saved.layout.bass_shelf_db = shelf as f64;
     let initial_analysis = analyze(&saved.layout);
     let initial_curve = curve_path(&initial_analysis.curve);
-    let initial_items = build_items(&saved.layout, None);
+    let initial_locks = HashMap::new();
+    let initial_items = build_items_with_locks(&saved.layout, None, &initial_locks);
     let items_model = Rc::new(VecModel::from(initial_items));
 
     let ctrl = Rc::new(RefCell::new(Controller {
@@ -3105,6 +3282,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         layout: saved.layout,
         analysis: initial_analysis,
         selected: None,
+        axis_locks: initial_locks,
         map_mode: saved.map_mode,
         map_freq: saved.map_freq,
         wave_playing: false,
@@ -3164,7 +3342,12 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
             let mut patch = prepare_full_patch(&mut c, true);
             patch.items_update = None; // already set above
             patch.optimizing = Some(false);
-            patch.sync_options = Some((c.layout.area as i32, c.layout.eq.index(), liveliness_index(c.layout.rt60_s)));
+            patch.sync_options = Some((
+                c.layout.area as i32,
+                c.layout.seat_style.index(),
+                c.layout.eq.index(),
+                liveliness_index(c.layout.rt60_s),
+            ));
             patch.sync_map = Some((c.map_mode, c.map_freq as f32));
             patch.sync_wave = Some(false);
             patch.sync_intro = Some(c.show_intro);
@@ -3173,6 +3356,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         p.set_mirror_lock(mirror_lock);
         p.set_show_reflections(show_reflections);
         p.set_show_ceiling(show_ceiling);
+        p.set_bass_shelf_index(shelf);
         patch.apply(ui);
     }
 
@@ -3211,6 +3395,14 @@ fn commit_edit(ctrl: &Rc<RefCell<Controller>>, banner: Option<PlannerTip>, edit:
         }
         // Always refresh: an edit that was rejected puts the fields back as they were.
         let mut patch = prepare_full_patch(&mut c, true);
+        if changed {
+            patch.sync_options = Some((
+                c.layout.area as i32,
+                c.layout.seat_style.index(),
+                c.layout.eq.index(),
+                liveliness_index(c.layout.rt60_s),
+            ));
+        }
         if opt_stopped {
             patch.optimizing = Some(false);
         }
@@ -3237,7 +3429,7 @@ fn show_banner(ctrl: &Rc<RefCell<Controller>>, tip: PlannerTip) {
     }
 }
 
-fn room_summary(r: RoomDims) -> String {
+pub(crate) fn room_summary(r: RoomDims) -> String {
     let shape_prefix = match r.footprint {
         Footprint::Rectangle => String::new(),
         Footprint::LShape { .. } => "L-shape · ".to_string(),
@@ -3291,6 +3483,85 @@ pub fn refresh_units(ui: &AppWindow) {
     });
 }
 
+/// Snapshot of the Room Planner's current layout (dimensions, shape, ceiling, seat, speakers),
+/// so Measurement mode can copy it in one click without re-entering anything.
+pub fn current_layout() -> Layout {
+    ACTIVE
+        .with(|slot| slot.borrow().upgrade().map(|ctrl| ctrl.borrow().layout.clone()))
+        .unwrap_or_else(|| SavedPlanner::load().layout)
+}
+
+/// True when the user has saved or modified a room layout in the Room Planner (as opposed to an
+/// untouched default room). Used to auto-sync Measure mode without inventing a fake room.
+pub fn has_user_layout() -> bool {
+    if SavedPlanner::path().is_some_and(|p| p.exists()) {
+        return true;
+    }
+    ACTIVE.with(|slot| {
+        slot.borrow().upgrade().is_some_and(|ctrl| {
+            let c = ctrl.borrow();
+            c.save_dirty || !c.undo.undo.is_empty()
+        })
+    })
+}
+
+/// Sync the room planner's preference curve bass shelf (0..=10 dB) when changed in Measure mode.
+pub fn set_bass_shelf_db(ui: &AppWindow, shelf_db: i32) {
+    let shelf = shelf_db.clamp(0, 10);
+    ui.global::<Planner>().set_bass_shelf_index(shelf);
+    with_active(|ctrl| {
+        let (ui, patch, need_hm) = {
+            let mut c = ctrl.borrow_mut();
+            if (c.layout.bass_shelf_db - shelf as f64).abs() < 1e-6 {
+                return;
+            }
+            let opt_stopped = c.cancel_optimize();
+            c.layout.bass_shelf_db = shelf as f64;
+            c.run_analyze();
+            let mut patch = UiPatch::empty();
+            patch.analysis = Some(prepare_analysis_patch(&c));
+            let (guides, markers) = prepare_guides_and_markers(&mut c);
+            patch.guides = Some(guides);
+            patch.markers = Some(markers);
+            if opt_stopped {
+                patch.optimizing = Some(false);
+            }
+            let need_hm = c.map_mode == 0 || c.map_mode == 1;
+            (c.ui.upgrade(), patch, need_hm)
+        };
+        if let Some(ui) = ui {
+            patch.apply(&ui);
+        }
+        if need_hm {
+            request_heatmap(&ctrl, false, true);
+        }
+        schedule_save(&ctrl);
+    });
+}
+
+/// Shift stored axis-lock indices when an item is inserted or removed at `at`.
+fn shift_axis_locks_removed(locks: &mut HashMap<usize, (bool, bool)>, removed: usize) {
+    let old = std::mem::take(locks);
+    for (idx, val) in old {
+        if idx < removed {
+            locks.insert(idx, val);
+        } else if idx > removed {
+            locks.insert(idx - 1, val);
+        }
+    }
+}
+
+fn shift_axis_locks_inserted(locks: &mut HashMap<usize, (bool, bool)>, inserted: usize) {
+    let old = std::mem::take(locks);
+    for (idx, val) in old {
+        if idx < inserted {
+            locks.insert(idx, val);
+        } else {
+            locks.insert(idx + 1, val);
+        }
+    }
+}
+
 fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
 
@@ -3319,7 +3590,13 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 patch.items_update = Some(prepare_items_update(&mut c));
                 patch.orientation = Some(orientation_of(&c.layout));
                 patch.selected = Some(index);
-                patch.selection_card = Some(build_selection_card(&c.layout, &c.analysis, c.selected));
+                patch.selection_card = Some(build_selection_card_with_locks(
+                    &c.layout,
+                    &c.analysis,
+                    c.selected,
+                    c.mirror_lock,
+                    &c.axis_locks,
+                ));
                 let (guides, markers) = prepare_guides_and_markers(&mut c);
                 patch.guides = Some(guides);
                 patch.markers = Some(markers);
@@ -3372,7 +3649,13 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 patch.items_update = Some(prepare_items_update(&mut c));
                 patch.orientation = Some(orientation_of(&c.layout));
                 patch.selected = Some(index);
-                patch.selection_card = Some(build_selection_card(&c.layout, &c.analysis, c.selected));
+                patch.selection_card = Some(build_selection_card_with_locks(
+                    &c.layout,
+                    &c.analysis,
+                    c.selected,
+                    c.mirror_lock,
+                    &c.axis_locks,
+                ));
                 let (guides, markers) = prepare_guides_and_markers(&mut c);
                 patch.guides = Some(guides);
                 patch.markers = Some(markers);
@@ -3534,6 +3817,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 } else {
                     c.layout.speakers.remove(idx - 1);
                 }
+                shift_axis_locks_removed(&mut c.axis_locks, idx);
                 c.selected = None;
                 c.push_undo_step(prev);
                 c.run_analyze();
@@ -3565,9 +3849,11 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 let role = if kind == 1 { Role::Sub } else { pick_next_main_role(&c.layout.speakers) };
                 let prev = c.layout.clone();
                 let pos = c.layout.spot_for_new(role);
+                let new_sp_item = 1 + c.layout.speakers.len();
                 c.layout.speakers.push(PlannedSpeaker::new(role, pos));
+                shift_axis_locks_inserted(&mut c.axis_locks, new_sp_item);
                 c.layout.clamp_into_room();
-                c.selected = Some(c.layout.speakers.len());
+                c.selected = Some(new_sp_item);
                 c.push_undo_step(prev);
                 c.run_analyze();
                 let mut patch = prepare_full_patch(&mut c, false);
@@ -4021,9 +4307,12 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 let prev = c.layout.clone();
                 let mut next = Layout::preset(c.layout.room, preset);
                 next.area = c.layout.area;
+                next.seat_style = c.layout.seat_style;
                 next.eq = c.layout.eq;
+                next.bass_shelf_db = c.layout.bass_shelf_db;
                 next.rt60_s = c.layout.rt60_s;
                 c.layout = next;
+                c.axis_locks.clear();
                 if c.selected.is_some_and(|s| s >= item_count(&c.layout)) {
                     c.selected = None;
                 }
@@ -4177,6 +4466,179 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
         });
     }
 
+    // ---- center-selected (0 = X center, 1 = Y center) ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_center_selected(move |axis| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            commit_edit(&ctrl, None, move |c| {
+                let Some(idx) = c.selected else { return false };
+                let room = c.layout.room;
+                let mirror = c.mirror_lock;
+                if let Some(k) = object_index(&c.layout, idx) {
+                    let o = c.layout.objects[k];
+                    let (cx, cy) = o.centre();
+                    let (nx, ny) = if axis == 0 { (0.5 * room.width, cy) } else { (cx, 0.5 * room.length) };
+                    let next = RoomObject { x: nx - 0.5 * o.w, y: ny - 0.5 * o.d, ..o }.clamped(room);
+                    c.layout.objects[k] = next;
+                    return next != o;
+                }
+                let (cur_x, cur_y) = if idx == 0 {
+                    (c.layout.seat.x, c.layout.seat.y)
+                } else {
+                    match c.layout.speakers.get(idx - 1) {
+                        Some(sp) => (sp.pos.x, sp.pos.y),
+                        None => return false,
+                    }
+                };
+                let (nx, ny) = if axis == 0 { (0.5 * room.width, cur_y) } else { (cur_x, 0.5 * room.length) };
+                let before = c.layout.clone();
+                // Don't mirror onto self if user explicitly centered a speaker in X.
+                let use_mirror = mirror && axis != 0;
+                apply_item_move(&mut c.layout, idx, nx, ny, use_mirror);
+                c.layout != before
+            });
+        });
+    }
+
+    // ---- rotate-selected (swap width & depth of selected object around its centre) ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_rotate_selected(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            commit_edit(&ctrl, None, move |c| {
+                let Some(k) = c.selected.and_then(|i| object_index(&c.layout, i)) else { return false };
+                let o = c.layout.objects[k];
+                let (cx, cy) = o.centre();
+                let next =
+                    RoomObject { x: cx - 0.5 * o.d, y: cy - 0.5 * o.w, w: o.d, d: o.w, ..o }.clamped(c.layout.room);
+                c.layout.objects[k] = next;
+                next != o
+            });
+        });
+    }
+
+    // ---- toggle-disable-selected (greyed-out mode: Auto-place & acoustics ignore it) ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_toggle_disable_selected(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            commit_edit(&ctrl, None, move |c| {
+                let Some(k) = c.selected.and_then(|i| object_index(&c.layout, i)) else { return false };
+                c.layout.objects[k].disabled = !c.layout.objects[k].disabled;
+                true
+            });
+        });
+    }
+
+    // ---- toggle-axis-lock (0 = X lock, 1 = Y lock; UI-only, no heatmap rebuild needed) ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_toggle_axis_lock(move |axis| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let (ui, patch) = {
+                let mut c = ctrl.borrow_mut();
+                let Some(idx) = c.selected else { return };
+                let entry = c.axis_locks.entry(idx).or_insert((false, false));
+                if axis == 0 {
+                    entry.0 = !entry.0;
+                } else {
+                    entry.1 = !entry.1;
+                }
+                if !entry.0 && !entry.1 {
+                    c.axis_locks.remove(&idx);
+                }
+                let mut patch = UiPatch::empty();
+                patch.items_update = Some(prepare_items_update(&mut c));
+                patch.selection_card = Some(build_selection_card_with_locks(
+                    &c.layout,
+                    &c.analysis,
+                    c.selected,
+                    c.mirror_lock,
+                    &c.axis_locks,
+                ));
+                (c.ui.upgrade(), patch)
+            };
+            if let Some(ui) = ui {
+                patch.apply(&ui);
+            }
+        });
+    }
+
+    // ---- nudge-selected (keyboard arrow nudge in metres, respecting axis locks) ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_nudge_selected(move |dx, dy| {
+            if !dx.is_finite() || !dy.is_finite() {
+                return;
+            }
+            let Some(ctrl) = weak.upgrade() else { return };
+            commit_edit(&ctrl, None, move |c| {
+                let Some(idx) = c.selected else { return false };
+                let (lx, ly) = item_locks(&c.axis_locks, idx);
+                let step_x = if lx { 0.0 } else { dx as f64 };
+                let step_y = if ly { 0.0 } else { dy as f64 };
+                if step_x == 0.0 && step_y == 0.0 {
+                    return false;
+                }
+                let (cur_x, cur_y) = if idx == 0 {
+                    (c.layout.seat.x, c.layout.seat.y)
+                } else if let Some(k) = object_index(&c.layout, idx) {
+                    c.layout.objects[k].centre()
+                } else {
+                    match c.layout.speakers.get(idx - 1) {
+                        Some(sp) => (sp.pos.x, sp.pos.y),
+                        None => return false,
+                    }
+                };
+                let before = c.layout.clone();
+                let mirror = c.mirror_lock;
+                apply_item_move(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, mirror);
+                c.layout != before
+            });
+        });
+    }
+
+    // ---- bass-shelf-changed (user preference curve changed inside Room planner) ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_bass_shelf_changed(move |shelf_db| {
+            let shelf = shelf_db.clamp(0, 10);
+            let Some(ctrl) = weak.upgrade() else { return };
+            let (ui, patch, need_hm) = {
+                let mut c = ctrl.borrow_mut();
+                if (c.layout.bass_shelf_db - shelf as f64).abs() < 1e-6 {
+                    return;
+                }
+                let opt_stopped = c.cancel_optimize();
+                c.layout.bass_shelf_db = shelf as f64;
+                c.run_analyze();
+                let mut patch = UiPatch::empty();
+                patch.analysis = Some(prepare_analysis_patch(&c));
+                let (guides, markers) = prepare_guides_and_markers(&mut c);
+                patch.guides = Some(guides);
+                patch.markers = Some(markers);
+                if opt_stopped {
+                    patch.optimizing = Some(false);
+                }
+                let need_hm = c.map_mode == 0 || c.map_mode == 1;
+                (c.ui.upgrade(), patch, need_hm)
+            };
+            if let Some(ui) = ui {
+                patch.apply(&ui);
+                // Keep Settings + Measure mode in sync with the updated preference curve.
+                if ui.get_bass_shelf_index() != shelf {
+                    ui.set_bass_shelf_index(shelf);
+                    ui.invoke_view_changed();
+                }
+            }
+            if need_hm {
+                request_heatmap(&ctrl, false, true);
+            }
+            schedule_save(&ctrl);
+        });
+    }
+
     // ---- pin-toggled (Auto-place leaves pinned things where they are) ----
     {
         let weak = Rc::downgrade(ctrl);
@@ -4256,6 +4718,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     };
                     commit_edit(&ctrl, Some(tip), move |c| {
                         c.selected = None;
+                        c.axis_locks.clear();
                         c.layout = imported;
                         true
                     });
@@ -4442,6 +4905,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             let show_reflections = pg.get_show_reflections();
             let show_ceiling = pg.get_show_ceiling();
             let area = pg.get_area_index().clamp(0, 2) as u8;
+            let seat_style = SeatStyle::from_index(pg.get_seat_style_index());
             let eq = EqPlan::from_index(pg.get_eq_index().clamp(0, 2));
             let live = pg.get_liveliness_index();
 
@@ -4454,20 +4918,35 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     c.layout.rt60_s
                 };
                 let live_changed = rt60 != c.layout.rt60_s;
-                let analysis_changed = c.layout.area != area || c.layout.eq != eq || live_changed;
+                let area_changed = c.layout.area != area;
+                let style_changed = c.layout.seat_style != seat_style;
+                let analysis_changed = area_changed || c.layout.eq != eq || live_changed;
                 let mirror_changed = c.mirror_lock != mirror_lock;
                 c.mirror_lock = mirror_lock;
                 c.show_reflections = show_reflections;
                 c.show_ceiling = show_ceiling;
                 c.layout.area = area;
+                c.layout.seat_style = seat_style;
                 c.layout.eq = eq;
                 c.layout.rt60_s = rt60;
                 let mut opt_stopped = false;
-                if analysis_changed {
+                if analysis_changed || style_changed {
                     opt_stopped = c.cancel_optimize();
+                }
+                if analysis_changed {
                     c.run_analyze();
                 }
                 let mut patch = UiPatch::empty();
+                if area_changed || style_changed {
+                    patch.items_update = Some(prepare_items_update(&mut c));
+                    patch.selection_card = Some(build_selection_card_with_locks(
+                        &c.layout,
+                        &c.analysis,
+                        c.selected,
+                        c.mirror_lock,
+                        &c.axis_locks,
+                    ));
+                }
                 if analysis_changed {
                     patch.analysis = Some(prepare_analysis_patch(&c));
                 }
@@ -4479,6 +4958,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     patch.optimizing = Some(false);
                 }
                 let need_hm = (analysis_changed && (c.map_mode == 0 || c.map_mode == 1))
+                    || (style_changed && c.map_mode == 0)
                     || (mirror_changed && c.map_mode == 1)
                     || (live_changed && (c.map_mode == 2 || c.map_mode == MAP_CLARITY));
                 (patch, need_hm)
@@ -4654,7 +5134,12 @@ fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) {
         }
         c.run_analyze();
         let mut patch = prepare_full_patch(&mut c, true);
-        patch.sync_options = Some((c.layout.area as i32, c.layout.eq.index(), liveliness_index(c.layout.rt60_s)));
+        patch.sync_options = Some((
+            c.layout.area as i32,
+            c.layout.seat_style.index(),
+            c.layout.eq.index(),
+            liveliness_index(c.layout.rt60_s),
+        ));
         if opt_stopped {
             patch.optimizing = Some(false);
         }
@@ -4681,6 +5166,7 @@ mod tests {
             room: RoomDims::new(4.5, 6.0, 2.6),
             seat: Point3::new(2.25, 3.7, 1.1),
             seat_pinned: false,
+            seat_style: SeatStyle::Seat,
             speakers: vec![
                 PlannedSpeaker::new(Role::Left, Point3::new(1.1, 0.9, 1.0)),
                 PlannedSpeaker::new(Role::Right, Point3::new(3.4, 0.9, 1.0)),
@@ -4689,6 +5175,7 @@ mod tests {
             area: 1,
             crossover_hz: 80.0,
             eq: EqPlan::CutOnly,
+            bass_shelf_db: 4.0,
             rt60_s: 0.4,
             objects: Vec::new(),
             panels: Vec::new(),
@@ -5328,5 +5815,81 @@ mod tests {
             guides.iter().any(|g| g.kind == 1 && g.color != red && !g.label.contains("blocked")),
             "unblocked R leg should not be marked blocked"
         );
+    }
+
+    #[test]
+    fn ux_expressions_disabled_furniture_locks_and_target_band() {
+        units::set_imperial(false);
+        assert!((parse_len("1.2/2", 1.0, 0.0, 4.5).unwrap() - 0.6).abs() < 1e-12);
+        assert!((parse_len("90", 1.0, 0.0, 4.5).unwrap() - 0.9).abs() < 1e-12);
+        assert!((parse_len("90cm", 1.0, 0.0, 4.5).unwrap() - 0.9).abs() < 1e-12);
+        assert!((parse_len("36in", 1.0, 0.0, 4.5).unwrap() - 36.0 * 0.0254).abs() < 1e-9);
+        assert!((parse_angle_deg("45 / 2").unwrap() - 22.5).abs() < 1e-12);
+
+        let mut lay = sample_layout();
+        lay.bass_shelf_db = 6.0;
+        let mut desk = RoomObject::new(ObjectKind::Desk, 2.25, 2.0);
+        desk.disabled = true;
+        lay.objects.push(desk);
+        let obj_item = object_item(&lay, 0);
+
+        let mut locks = HashMap::new();
+        locks.insert(obj_item, (true, false));
+
+        let items = build_items_with_locks(&lay, Some(obj_item), &locks);
+        assert!(items[obj_item].disabled);
+        assert!(items[obj_item].lock_x && !items[obj_item].lock_y);
+        assert!(items[obj_item].name.contains("disabled"));
+
+        let a = analyze(&lay);
+        let card = build_selection_card_with_locks(&lay, &a, Some(obj_item), true, &locks);
+        assert!(card.disableable && card.disabled && card.rotatable);
+        assert!(card.lock_x && !card.lock_y);
+        assert!(card.can_center_x && card.can_center_y);
+
+        let band = curve_band_path(&a.target_curve, 3.0);
+        assert!(band.starts_with("M ") && band.ends_with(" Z"));
+        let rows = build_scores(&lay, &a);
+        assert!(rows[0].detail.contains("+6 dB"));
+    }
+
+    #[test]
+    fn head_position_updates_item_name_cards_and_persists() {
+        units::set_imperial(false);
+        let mut lay = sample_layout();
+        lay.seat_style = SeatStyle::Head;
+        lay.area = 0;
+        lay.objects.push(RoomObject::new(ObjectKind::Desk, lay.seat.x, lay.seat.y));
+        let a = analyze(&lay);
+
+        let items = build_items(&lay, Some(0));
+        assert_eq!(items[0].name.as_str(), "Head position");
+
+        let seat_card = build_selection_card(&lay, &a, Some(0));
+        assert_eq!(seat_card.title, "Head position");
+        assert!(seat_card.detail.contains("Single head position"), "got: {}", seat_card.detail);
+        assert!(seat_card.reference.contains("desk"), "got: {}", seat_card.reference);
+
+        lay.area = 1;
+        let seat_card_3 = build_selection_card(&lay, &a, Some(0));
+        assert!(seat_card_3.detail.contains("3 head positions"), "got: {}", seat_card_3.detail);
+
+        let desk_idx = object_item(&lay, 0);
+        let desk_card = build_selection_card(&lay, &a, Some(desk_idx));
+        assert!(desk_card.detail.contains("Head position can sit over it"), "got: {}", desk_card.detail);
+
+        // Tall desk above ear height reports blocked.
+        lay.objects[0].h = 1.25;
+        let tall_desk_card = build_selection_card(&lay, &a, Some(desk_idx));
+        assert!(tall_desk_card.detail.contains("at or above ear height"), "got: {}", tall_desk_card.detail);
+
+        // Round-trips through LayoutFile and SavedPlanner.
+        let file_json = serde_json::to_string(&LayoutFile::new(lay.clone())).unwrap();
+        assert_eq!(LayoutFile::parse(&file_json).unwrap().seat_style, SeatStyle::Head);
+        let saved = SavedPlanner { layout: lay.clone(), ..SavedPlanner::default() };
+        let saved_json = serde_json::to_string(&saved).unwrap();
+        let mut back: SavedPlanner = serde_json::from_str(&saved_json).unwrap();
+        back.sanitize();
+        assert_eq!(back.layout.seat_style, SeatStyle::Head);
     }
 }

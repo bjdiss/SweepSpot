@@ -17,7 +17,7 @@ const OUT_BAND_REG: f64 = 1.0;
 
 /// Weight in [0, 1]: 1 inside `[lo, hi]`, raised-cosine roll-off over one octave below `lo`
 /// and between `hi` and Nyquist.
-fn band_weight(f: f64, lo: f64, hi: f64, nyquist: f64) -> f64 {
+pub(crate) fn band_weight(f: f64, lo: f64, hi: f64, nyquist: f64) -> f64 {
     if f <= 0.0 {
         return 0.0;
     }

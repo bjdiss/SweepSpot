@@ -91,6 +91,9 @@ pub struct PositionData {
     pub note: String,
     #[serde(default)]
     pub speaker_notes: BTreeMap<usize, String>,
+    /// Stashed (hidden from the active list and ranking, recoverable).
+    #[serde(default)]
+    pub hidden: bool,
     pub takes: Vec<TakeData>,
 }
 

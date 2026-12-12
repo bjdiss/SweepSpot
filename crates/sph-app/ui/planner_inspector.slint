@@ -106,6 +106,8 @@ component PlannerScoreRow inherits Rectangle {
 component BassPlot inherits VerticalLayout {
     in property <string> curve-commands;
     in property <string> ghost-commands;
+    in property <string> target-curve-commands;
+    in property <string> target-band-commands;
     in property <string> caption;
 
     spacing: 6px;
@@ -166,8 +168,15 @@ component BassPlot inherits VerticalLayout {
             height: Math.max(10px, chart.height - chart.pad-top - chart.pad-bottom);
             clip: true;
 
-            // Subtle ±3 dB target band around 0 dB.
-            Rectangle {
+            // ±3 dB green band following the user's preference curve (fallback to flat ±3 dB if empty).
+            if root.target-band-commands != "": Path {
+                viewbox-width: 1000;
+                viewbox-height: 300;
+                fit: fill;
+                commands: root.target-band-commands;
+                fill: Theme.green.with-alpha(Theme.dark ? 0.11 : 0.09);
+            }
+            if root.target-band-commands == "": Rectangle {
                 y: parent.height * 0.4;
                 height: parent.height * 0.2;
                 width: parent.width;
@@ -199,6 +208,17 @@ component BassPlot inherits VerticalLayout {
                 width: 1px;
                 height: parent.height;
                 background: Theme.line;
+            }
+
+            // User's preference curve (dashed green target line).
+            if root.target-curve-commands != "": Path {
+                viewbox-width: 1000;
+                viewbox-height: 300;
+                fit: fill;
+                commands: root.target-curve-commands;
+                stroke: Theme.green.with-alpha(Theme.dark ? 0.78 : 0.72);
+                stroke-width: 1.3px;
+                stroke-dash-array: [5px, 3px];
             }
 
             // Ghost curve (response before the current drag / last change).
@@ -798,15 +818,33 @@ export component PlannerInspector inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             InfoTip {
-                                text: "Predicted bass response at the seat (20–250 Hz) from the room modes and the walls' and floor's reflections. Flatter is better; the green band is ±3 dB. Dashed: before your last change.\n\nSchroeder frequency: below it the room behaves as separate resonances and placement decides the bass; above it the room acts statistically (see Room acoustics).";
+                                text: "Predicted bass response at the seat (20–250 Hz) from the room modes and boundary loading, scored against your Harman preference curve (dashed green line, with a ±3 dB green band). Dashed grey: before your last change.\n\nAdjust your preferred bass shelf under Options → Preference curve (synced with Measure mode).\n\nSchroeder frequency: below it the room behaves as separate resonances and placement decides the bass; above it the room acts statistically (see Room acoustics).";
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
+                        if Planner.target-curve-label != "": Rectangle {
+                            height: 17px;
+                            width: tc-lbl.preferred-width + 10px;
+                            border-radius: 5px;
+                            background: Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11);
+                            border-width: 1px;
+                            border-color: Theme.green.with-alpha(0.35);
+                            tc-lbl := Text {
+                                text: Planner.target-curve-label;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                color: Theme.green;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
                     }
 
                     BassPlot {
                         curve-commands: Planner.curve-commands;
                         ghost-commands: Planner.curve-ghost-commands;
+                        target-curve-commands: Planner.target-curve-commands;
+                        target-band-commands: Planner.target-band-commands;
                         caption: Planner.curve-caption;
                     }
                 }

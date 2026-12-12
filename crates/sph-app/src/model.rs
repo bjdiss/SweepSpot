@@ -129,6 +129,9 @@ impl Take {
 pub struct Eval {
     /// Assessment on the mic points every position shares (the fair comparison).
     pub assessment: Assessment,
+    /// Assessment across *all* mic points of this position, when it has extra points beyond the
+    /// common set (lets the UI show true 3-point area results without distorting the fair ranking).
+    pub full_assessment: Option<Assessment>,
     /// Recommended crossover evaluation across standard frequencies (when mains + sub exist
     /// and a virtual crossover is active).
     pub crossover: Option<CrossoverRecommendation>,
@@ -143,6 +146,7 @@ pub struct Position {
     pub name: String,
     pub note: String,
     pub speaker_notes: BTreeMap<usize, String>,
+    pub hidden: bool,
     pub takes: Vec<Take>,
     pub eval: Option<Eval>,
     /// (mic points used, options version, take count) the eval was made with.
@@ -157,6 +161,7 @@ impl Position {
             name,
             note: String::new(),
             speaker_notes: BTreeMap::new(),
+            hidden: false,
             takes: vec![first],
             eval: None,
             eval_key: None,
@@ -171,6 +176,7 @@ impl Position {
         let mut p = Self::new(d.name, first);
         p.note = d.note;
         p.speaker_notes = d.speaker_notes;
+        p.hidden = d.hidden;
         p.takes.extend(takes);
         Some(p)
     }
@@ -180,6 +186,7 @@ impl Position {
             name: self.name.clone(),
             note: self.note.clone(),
             speaker_notes: self.speaker_notes.clone(),
+            hidden: self.hidden,
             takes: self.takes.iter().map(|t| t.data.clone()).collect(),
         }
     }
@@ -237,6 +244,73 @@ impl Position {
             })
             .collect::<Vec<_>>()
             .join(" · ")
+    }
+
+    /// Plain-language fallback subtitle derived automatically from acoustic linking when the user
+    /// has not typed a manual note (e.g. `"Right 18 cm closer"`, `"Both speakers moved"`,
+    /// `"Initial placement"`).
+    pub fn auto_note(&self) -> String {
+        let main = self.main();
+        let Some(link) = &main.link else {
+            return "Initial placement".to_string();
+        };
+        if link.mic_moved_suspected {
+            return "Mic moved?".to_string();
+        }
+        let short_name = |ch: usize| {
+            self.speaker(ch).map_or_else(
+                || format!("Ch {}", ch + 1),
+                |s| match s.role {
+                    Role::Other => s.label.clone(),
+                    r => r.name().to_string(),
+                },
+            )
+        };
+        if let Some(a) = link.anchor {
+            let moved: Vec<String> = link
+                .displacement_m
+                .iter()
+                .filter(|(&ch, &d)| ch != a && d.abs() >= 0.02)
+                .map(|(&ch, &d)| {
+                    format!(
+                        "{} {} {}",
+                        short_name(ch),
+                        sph_core::units::short(d.abs()),
+                        if d < 0.0 { "closer" } else { "farther" }
+                    )
+                })
+                .collect();
+            if !moved.is_empty() {
+                return moved.join(", ");
+            }
+        }
+        let changed: Vec<usize> = link.changes.iter().filter(|c| !c.unchanged).map(|c| c.channel).collect();
+        if changed.is_empty() {
+            if let Some(m) = &main.data.moved {
+                if !m.is_empty() && main.data.stereo_sub == StereoSubKind::Combined {
+                    return "Subwoofer moved".to_string();
+                }
+            }
+            return "Same placement".to_string();
+        }
+        if changed.len() == 1 {
+            return format!("{} adjusted", short_name(changed[0]));
+        }
+        if changed.len() == 2 && self.report().speakers.len() == 2 {
+            return "Both speakers moved".to_string();
+        }
+        format!("{} speakers moved", changed.len())
+    }
+
+    /// Note shown on a position card: `(text, is_auto)`. Manual notes take precedence; otherwise
+    /// returns the automatic acoustic summary.
+    pub fn card_note(&self) -> (String, bool) {
+        let manual = self.display_note();
+        if !manual.is_empty() {
+            (manual, false)
+        } else {
+            (self.auto_note(), true)
+        }
     }
 
     /// Assess again at the next evaluation (e.g. its geometry changed).
@@ -332,19 +406,25 @@ pub struct Ranking {
     pub sigma_take: f64,
     /// Noise observations behind it (degrees of freedom).
     pub evidence: f64,
+    /// Ranked active positions, with indices mapped back to `positions` index space.
     pub ranked: Option<Ranked>,
 }
 
 /// Assess every position on the common mic points, estimate the noise and rank.
 ///
+/// Hidden (stashed) positions are still assessed so their scores can be shown in the stash,
+/// but only active (non-hidden) positions determine common mic points, noise evidence and
+/// ranking. All indices inside [`Ranking::ranked`] refer to `positions` directly.
+///
 /// `version` identifies the options and calibration: a position is only re-assessed when its
 /// takes, the common mic points or the version changed.
 pub fn evaluate(positions: &mut [Position], cal: Option<&Calibration>, opts: &Options, version: u64) -> Ranking {
-    let sets: Vec<Vec<usize>> = positions.iter().map(|p| p.points()).collect();
-    let common = common_points(&sets);
+    let active_indices: Vec<usize> = positions.iter().enumerate().filter(|(_, p)| !p.hidden).map(|(i, _)| i).collect();
+    let active_sets: Vec<Vec<usize>> = active_indices.iter().map(|&i| positions[i].points()).collect();
+    let common = common_points(&active_sets);
     let mut samples: Vec<NoiseSample> = Vec::new();
     for p in positions.iter_mut() {
-        let use_points: Vec<usize> = if common.is_empty() { p.points() } else { common.clone() };
+        let use_points: Vec<usize> = if p.hidden || common.is_empty() { p.points() } else { common.clone() };
         let key = (use_points.clone(), version, p.takes.len());
         if p.eval.is_none() || p.eval_key.as_ref() != Some(&key) {
             let takes: Vec<TakeInput> =
@@ -354,8 +434,15 @@ pub fn evaluate(positions: &mut [Position], cal: Option<&Calibration>, opts: &Op
             let assessment = assess(&takes, &ao);
             let crossover = recommend_crossover(&takes, &ao, &DEFAULT_CANDIDATES_HZ);
             let extra_points = p.points().iter().any(|pt| !use_points.contains(pt));
+            let full_assessment = if extra_points {
+                let all_takes: Vec<TakeInput> = p.takes.iter().map(|t| t.input(cal)).collect();
+                Some(assess(&all_takes, &ao))
+            } else {
+                None
+            };
             p.eval = Some(Eval {
                 assessment,
+                full_assessment,
                 crossover,
                 sigma: 0.0,
                 p_best: 0.0,
@@ -364,44 +451,70 @@ pub fn evaluate(positions: &mut [Position], cal: Option<&Calibration>, opts: &Op
             });
             p.eval_key = Some(key);
         }
-        // Noise evidence on the Assessment::score scale:
-        // 1. Within-run reference re-sweep, inflated by √K_eff to extrapolate 1 re-swept channel
-        //    to full-system variance (with reduced weight so true repeats dominate when present).
-        for t in &p.takes {
-            if let Some((a, Some(b))) = t.single {
-                let scale = within_run_scale(&t.report);
-                let mut s = from_pair(a, b);
-                s.sigma *= scale;
-                s.weight = 1.0 / scale;
-                samples.push(s);
+        if !p.hidden {
+            // Noise evidence on the Assessment::score scale:
+            // 1. Within-run reference re-sweep, inflated by √K_eff to extrapolate 1 re-swept channel
+            //    to full-system variance (with reduced weight so true repeats dominate when present).
+            for t in &p.takes {
+                if let Some((a, Some(b))) = t.single {
+                    let scale = within_run_scale(&t.report);
+                    let mut s = from_pair(a, b);
+                    s.sigma *= scale;
+                    s.weight = 1.0 / scale;
+                    samples.push(s);
+                }
             }
-        }
-        // 2. True repeated takes at the same mic point.
-        let mut per_point: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
-        for t in &p.takes {
-            if let Some((a, _)) = t.single {
-                per_point.entry(t.data.point).or_default().push(a);
+            // 2. True repeated takes at the same mic point.
+            let mut per_point: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
+            for t in &p.takes {
+                if let Some((a, _)) = t.single {
+                    per_point.entry(t.data.point).or_default().push(a);
+                }
             }
+            samples.extend(per_point.values().filter_map(|v| from_repeats(v)));
         }
-        samples.extend(per_point.values().filter_map(|v| from_repeats(v)));
     }
     let sigma_take = pooled_sigma(&samples);
     let evidence = samples.iter().map(|s| s.weight).sum();
-    let cands: Vec<Candidate> = positions
+    let cands: Vec<Candidate> = active_indices
         .iter()
-        .map(|p| {
-            let e = p.eval.as_ref().expect("assessed above");
+        .map(|&i| {
+            let e = positions[i].eval.as_ref().expect("assessed above");
             let pts = e.assessment.points.len().max(1);
             Candidate { score: e.assessment.score, repeats: e.assessment.takes as f64 / pts as f64, points: pts }
         })
         .collect();
-    let ranked = rank(&cands, sigma_take, 0x5EED_0F5C);
-    if let Some(r) = &ranked {
-        for (i, p) in positions.iter_mut().enumerate() {
-            if let Some(e) = p.eval.as_mut() {
+    let raw_ranked = rank(&cands, sigma_take, 0x5EED_0F5C);
+    let ranked = raw_ranked.map(|r| {
+        let mut sigma = vec![sigma_take; positions.len()];
+        let mut p_best = vec![0.0; positions.len()];
+        let mut verdict = vec![sph_core::ranking::Verdict::Behind; positions.len()];
+        for (k, &pos_i) in active_indices.iter().enumerate() {
+            sigma[pos_i] = r.sigma[k];
+            p_best[pos_i] = r.p_best[k];
+            verdict[pos_i] = r.verdict[k];
+        }
+        Ranked {
+            leader: active_indices[r.leader],
+            sigma,
+            p_best,
+            verdict,
+            tied: r.tied.into_iter().map(|k| active_indices[k]).collect(),
+            lead: r.lead,
+            lead_sigma: r.lead_sigma,
+            suggest_repeat: r.suggest_repeat,
+        }
+    });
+    for (i, p) in positions.iter_mut().enumerate() {
+        if let Some(e) = p.eval.as_mut() {
+            if let Some(r) = &ranked {
                 e.sigma = r.sigma[i];
                 e.p_best = r.p_best[i];
                 e.verdict = r.verdict[i];
+            } else {
+                e.sigma = sigma_take;
+                e.p_best = 0.0;
+                e.verdict = sph_core::ranking::Verdict::Only;
             }
         }
     }
@@ -589,5 +702,123 @@ mod tests {
         evaluate(&mut reopened, None, &o, 1);
         assert_eq!(reopened[0].main().data.stereo_sub, StereoSubKind::Separated);
         assert!((reopened[0].score().unwrap() - positions[0].score().unwrap()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn stashed_positions_are_excluded_from_ranking_and_round_trip() {
+        let roles = [Role::Left, Role::Right];
+        let o = opts();
+        let mut room = SimRoom::with_roles(&roles, 91);
+        let mut p1 =
+            Position::new("Position 1".into(), Take::new(take(&room, &roles, TakeKind::New, None, None), None, &o));
+        approach(&mut room, 1, 0.25);
+        room.seed += 1;
+        let p2 =
+            Position::new("Position 2".into(), Take::new(take(&room, &roles, TakeKind::New, None, None), None, &o));
+        approach(&mut room, 0, 0.25);
+        room.seed += 1;
+        let p3 =
+            Position::new("Position 3".into(), Take::new(take(&room, &roles, TakeKind::New, None, None), None, &o));
+
+        // Hide Position 1: leader must come from active positions (1 or 2), never index 0.
+        p1.hidden = true;
+        let mut positions = vec![p1, p2, p3];
+        let r = evaluate(&mut positions, None, &o, 1);
+        let ranked = r.ranked.as_ref().unwrap();
+        assert_ne!(ranked.leader, 0);
+        assert!(!ranked.tied.contains(&0));
+        assert_eq!(ranked.p_best[0], 0.0);
+        assert!((ranked.p_best[1] + ranked.p_best[2] - 1.0).abs() < 1e-9);
+        // Hidden position still has its own score computed for display in the stash.
+        assert!(positions[0].score().is_some());
+
+        // Round-trip through SessionFile preserves hidden flag.
+        let file = SessionFile::new(positions.iter().map(|p| p.to_data()).collect(), 4, None, None);
+        let back = parse(&serde_json::to_vec(&file).unwrap()).unwrap();
+        assert!(back.positions[0].hidden);
+        assert!(!back.positions[1].hidden);
+        assert!(!back.positions[2].hidden);
+
+        // Unstash Position 1: all 3 participate again.
+        positions[0].hidden = false;
+        let r2 = evaluate(&mut positions, None, &o, 2);
+        let ranked2 = r2.ranked.as_ref().unwrap();
+        assert!((ranked2.p_best.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn include_image_toggle_removes_image_consistently() {
+        let roles = [Role::Left, Role::Right];
+        let mut o_with = opts();
+        o_with.assess.include_image = true;
+        let mut o_without = opts();
+        o_without.assess.include_image = false;
+
+        let mut room = SimRoom::with_roles(&roles, 42);
+        approach(&mut room, 1, 0.20); // asymmetric L/R so Image is degraded
+        let t = take(&room, &roles, TakeKind::New, None, Some(vec![1]));
+        let mut p_with = vec![Position::new("P1".into(), Take::new(t.clone(), None, &o_with))];
+        let mut p_without = vec![Position::new("P1".into(), Take::new(t, None, &o_without))];
+        evaluate(&mut p_with, None, &o_with, 1);
+        evaluate(&mut p_without, None, &o_without, 1);
+
+        let img_with =
+            p_with[0].eval.as_ref().unwrap().assessment.component(sph_core::assess::ComponentKind::Image).unwrap();
+        let img_without =
+            p_without[0].eval.as_ref().unwrap().assessment.component(sph_core::assess::ComponentKind::Image).unwrap();
+        assert!(img_with.value.is_some());
+        assert!(img_without.value.is_none());
+        assert!(img_without.detail.contains("excluded"));
+    }
+
+    #[test]
+    fn auto_note_summarizes_initial_and_linked_moves_without_overwriting_manual_notes() {
+        let roles = [Role::Left, Role::Right];
+        let o = opts();
+        let mut room = SimRoom::with_roles(&roles, 105);
+
+        let p1 =
+            Position::new("Position 1".into(), Take::new(take(&room, &roles, TakeKind::New, None, None), None, &o));
+        assert_eq!(p1.card_note(), ("Initial placement".to_string(), true));
+
+        approach(&mut room, 1, 0.16);
+        room.seed += 1;
+        let mut t2 = Take::new(take(&room, &roles, TakeKind::New, None, Some(vec![1])), None, &o);
+        link_take(&mut t2, Some(&p1.takes[0]), None, &o);
+        let mut p2 = Position::new("Position 2".into(), t2);
+        let (auto_txt, is_auto) = p2.card_note();
+        assert!(is_auto);
+        assert!(auto_txt.contains("Right") && auto_txt.contains("closer"), "{auto_txt}");
+
+        p2.note = "Custom note".into();
+        assert_eq!(p2.card_note(), ("Custom note".to_string(), false));
+    }
+
+    #[test]
+    fn multi_point_position_keeps_full_area_assessment_when_ranked_on_seat() {
+        let roles = [Role::Left, Role::Right];
+        let o = opts();
+        let mut room = SimRoom::with_roles(&roles, 109);
+
+        let p1 =
+            Position::new("Position 1".into(), Take::new(take(&room, &roles, TakeKind::New, None, None), None, &o));
+        room.seed += 1;
+        let mut p2 =
+            Position::new("Position 2".into(), Take::new(take(&room, &roles, TakeKind::New, None, None), None, &o));
+        // Add a second mic point to Position 2 only.
+        room.mic.x -= 0.30;
+        room.seed += 1;
+        let mut pt1 = take(&room, &roles, TakeKind::Point, None, None);
+        pt1.point = 1;
+        p2.takes.push(Take::new(pt1, None, &o));
+
+        let mut positions = vec![p1, p2];
+        evaluate(&mut positions, None, &o, 1);
+        let e1 = positions[0].eval.as_ref().unwrap();
+        let e2 = positions[1].eval.as_ref().unwrap();
+        assert!(!e1.extra_points && e1.full_assessment.is_none());
+        assert!(e2.extra_points);
+        let full = e2.full_assessment.as_ref().expect("full multi-point assessment preserved");
+        assert_eq!(full.points, vec![0, 1]);
     }
 }

@@ -8,6 +8,24 @@ use crate::{db_to_lin, lin_to_db};
 
 /// Pink noise (100 Hz – 10 kHz) whose RMS matches a sweep with peak `level_dbfs`.
 pub fn noise_program(fs: u32, channel: usize, level_dbfs: f64, duration_s: f64, seed: u64) -> Program {
+    noise_program_channels(fs, &[channel], level_dbfs, duration_s, duration_s, seed)
+}
+
+/// Band-limited pink noise cycling across `channels` (`segment_s` per speaker with a brief pause
+/// between channels). With a single channel, plays continuously like [`noise_program`]; with two
+/// stereo channels (`[L, R]`), alternates Left ↔ Right so the user verifies both speakers work and
+/// are wired to the right side while setting the volume.
+pub fn noise_program_channels(
+    fs: u32,
+    channels: &[usize],
+    level_dbfs: f64,
+    duration_s: f64,
+    segment_s: f64,
+    seed: u64,
+) -> Program {
+    if channels.is_empty() {
+        return Program { fs, signal: Vec::new(), routes: Vec::new() };
+    }
     let fsf = fs as f64;
     let n = (duration_s * fsf) as usize;
     let mut rng = Rng::new(seed);
@@ -33,17 +51,45 @@ pub fn noise_program(fs: u32, channel: usize, level_dbfs: f64, duration_s: f64, 
     let target = db_to_lin(level_dbfs.min(0.0)) / std::f64::consts::SQRT_2;
     let g = target / rms;
     x.iter_mut().for_each(|v| *v = (*v * g).clamp(-0.99, 0.99));
-    let fade = (0.05 * fsf) as usize;
-    fade_in(&mut x, fade);
-    fade_out(&mut x, fade);
 
     let pre = (0.2 * fsf) as usize;
     let tail = (0.3 * fsf) as usize;
-    let mut signal = vec![0.0f32; pre + n + tail];
-    for (d, s) in signal[pre..pre + n].iter_mut().zip(&x) {
-        *d = *s as f32;
+    if channels.len() == 1 {
+        let fade = (0.05 * fsf) as usize;
+        fade_in(&mut x, fade);
+        fade_out(&mut x, fade);
+        let mut signal = vec![0.0f32; pre + n + tail];
+        for (d, s) in signal[pre..pre + n].iter_mut().zip(&x) {
+            *d = *s as f32;
+        }
+        return Program { fs, signal, routes: vec![Route { start: pre, end: pre + n, channel: channels[0] }] };
     }
-    Program { fs, signal, routes: vec![Route { start: pre, end: pre + n, channel }] }
+
+    let seg = ((segment_s.max(0.5)) * fsf) as usize;
+    let gap = (0.2 * fsf) as usize;
+    let fade = (0.04 * fsf) as usize;
+    let mut signal = vec![0.0f32; pre + n + tail];
+    let mut routes = Vec::new();
+    let mut pos = 0usize;
+    let mut idx = 0usize;
+    while pos < n {
+        let len = (n - pos).min(seg);
+        if len < fade * 2 + 16 {
+            break;
+        }
+        let mut slice = x[pos..pos + len].to_vec();
+        fade_in(&mut slice, fade);
+        fade_out(&mut slice, fade);
+        let start = pre + pos;
+        let end = start + len;
+        for (d, s) in signal[start..end].iter_mut().zip(&slice) {
+            *d = *s as f32;
+        }
+        routes.push(Route { start, end, channel: channels[idx % channels.len()] });
+        idx += 1;
+        pos += len + gap;
+    }
+    Program { fs, signal, routes }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,6 +406,15 @@ mod tests {
         let rms = (seg.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / seg.len() as f64).sqrt();
         let expect = db_to_lin(-20.0) / std::f64::consts::SQRT_2;
         assert!((lin_to_db(rms) - lin_to_db(expect)).abs() < 0.5);
+    }
+
+    #[test]
+    fn alternating_stereo_noise_routes_both_channels() {
+        let p = noise_program_channels(48_000, &[0, 1], -20.0, 6.0, 2.0, 7);
+        assert!(p.routes.len() >= 2, "{:?}", p.routes);
+        assert_eq!(p.routes[0].channel, 0);
+        assert_eq!(p.routes[1].channel, 1);
+        assert!(p.routes[1].start > p.routes[0].end);
     }
 
     #[test]

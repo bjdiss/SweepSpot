@@ -35,6 +35,11 @@ export struct PlannerItem {
     depth: float,
     // Objects: size along the room's width, m (0 for the rest).
     width: float,
+    // Objects only: temporarily disabled (greyed out; ignored by Auto-place, maps & acoustics).
+    disabled: bool,
+    // Editing constraint: lock left-right (X) or front-back (Y) position when dragging/nudging.
+    lock-x: bool,
+    lock-y: bool,
 }
 
 // An absorbing panel on a wall: its two ends (on the wall line), m.
@@ -233,6 +238,15 @@ export global Planner {
     in property <string> selected-woofer;
     // Furniture: its height in the current units ("" for the rest, a rug or a door).
     in property <string> selected-height;
+    // Furniture/objects: can be temporarily disabled or rotated 90°.
+    in property <bool> selected-disableable;
+    in property <bool> selected-disabled;
+    in property <bool> selected-rotatable;
+    // Editing helpers for the selected item: axis locks and center-in-room buttons.
+    in property <bool> selected-lock-x;
+    in property <bool> selected-lock-y;
+    in property <bool> selected-can-center-x;
+    in property <bool> selected-can-center-y;
 
     // ---- Map (heatmap under the plan) ----
     // 0 best seat, 1 best spot for the selected speaker, 2 standing waves at map-freq,
@@ -268,7 +282,9 @@ export global Planner {
     in-out property <bool> show-reflections: true;
     in-out property <bool> show-ceiling: true; // ceiling slope contours, arrows & height tags on the plan
     in-out property <int> area-index: 1; // listening area: 0 seat, 1 three seats, 2 five
+    in-out property <int> seat-style-index: 0; // listening location icon: 0 chair/sofa, 1 head position
     in-out property <int> eq-index: 0; // 0 no EQ, 1 EQ cuts only, 2 full room EQ
+    in-out property <int> bass-shelf-index: 4; // preference curve bass shelf: 0..=10 dB (synced with Settings)
     in-out property <int> liveliness-index: 1; // room sound: 0 bare, 1 furnished, 2 treated
 
     // ---- Scores & insight ----
@@ -282,7 +298,11 @@ export global Planner {
     in property <string> curve-commands;
     // Same frame: the response before the current drag / last change, drawn faded (or "").
     in property <string> curve-ghost-commands;
-    in property <string> curve-caption; // "±3.1 dB at the seat"
+    // Same frame: user preference target curve and its ±3 dB band.
+    in property <string> target-curve-commands;
+    in property <string> target-band-commands;
+    in property <string> target-curve-label; // "Harman +4 dB"
+    in property <string> curve-caption; // "±3.1 dB vs +4 dB curve"
 
     // ---- Room acoustics (3D simulation of everything above the bass) ----
     // Recomputed in the background after every change.
@@ -332,6 +352,12 @@ export global Planner {
     callback selected-kind-chosen(bool); // true: the selected main speaker is a tower
     callback selected-woofer-entered(string); // a tower's woofer height (current units)
     callback selected-height-entered(string); // a piece of furniture's height (current units)
+    callback center-selected(int); // 0 = center horizontally (X = W/2), 1 = center vertically (Y = L/2)
+    callback rotate-selected(); // swap width & depth of selected object around its centre
+    callback toggle-disable-selected(); // disable / re-enable selected object
+    callback toggle-axis-lock(int); // 0 = toggle X lock, 1 = toggle Y lock on selected item
+    callback nudge-selected(float, float); // nudge selected item by (dx_m, dy_m)
+    callback bass-shelf-changed(int); // preference curve bass shelf changed (0..=10 dB)
     callback add-item(int); // 0 main speaker (Rust picks the role: L, R, C, …), 1 subwoofer
     callback add-object(int); // 0 bed, 1 desk, 2 cabinet, 3 door, 4 rug, 5 sofa
     callback panel-clicked(int); // index into panels: take that panel away
@@ -352,7 +378,7 @@ export global Planner {
     callback map-freq-changed(float);
     callback wave-toggled(bool);
     callback mode-picked(float); // a room mode in the list was clicked: show it (Hz)
-    callback options-changed(); // mirror-lock, show-reflections, area-index, eq-index or liveliness-index changed
+    callback options-changed(); // mirror-lock, show-reflections, area-index, seat-style-index, eq-index or liveliness-index changed
     callback auto-place();
     callback undo();
     callback redo();

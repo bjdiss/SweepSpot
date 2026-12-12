@@ -10,7 +10,7 @@
 //!
 //! The audio callback only ever `try_lock`s, so it never blocks on the UI.
 
-use crate::devices::{choose_input_config, find_device, DEMO_ID, DEMO_RATE};
+use crate::devices::{build_stream_with_fallback, choose_input_config, find_device, DEMO_ID, DEMO_RATE};
 use crate::AudioError;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
@@ -238,12 +238,12 @@ fn build_monitor(
     meter: Arc<InputMeter>,
     failed: Arc<Mutex<Option<String>>>,
 ) -> Result<cpal::Stream, AudioError> {
-    with_sample_type!(cfg.sample_format(), build_monitor_typed, (dev, cfg.config(), meter, failed))
+    with_sample_type!(cfg.sample_format(), build_monitor_typed, (dev, cfg, meter, failed))
 }
 
 fn build_monitor_typed<T>(
     dev: &cpal::Device,
-    config: cpal::StreamConfig,
+    cfg: &cpal::SupportedStreamConfig,
     meter: Arc<InputMeter>,
     failed: Arc<Mutex<Option<String>>>,
 ) -> Result<cpal::Stream, AudioError>
@@ -251,23 +251,29 @@ where
     T: SizedSample + Send + 'static,
     f32: FromSample<T>,
 {
-    let channels = (config.channels as usize).max(1);
-    let fs = config.sample_rate as f64;
-    let stream = dev.build_input_stream::<T, _, _>(
-        config,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
-            meter.feed(data.iter().step_by(channels).map(|v| <f32 as Sample>::from_sample(*v)), fs);
-        },
-        move |e: cpal::Error| {
-            if !matches!(e.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied) {
-                if let Ok(mut f) = failed.lock() {
-                    f.get_or_insert_with(|| e.to_string());
+    build_stream_with_fallback(cfg, |config| {
+        let channels = (config.channels as usize).max(1);
+        let fs = config.sample_rate as f64;
+        let meter = meter.clone();
+        let failed = failed.clone();
+        dev.build_input_stream::<T, _, _>(
+            config,
+            move |data: &[T], _: &cpal::InputCallbackInfo| {
+                meter.feed(data.iter().step_by(channels).map(|v| <f32 as Sample>::from_sample(*v)), fs);
+            },
+            move |e: cpal::Error| {
+                if !matches!(
+                    e.kind(),
+                    cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged
+                ) {
+                    if let Ok(mut f) = failed.lock() {
+                        f.get_or_insert_with(|| e.to_string());
+                    }
                 }
-            }
-        },
-        Some(Duration::from_secs(5)),
-    )?;
-    Ok(stream)
+            },
+            Some(Duration::from_secs(5)),
+        )
+    })
 }
 
 #[cfg(test)]

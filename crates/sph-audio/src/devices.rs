@@ -206,6 +206,65 @@ pub(crate) fn choose_input_config(
     Ok(def)
 }
 
+/// Target callback period (~21.3 ms: 1024 frames at 48 kHz), scaled proportionally to
+/// `sample_rate` and clamped to the device's reported [`cpal::SupportedBufferSize`] range.
+pub(crate) fn preferred_buffer_size(sample_rate: u32, supported: &cpal::SupportedBufferSize) -> cpal::BufferSize {
+    let target = ((sample_rate as u64 * 1024 + 24_000) / 48_000).clamp(1, u32::MAX as u64) as u32;
+    match *supported {
+        cpal::SupportedBufferSize::Range { min, max } if min <= max => {
+            cpal::BufferSize::Fixed(target.clamp(min.max(1), max.max(1)))
+        }
+        cpal::SupportedBufferSize::Range { .. } | cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Default,
+    }
+}
+
+/// Build a [`cpal::StreamConfig`] for `cfg`.
+///
+/// On Linux (`pipewire-pulse` / PulseAudio, and ALSA plugins routing through them),
+/// `BufferSize::Default` lets the server pick its default 2-second buffer (`fragsize` /
+/// `tlength`), which makes the live meter pulse in large bursts and lets playback run ahead of
+/// the speakers by ~2 s. Request an explicit ~21 ms buffer on Linux while leaving Windows
+/// (WASAPI) and macOS (CoreAudio) on their native defaults.
+pub(crate) fn stream_config(cfg: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
+    let mut config = cfg.config();
+    if cfg!(target_os = "linux") {
+        config.buffer_size = preferred_buffer_size(cfg.sample_rate(), cfg.buffer_size());
+    }
+    config
+}
+
+/// Whether a stream-build failure with `BufferSize::Fixed` should be retried with
+/// `BufferSize::Default` (skips dead/missing devices and timeouts so we don't double-wait).
+fn should_retry_default_buffer(err: &cpal::Error) -> bool {
+    !matches!(
+        err.kind(),
+        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::PermissionDenied | cpal::ErrorKind::HostUnavailable
+    )
+}
+
+fn try_with_buffer_fallback<T>(
+    preferred: cpal::StreamConfig,
+    default: cpal::StreamConfig,
+    mut build: impl FnMut(cpal::StreamConfig) -> Result<T, cpal::Error>,
+) -> Result<T, AudioError> {
+    match build(preferred) {
+        Ok(stream) => Ok(stream),
+        Err(err) if preferred.buffer_size != cpal::BufferSize::Default && should_retry_default_buffer(&err) => {
+            build(default).map_err(AudioError::from)
+        }
+        Err(err) => Err(AudioError::from(err)),
+    }
+}
+
+/// Build a stream using [`stream_config`], falling back to [`cpal::BufferSize::Default`] if
+/// the backend rejects the requested fixed buffer size.
+pub(crate) fn build_stream_with_fallback<T>(
+    cfg: &cpal::SupportedStreamConfig,
+    build: impl FnMut(cpal::StreamConfig) -> Result<T, cpal::Error>,
+) -> Result<T, AudioError> {
+    try_with_buffer_fallback(stream_config(cfg), cfg.config(), build)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +290,73 @@ mod tests {
     fn display_names() {
         let d = dev("x:y", "Umik-1", true);
         assert_eq!(d.display_name(), "Umik-1 (default) · 1 ch · 48 kHz");
+    }
+
+    #[test]
+    fn buffer_size_scales_with_sample_rate() {
+        let wide = cpal::SupportedBufferSize::Range { min: 1, max: 65_536 };
+        assert_eq!(preferred_buffer_size(48_000, &wide), cpal::BufferSize::Fixed(1024));
+        assert_eq!(preferred_buffer_size(44_100, &wide), cpal::BufferSize::Fixed(941));
+        assert_eq!(preferred_buffer_size(96_000, &wide), cpal::BufferSize::Fixed(2048));
+        assert_eq!(preferred_buffer_size(192_000, &wide), cpal::BufferSize::Fixed(4096));
+        assert_eq!(preferred_buffer_size(24_000, &wide), cpal::BufferSize::Fixed(512));
+        assert_eq!(preferred_buffer_size(0, &wide), cpal::BufferSize::Fixed(1));
+    }
+
+    #[test]
+    fn buffer_size_clamps_to_supported_range() {
+        let high_min = cpal::SupportedBufferSize::Range { min: 2048, max: 8192 };
+        assert_eq!(preferred_buffer_size(48_000, &high_min), cpal::BufferSize::Fixed(2048));
+
+        let low_max = cpal::SupportedBufferSize::Range { min: 64, max: 512 };
+        assert_eq!(preferred_buffer_size(48_000, &low_max), cpal::BufferSize::Fixed(512));
+
+        let zero_min = cpal::SupportedBufferSize::Range { min: 0, max: 0 };
+        assert_eq!(preferred_buffer_size(48_000, &zero_min), cpal::BufferSize::Fixed(1));
+
+        let inverted = cpal::SupportedBufferSize::Range { min: 1024, max: 256 };
+        assert_eq!(preferred_buffer_size(48_000, &inverted), cpal::BufferSize::Default);
+
+        assert_eq!(preferred_buffer_size(48_000, &cpal::SupportedBufferSize::Unknown), cpal::BufferSize::Default);
+    }
+
+    #[test]
+    fn fallback_retries_default_on_rejected_fixed_buffer() {
+        let fixed = cpal::StreamConfig { channels: 1, sample_rate: 48_000, buffer_size: cpal::BufferSize::Fixed(1024) };
+        let def = cpal::StreamConfig { channels: 1, sample_rate: 48_000, buffer_size: cpal::BufferSize::Default };
+
+        let mut seen = Vec::new();
+        let res = try_with_buffer_fallback(fixed, def, |cfg| {
+            seen.push(cfg.buffer_size);
+            if cfg.buffer_size != cpal::BufferSize::Default {
+                Err(cpal::Error::with_message(cpal::ErrorKind::UnsupportedConfig, "bad buffer"))
+            } else {
+                Ok("ok")
+            }
+        });
+        assert_eq!(res.unwrap(), "ok");
+        assert_eq!(seen, vec![cpal::BufferSize::Fixed(1024), cpal::BufferSize::Default]);
+    }
+
+    #[test]
+    fn fallback_skips_retry_on_unavailable_or_already_default() {
+        let fixed = cpal::StreamConfig { channels: 1, sample_rate: 48_000, buffer_size: cpal::BufferSize::Fixed(1024) };
+        let def = cpal::StreamConfig { channels: 1, sample_rate: 48_000, buffer_size: cpal::BufferSize::Default };
+
+        let mut calls = 0;
+        let res: Result<(), _> = try_with_buffer_fallback(fixed, def, |_| {
+            calls += 1;
+            Err(cpal::Error::with_message(cpal::ErrorKind::DeviceNotAvailable, "timed out"))
+        });
+        assert!(res.is_err());
+        assert_eq!(calls, 1);
+
+        let mut calls = 0;
+        let res: Result<(), _> = try_with_buffer_fallback(def, def, |_| {
+            calls += 1;
+            Err(cpal::Error::with_message(cpal::ErrorKind::UnsupportedConfig, "unsupported"))
+        });
+        assert!(res.is_err());
+        assert_eq!(calls, 1);
     }
 }

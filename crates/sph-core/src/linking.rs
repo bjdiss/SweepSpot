@@ -172,6 +172,97 @@ pub fn propagate_distances(
     Some(new.speakers.iter().map(|s| (s.channel, da + (s.delay_s - na) * speed_of_sound)).collect())
 }
 
+/// Maximum 1/6-octave spectral shape mismatch (500 Hz – 8 kHz, dB RMS) allowed for an unmoved
+/// anchor chirp when splicing a fast single-speaker measurement onto a cached full measurement.
+pub const ANCHOR_CHIRP_MAX_RMS_DB: f64 = 1.25;
+/// Maximum mean level shift (500 Hz – 8 kHz, dB) allowed for an unmoved anchor chirp.
+pub const ANCHOR_CHIRP_MAX_LEVEL_DB: f64 = 0.75;
+
+/// Result of verifying a fast chirp-anchored single-speaker measurement against a previous full
+/// measurement and splicing the newly moved speaker onto the cached unmoved speaker(s).
+#[derive(Clone, Debug)]
+pub struct SplicedMeasurement {
+    /// Complete full-range measurement on a common, phase-accurate time axis (coherent sums,
+    /// distances, and linking all work identically to a full run).
+    pub measurement: Measurement,
+    pub anchor_channel: usize,
+    pub moved_channel: usize,
+    pub anchor_rms_db: f64,
+    pub anchor_level_diff_db: f64,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum SpliceError {
+    #[error("previous measurement is missing the anchor or moved speaker, or sample rates differ")]
+    IncompatibleBaseline,
+    #[error("anchor speaker changed ({rms_db:.1} dB shape, {level_diff_db:+.1} dB level): microphone, volume, or the unmoved speaker probably changed")]
+    AnchorChanged { rms_db: f64, level_diff_db: f64 },
+}
+
+/// Verify an anchored single-speaker run (`anchored`, produced by [`crate::plan::MeasurementPlan::single_anchored`])
+/// against the cached full measurement `prev`, then splice `moved_channel`'s fresh full-range
+/// capture onto `prev`'s unmoved speaker(s) with exact relative timing.
+pub fn splice_anchored(
+    prev: &Measurement,
+    anchored: &Measurement,
+    moved_channel: usize,
+    anchor_channel: usize,
+) -> Result<SplicedMeasurement, SpliceError> {
+    if (prev.fs - anchored.fs).abs() > 1.0 {
+        return Err(SpliceError::IncompatibleBaseline);
+    }
+    let prev_anchor = prev.capture(anchor_channel).ok_or(SpliceError::IncompatibleBaseline)?;
+    if prev.capture(moved_channel).is_none() {
+        return Err(SpliceError::IncompatibleBaseline);
+    }
+    let new_anchor = anchored.capture(anchor_channel).ok_or(SpliceError::IncompatibleBaseline)?;
+    let new_moved = anchored.capture(moved_channel).ok_or(SpliceError::IncompatibleBaseline)?;
+
+    // Verify that neither the microphone, amplifier volume, nor the unmoved anchor speaker changed.
+    let check = compare_channel_band(prev, None, anchored, None, anchor_channel, 500.0, 8_000.0)
+        .ok_or(SpliceError::IncompatibleBaseline)?;
+    if check.response_rms_db > ANCHOR_CHIRP_MAX_RMS_DB || check.level_diff_db.abs() > ANCHOR_CHIRP_MAX_LEVEL_DB {
+        return Err(SpliceError::AnchorChanged { rms_db: check.response_rms_db, level_diff_db: check.level_diff_db });
+    }
+
+    // Place the fresh moved capture on the exact common time axis relative to the anchor.
+    let dt_moved_vs_anchor = new_moved.delay_s - new_anchor.delay_s;
+    let mut out = prev.clone();
+    let anchor_old_delay = prev_anchor.delay_s;
+    let mut spliced_moved = new_moved.clone();
+    spliced_moved.delay_s = anchor_old_delay + dt_moved_vs_anchor;
+    spliced_moved.start_s = spliced_moved.delay_s - spliced_moved.peak_in_ir / out.fs;
+    if let Some(slot) = out.speakers.iter_mut().find(|s| s.channel == moved_channel) {
+        *slot = spliced_moved;
+    } else {
+        return Err(SpliceError::IncompatibleBaseline);
+    }
+
+    // Re-normalize delays so `out.reference_channel` stays at `delay_s == 0.0` (whether the user
+    // moved the reference speaker or the non-reference speaker).
+    let ref_shift = out.capture(out.reference_channel).ok_or(SpliceError::IncompatibleBaseline)?.delay_s;
+    for s in &mut out.speakers {
+        s.delay_s -= ref_shift;
+        s.start_s -= ref_shift;
+    }
+    out.input_rate = anchored.input_rate;
+    out.reference_last = None;
+    out.probes.clear();
+    out.thd = anchored.thd.clone();
+    out.clock_drift_ppm = anchored.clock_drift_ppm;
+    out.latency_s = anchored.latency_s;
+    out.repeatability_db = anchored.repeatability_db;
+    out.input_peak_dbfs = anchored.input_peak_dbfs;
+
+    Ok(SplicedMeasurement {
+        measurement: out,
+        anchor_channel,
+        moved_channel,
+        anchor_rms_db: check.response_rms_db,
+        anchor_level_diff_db: check.level_diff_db,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

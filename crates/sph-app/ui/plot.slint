@@ -24,7 +24,7 @@ export struct AxisTick {
 export struct LegendItem {
     label: string,
     color: color,
-    // 0 line, 1 filled band
+    // 0 solid line, 1 filled band, 2 dashed line
     kind: int,
     // Hover text ("" = the label).
     tip: string,
@@ -87,11 +87,28 @@ export component ResponsePlot inherits Rectangle {
                 spacing: 4px;
                 VerticalLayout {
                     alignment: center;
-                    Rectangle {
+                    if item.kind != 2: Rectangle {
                         width: 12px;
                         height: item.kind == 1 ? 9px : 3px;
                         border-radius: item.kind == 1 ? 2px : 1.5px;
                         background: item.color;
+                    }
+                    if item.kind == 2: HorizontalLayout {
+                        width: 14px;
+                        height: 3px;
+                        spacing: 2px;
+                        Rectangle {
+                            width: 6px;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: item.color;
+                        }
+                        Rectangle {
+                            width: 6px;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: item.color;
+                        }
                     }
                 }
                 Text {
@@ -176,8 +193,10 @@ export component ResponsePlot inherits Rectangle {
             border-color: Palette.border;
             opacity: 0.94;
             readout := Text {
+                property <float> ry: Math.round(area.cursor-y * 10) / 10;
                 text: (area.cursor-f >= 1000 ? "\{Math.round(area.cursor-f / 100) / 10} kHz" : "\{Math.round(area.cursor-f)} Hz")
-                    + "   " + "\{Math.round(area.cursor-y * 10) / 10} " + root.y-unit;
+                    + "   " + ((root.y-unit == "Δ dB" || root.y-unit == "°") && self.ry > 0 ? "+" : "")
+                    + "\{self.ry}" + (root.y-unit == "°" ? "°" : " " + root.y-unit);
                 font-size: 12px;
                 color: Palette.foreground;
             }

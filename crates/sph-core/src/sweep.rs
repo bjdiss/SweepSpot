@@ -31,6 +31,17 @@ impl Default for SweepSpec {
     }
 }
 
+impl SweepSpec {
+    /// Short high-frequency acoustic timing & verification chirp (300 Hz – 12 kHz, ~0.25 s).
+    ///
+    /// Gives sub-sample arrival precision (< 10 µs) and enough mid/high-frequency bandwidth
+    /// (500 Hz – 8 kHz) to verify that an unmoved anchor speaker and the microphone did not move,
+    /// without subjecting the listener to a full 3-second bass sweep.
+    pub fn timing_chirp() -> Self {
+        Self { f_start: 300.0, f_end: 12_000.0, duration_s: 0.25, fade_in_s: 0.01, fade_out_s: 0.01 }
+    }
+}
+
 /// A generated sweep at a given sample rate (unit peak amplitude).
 #[derive(Clone, Debug)]
 pub struct Sweep {

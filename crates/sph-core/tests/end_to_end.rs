@@ -330,3 +330,131 @@ fn stereo_shared_sub_combined_and_two_pass_end_to_end() {
     assert_eq!(sv_sep.channels, vec![0, 1, 2]);
     assert!(sv_sep.alignment.is_some());
 }
+
+#[test]
+fn fast_tail_recovers_delay_drift_and_coherent_sum() {
+    let mut room = SimRoom::typical(2, 53);
+    place(&mut room, 0, 2.48);
+    place(&mut room, 1, 2.57);
+    room.input_rate = 44_100.0;
+    room.drift_ppm = 58.0;
+    room.latency_s = 0.142;
+
+    let plan_full = MeasurementPlan::new(48_000, &[0, 1], &PlanSettings::default()).unwrap();
+    let plan_fast = MeasurementPlan::fast_tail(48_000, &[0, 1], &PlanSettings::default()).unwrap();
+    let m_full = analyze(
+        &simulate_recording(&plan_full.program(), &room),
+        room.input_rate,
+        &plan_full,
+        &AnalysisSettings::default(),
+    )
+    .unwrap();
+    let m_fast = analyze(
+        &simulate_recording(&plan_fast.program(), &room),
+        room.input_rate,
+        &plan_fast,
+        &AnalysisSettings::default(),
+    )
+    .unwrap();
+
+    let expected = (2.57 - 2.48) / room.speed_of_sound;
+    let got = m_fast.speakers[1].delay_s - m_fast.speakers[0].delay_s;
+    assert!((got - expected).abs() < 15e-6, "fast delay {got:e} vs {expected:e}");
+    assert!(m_fast.speakers[0].delay_s.abs() < 2e-6);
+    assert!((m_fast.clock_drift_ppm - 58.0).abs() < 2.5, "fast drift {}", m_fast.clock_drift_ppm);
+    assert!(m_fast.reference_last.is_none());
+    assert!(m_fast.repeatability_db.is_some_and(|r| r < 0.8), "{:?}", m_fast.repeatability_db);
+
+    let roles = [Role::Left, Role::Right];
+    let opts = AssessOptions { crossover_hz: None, ..Default::default() };
+    let a_full = assess(
+        &[TakeInput { measurement: &m_full, report: &report(&m_full, &roles), calibration: None, point: 0 }],
+        &opts,
+    );
+    let a_fast = assess(
+        &[TakeInput { measurement: &m_fast, report: &report(&m_fast, &roles), calibration: None, point: 0 }],
+        &opts,
+    );
+    assert!((a_full.score - a_fast.score).abs() < 0.8, "full {} vs fast {}", a_full.score, a_fast.score);
+}
+
+#[test]
+fn single_anchored_splices_non_ref_and_ref_moves_and_catches_mic_move() {
+    use sph_core::linking::{splice_anchored, SpliceError};
+
+    let fs = 48_000.0;
+    let mut room = SimRoom::typical(2, 61);
+    place(&mut room, 0, 2.50);
+    place(&mut room, 1, 2.50);
+    room.drift_ppm = -47.0;
+    room.input_rate = 44_100.0;
+    let c = room.speed_of_sound;
+
+    // Position 1: full baseline.
+    let m1 = run(&room, &[0, 1]).unwrap();
+
+    // Position 2: move non-REF speaker (Right, ch 1) 14 cm closer. Anchor automatically on Left (ch 0).
+    place(&mut room, 1, 2.36);
+    room.seed += 1;
+    let plan2 = MeasurementPlan::single_anchored(48_000, 1, 0, &PlanSettings::default()).unwrap();
+    let raw2 =
+        analyze(&simulate_recording(&plan2.program(), &room), room.input_rate, &plan2, &AnalysisSettings::default())
+            .unwrap();
+    let sp2 = splice_anchored(&m1, &raw2, 1, 0).expect("splice Right move");
+    let m2 = sp2.measurement;
+    let expected2 = (2.36 - 2.50) / c;
+    let got2 = m2.capture(1).unwrap().delay_s - m2.capture(0).unwrap().delay_s;
+    assert!((got2 - expected2).abs() < 20e-6, "pos2 delay {got2:e} vs {expected2:e}");
+    let l2 = link(&m1, None, &m2, None, &[1], &[], c);
+    assert_eq!(l2.anchor, Some(0));
+    assert!((l2.displacement_m[&1] + 0.14).abs() < 0.006, "{:?}", l2.displacement_m);
+
+    // Check coherent L+R bass sum of spliced measurement matches simulator's true L+R sum.
+    let r2 = report(&m2, &[Role::Left, Role::Right]);
+    let a2 = assess(
+        &[TakeInput { measurement: &m2, report: &r2, calibration: None, point: 0 }],
+        &AssessOptions { crossover_hz: None, ..Default::default() },
+    );
+    let sys2 = a2.system.expect("system");
+    let irs: Vec<Vec<f64>> = room.speakers.iter().map(|s| speaker_ir(s, &room, fs)).collect();
+    let sum: Vec<f64> = irs[0].iter().zip(&irs[1]).map(|(a, b)| a + b).collect();
+    let g = bass_grid();
+    let truth = Spectrum::from_ir(&sum, fs, 32_768).smoothed_db(&g, 6.0, None);
+    let sel: Vec<usize> = (0..g.len()).filter(|&i| g[i] >= sys2.band.0 && g[i] <= sys2.band.1).collect();
+    let (tg, ty): (Vec<f64>, Vec<f64>) = sel.iter().map(|&i| (g[i], truth[i])).unzip();
+    let true_rough = bass_roughness(&tg, &ty, EqPlan::None);
+    assert!(
+        (sys2.roughness_db - true_rough).abs() < 0.4,
+        "spliced sum ±{:.2} vs truth ±{:.2}",
+        sys2.roughness_db,
+        true_rough
+    );
+
+    // Position 3: move the REF speaker itself (Left, ch 0) 18 cm farther! Anchor dynamically on Right (ch 1).
+    place(&mut room, 0, 2.68);
+    room.seed += 1;
+    let plan3 = MeasurementPlan::single_anchored(48_000, 0, 1, &PlanSettings::default()).unwrap();
+    let raw3 =
+        analyze(&simulate_recording(&plan3.program(), &room), room.input_rate, &plan3, &AnalysisSettings::default())
+            .unwrap();
+    let sp3 = splice_anchored(&m2, &raw3, 0, 1).expect("splice Left (REF) move");
+    let m3 = sp3.measurement;
+    assert_eq!(m3.reference_channel, 0);
+    assert!(m3.capture(0).unwrap().delay_s.abs() < 1e-12);
+    let expected3 = (2.36 - 2.68) / c;
+    let got3 = m3.capture(1).unwrap().delay_s - m3.capture(0).unwrap().delay_s;
+    assert!((got3 - expected3).abs() < 20e-6, "pos3 delay {got3:e} vs {expected3:e}");
+    let l3 = link(&m2, None, &m3, None, &[0], &[], c);
+    assert_eq!(l3.anchor, Some(1));
+    assert!((l3.displacement_m[&0] - 0.18).abs() < 0.006, "{:?}", l3.displacement_m);
+
+    // Position 4: mic bumped 30 cm — anchor verification must catch it and reject the splice.
+    room.mic.x += 0.30;
+    room.seed += 1;
+    let plan4 = MeasurementPlan::single_anchored(48_000, 1, 0, &PlanSettings::default()).unwrap();
+    let raw4 =
+        analyze(&simulate_recording(&plan4.program(), &room), room.input_rate, &plan4, &AnalysisSettings::default())
+            .unwrap();
+    let err = splice_anchored(&m3, &raw4, 1, 0).unwrap_err();
+    assert!(matches!(err, SpliceError::AnchorChanged { .. }), "{err:?}");
+}

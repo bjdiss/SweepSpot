@@ -19,9 +19,12 @@ pub struct Settings {
     pub smoothing_index: i32,
     pub view_index: i32,
     pub compare_best: bool,
+    /// Comparison plot layout: 0 overlay, 1 delta (A − B), 2 split (overlay + delta).
+    #[serde(default = "default_compare_mode")]
+    pub compare_mode: i32,
     /// 0 follow the OS, 1 light, 2 dark.
     pub theme_mode: i32,
-    /// Main view: 0 room planner, 1 measure.
+    /// Main view: 0 room planner, 1 measure, 2 bass graphs.
     pub app_mode: i32,
     /// Level meter weighting: 0 Z, 1 A, 2 C.
     pub meter_weighting: i32,
@@ -55,6 +58,9 @@ pub struct Settings {
     #[serde(default)]
     pub crossover_hz: Option<i32>,
     pub align_subs: bool,
+    /// Include stereo image (L/R symmetry + angle) in the placement score.
+    #[serde(default = "default_true")]
+    pub include_image: bool,
     /// Listening area: 0 the seat, 1 three points, 2 five points.
     pub mic_points_index: i32,
     /// Spacing of the listening-area points: 0 20 cm, 1 30 cm, 2 45 cm.
@@ -65,6 +71,15 @@ pub struct Settings {
     pub pause_media: bool,
     /// Lengths in feet and inches instead of metres.
     pub imperial: bool,
+    /// Walk-away countdown before starting a sweep: 0 = Off, 1 = 3 s, 2 = 5 s.
+    #[serde(default)]
+    pub countdown_index: i32,
+    /// Collapse the Setup cards into a compact status strip once ready.
+    #[serde(default)]
+    pub setup_collapsed: bool,
+    /// Show detailed receiver settings and per-speaker cards in simple 2.0 stereo mode.
+    #[serde(default)]
+    pub show_advanced_results: bool,
 }
 
 impl Default for Settings {
@@ -79,6 +94,7 @@ impl Default for Settings {
             smoothing_index: 2,
             view_index: 0,
             compare_best: true,
+            compare_mode: 2,
             theme_mode: 0,
             app_mode: 0,
             meter_weighting: 2,
@@ -96,13 +112,25 @@ impl Default for Settings {
             crossover_index: 2,
             crossover_hz: Some(80),
             align_subs: true,
+            include_image: true,
             mic_points_index: 0,
             mic_spacing_index: 1,
             temperature: String::new(),
             pause_media: true,
             imperial: false,
+            countdown_index: 0,
+            setup_collapsed: false,
+            show_advanced_results: false,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_compare_mode() -> i32 {
+    2
 }
 
 /// Mains/sub crossover choices matching Setup's ComboBox:
@@ -111,6 +139,7 @@ pub const CROSSOVERS: [Option<f64>; 8] =
     [None, Some(50.0), Some(60.0), Some(70.0), Some(80.0), Some(90.0), Some(100.0), Some(120.0)];
 pub const MIC_POINTS: [usize; 3] = [1, 3, 5];
 pub const MIC_SPACING_M: [f64; 3] = [0.2, 0.3, 0.45];
+pub const COUNTDOWN_S: [u32; 3] = [0, 3, 5];
 
 impl Settings {
     /// Index into [`CROSSOVERS`] (and the Setup ComboBox), migrating legacy `crossover_index`
@@ -176,9 +205,14 @@ impl Settings {
         MIC_SPACING_M[self.mic_spacing_index.clamp(0, 2) as usize]
     }
 
-    /// Room temperature, °C, if a sensible one was typed.
+    pub fn countdown_s(&self) -> u32 {
+        COUNTDOWN_S[self.countdown_index.clamp(0, 2) as usize]
+    }
+
+    /// Room temperature, °C, if a sensible one was typed. Supports math expressions (e.g.
+    /// `"20 + 2"`, `"(72 - 32) * 5 / 9"`) and explicit Fahrenheit (`"72 F"`, `"72°F"`).
     pub fn temperature_c(&self) -> Option<f64> {
-        self.temperature.trim().replace(',', ".").parse::<f64>().ok().filter(|t| (-10.0..=45.0).contains(t))
+        parse_temperature_c(&self.temperature)
     }
 
     fn path() -> Option<PathBuf> {
@@ -201,6 +235,26 @@ impl Settings {
             let _ = std::fs::write(path, json);
         }
     }
+}
+
+/// Parse a typed room temperature into °C (`-10..=45 °C`). Supports arithmetic expressions and
+/// optional `°C`/`C` or `°F`/`F` suffixes.
+pub fn parse_temperature_c(text: &str) -> Option<f64> {
+    let raw = text.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let lower = raw.to_lowercase();
+    let (expr, is_f) = if let Some(rest) = lower.strip_suffix("°f").or_else(|| lower.strip_suffix('f')) {
+        (rest.trim(), true)
+    } else if let Some(rest) = lower.strip_suffix("°c").or_else(|| lower.strip_suffix('c')) {
+        (rest.trim(), false)
+    } else {
+        (lower.trim_end_matches('°').trim(), false)
+    };
+    let v = sph_core::units::eval_number(expr)?;
+    let c = if is_f { (v - 32.0) * 5.0 / 9.0 } else { v };
+    (-10.0..=45.0).contains(&c).then_some(c)
 }
 
 #[cfg(test)]
@@ -248,5 +302,39 @@ mod tests {
         // Old settings JSON without `stereo_sub` still deserializes cleanly.
         let legacy: Settings = serde_json::from_str("{}").unwrap();
         assert!(legacy.stereo_sub.is_empty());
+    }
+
+    #[test]
+    fn parses_temperature_expressions_and_fahrenheit() {
+        assert!((parse_temperature_c("20 + 2").unwrap() - 22.0).abs() < 1e-12);
+        assert!((parse_temperature_c("68 F").unwrap() - 20.0).abs() < 1e-9);
+        assert!((parse_temperature_c("77°F").unwrap() - 25.0).abs() < 1e-9);
+        assert!((parse_temperature_c("(72 - 32) * 5 / 9").unwrap() - 22.2222222222).abs() < 1e-6);
+        assert_eq!(parse_temperature_c(""), None);
+    }
+
+    #[test]
+    fn legacy_settings_default_include_image_and_compare_mode() {
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.include_image);
+        assert_eq!(legacy.compare_mode, 2);
+        assert_eq!(legacy.countdown_s(), 0);
+        assert!(!legacy.setup_collapsed);
+        assert!(!legacy.show_advanced_results);
+
+        let custom = Settings {
+            include_image: false,
+            compare_mode: 1,
+            countdown_index: 2,
+            setup_collapsed: true,
+            show_advanced_results: true,
+            ..Default::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert!(!back.include_image);
+        assert_eq!(back.compare_mode, 1);
+        assert_eq!(back.countdown_s(), 5);
+        assert!(back.setup_collapsed);
+        assert!(back.show_advanced_results);
     }
 }

@@ -328,6 +328,133 @@ component SeatIcon inherits Rectangle {
     }
 }
 
+// Compact top-down head marker(s) centred directly on the listener's ears, facing local +y
+// (down). Works for 1, 3 or 5 listening positions spaced at `pitch` (0.55 m), ideal when
+// aligning the listener's head right at or over a desk.
+component HeadIcon inherits Rectangle {
+    in property <color> tint;
+    in property <bool> selected;
+    in property <bool> hovered;
+    in property <bool> dragging;
+    in property <angle> facing;
+    in property <int> seats: 1;
+    in property <length> head-unit: 26px;
+    in property <length> pitch: 55px;
+
+    property <color> fill-color: root.tint == transparent ? Theme.green : root.tint;
+    property <float> scale-factor: root.dragging ? 1.08 : root.hovered ? 1.04 : 1.0;
+    animate scale-factor { duration: 120ms; easing: ease-out; }
+
+    Rectangle {
+        transform-rotation: root.facing;
+        transform-scale: root.scale-factor;
+
+        // Selection ring (circle for 1 head, capsule for 3 / 5 heads).
+        if root.selected: Rectangle {
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: (parent.height + 8px) / 2;
+            border-width: 2px;
+            border-color: Theme.accent;
+            background: Theme.accent.with-alpha(0.10);
+        }
+
+        // Subtle ear-line connecting multi-seat listening positions.
+        if root.seats > 1: Rectangle {
+            x: root.head-unit / 2;
+            y: parent.height / 2 - 1px;
+            width: Math.max(0px, parent.width - root.head-unit);
+            height: 2px;
+            border-radius: 1px;
+            background: root.fill-color.with-alpha(0.35);
+        }
+
+        // Listener heads: outer positions subtle, middle (main) position crisp and solid.
+        for k in root.seats: head := Rectangle {
+            property <bool> main: k == (root.seats - 1) / 2;
+            property <length> cx: root.head-unit / 2 + k * root.pitch;
+            property <length> cy: parent.height / 2;
+            property <length> hd: Math.min(root.head-unit, parent.height * 0.88);
+            property <length> cw: self.hd * 0.72;
+            property <length> ch: self.hd * 0.84;
+            property <length> ear-w: Math.max(3px, self.hd * 0.14);
+            property <length> ear-h: Math.max(6px, self.hd * 0.28);
+            property <length> nose-w: Math.max(7px, self.hd * 0.30);
+            property <length> nose-h: Math.max(4.5px, self.hd * 0.20);
+
+            // Left & right ears along the ear axis (y = cy).
+            Rectangle {
+                x: head.cx - head.cw / 2 - head.ear-w * 0.65;
+                y: head.cy - head.ear-h / 2;
+                width: head.ear-w;
+                height: head.ear-h;
+                border-radius: head.ear-w / 2;
+                background: head.main ? root.fill-color.with-alpha(0.90) : root.fill-color.with-alpha(0.42);
+            }
+            Rectangle {
+                x: head.cx + head.cw / 2 - head.ear-w * 0.35;
+                y: head.cy - head.ear-h / 2;
+                width: head.ear-w;
+                height: head.ear-h;
+                border-radius: head.ear-w / 2;
+                background: head.main ? root.fill-color.with-alpha(0.90) : root.fill-color.with-alpha(0.42);
+            }
+
+            // Facing pointer (nose) pointing toward local +y.
+            Path {
+                x: head.cx - head.nose-w / 2;
+                y: head.cy + head.ch / 2 - 2px;
+                width: head.nose-w;
+                height: head.nose-h;
+                viewbox-width: 10;
+                viewbox-height: 7;
+                fill: head.main ? root.fill-color : root.fill-color.with-alpha(0.45);
+                commands: "M 1.2 0 L 8.8 0 L 5 6.8 Z";
+            }
+
+            // Cranium oval.
+            Rectangle {
+                x: head.cx - head.cw / 2;
+                y: head.cy - head.ch / 2;
+                width: head.cw;
+                height: head.ch;
+                border-radius: head.cw / 2;
+                background: Theme.card;
+                border-width: head.main ? 1.8px : 1.3px;
+                border-color: head.main ? root.fill-color : root.fill-color.with-alpha(0.50);
+                drop-shadow-blur: head.main ? (root.dragging ? 16px : root.hovered ? 11px : 6px) : 0px;
+                drop-shadow-offset-y: head.main ? (root.dragging ? 5px : root.hovered ? 3px : 2px) : 0px;
+                drop-shadow-color: Theme.dark ? #00000075 : #0f172a2e;
+                animate drop-shadow-blur, drop-shadow-offset-y { duration: 120ms; }
+
+                // Soft head fill tint.
+                Rectangle {
+                    border-radius: parent.border-radius;
+                    background: root.fill-color.with-alpha(
+                        head.main
+                            ? (Theme.dark ? 0.32 : 0.22)
+                            : (Theme.dark ? 0.16 : 0.10)
+                    );
+                }
+            }
+        }
+
+        // The reference point: the main listener's ears, dead centre at (it.x, it.y).
+        Rectangle {
+            x: (parent.width - 9px) / 2;
+            y: (parent.height - 9px) / 2;
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
+            background: Theme.accent;
+            border-width: 2px;
+            border-color: Theme.card;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Floating overlays on the canvas
 // ---------------------------------------------------------------------------------------
@@ -729,8 +856,9 @@ component CardField inherits VerticalLayout {
                 edited => { root.dirty = true; }
                 accepted => {
                     root.dirty = false;
-                    root.commit();
                     self.clear-focus();
+                    root.commit();
+                    edit.text = root.value;
                 }
             }
             if !Planner.imperial: Text {
@@ -750,10 +878,49 @@ component CardField inherits VerticalLayout {
     }
 
     changed editing => {
-        if (!self.editing && root.dirty) {
-            root.dirty = false;
-            root.commit();
+        if (!self.editing) {
+            if (root.dirty) {
+                root.dirty = false;
+                root.commit();
+            }
+            edit.text = root.value;
         }
+    }
+}
+
+// Compact action/toggle pill used inside the SelectionCard (Center X/Y, Lock X/Y, Rotate).
+component CardActionChip inherits Rectangle {
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 23px;
+    border-radius: 6px;
+    background: root.active
+        ? Theme.accent-soft
+        : touch.pressed ? Theme.line-strong
+        : touch.has-hover ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.active
+        ? Theme.accent.with-alpha(0.75)
+        : touch.has-hover ? Theme.accent.with-alpha(0.50) : Theme.line-strong;
+    animate background, border-color { duration: 100ms; }
+
+    Text {
+        text: root.label;
+        font-size: 10px;
+        font-weight: root.active ? 700 : 600;
+        color: root.active ? Theme.accent : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -766,7 +933,7 @@ component SelectionCard inherits Rectangle {
         Planner.selected-position-entered(fx.text, fy.text, fz.text, Planner.selected-depth != "" ? fd.text : "");
     }
 
-    width: 262px;
+    width: Planner.imperial ? 292px : 274px;
     height: col.preferred-height;
     border-radius: 11px;
     background: Theme.card.with-alpha(0.97);
@@ -904,6 +1071,29 @@ component SelectionCard inherits Rectangle {
             }
         }
 
+        // Listening location style (when the seat / head is selected): Chair / Sofa vs Head position.
+        if Planner.selected == 0: VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "LISTENING LOCATION";
+                font-size: 9px;
+                font-weight: 700;
+                letter-spacing: 0.3px;
+                color: Theme.faint;
+            }
+            Segmented {
+                small: true;
+                height: 24px;
+                items: ["Chair / Sofa", "Head position"];
+                tips: [
+                    "Draw a chair (1 seat) or sofa (3 / 5 seats)",
+                    "Draw compact top-down head marker(s) centred on your ears (can sit over a desk)"
+                ];
+                current <=> Planner.seat-style-index;
+                changed => { Planner.options-changed(); }
+            }
+        }
+
         // Stand-mount or tower (main speakers): a tower's bass comes from its low woofers.
         if Planner.selected-kind-editable: HorizontalLayout {
             spacing: 5px;
@@ -940,11 +1130,88 @@ component SelectionCard inherits Rectangle {
             CardField {
                 horizontal-stretch: 1;
                 label: "HEIGHT";
-                tip: "Height of its top above the floor (Enter to apply). Something taller than the line from a speaker to your ears shadows the treble; a desk or bed top reflects sound at you";
+                tip: "Height of its top above the floor (Enter to apply; supports math like 90cm or 36in). Something taller than the line from a speaker to your ears shadows the treble; a desk or bed top reflects sound at you";
                 value: Planner.selected-height;
                 commit => { Planner.selected-height-entered(self.text); }
             }
             Rectangle { horizontal-stretch: 2; }
+        }
+
+        // Quick alignment & axis-lock actions (Center in room, Rotate 90°, Lock X / Y).
+        VerticalLayout {
+            spacing: 5px;
+
+            HorizontalLayout {
+                spacing: 5px;
+                if Planner.selected-can-center-x: CardActionChip {
+                    horizontal-stretch: 1;
+                    label: "Center ↔";
+                    tip: "Snap horizontally to the room's centre line (half the room width)";
+                    clicked => { Planner.center-selected(0); }
+                }
+                if Planner.selected-can-center-y: CardActionChip {
+                    horizontal-stretch: 1;
+                    label: "Center ↕";
+                    tip: "Snap front-to-back to the room's centre line (half the room length)";
+                    clicked => { Planner.center-selected(1); }
+                }
+                if Planner.selected-rotatable: CardActionChip {
+                    horizontal-stretch: 1;
+                    label: "Rotate 90°";
+                    tip: "Swap width and depth around this item's centre (Hotkey: R)";
+                    clicked => { Planner.rotate-selected(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 5px;
+                CardActionChip {
+                    horizontal-stretch: 1;
+                    label: Planner.selected-lock-x ? "X locked" : "Lock X";
+                    active: Planner.selected-lock-x;
+                    tip: Planner.selected-lock-x
+                        ? "Left–right (X) position is locked while dragging or nudging. Click or press X to unlock."
+                        : "Lock left–right (X) position so dragging only moves front–back (Hotkey: X). Tip: hold Shift while dragging to temporarily snap to one axis.";
+                    clicked => { Planner.toggle-axis-lock(0); }
+                }
+                CardActionChip {
+                    horizontal-stretch: 1;
+                    label: Planner.selected-lock-y ? "Y locked" : "Lock Y";
+                    active: Planner.selected-lock-y;
+                    tip: Planner.selected-lock-y
+                        ? "Front–back (Y) position is locked while dragging or nudging. Click or press Y to unlock."
+                        : "Lock front–back (Y) position so dragging only moves left–right (Hotkey: Y). Tip: hold Shift while dragging to temporarily snap to one axis.";
+                    clicked => { Planner.toggle-axis-lock(1); }
+                }
+            }
+        }
+
+        // Disable furniture: keep it on the plan (greyed out) while Auto-place & acoustics ignore it.
+        if Planner.selected-disableable: HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "Disable";
+                font-size: 11.5px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "Auto-place & acoustics ignore it";
+                font-size: 10px;
+                color: Theme.faint;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                PlannerToggle {
+                    checked: Planner.selected-disabled;
+                    tip: "Grey out this item without deleting it so Auto-place can place over it and you can test the effect of removing it (Hotkey: D).";
+                    toggled => { Planner.toggle-disable-selected(); }
+                }
+            }
         }
 
         // Pin: Auto-place leaves it where it is.
@@ -1180,8 +1447,8 @@ component IntroCoach inherits Rectangle {
         IntroStep {
             tint: Theme.accent;
             icon-commands: "M 9 2 L 9 16 M 2 9 L 16 9 M 6.5 4.5 L 9 2 L 11.5 4.5 M 6.5 13.5 L 9 16 L 11.5 13.5 M 4.5 6.5 L 2 9 L 4.5 11.5 M 13.5 6.5 L 16 9 L 13.5 11.5";
-            title: "Drag the seat, speakers and walls";
-            subtitle: "Click an item to type its exact position.";
+            title: "Drag the seat, speakers, furniture and walls";
+            subtitle: "Items snap to room centre (hold Alt for free move). Hold Shift to drag along one line, or click an item to type values & math like 1.2/2 or 90cm.";
         }
 
         IntroStep {
@@ -1232,6 +1499,11 @@ component IntroCoach inherits Rectangle {
 
 export component PlannerCanvas inherits Rectangle {
     callback request-focus();
+    in-out property <bool> shift-held: false;
+    in-out property <bool> alt-held: false;
+    // Mid-drag axis override toggled by X/Y hotkeys: 0 none, 1 horizontal (X only), 2 vertical (Y only).
+    in-out property <int> drag-axis-override: 0;
+    out property <bool> is-dragging: root.drag-pressed;
 
     background: Theme.window;
     clip: true;
@@ -1270,10 +1542,42 @@ export component PlannerCanvas inherits Rectangle {
     property <float> drag-start-y: 0;
     property <float> drag-x: 0;
     property <float> drag-y: 0;
+    // Active constraint during drag: 0 free, 1 horizontal line (Y fixed), 2 vertical line (X fixed), 3 both locked.
+    property <int> active-drag-axis: 0;
+    property <bool> snapped-center-x: false;
+    property <bool> snapped-center-y: false;
     property <length> press-off-x: 0px;
     property <length> press-off-y: 0px;
     property <length> press-start-px-x: 0px;
     property <length> press-start-px-y: 0px;
+
+    // Apply per-item axis locks, Shift / X / Y line-snap constraints, and magnetic room-center snap.
+    function apply-drag-constraints(raw-x: float, raw-y: float, lock-x: bool, lock-y: bool) {
+        let mut-x = raw-x;
+        let mut-y = raw-y;
+        let axis = (lock-x && lock-y) ? 3
+            : (lock-x || root.drag-axis-override == 2) ? 2
+            : (lock-y || root.drag-axis-override == 1) ? 1
+            : root.shift-held
+                ? (Math.abs(raw-x - root.drag-start-x) >= Math.abs(raw-y - root.drag-start-y) ? 1 : 2)
+                : 0;
+        root.active-drag-axis = axis;
+
+        let cx = (axis == 2 || axis == 3) ? root.drag-start-x : mut-x;
+        let cy = (axis == 1 || axis == 3) ? root.drag-start-y : mut-y;
+
+        // Magnetic snap to room centerlines (~10 screen px, capped at 12 cm). Hold Alt to bypass.
+        let snap-tol = Math.min(0.12, 10px / Math.max(12px, root.ppm));
+        let mid-x = root.rw * 0.5;
+        let mid-y = root.rl * 0.5;
+        let snap-x = !root.alt-held && axis != 2 && axis != 3 && Math.abs(cx - mid-x) <= snap-tol;
+        let snap-y = !root.alt-held && axis != 1 && axis != 3 && Math.abs(cy - mid-y) <= snap-tol;
+
+        root.snapped-center-x = snap-x;
+        root.snapped-center-y = snap-y;
+        root.drag-x = snap-x ? mid-x : cx;
+        root.drag-y = snap-y ? mid-y : cy;
+    }
 
     // Track hovered item for an always-on-top name pill.
     property <int> hovered-index: -1;
@@ -2226,17 +2530,35 @@ export component PlannerCanvas inherits Rectangle {
                     y: (self.cy - it.depth / 2) * root.ppm;
                     width: it.width * root.ppm;
                     height: it.depth * root.ppm;
+                    opacity: it.disabled ? 0.46 : 1.0;
                     border-radius: self.rug ? 7px : 4px;
-                    background: self.rug
-                        ? Theme.gold.with-alpha(Theme.dark ? 0.16 : 0.20)
-                        : self.door ? Theme.card.with-alpha(0.45) : Theme.card.with-alpha(0.74);
-                    border-width: self.is-selected ? 2px : self.rug || self.door ? 0px : 1px;
+                    background: it.disabled
+                        ? Theme.sunken.with-alpha(Theme.dark ? 0.36 : 0.48)
+                        : self.rug
+                            ? Theme.gold.with-alpha(Theme.dark ? 0.16 : 0.20)
+                            : self.door ? Theme.card.with-alpha(0.45) : Theme.card.with-alpha(0.74);
+                    border-width: self.is-selected ? 2px : (it.disabled || self.rug || self.door) ? 0px : 1px;
                     border-color: self.is-selected ? Theme.accent : obj-touch.has-hover ? Theme.accent.with-alpha(0.6) : Theme.line-strong;
-                    drop-shadow-blur: self.rug || self.door ? 0px : 6px;
+                    drop-shadow-blur: (it.disabled || self.rug || self.door) ? 0px : 6px;
                     drop-shadow-color: Theme.dark ? #00000055 : #0f172a1f;
 
+                    // Disabled object: dashed grey outline & subtle diagonal slash so it reads as ignored.
+                    if it.disabled && !obj.is-selected: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj-touch.has-hover ? Theme.accent.with-alpha(0.75) : Theme.muted;
+                        stroke-width: 1.3px;
+                        stroke-dash-array: [5px, 4px];
+                        MoveTo { x: 1.5; y: 1.5; }
+                        LineTo { x: obj.pw - 1.5; y: 1.5; }
+                        LineTo { x: obj.pw - 1.5; y: obj.ph - 1.5; }
+                        LineTo { x: 1.5; y: obj.ph - 1.5; }
+                        Close { }
+                    }
+
                     // Rug: dashed fringe line just inside the edge.
-                    if obj.rug && !obj.is-selected: Path {
+                    if obj.rug && !it.disabled && !obj.is-selected: Path {
                         viewbox-width: obj.pw;
                         viewbox-height: obj.ph;
                         fit: fill;
@@ -2271,10 +2593,10 @@ export component PlannerCanvas inherits Rectangle {
                     }
 
                     Text {
-                        text: it.label;
+                        text: it.disabled ? (it.label + " (off)") : it.label;
                         font-size: 10px;
                         font-weight: 650;
-                        color: obj.is-selected ? Theme.accent : Theme.muted;
+                        color: obj.is-selected ? Theme.accent : it.disabled ? Theme.faint : Theme.muted;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         overflow: elide;
@@ -2297,6 +2619,10 @@ export component PlannerCanvas inherits Rectangle {
                                 root.drag-index = i;
                                 root.drag-pressed = true;
                                 root.drag-moved = false;
+                                root.drag-axis-override = 0;
+                                root.active-drag-axis = 0;
+                                root.snapped-center-x = false;
+                                root.snapped-center-y = false;
                                 root.drag-start-x = it.x;
                                 root.drag-start-y = it.y;
                                 root.drag-x = it.x;
@@ -2315,6 +2641,10 @@ export component PlannerCanvas inherits Rectangle {
                                     root.drag-pressed = false;
                                     root.drag-moved = false;
                                     root.drag-index = -1;
+                                    root.drag-axis-override = 0;
+                                    root.active-drag-axis = 0;
+                                    root.snapped-center-x = false;
+                                    root.snapped-center-y = false;
                                 }
                             }
                         }
@@ -2330,16 +2660,17 @@ export component PlannerCanvas inherits Rectangle {
                                 }
                                 if (root.drag-moved) {
                                     // Whole object stays inside the room.
-                                    root.drag-x = PlannerFmt.clamp(
+                                    let raw-x = PlannerFmt.clamp(
                                         (obj.x + self.mouse-x - root.press-off-x) / root.ppm,
                                         it.width / 2,
                                         Math.max(it.width / 2, Planner.room-w - it.width / 2)
                                     );
-                                    root.drag-y = PlannerFmt.clamp(
+                                    let raw-y = PlannerFmt.clamp(
                                         (obj.y + self.mouse-y - root.press-off-y) / root.ppm,
                                         it.depth / 2,
                                         Math.max(it.depth / 2, Planner.room-l - it.depth / 2)
                                     );
+                                    root.apply-drag-constraints(raw-x, raw-y, it.lock-x, it.lock-y);
                                     Planner.item-moved(i, root.drag-x, root.drag-y);
                                 }
                             }
@@ -2473,10 +2804,84 @@ export component PlannerCanvas inherits Rectangle {
             }
         }
 
-        // ---- Ghost at drag start position + dotted tether line ----
+        // ---- Ghost at drag start position + dotted tether line + axis-lock & center-snap guides ----
         if root.drag-moved && root.drag-index >= 0 && root.drag-index < Planner.items.length: Rectangle {
             property <PlannerItem> git: Planner.items[root.drag-index];
             property <color> gcol: self.git.color == transparent ? Theme.accent : self.git.color;
+
+            // Active horizontal axis-lock line (Y fixed, dragging strictly along X).
+            if root.active-drag-axis == 1: Path {
+                viewbox-width: Math.max(1, floor.width / 1px);
+                viewbox-height: Math.max(1, floor.height / 1px);
+                fit: fill;
+                stroke: Theme.accent.with-alpha(0.75);
+                stroke-width: 1.5px;
+                stroke-dash-array: [6px, 4px];
+                MoveTo { x: 0; y: root.drag-start-y * root.ppm / 1px; }
+                LineTo { x: floor.width / 1px; y: root.drag-start-y * root.ppm / 1px; }
+            }
+
+            // Active vertical axis-lock line (X fixed, dragging strictly along Y).
+            if root.active-drag-axis == 2: Path {
+                viewbox-width: Math.max(1, floor.width / 1px);
+                viewbox-height: Math.max(1, floor.height / 1px);
+                fit: fill;
+                stroke: Theme.accent.with-alpha(0.75);
+                stroke-width: 1.5px;
+                stroke-dash-array: [6px, 4px];
+                MoveTo { x: root.drag-start-x * root.ppm / 1px; y: 0; }
+                LineTo { x: root.drag-start-x * root.ppm / 1px; y: floor.height / 1px; }
+            }
+
+            // Magnetic room-center snap guide (vertical centre line: x = room_w / 2).
+            if root.snapped-center-x: Rectangle {
+                x: floor.width * 0.5 - 0.75px;
+                y: 0px;
+                width: 1.5px;
+                height: floor.height;
+                background: Theme.violet.with-alpha(0.85);
+            }
+            if root.snapped-center-x: Rectangle {
+                x: floor.width * 0.5 - self.width / 2;
+                y: 6px;
+                width: cx-lbl.preferred-width + 10px;
+                height: 16px;
+                border-radius: 5px;
+                background: Theme.violet;
+                cx-lbl := Text {
+                    text: "Centre";
+                    font-size: 9px;
+                    font-weight: 750;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Magnetic room-center snap guide (horizontal centre line: y = room_l / 2).
+            if root.snapped-center-y: Rectangle {
+                x: 0px;
+                y: floor.height * 0.5 - 0.75px;
+                width: floor.width;
+                height: 1.5px;
+                background: Theme.violet.with-alpha(0.85);
+            }
+            if root.snapped-center-y: Rectangle {
+                x: 6px;
+                y: floor.height * 0.5 - self.height / 2;
+                width: cy-lbl.preferred-width + 10px;
+                height: 16px;
+                border-radius: 5px;
+                background: Theme.violet;
+                cy-lbl := Text {
+                    text: "Centre";
+                    font-size: 9px;
+                    font-weight: 750;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
 
             // Faint dotted tether from original spot to current drag spot.
             Path {
@@ -2593,25 +2998,27 @@ export component PlannerCanvas inherits Rectangle {
                     opacity: (1.0 - parent.pulse) * 0.72;
                 }
 
-                // Target badge + 4-point star.
+                // Target badge + 4-point star (clickable: moves seat/speaker to the best spot).
                 Rectangle {
                     x: 6px;
                     y: 6px;
                     width: 20px;
                     height: 20px;
                     border-radius: 10px;
-                    background: Theme.card.with-alpha(0.92);
+                    background: best-touch.has-hover ? mcol : Theme.card.with-alpha(0.92);
                     border-width: 1.5px;
                     border-color: mcol;
-                    drop-shadow-blur: 8px;
+                    drop-shadow-blur: best-touch.has-hover ? 12px : 8px;
                     drop-shadow-color: mcol.with-alpha(0.45);
+                    transform-scale: best-touch.has-hover ? 1.12 : 1.0;
+                    animate background, transform-scale { duration: 110ms; }
 
                     Path {
                         width: 12px;
                         height: 12px;
                         viewbox-width: 16;
                         viewbox-height: 16;
-                        fill: mcol;
+                        fill: best-touch.has-hover ? white : mcol;
                         commands: "M 8 1 L 9.8 6.2 L 15 8 L 9.8 9.8 L 8 15 L 6.2 9.8 L 1 8 L 6.2 6.2 Z";
                     }
                 }
@@ -2622,15 +3029,25 @@ export component PlannerCanvas inherits Rectangle {
                     width: blbl.preferred-width + 10px;
                     height: blbl.preferred-height + 4px;
                     border-radius: 7px;
-                    background: Theme.card.with-alpha(0.94);
+                    background: best-touch.has-hover ? mcol : Theme.card.with-alpha(0.94);
                     border-width: 1px;
-                    border-color: mcol.with-alpha(0.55);
+                    border-color: mcol.with-alpha(0.65);
+                    animate background { duration: 110ms; }
 
                     blbl := Text {
                         text: m.label;
                         font-size: 9.5px;
                         font-weight: 700;
-                        color: Theme.text;
+                        color: best-touch.has-hover ? white : Theme.text;
+                    }
+                }
+
+                best-touch := TipArea {
+                    tip: "Click to move to " + (m.label != "" ? m.label : "the best spot on this map");
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.request-focus();
+                        Planner.marker-clicked(i);
                     }
                 }
             }
@@ -2710,21 +3127,29 @@ export component PlannerCanvas inherits Rectangle {
             property <float> disp-x: self.is-dragging && !Planner.has-cutout ? root.drag-x : it.x;
             property <float> disp-y: self.is-dragging && !Planner.has-cutout ? root.drag-y : it.y;
 
-            // Real sizes: chair 0.78 m or a sofa of 0.55 m seats, 0.85 m deep; speakers 0.22 m
-            // wide and as deep as their cabinet; subwoofers as wide and deep as their cabinet.
+            // Real sizes: chair 0.78 m or a sofa of 0.55 m seats, 0.85 m deep; head position ~0.26 m
+            // (0.55 m pitch for 3 or 5 positions); speakers 0.22 m wide and as deep as their
+            // cabinet; subwoofers as wide and deep as their cabinet.
+            property <bool> is-head: it.kind == 0 && Planner.seat-style-index == 1;
             property <int> seats: Planner.area-index == 0 ? 1 : Planner.area-index == 1 ? 3 : 5;
+            property <length> head-unit: Math.max(26px, 0.26 * root.ppm);
+            property <length> head-pitch: Math.max(28px, 0.55 * root.ppm);
             property <length> icon-w: it.kind == 0
-                ? Math.max(40px * self.seats, (self.seats == 1 ? 0.78 : self.seats * 0.55 + 0.2) * root.ppm)
+                ? (self.is-head
+                    ? (self.seats == 1 ? self.head-unit : (self.seats - 1) * self.head-pitch + self.head-unit)
+                    : Math.max(40px * self.seats, (self.seats == 1 ? 0.78 : self.seats * 0.55 + 0.2) * root.ppm))
                 : it.kind == 2 ? Math.max(28px, it.depth * root.ppm) : Math.max(24px, 0.22 * root.ppm);
             property <length> icon-h: it.kind == 0
-                ? Math.max(36px, 0.85 * root.ppm)
+                ? (self.is-head ? Math.max(28px, 0.28 * root.ppm) : Math.max(36px, 0.85 * root.ppm))
                 : it.kind == 2 ? Math.max(28px, it.depth * root.ppm) : Math.max(22px, it.depth * root.ppm);
-            // The listener's ears sit this far in front of the backrest.
+            // The listener's ears sit this far in front of the backrest (Chair / Sofa mode).
             property <length> ears: Math.max(10px, Math.min(self.icon-h * 0.4, 0.25 * root.ppm));
             // Where the icon's centre is relative to the reference point (it.x, it.y), along the
-            // way the item faces: a chair reaches forward of the ears, a speaker cabinet back
-            // from its front baffle, a subwoofer is centred.
-            property <length> fwd: it.kind == 0 ? self.icon-h / 2 - self.ears : it.kind == 1 ? -self.icon-h / 2 : 0px;
+            // way the item faces: a chair reaches forward of the ears, a head is centred on the
+            // ears, a speaker cabinet reaches back from its front baffle, a subwoofer is centred.
+            property <length> fwd: it.kind == 0
+                ? (self.is-head ? 0px : self.icon-h / 2 - self.ears)
+                : it.kind == 1 ? -self.icon-h / 2 : 0px;
             property <length> off-x: self.fwd * Math.sin(it.angle * 1deg);
             property <length> off-y: self.fwd * Math.cos(it.angle * 1deg);
             // Unrotated hit box around the rotated icon.
@@ -2738,8 +3163,8 @@ export component PlannerCanvas inherits Rectangle {
             width: self.hit-w;
             height: self.hit-h;
 
-            // Seat (kind 0).
-            if it.kind == 0: SeatIcon {
+            // Seat (kind 0): Chair / Sofa or Head position.
+            if it.kind == 0 && !item-box.is-head: SeatIcon {
                 x: (parent.width - parent.icon-w) / 2;
                 y: (parent.height - parent.icon-h) / 2;
                 width: parent.icon-w;
@@ -2751,6 +3176,21 @@ export component PlannerCanvas inherits Rectangle {
                 facing: -it.angle * 1deg;
                 seats: parent.seats;
                 ears: parent.ears;
+            }
+
+            if it.kind == 0 && item-box.is-head: HeadIcon {
+                x: (parent.width - parent.icon-w) / 2;
+                y: (parent.height - parent.icon-h) / 2;
+                width: parent.icon-w;
+                height: parent.icon-h;
+                tint: it.color;
+                selected: parent.is-selected;
+                hovered: item-touch.has-hover;
+                dragging: parent.is-dragging;
+                facing: -it.angle * 1deg;
+                seats: parent.seats;
+                head-unit: parent.head-unit;
+                pitch: parent.head-pitch;
             }
 
             // Main speaker (kind 1).
@@ -2865,6 +3305,10 @@ export component PlannerCanvas inherits Rectangle {
                         root.drag-index = i;
                         root.drag-pressed = true;
                         root.drag-moved = false;
+                        root.drag-axis-override = 0;
+                        root.active-drag-axis = 0;
+                        root.snapped-center-x = false;
+                        root.snapped-center-y = false;
                         root.drag-start-x = it.x;
                         root.drag-start-y = it.y;
                         root.drag-x = it.x;
@@ -2883,6 +3327,10 @@ export component PlannerCanvas inherits Rectangle {
                             root.drag-pressed = false;
                             root.drag-moved = false;
                             root.drag-index = -1;
+                            root.drag-axis-override = 0;
+                            root.active-drag-axis = 0;
+                            root.snapped-center-x = false;
+                            root.snapped-center-y = false;
                         }
                     }
                 }
@@ -2897,16 +3345,17 @@ export component PlannerCanvas inherits Rectangle {
                             }
                         }
                         if (root.drag-moved) {
-                            root.drag-x = PlannerFmt.clamp(
+                            let raw-x = PlannerFmt.clamp(
                                 (item-box.x + self.mouse-x - root.press-off-x) / root.ppm,
                                 0.05,
                                 Math.max(0.10, Planner.room-w - 0.05)
                             );
-                            root.drag-y = PlannerFmt.clamp(
+                            let raw-y = PlannerFmt.clamp(
                                 (item-box.y + self.mouse-y - root.press-off-y) / root.ppm,
                                 0.05,
                                 Math.max(0.10, Planner.room-l - 0.05)
                             );
+                            root.apply-drag-constraints(raw-x, raw-y, it.lock-x, it.lock-y);
                             Planner.item-moved(i, root.drag-x, root.drag-y);
                         }
                     }
@@ -2920,7 +3369,9 @@ export component PlannerCanvas inherits Rectangle {
             && !root.drag-moved
             && Planner.items[root.hovered-index].name != "": Rectangle {
             property <PlannerItem> hit: Planner.items[root.hovered-index];
-            property <length> half-h: self.hit.kind == 0 ? Math.max(24px, 0.30 * root.ppm) : Math.max(19px, 0.20 * root.ppm);
+            property <length> half-h: self.hit.kind == 0
+                ? (Planner.seat-style-index == 1 ? Math.max(16px, 0.16 * root.ppm) : Math.max(24px, 0.30 * root.ppm))
+                : Math.max(19px, 0.20 * root.ppm);
             x: self.hit.x * root.ppm - self.width / 2;
             y: self.hit.y * root.ppm - self.half-h - self.height - 7px;
             width: htip-lbl.preferred-width + 14px;
@@ -3558,7 +4009,7 @@ export component PlannerCanvas inherits Rectangle {
         }
     }
 
-    // ---- Floating Selection Card (clamped inside canvas) ----
+    // ---- Floating Selection Card (clamped inside canvas, clearing large furniture widths) ----
     if Planner.selected >= 0
         && Planner.selected < Planner.items.length
         && Planner.selected-title != ""
@@ -3567,8 +4018,9 @@ export component PlannerCanvas inherits Rectangle {
         property <PlannerItem> sel: Planner.items[Planner.selected];
         property <length> anchor-x: root.floor-x + self.sel.x * root.ppm;
         property <length> anchor-y: root.floor-y + self.sel.y * root.ppm;
-        property <length> right-x: self.anchor-x + 36px;
-        property <length> left-x: self.anchor-x - self.width - 36px;
+        property <length> clear-x: Math.max(36px, self.sel.width * 0.5 * root.ppm + 16px);
+        property <length> right-x: self.anchor-x + self.clear-x;
+        property <length> left-x: self.anchor-x - self.width - self.clear-x;
 
         item-color: self.sel.color;
         x: self.right-x + self.width <= root.width - 12px
@@ -3590,6 +4042,43 @@ export component PlannerCanvas inherits Rectangle {
             root.hovered-index = -1;
             root.request-focus();
             Planner.remove-selected();
+        }
+    }
+
+    // ---- Floating drag constraint / snap HUD pill ----
+    if root.drag-moved: Rectangle {
+        property <bool> constrained: root.active-drag-axis > 0 || root.snapped-center-x || root.snapped-center-y;
+        property <string> hud-text: root.active-drag-axis == 3
+            ? "X & Y locked (unlock in card or press X / Y)"
+            : (root.active-drag-axis == 1 ? "↔ Horizontal line" : root.active-drag-axis == 2 ? "↕ Vertical line" : "")
+                + (root.active-drag-axis > 0 && (root.snapped-center-x || root.snapped-center-y) ? " · " : "")
+                + (root.snapped-center-x && root.snapped-center-y
+                    ? "Room centre"
+                    : root.snapped-center-x
+                        ? "Horizontal centre"
+                        : root.snapped-center-y
+                            ? "Vertical centre"
+                            : root.active-drag-axis == 0
+                                ? "Shift: lock line · X/Y: axis · Alt: free move"
+                                : "");
+        x: (root.width - self.width) / 2;
+        y: root.pad-top - 30px;
+        width: hud-lbl.preferred-width + 18px;
+        height: 22px;
+        border-radius: 11px;
+        background: self.constrained ? Theme.accent-fill : Theme.card.with-alpha(0.92);
+        border-width: 1px;
+        border-color: self.constrained ? Theme.accent-fill : Theme.line-strong;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
+
+        hud-lbl := Text {
+            text: parent.hud-text;
+            font-size: 10.5px;
+            font-weight: parent.constrained ? 700 : 550;
+            color: parent.constrained ? white : Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 

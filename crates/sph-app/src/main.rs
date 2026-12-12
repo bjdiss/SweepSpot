@@ -4,6 +4,7 @@
 slint::include_modules!();
 
 mod app;
+mod bass_view;
 mod build_info;
 mod model;
 mod planner_view;
@@ -24,6 +25,7 @@ fn main() -> Result<(), slint::PlatformError> {
     center_on_screen(&ui);
     let _app = app::setup(&ui, demo_runs);
     let _planner = planner_view::setup(&ui);
+    let _bass = bass_view::setup(&ui, _app.shared());
     build_info::setup(&ui);
     #[cfg(windows)]
     let _icons = window_icons::apply_when_shown(&ui);

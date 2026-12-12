@@ -19,13 +19,14 @@
 //! Arrivals use the *first* strong envelope maximum ([`refine_first_arrival`]), not the
 //! strongest one, so a reflection louder than the direct sound cannot shift a distance.
 
-use crate::deconv::deconvolve;
+use crate::deconv::{band_weight, deconvolve};
+use crate::fft::{irfft, rfft};
 use crate::lin_to_db;
 use crate::plan::{EventKind, MeasurementPlan};
 use crate::resample::resample;
 use crate::response::{log_grid, window_ir, Spectrum};
 use crate::timing::{abs_argmax, refine_first_arrival, refine_peak, PeakEstimate};
-use crate::window::fade_out;
+use crate::window::{fade_out, tukey};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +152,45 @@ impl Measurement {
     }
 }
 
+/// Zero-phase band-limit `h` around `approx` to `band` using the same raised-cosine edge
+/// weighting as [`deconvolve`], then refine either the strongest peak (`first == false`) or the
+/// first arrival (`first == true`). Matching the bandwidth of a full-range IR to a timing chirp
+/// removes any systematic arrival offset between tweeter-only and full-range impulses.
+fn refine_band_matched(
+    h: &[f64],
+    approx: usize,
+    half_width: usize,
+    upsample: usize,
+    fs: f64,
+    band: (f64, f64),
+    first: bool,
+) -> PeakEstimate {
+    let lo = approx.saturating_sub(half_width);
+    let hi = (approx + half_width).min(h.len());
+    if hi <= lo + 2 {
+        return PeakEstimate { position: approx as f64, amplitude: h.get(approx).map_or(0.0, |v| v.abs()) };
+    }
+    let mut seg = h[lo..hi].to_vec();
+    tukey(&mut seg, 0.1);
+    let n = (seg.len() * 2).next_power_of_two().max(64);
+    let mut spec = rfft(&seg, n);
+    let nyquist = fs / 2.0;
+    let df = fs / n as f64;
+    for (k, bin) in spec.iter_mut().enumerate() {
+        let w = band_weight(k as f64 * df, band.0, band.1, nyquist);
+        *bin *= w;
+    }
+    let mut filtered = irfft(spec, n);
+    filtered.truncate(seg.len());
+    let local = approx - lo;
+    let est = if first {
+        refine_first_arrival(&filtered, local, local.max(filtered.len() - local), upsample, fs)
+    } else {
+        refine_peak(&filtered, local, local.max(filtered.len() - local), upsample)
+    };
+    PeakEstimate { position: lo as f64 + est.position, amplitude: est.amplitude }
+}
+
 /// Analyze a recording of `plan`. `recording` is mono at `input_rate`.
 pub fn analyze(
     recording: &[f32],
@@ -167,24 +207,58 @@ pub fn analyze(
     }
     let nominal = input_rate / fs;
     let last = plan.events[n_ev - 1];
-    if (raw.len() as f64 / nominal) < (last.start + plan.sweep.len()) as f64 {
+    if (raw.len() as f64 / nominal) < (last.start + plan.event_len(&last)) as f64 {
         return Err(AnalysisError::RecordingTooShort);
     }
     let band = (plan.sweep.f_start, plan.sweep.f_end);
+    let chirp_band = plan.chirp.as_ref().map(|c| (c.f_start, c.f_end));
 
     // Pass 1: nominal rate only.
-    let h1 = {
+    let (h1, hc1) = {
         let rec1 = resample(&raw, nominal);
-        deconvolve(&rec1, &plan.sweep.samples, fs, band)
+        let hs = deconvolve(&rec1, &plan.sweep.samples, fs, band);
+        let hc = plan.chirp.as_ref().map(|c| deconvolve(&rec1, &c.samples, fs, (c.f_start, c.f_end)));
+        (hs, hc)
     };
-    let coarse = locate_events(&h1, plan, fs, s)?;
+    let coarse = locate_events(&h1, hc1.as_deref(), plan, fs, s)?;
 
     let hw = (0.02 * fs) as usize;
-    let a0 = refine_peak(&h1, coarse[0], hw, 8).position;
-    let a1 = refine_peak(&h1, coarse[n_ev - 1], hw, 8).position;
+    let first_chirp = plan.events[0].kind.is_chirp();
+    let last_chirp = last.kind.is_chirp();
+    // Shared inner band well inside both the full sweep (10–20k Hz) and the timing chirp
+    // (300–12k Hz) so mixed sweep/chirp arrival comparisons see identical spectral weighting.
+    let shared_band = chirp_band.map(|(lo, hi)| ((lo * 2.0).max(600.0), (hi * 0.8).min(10_000.0)));
+    let (a0, a1) = match (first_chirp, last_chirp, hc1.as_deref(), shared_band) {
+        (true, true, Some(hc), _) => {
+            (refine_peak(hc, coarse[0], hw, 8).position, refine_peak(hc, coarse[n_ev - 1], hw, 8).position)
+        }
+        (false, true, Some(hc), Some(sb)) => (
+            refine_band_matched(&h1, coarse[0], hw, 8, fs, sb, false).position,
+            refine_band_matched(hc, coarse[n_ev - 1], hw, 8, fs, sb, false).position,
+        ),
+        _ => (refine_peak(&h1, coarse[0], hw, 8).position, refine_peak(&h1, coarse[n_ev - 1], hw, 8).position),
+    };
     let s0 = plan.events[0].start as f64;
     let s1 = last.start as f64;
-    let rho = (a1 - a0) / (s1 - s0);
+    // In an exponential sweep stretched by clock ratio ρ, frequency f arrives at ρ·t(f) instead of
+    // t(f) = L·ln(f/f1), shifting its deconvolved peak by (ρ−1)·t(f). When the first and last
+    // events are identical sweeps (or identical chirps), those shifts cancel in (a1 − a0). When
+    // event 0 is a full sweep and the last event is a shorter chirp (`fast_tail`), their shifts
+    // differ by (ρ−1)·(t_chirp − t_sweep), so the effective lever arm in samples is
+    // `(s1 − s0) + (t_chirp − t_sweep)·fs`.
+    let eff_span = match (first_chirp, last_chirp, &plan.chirp, shared_band) {
+        (false, true, Some(chirp), Some((f_lo, f_hi))) => {
+            // Stretching an exponential sweep by ρ both delays time t(f) = L·ln(f/f1) by (ρ−1)·t(f)
+            // and scales instantaneous frequency by 1/ρ, adding another +L·ln(ρ) ≈ (ρ−1)·L to its
+            // deconvolved arrival. So the net shift at f_mid is (ρ−1)·L·(ln(f_mid/f1) + 1).
+            let f_mid = 0.5 * (f_lo + f_hi);
+            let t_sweep = plan.sweep.rate * ((f_mid / plan.sweep.f_start).ln() + 1.0);
+            let t_chirp = chirp.rate * ((f_mid / chirp.f_start).ln() + 1.0);
+            (s1 - s0) + (t_chirp - t_sweep) * fs
+        }
+        _ => s1 - s0,
+    };
+    let rho = 1.0 + ((a1 - a0) - (s1 - s0)) / eff_span;
     let drift_ppm = (rho - 1.0) * 1e6;
     if !drift_ppm.is_finite() || drift_ppm.abs() > s.max_drift_ppm {
         return Err(AnalysisError::ClockMismatch(drift_ppm));
@@ -192,25 +266,65 @@ pub fn analyze(
 
     // Pass 2: drift-corrected.
     let total_ratio = nominal * rho;
-    let h2 = if (total_ratio - 1.0).abs() < 1e-10 {
-        h1
+    let (h2, hc2) = if (total_ratio - 1.0).abs() < 1e-10 {
+        (h1, hc1)
     } else {
         drop(h1);
+        drop(hc1);
         let rec2 = resample(&raw, total_ratio);
-        deconvolve(&rec2, &plan.sweep.samples, fs, band)
+        let hs = deconvolve(&rec2, &plan.sweep.samples, fs, band);
+        let hc = plan.chirp.as_ref().map(|c| deconvolve(&rec2, &c.samples, fs, (c.f_start, c.f_end)));
+        (hs, hc)
     };
-    let arrivals: Vec<PeakEstimate> =
-        coarse.iter().map(|&c| refine_first_arrival(&h2, ((c as f64) / rho).round() as usize, hw, 8, fs)).collect();
+    let single_anchored = plan.is_single_anchored();
+    let arrivals: Vec<PeakEstimate> = coarse
+        .iter()
+        .enumerate()
+        .map(|(ei, &c)| {
+            let approx = ((c as f64) / rho).round() as usize;
+            if plan.events[ei].kind.is_chirp() {
+                let hc = hc2.as_deref().unwrap_or(&h2);
+                if single_anchored {
+                    let sb = shared_band.unwrap_or(band);
+                    let timed = refine_band_matched(hc, approx, hw, 8, fs, sb, true);
+                    let full_amp = refine_first_arrival(hc, approx, hw, 8, fs).amplitude;
+                    PeakEstimate { position: timed.position, amplitude: full_amp }
+                } else {
+                    refine_first_arrival(hc, approx, hw, 8, fs)
+                }
+            } else if single_anchored {
+                // Match both anchor chirp and moved sweep to the same inner band so there is zero
+                // bandwidth-induced timing offset between them.
+                let sb = shared_band.unwrap_or(band);
+                let timed = refine_band_matched(&h2, approx, hw, 8, fs, sb, true);
+                let full_amp = refine_first_arrival(&h2, approx, hw, 8, fs).amplitude;
+                PeakEstimate { position: timed.position, amplitude: full_amp }
+            } else {
+                refine_first_arrival(&h2, approx, hw, 8, fs)
+            }
+        })
+        .collect();
     let off0 = arrivals[0].position - s0;
     let off1 = arrivals[n_ev - 1].position - s1;
-    let offset = 0.5 * (off0 + off1);
-    let noise = robust_noise(&h2);
+    let offset = if !first_chirp && last_chirp {
+        // `fast_tail`: every speaker capture is full-band in `h2`, so anchor `delay = 0` directly
+        // on the full-band `ReferenceFirst` arrival (drift was already removed in Pass 2).
+        off0
+    } else {
+        0.5 * (off0 + off1)
+    };
+    let noise_sweep = robust_noise(&h2);
+    let noise_chirp = hc2.as_deref().map(robust_noise).unwrap_or(noise_sweep);
 
     let capture = |ei: usize| -> SpeakerCapture {
         let arr = arrivals[ei];
         let ev = plan.events[ei];
+        let is_chirp = ev.kind.is_chirp();
+        let src = if is_chirp { hc2.as_deref().unwrap_or(&h2) } else { &h2 };
+        let noise = if is_chirp { noise_chirp } else { noise_sweep };
+        let post_s = if is_chirp { s.ir_post_s.min(0.25) } else { s.ir_post_s };
         let delay_s = (arr.position - ev.start as f64 - offset) / fs;
-        let (ir, peak_in_ir) = window_ir(&h2, arr.position, fs, s.ir_pre_s, s.ir_post_s);
+        let (ir, peak_in_ir) = window_ir(src, arr.position, fs, s.ir_pre_s, post_s);
         let gain = crate::db_to_lin(-ev.gain_db);
         let ir: Vec<f64> = ir.iter().map(|v| v * gain).collect();
         SpeakerCapture {
@@ -233,7 +347,21 @@ pub fn analyze(
         }
         speakers.push(cap);
     }
-    let reference_last = capture(n_ev - 1);
+    let last_cap = capture(n_ev - 1);
+    let (reference_last, repeatability_db) = if last_chirp {
+        let grid = log_grid(500.0, 8_000.0, 48);
+        let a = Spectrum::from_ir(&speakers[0].ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
+        let b = Spectrum::from_ir(&last_cap.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
+        let mean_diff = a.iter().zip(&b).map(|(x, y)| x - y).sum::<f64>() / grid.len() as f64;
+        let ms = a.iter().zip(&b).map(|(x, y)| (x - y - mean_diff).powi(2)).sum::<f64>() / grid.len() as f64;
+        (None, Some(ms.sqrt()))
+    } else {
+        let grid = log_grid(100.0, 10_000.0, 60);
+        let a = Spectrum::from_ir(&speakers[0].ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
+        let b = Spectrum::from_ir(&last_cap.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
+        let ms = a.iter().zip(&b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / grid.len() as f64;
+        (Some(last_cap), Some(ms.sqrt()))
+    };
     let probes: Vec<ProbeCapture> = plan
         .events
         .iter()
@@ -242,22 +370,16 @@ pub fn analyze(
         .map(|(ei, e)| ProbeCapture { gain_db: e.gain_db, capture: capture(ei) })
         .collect();
 
-    let repeatability_db = {
-        let grid = log_grid(100.0, 10_000.0, 60);
-        let a = Spectrum::from_ir(&speakers[0].ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
-        let b = Spectrum::from_ir(&reference_last.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
-        let ms = a.iter().zip(&b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / grid.len() as f64;
-        Some(ms.sqrt())
-    };
-    let thd = harmonic_distortion(&h2, arrivals[0].position, plan, fs);
+    let thd_ev = plan.events.iter().position(|e| !e.kind.is_chirp()).unwrap_or(0);
+    let thd = harmonic_distortion(&h2, arrivals[thd_ev].position, plan, fs);
 
-    debug_assert_eq!(plan.events[0].kind, EventKind::ReferenceFirst);
+    debug_assert!(matches!(plan.events[0].kind, EventKind::ReferenceFirst | EventKind::ChirpFirst));
     Ok(Measurement {
         fs,
         input_rate,
         reference_channel: plan.reference_channel(),
         speakers,
-        reference_last: Some(reference_last),
+        reference_last,
         probes,
         thd,
         clock_drift_ppm: drift_ppm,
@@ -335,9 +457,10 @@ fn robust_noise(h: &[f64]) -> f64 {
     *m / 0.6745
 }
 
-/// Coarse (sample-accurate) location of every sweep event in the deconvolved signal `h`.
+/// Coarse (sample-accurate) location of every sweep/chirp event in the deconvolved signal(s).
 fn locate_events(
     h: &[f64],
+    h_chirp: Option<&[f64]>,
     plan: &MeasurementPlan,
     fs: f64,
     s: &AnalysisSettings,
@@ -347,19 +470,25 @@ fn locate_events(
     if nb < 10 {
         return Err(AnalysisError::RecordingTooShort);
     }
-    // 1 ms peak envelope.
-    let m: Vec<f64> =
-        (0..nb).map(|b| h[b * block..(b + 1) * block].iter().fold(0.0f64, |a, v| a.max(v.abs()))).collect();
     let before = (s.search_before_s * 1000.0).round() as isize;
     let after = (s.search_after_s * 1000.0).round() as isize;
-    // Sliding max over [b - before, b + after]: tolerates per-speaker distance differences.
-    let mm: Vec<f64> = (0..nb as isize)
-        .map(|b| {
-            let lo = (b - before).max(0) as usize;
-            let hi = ((b + after).max(0) as usize).min(nb - 1);
-            m[lo..=hi].iter().copied().fold(0.0, f64::max)
-        })
-        .collect();
+    let build_env = |sig: &[f64]| -> (Vec<f64>, f64) {
+        let m: Vec<f64> =
+            (0..nb).map(|b| sig[b * block..(b + 1) * block].iter().fold(0.0f64, |a, v| a.max(v.abs()))).collect();
+        let mm: Vec<f64> = (0..nb as isize)
+            .map(|b| {
+                let lo = (b - before).max(0) as usize;
+                let hi = ((b + after).max(0) as usize).min(nb - 1);
+                m[lo..=hi].iter().copied().fold(0.0, f64::max)
+            })
+            .collect();
+        let mut sorted = m;
+        let mid = sorted.len() / 2;
+        let noise_block = *sorted.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1;
+        (mm, noise_block)
+    };
+    let (mm_sweep, noise_sweep) = build_env(h);
+    let chirp_env = h_chirp.map(build_env);
     let ev: Vec<isize> = plan.events.iter().map(|e| (e.start / block) as isize).collect();
     let d_min = -ev[0];
     let d_max = nb as isize - 1 - ev[ev.len() - 1];
@@ -372,10 +501,21 @@ fn locate_events(
     for d in d_min..=d_max {
         let score: f64 = ev
             .iter()
-            .map(|&b| {
+            .enumerate()
+            .map(|(k, &b)| {
                 let i = b + d;
                 if i >= 0 && (i as usize) < nb {
-                    mm[i as usize]
+                    if plan.events[k].kind.is_chirp() {
+                        if let Some((mm_c, n_c)) = &chirp_env {
+                            mm_c[i as usize] / n_c.max(1e-300)
+                        } else {
+                            mm_sweep[i as usize] / noise_sweep.max(1e-300)
+                        }
+                    } else if chirp_env.is_some() {
+                        mm_sweep[i as usize] / noise_sweep.max(1e-300)
+                    } else {
+                        mm_sweep[i as usize]
+                    }
                 } else {
                     0.0
                 }
@@ -392,18 +532,20 @@ fn locate_events(
     }
     let d = (best_lo + best_hi) / 2;
 
-    let mut sorted = m.clone();
-    let mid = sorted.len() / 2;
-    let noise_block = *sorted.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1;
-    let threshold = noise_block * 10f64.powf(s.min_detect_snr_db / 20.0) * 0.5;
+    let snr_factor = 10f64.powf(s.min_detect_snr_db / 20.0) * 0.5;
+    let threshold_sweep = noise_sweep * snr_factor;
+    let threshold_chirp = chirp_env.as_ref().map_or(threshold_sweep, |(_, n_c)| n_c * snr_factor);
 
     let mut out = Vec::with_capacity(ev.len());
     for (k, &b) in ev.iter().enumerate() {
+        let is_chirp = plan.events[k].kind.is_chirp();
+        let sig = if is_chirp { h_chirp.unwrap_or(h) } else { h };
+        let base_thr = if is_chirp { threshold_chirp } else { threshold_sweep };
         let lo = ((b + d - before).max(0) as usize) * block;
-        let hi = (((b + d + after + 1).max(0) as usize) * block).min(h.len());
-        let idx = abs_argmax(h, lo, hi).ok_or(AnalysisError::RecordingTooShort)?;
-        let event_threshold = threshold * crate::db_to_lin(plan.events[k].gain_db);
-        if h[idx].abs() < event_threshold {
+        let hi = (((b + d + after + 1).max(0) as usize) * block).min(sig.len());
+        let idx = abs_argmax(sig, lo, hi).ok_or(AnalysisError::RecordingTooShort)?;
+        let event_threshold = base_thr * crate::db_to_lin(plan.events[k].gain_db);
+        if sig[idx].abs() < event_threshold {
             return Err(AnalysisError::SpeakerNotDetected { channel: plan.events[k].channel });
         }
         out.push(idx);

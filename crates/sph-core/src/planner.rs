@@ -12,8 +12,9 @@
 
 use crate::channels::Role;
 use crate::lin_to_db;
+use crate::preference::TargetCurve;
 use crate::room::{Ceiling, CutoutCorner, Footprint, ModalModel, Point3, RoomDims, SlopeWall};
-use crate::score::{angle_quality, bass_roughness, ramp, roughness_quality, weighted, EqPlan};
+use crate::score::{angle_quality, bass_target_roughness, ramp, weighted, EqPlan};
 use crate::sum::Xover;
 use crate::units::{len, short};
 use rustfft::num_complex::Complex64;
@@ -27,7 +28,16 @@ const MODAL_MAX_HZ: f64 = 320.0;
 const CURVE_LO_HZ: f64 = 20.0;
 const CURVE_HI_HZ: f64 = 250.0;
 const SCORE_LO_HZ: f64 = 30.0;
+/// Lower frequency of the bass score when no subwoofer is present (just above `BOOKSHELF_HP_HZ`,
+/// matching `score::bass_low_edge_hz(45.0)`).
+const BOOKSHELF_SCORE_LO_HZ: f64 = 50.0;
 const SCORE_HI_HZ: f64 = 200.0;
+/// Default preference-curve bass shelf, dB (matches `TargetCurve::default()`).
+pub const DEFAULT_BASS_SHELF_DB: f64 = 4.0;
+
+fn default_bass_shelf_db() -> f64 {
+    DEFAULT_BASS_SHELF_DB
+}
 const NORM_LO_HZ: f64 = 40.0;
 const NORM_HI_HZ: f64 = 160.0;
 const BOOKSHELF_HP_HZ: f64 = 45.0;
@@ -211,6 +221,10 @@ pub struct RoomObject {
     /// ([`RoomObject::height`]).
     #[serde(default)]
     pub h: f64,
+    /// Temporarily disabled (greyed out): kept on the plan so the user can toggle it back on,
+    /// but ignored by Auto-place, heatmaps, line-of-sight, reflections and 3D acoustics.
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 /// Lowest and highest height an object can be given, m.
@@ -220,7 +234,37 @@ impl RoomObject {
     /// A `kind` of its typical size with its centre at `(cx, cy)`.
     pub fn new(kind: ObjectKind, cx: f64, cy: f64) -> Self {
         let (w, d) = kind.default_size();
-        Self { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0 }
+        Self { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }
+    }
+
+    /// Whether this object is active (not disabled).
+    pub const fn is_active(&self) -> bool {
+        !self.disabled
+    }
+
+    /// Whether this object currently blocks speakers (active and its kind blocks).
+    pub const fn blocks_speakers(&self) -> bool {
+        !self.disabled && self.kind.blocks()
+    }
+
+    /// Whether this object currently blocks the listening seat (active and its kind blocks the seat).
+    pub const fn blocks_seat(&self) -> bool {
+        !self.disabled && self.kind.blocks_seat()
+    }
+
+    /// Whether this object currently blocks the listening location at ear height `seat_z`
+    /// under `seat_style`.
+    ///
+    /// In [`SeatStyle::Head`] mode, a desk whose top is below the listener's ears does not block
+    /// the head (you can sit right at or over a desk while Auto-place still keeps speakers off it).
+    pub fn blocks_seat_for(&self, seat_z: f64, seat_style: SeatStyle) -> bool {
+        if !self.blocks_seat() {
+            return false;
+        }
+        if seat_style.is_head() && self.kind == ObjectKind::Desk && seat_z > self.height() {
+            return false;
+        }
+        true
     }
 
     /// Height of its top above the floor, m (the kind's typical height unless set).
@@ -253,7 +297,7 @@ impl RoomObject {
         let (x, y, w, d) = room.clamp_rect(self.x, self.y, self.w, self.d);
         let max_h = room.min_ceiling_over_rect(x, y, x + w, y + d);
         let h = if self.h.is_finite() { self.h.clamp(0.0, max_h) } else { 0.0 };
-        Self { kind: self.kind, x, y, w, d, h }
+        Self { kind: self.kind, x, y, w, d, h, disabled: self.disabled }
     }
 }
 
@@ -317,6 +361,38 @@ impl Panel {
     }
 }
 
+/// How the listening location is drawn on the floor plan and how it interacts with desks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SeatStyle {
+    /// Chair (1 seat) or sofa (3 / 5 seats): Auto-place keeps it clear of desks and other
+    /// blocking furniture.
+    #[default]
+    Seat,
+    /// Compact top-down head marker(s) centred on the listener's ears: may sit at or over a desk
+    /// when ear height is above the desk top.
+    Head,
+}
+
+impl SeatStyle {
+    pub const fn index(self) -> i32 {
+        match self {
+            SeatStyle::Seat => 0,
+            SeatStyle::Head => 1,
+        }
+    }
+
+    pub const fn from_index(i: i32) -> Self {
+        match i {
+            1 => SeatStyle::Head,
+            _ => SeatStyle::Seat,
+        }
+    }
+
+    pub const fn is_head(self) -> bool {
+        matches!(self, SeatStyle::Head)
+    }
+}
+
 /// Everything the planner knows about a room and what is in it.
 ///
 /// Missing fields default (an older or hand-written file still loads).
@@ -328,6 +404,10 @@ pub struct Layout {
     pub seat: Point3,
     /// Auto-place leaves the seat where it is.
     pub seat_pinned: bool,
+    /// How the listening location is shown (chair/sofa vs head position) and whether the head may
+    /// sit above a desk top.
+    #[serde(default)]
+    pub seat_style: SeatStyle,
     pub speakers: Vec<PlannedSpeaker>,
     /// Listening area judged: 0 one seat, 1 a three-seat sofa (the seat and one seat either
     /// side, [`SEAT_PITCH_M`] apart), 2 five seats in a row.
@@ -336,6 +416,9 @@ pub struct Layout {
     pub crossover_hz: f64,
     /// Room EQ the user will apply afterwards (changes how dips vs peaks count).
     pub eq: EqPlan,
+    /// User preference curve bass shelf (Harman in-room target, 0–10 dB; default +4 dB).
+    #[serde(default = "default_bass_shelf_db")]
+    pub bass_shelf_db: f64,
     /// RT60 at low frequencies, s (typical furnished living room: 0.4; see [`Liveliness`]).
     pub rt60_s: f64,
     /// Furniture, doors and rugs: Auto-place keeps speakers and the seat off the ones that
@@ -457,10 +540,12 @@ impl Layout {
             room,
             seat,
             seat_pinned: false,
+            seat_style: SeatStyle::Seat,
             speakers,
             area: 1,
             crossover_hz: 80.0,
             eq: EqPlan::None,
+            bass_shelf_db: DEFAULT_BASS_SHELF_DB,
             rt60_s: 0.4,
             objects: Vec::new(),
             panels: Vec::new(),
@@ -830,7 +915,7 @@ impl Layout {
     pub fn new_object(&self, kind: ObjectKind) -> RoomObject {
         let (w, d) = self.object_size(kind);
         let (cx, cy) = self.spot_for_object(kind);
-        RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0 }.clamped(self.room)
+        RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }.clamped(self.room)
     }
 
     /// Where a new `kind` object of its typical size fits: against a wall or in a corner, clear of
@@ -844,13 +929,17 @@ impl Layout {
             // Under the seat, its back a little behind the listener's head.
             let f = self.facing();
             let (cx, cy) = (self.seat.x - f.0 * 0.15, self.seat.y - f.1 * 0.15);
-            return RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0 }.clamped(room).centre();
+            return RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }
+                .clamped(room)
+                .centre();
         }
         if kind == ObjectKind::Rug {
             // In front of the seat, between it and the speakers.
             let f = self.facing();
             let (cx, cy) = (self.seat.x + f.0 * 0.9, self.seat.y + f.1 * 0.9);
-            let c = RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0 }.clamped(room).centre();
+            let c = RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }
+                .clamped(room)
+                .centre();
             return c;
         }
         let (hw, hd) = (0.5 * w, 0.5 * d);
@@ -877,12 +966,12 @@ impl Layout {
         }
         let (seats, n_seats) = layout_points(room, self);
         let clearance = |cx: f64, cy: f64| -> f64 {
-            let o = RoomObject { kind, x: cx - hw, y: cy - hd, w, d, h: 0.0 };
+            let o = RoomObject { kind, x: cx - hw, y: cy - hd, w, d, h: 0.0, disabled: false };
             let mut m = seats[..n_seats].iter().fold(f64::INFINITY, |m, p| m.min(o.gap(p.x, p.y) - 0.4));
             for sp in &self.speakers {
                 m = m.min(o.gap(sp.pos.x, sp.pos.y) - 0.3);
             }
-            for other in self.objects.iter().filter(|o| o.kind.blocks()) {
+            for other in self.objects.iter().filter(|o| o.blocks_speakers()) {
                 let (ox, oy) = other.centre();
                 let sep_x = (cx - ox).abs() - 0.5 * (w + other.w);
                 let sep_y = (cy - oy).abs() - 0.5 * (d + other.d);
@@ -1282,6 +1371,7 @@ impl Frame {
                 w: (a.x - b.x).abs(),
                 d: (a.y - b.y).abs(),
                 h: o.h,
+                disabled: o.disabled,
             };
         }
         // Panels only affect the reflection tips, never the score the optimiser compares.
@@ -1496,6 +1586,9 @@ pub struct Analysis {
     /// Predicted bass response at the seat (power average over the listening area), 1/6-octave
     /// smoothed, on a log grid from 20 to 250 Hz: (Hz, dB), mean level over 40–160 Hz at 0 dB.
     pub curve: Vec<(f64, f64)>,
+    /// User's preference target curve on the same 20–250 Hz grid: (Hz, dB), mean over 40–160 Hz at
+    /// 0 dB so it overlays directly on [`Analysis::curve`].
+    pub target_curve: Vec<(f64, f64)>,
     /// Angle the Left/Right pair spans at the seat, degrees.
     pub stereo_angle_deg: Option<f64>,
     /// |distance(L, seat) − distance(R, seat)|, m.
@@ -1724,6 +1817,7 @@ struct BassGrid {
     fine: [f64; FINE_POINTS],
     out: [f64; OUT_POINTS],
     score_range: Range<usize>,
+    bookshelf_score_range: Range<usize>,
     norm_range: Range<usize>,
 }
 
@@ -1749,8 +1843,28 @@ impl BassGrid {
             fine,
             out,
             score_range: range_for(SCORE_LO_HZ, SCORE_HI_HZ),
+            bookshelf_score_range: range_for(BOOKSHELF_SCORE_LO_HZ, SCORE_HI_HZ),
             norm_range: range_for(NORM_LO_HZ, NORM_HI_HZ),
         }
+    }
+
+    /// Preference target curve (`TargetCurve::harman(bass_shelf_db)`) on `self.out`, shifted so
+    /// its mean over `norm_range` (40–160 Hz) is 0 dB.
+    fn target_curve(&self, bass_shelf_db: f64) -> [f64; OUT_POINTS] {
+        let shelf = if bass_shelf_db.is_finite() { bass_shelf_db.clamp(0.0, 10.0) } else { DEFAULT_BASS_SHELF_DB };
+        let t = TargetCurve::harman(shelf);
+        let mut vals = [0.0; OUT_POINTS];
+        for (dst, &f) in vals.iter_mut().zip(&self.out) {
+            *dst = t.db_at(f);
+        }
+        let nr = self.norm_range.clone();
+        if !nr.is_empty() {
+            let mean = vals[nr.clone()].iter().sum::<f64>() / (nr.end - nr.start) as f64;
+            for v in &mut vals {
+                *v -= mean;
+            }
+        }
+        vals
     }
 }
 
@@ -1906,6 +2020,7 @@ impl RoomKernel {
         pts: &[Point3],
         crossover_hz: f64,
         eq: EqPlan,
+        target_db: &[f64; OUT_POINTS],
         grid: &BassGrid,
     ) -> (f64, f64, Option<f64>, [f64; OUT_POINTS]) {
         if speakers.is_empty() {
@@ -1998,8 +2113,17 @@ impl RoomKernel {
             }
         }
 
-        score_from_powers(&area_power, &point_curves[..pts.len()], eq, grid)
+        score_from_powers(&area_power, &point_curves[..pts.len()], eq, target_db, n_subs > 0, grid)
     }
+}
+
+/// 0..1 bass quality from RMS deviation against the user's preference curve (dB).
+/// Because this scores both modal ripple and preference-shelf alignment (not just detrended
+/// flatness), its 0-point sits slightly wider than pure detrended roughness (7.5 vs 6.0 dB) so
+/// real placements retain a smooth gradient across the whole 0–100 scale.
+#[inline]
+fn target_roughness_quality(rough_db: f64) -> f64 {
+    ramp(rough_db, 1.5, 7.5)
 }
 
 /// Turn area fine power and optional per-point 1/6-oct curves into `(bass_01, rough_db,
@@ -2009,12 +2133,14 @@ fn score_from_powers(
     area_power: &[f64; FINE_POINTS],
     point_curves: &[[f64; OUT_POINTS]],
     eq: EqPlan,
+    target_db: &[f64; OUT_POINTS],
+    has_sub: bool,
     grid: &BassGrid,
 ) -> (f64, f64, Option<f64>, [f64; OUT_POINTS]) {
     let area_db = smooth_sixth_oct(area_power);
-    let sr = grid.score_range.clone();
-    let rough_db = bass_roughness(&grid.out[sr.clone()], &area_db[sr.clone()], eq);
-    let bass_01 = roughness_quality(rough_db);
+    let sr = if has_sub { grid.score_range.clone() } else { grid.bookshelf_score_range.clone() };
+    let rough_db = bass_target_roughness(&area_db[sr.clone()], &target_db[sr.clone()], eq);
+    let bass_01 = target_roughness_quality(rough_db);
 
     let consistency_01 = if point_curves.len() >= 2 {
         let p = point_curves.len() as f64;
@@ -2634,7 +2760,7 @@ fn compute_floor_reflections(
             let (zs, ze) = (sp.pos.z.max(0.0), seat.z.max(0.0));
             let t = if zs + ze > 1e-9 { zs / (zs + ze) } else { 0.5 };
             let (x, y) = (sp.pos.x + t * (seat.x - sp.pos.x), sp.pos.y + t * (seat.y - sp.pos.y));
-            let on_rug = objects.iter().any(|o| o.kind == ObjectKind::Rug && o.gap(x, y) <= 0.0);
+            let on_rug = objects.iter().any(|o| !o.disabled && o.kind == ObjectKind::Rug && o.gap(x, y) <= 0.0);
             FloorReflection { speaker: idx, x, y, on_rug }
         })
         .collect()
@@ -2677,6 +2803,7 @@ fn build_tips(
     room: RoomDims,
     scores: &Scores,
     curve: &[(f64, f64)],
+    target_curve: &[(f64, f64)],
     stereo_angle_deg: Option<f64>,
     distance_diff_m: Option<f64>,
     boundaries: &[Boundary],
@@ -2992,9 +3119,14 @@ fn build_tips(
         ));
     }
 
-    // 5. Deep cancellation dip or tall modal peak in 30–200 Hz.
-    let in_band: Vec<(f64, f64)> =
-        curve.iter().copied().filter(|&(f, _)| (SCORE_LO_HZ..=SCORE_HI_HZ).contains(&f)).collect();
+    // 5. Deep cancellation dip or tall modal peak vs the user's preference curve.
+    let lo_hz = if layout.speakers.iter().any(|s| s.role.is_sub()) { SCORE_LO_HZ } else { BOOKSHELF_SCORE_LO_HZ };
+    let in_band: Vec<(f64, f64)> = curve
+        .iter()
+        .zip(target_curve)
+        .filter(|(&(f, _), _)| (lo_hz..=SCORE_HI_HZ).contains(&f))
+        .map(|(&(f, db), &(_, t_db))| (f, db - t_db))
+        .collect();
     let dip_thr = if layout.eq == EqPlan::Full { -12.0 } else { -9.0 };
     if let Some(&(dip_f, dip_db)) = in_band.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
         if dip_db < dip_thr {
@@ -3004,12 +3136,12 @@ fn build_tips(
                 Tip::new(
                     TipKind::Warn,
                     format!(
-                        "{:.0} dB bass cancellation around {dip_f:.0} Hz. Use the Best seat or Speaker spot map to \
+                        "{:.0} dB below target around {dip_f:.0} Hz. Use the Best seat or Speaker spot map to \
                          move out of it.",
                         -dip_db
                     ),
-                    "A cancellation is missing energy: room EQ cannot fill it, and boosting only wastes amplifier \
-                     power. Moving the seat or the speaker is the fix.",
+                    "A cancellation is missing energy relative to your preference curve: room EQ cannot fill it, and \
+                     boosting only wastes amplifier power. Moving the seat or the speaker is the fix.",
                 ),
             ));
         }
@@ -3022,9 +3154,10 @@ fn build_tips(
                     Tip::new(
                         TipKind::Info,
                         format!(
-                            "+{peak_db:.0} dB bass peak around {peak_f:.0} Hz. Shift the seat, or cut it with room EQ."
+                            "+{peak_db:.0} dB above target around {peak_f:.0} Hz. Shift the seat, or cut it with room EQ."
                         ),
-                        "A room resonance (mode). Unlike a dip, a peak responds well to EQ cuts.",
+                        "A room resonance (mode) rising above your preference curve. Unlike a dip, a peak responds \
+                         well to EQ cuts.",
                     ),
                 ));
             }
@@ -3095,7 +3228,7 @@ fn build_tips(
     }
 
     // 7b. A rug under (or next to) the floor reflections of the front speakers.
-    if layout.objects.iter().any(|o| o.kind == ObjectKind::Rug) {
+    if layout.objects.iter().any(|o| !o.disabled && o.kind == ObjectKind::Rug) {
         let front: Vec<&FloorReflection> =
             floor_reflections.iter().filter(|f| is_front_main(layout.speakers[f.speaker].role)).collect();
         if !front.is_empty() && front.iter().all(|f| f.on_rug) {
@@ -3129,9 +3262,14 @@ fn build_tips(
 
     // 8. Good bass summary.
     if scores.bass >= 80.0 {
+        let shelf = layout.bass_shelf_db.clamp(0.0, 10.0);
         items.push((
             38.0,
-            Tip::new(TipKind::Good, format!("Smooth bass: ±{:.1} dB over 30–200 Hz.", scores.rough_db), ""),
+            Tip::new(
+                TipKind::Good,
+                format!("Bass tracks your +{shelf:.0} dB preference curve within ±{:.1} dB.", scores.rough_db),
+                "",
+            ),
         ));
     }
 
@@ -3172,9 +3310,10 @@ pub fn analyze(layout: &Layout) -> Analysis {
 
     let (pts_arr, n_pts) = layout_points(room, layout);
     let pts = &pts_arr[..n_pts];
+    let target_db = grid.target_curve(layout.bass_shelf_db);
 
     let (bass_01, rough_db, consistency_01, area_db) =
-        kernel.eval_bass(&layout.speakers, pts, layout.crossover_hz, layout.eq, &grid);
+        kernel.eval_bass(&layout.speakers, pts, layout.crossover_hz, layout.eq, &target_db, &grid);
 
     // Normalise curve so its mean over 40–160 Hz is 0 dB.
     let nr = grid.norm_range.clone();
@@ -3189,6 +3328,7 @@ pub fn analyze(layout: &Layout) -> Analysis {
         .zip(&area_db)
         .map(|(&f, &db)| (f, if layout.speakers.is_empty() { 0.0 } else { db - norm_mean }))
         .collect();
+    let target_curve: Vec<(f64, f64)> = grid.out.iter().zip(&target_db).map(|(&f, &db)| (f, db)).collect();
 
     let obstacles = direct_obstacles(room, &layout.objects);
     let lr_eval = find_lr(&layout.speakers)
@@ -3273,6 +3413,7 @@ pub fn analyze(layout: &Layout) -> Analysis {
         room,
         &scores,
         &curve,
+        &target_curve,
         stereo_angle_deg,
         distance_diff_m,
         &boundaries,
@@ -3285,6 +3426,7 @@ pub fn analyze(layout: &Layout) -> Analysis {
     Analysis {
         scores,
         curve,
+        target_curve,
         stereo_angle_deg,
         distance_diff_m,
         reflections,
@@ -3294,6 +3436,366 @@ pub fn analyze(layout: &Layout) -> Analysis {
         modes,
         schroeder_hz,
         tips,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public API: per-component bass breakdown (fast re-evaluation for live tweaking)
+// ---------------------------------------------------------------------------
+
+/// Precomputed per-speaker modal transfer functions for a [`Layout`], enabling sub-millisecond
+/// per-component bass overlay, leave-one-out impact, interference, and phase analysis as the
+/// user mutes/solos or tweaks gain/delay/polarity/crossover.
+#[derive(Clone, Debug)]
+pub struct PlannerBassContext {
+    source_label: String,
+    grid_fine: [f64; FINE_POINTS],
+    grid_out: [f64; OUT_POINTS],
+    score_range: Range<usize>,
+    norm_range: Range<usize>,
+    target_db: [f64; OUT_POINTS],
+    eq: EqPlan,
+    default_crossover_hz: f64,
+    align_dt: f64,
+    n_mains: usize,
+    n_subs: usize,
+    /// Speaker index in `layout.speakers`.
+    ids: Vec<usize>,
+    labels: Vec<(String, String)>,
+    is_sub: Vec<bool>,
+    /// Raw complex modal transfer function `raw[point][component][fine_bin]` (before source
+    /// crossover/delay/override factors).
+    raw: Vec<Vec<[Complex64; FINE_POINTS]>>,
+}
+
+impl PlannerBassContext {
+    /// Precompute per-component modal responses for `layout`. Returns `None` when the layout has
+    /// no bass-playing speakers.
+    pub fn new(layout: &Layout) -> Option<Self> {
+        let room = safe_room(layout.room);
+        let grid = BassGrid::new();
+        let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
+        let active_indices: Vec<usize> =
+            b_roles.iter().enumerate().filter(|(_, r)| !matches!(r, BassRole::None)).map(|(i, _)| i).collect();
+        if active_indices.is_empty() {
+            return None;
+        }
+
+        let kernel = RoomKernel::new(room, layout.rt60_s, &grid);
+        let (pts_arr, n_pts) = layout_points(room, layout);
+        let pts = &pts_arr[..n_pts];
+        let align_dt = if pts.is_empty() { 0.0 } else { sub_align_dt(pts[0], &layout.speakers) };
+        let n_modes = kernel.model.modes.len();
+
+        let mut tx = vec![0.0; kernel.nx_count];
+        let mut ty = vec![0.0; kernel.ny_count];
+        let mut tz = vec![0.0; kernel.nz_count];
+        let mut sp_shapes: Vec<Vec<f64>> = Vec::with_capacity(active_indices.len());
+        for &idx in &active_indices {
+            let mut s = vec![0.0; n_modes];
+            kernel.shapes_into(layout.speakers[idx].bass_pos(), &mut s, &mut tx, &mut ty, &mut tz);
+            sp_shapes.push(s);
+        }
+
+        let mut r_shp = vec![0.0; n_modes];
+        let mut raw = Vec::with_capacity(pts.len());
+        for &pt in pts {
+            kernel.shapes_into(pt, &mut r_shp, &mut tx, &mut ty, &mut tz);
+            let mut pt_comp = Vec::with_capacity(active_indices.len());
+            for s in &sp_shapes {
+                let mut arr = [Complex64::new(0.0, 0.0); FINE_POINTS];
+                for fi in 0..FINE_POINTS {
+                    let kr = &kernel.k_re[fi * n_modes..(fi + 1) * n_modes];
+                    let ki = &kernel.k_im[fi * n_modes..(fi + 1) * n_modes];
+                    let (mut re, mut im) = (0.0, 0.0);
+                    for m in 0..n_modes {
+                        let c = r_shp[m] * s[m];
+                        re += c * kr[m];
+                        im += c * ki[m];
+                    }
+                    arr[fi] = Complex64::new(re, im);
+                }
+                pt_comp.push(arr);
+            }
+            raw.push(pt_comp);
+        }
+
+        let raw_labels: Vec<(String, String, bool)> = active_indices
+            .iter()
+            .map(|&idx| {
+                let sp = &layout.speakers[idx];
+                if sp.role.is_sub() {
+                    ("Subwoofer".to_string(), "Sub".to_string(), true)
+                } else if sp.is_tower() {
+                    (format!("{} tower", sp.role.name()), format!("{} tower", sp.role.short()), false)
+                } else {
+                    (sp.role.name().to_string(), sp.role.short().to_string(), false)
+                }
+            })
+            .collect();
+        let labels = crate::bass_breakdown::disambiguate_labels(&raw_labels);
+        let is_sub: Vec<bool> = active_indices.iter().map(|&idx| layout.speakers[idx].role.is_sub()).collect();
+
+        let score_range = if n_subs > 0 { grid.score_range.clone() } else { grid.bookshelf_score_range.clone() };
+        let target_db = grid.target_curve(layout.bass_shelf_db);
+        let area_note = match n_pts {
+            0 | 1 => "seat".to_string(),
+            n => format!("{n} seats"),
+        };
+        let source_label = format!("Room planner · {} × {} ({area_note})", len(room.width), len(room.length));
+
+        Some(Self {
+            source_label,
+            grid_fine: grid.fine,
+            grid_out: grid.out,
+            score_range,
+            norm_range: grid.norm_range,
+            target_db,
+            eq: layout.eq,
+            default_crossover_hz: safe_xover(layout.crossover_hz),
+            align_dt,
+            n_mains,
+            n_subs,
+            ids: active_indices,
+            labels,
+            is_sub,
+            raw,
+        })
+    }
+
+    pub fn component_count(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub fn has_subs(&self) -> bool {
+        self.n_subs > 0
+    }
+
+    pub fn default_crossover_hz(&self) -> f64 {
+        self.default_crossover_hz
+    }
+
+    /// Evaluate the bass breakdown with optional per-component overrides and crossover frequency.
+    pub fn evaluate(
+        &self,
+        overrides: &[crate::bass_breakdown::ComponentOverride],
+        crossover_override: Option<f64>,
+    ) -> crate::bass_breakdown::BassBreakdown {
+        use crate::bass_breakdown::{
+            summarize_impact, summarize_interference, BassBreakdown, BassComponent, ComponentOverride,
+        };
+
+        let n_comp = self.ids.len();
+        let n_pts = self.raw.len().max(1);
+        let inv_pts = 1.0 / n_pts as f64;
+        let fc = safe_xover(crossover_override.unwrap_or(self.default_crossover_hz));
+
+        let ovs: Vec<ComponentOverride> = (0..n_comp).map(|k| overrides.get(k).copied().unwrap_or_default()).collect();
+        let active_count = ovs.iter().filter(|o| o.enabled).count();
+        let has_overrides = ovs.iter().any(|o| !o.is_default());
+
+        let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
+        let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
+        for fi in 0..FINE_POINTS {
+            let (gm, gs) = source_factors_at(self.grid_fine[fi], self.n_mains, self.n_subs, fc, self.align_dt);
+            g_main[fi] = gm;
+            g_sub[fi] = gs;
+        }
+
+        let mut ov_factors: Vec<[Complex64; FINE_POINTS]> = Vec::with_capacity(n_comp);
+        for ov in &ovs {
+            let mut arr = [Complex64::new(1.0, 0.0); FINE_POINTS];
+            if !ov.is_default() {
+                for fi in 0..FINE_POINTS {
+                    arr[fi] = ov.factor(self.grid_fine[fi]);
+                }
+            }
+            ov_factors.push(arr);
+        }
+
+        let mut base_area_pow = [0.0; FINE_POINTS];
+        let mut act_area_pow = [0.0; FINE_POINTS];
+        let mut inc_area_pow = [0.0; FINE_POINTS];
+        let mut act_pt_curves: Vec<[f64; OUT_POINTS]> = Vec::with_capacity(n_pts);
+        let mut comp_area_pow = vec![[0.0; FINE_POINTS]; n_comp];
+        let mut cmp_sum_area_pow = vec![[0.0; FINE_POINTS]; n_comp];
+        let mut phase_vs_rest: Vec<Vec<f64>> = vec![vec![f64::NAN; OUT_POINTS]; n_comp];
+
+        for (pi, pt_raw) in self.raw.iter().enumerate() {
+            let mut base_p = [Complex64::new(0.0, 0.0); FINE_POINTS];
+            let mut act_p = [Complex64::new(0.0, 0.0); FINE_POINTS];
+            let mut eff_comp: Vec<[Complex64; FINE_POINTS]> = Vec::with_capacity(n_comp);
+
+            for k in 0..n_comp {
+                let g_base = if self.is_sub[k] { &g_sub } else { &g_main };
+                let mut ec = [Complex64::new(0.0, 0.0); FINE_POINTS];
+                for fi in 0..FINE_POINTS {
+                    let b = pt_raw[k][fi] * g_base[fi];
+                    base_p[fi] += b;
+                    let e = b * ov_factors[k][fi];
+                    ec[fi] = e;
+                    comp_area_pow[k][fi] += e.norm_sqr() * inv_pts;
+                    if ovs[k].enabled {
+                        act_p[fi] += e;
+                        inc_area_pow[fi] += e.norm_sqr() * inv_pts;
+                    }
+                }
+                eff_comp.push(ec);
+            }
+
+            let mut pt_act_pow = [0.0; FINE_POINTS];
+            for fi in 0..FINE_POINTS {
+                base_area_pow[fi] += base_p[fi].norm_sqr() * inv_pts;
+                let pw = act_p[fi].norm_sqr();
+                pt_act_pow[fi] = pw;
+                act_area_pow[fi] += pw * inv_pts;
+            }
+            if active_count > 0 && n_pts >= 2 {
+                act_pt_curves.push(smooth_sixth_oct(&pt_act_pow));
+            }
+
+            for k in 0..n_comp {
+                let has_cmp = (ovs[k].enabled && active_count >= 2) || (!ovs[k].enabled && active_count >= 1);
+                if !has_cmp {
+                    continue;
+                }
+                let mut rest_or_with = [Complex64::new(0.0, 0.0); FINE_POINTS];
+                for fi in 0..FINE_POINTS {
+                    let v = if ovs[k].enabled { act_p[fi] - eff_comp[k][fi] } else { act_p[fi] + eff_comp[k][fi] };
+                    rest_or_with[fi] = v;
+                    cmp_sum_area_pow[k][fi] += v.norm_sqr() * inv_pts;
+                }
+                if pi == 0 {
+                    // Seat-centre relative phase smoothed over the same 5-bin 1/6-octave window.
+                    let rest: &[Complex64; FINE_POINTS] = if ovs[k].enabled { &rest_or_with } else { &act_p };
+                    let mut ph = vec![f64::NAN; OUT_POINTS];
+                    for i in 0..OUT_POINTS {
+                        let (mut sr, mut si, mut pa, mut pb) = (0.0, 0.0, 0.0, 0.0);
+                        for j in 0..5 {
+                            let a = eff_comp[k][i + j];
+                            let b = rest[i + j];
+                            let x = a * b.conj();
+                            sr += x.re;
+                            si += x.im;
+                            pa += a.norm_sqr();
+                            pb += b.norm_sqr();
+                        }
+                        let max_p = pa.max(pb);
+                        if max_p > 1e-28 && pa >= max_p * 1e-3 && pb >= max_p * 1e-3 && sr * sr + si * si > 1e-36 {
+                            ph[i] = si.atan2(sr).to_degrees();
+                        }
+                    }
+                    phase_vs_rest[k] = ph;
+                }
+            }
+        }
+
+        let base_db_raw = smooth_sixth_oct(&base_area_pow);
+        let nr = self.norm_range.clone();
+        let norm_mean =
+            if nr.is_empty() { 0.0 } else { base_db_raw[nr.clone()].iter().sum::<f64>() / (nr.end - nr.start) as f64 };
+        let shift = |arr: &[f64; OUT_POINTS]| -> Vec<f64> { arr.iter().map(|&v| v - norm_mean).collect() };
+
+        let baseline_sum_db = shift(&base_db_raw);
+        let sr = self.score_range.clone();
+        let baseline_roughness_db =
+            bass_target_roughness(&baseline_sum_db[sr.clone()], &self.target_db[sr.clone()], self.eq);
+
+        let (coherent_sum_db, power_sum_db, interference_db, spread_db, roughness_db) = if active_count > 0 {
+            let act_db = shift(&smooth_sixth_oct(&act_area_pow));
+            let pwr_db = shift(&smooth_sixth_oct(&inc_area_pow));
+            let interf: Vec<f64> = act_db.iter().zip(&pwr_db).map(|(c, p)| c - p).collect();
+            let spread = (act_pt_curves.len() >= 2).then(|| {
+                let lo = (0..OUT_POINTS)
+                    .map(|i| act_pt_curves.iter().map(|c| c[i] - norm_mean).fold(f64::INFINITY, f64::min))
+                    .collect();
+                let hi = (0..OUT_POINTS)
+                    .map(|i| act_pt_curves.iter().map(|c| c[i] - norm_mean).fold(f64::NEG_INFINITY, f64::max))
+                    .collect();
+                (lo, hi)
+            });
+            let rough = bass_target_roughness(&act_db[sr.clone()], &self.target_db[sr.clone()], self.eq);
+            (act_db, pwr_db, interf, spread, rough)
+        } else {
+            let nans = vec![f64::NAN; OUT_POINTS];
+            (nans.clone(), nans.clone(), nans, None, 0.0)
+        };
+
+        let band = (self.grid_out[sr.start], self.grid_out[sr.end.saturating_sub(1)]);
+        let grid_vec = self.grid_out.to_vec();
+        let (mean_interference_db, worst_cancellation) = summarize_interference(&grid_vec, &interference_db, band);
+
+        let mut components = Vec::with_capacity(n_comp);
+        for k in 0..n_comp {
+            let curve_db = shift(&smooth_sixth_oct(&comp_area_pow[k]));
+            let has_cmp = (ovs[k].enabled && active_count >= 2) || (!ovs[k].enabled && active_count >= 1);
+            let (compare_sum_db, impact_db, roughness_delta_db) = if has_cmp {
+                let cmp_db = shift(&smooth_sixth_oct(&cmp_sum_area_pow[k]));
+                let cmp_rough = bass_target_roughness(&cmp_db[sr.clone()], &self.target_db[sr.clone()], self.eq);
+                let impact: Vec<f64> = if ovs[k].enabled {
+                    coherent_sum_db.iter().zip(&cmp_db).map(|(a, b)| a - b).collect()
+                } else {
+                    cmp_db.iter().zip(&coherent_sum_db).map(|(a, b)| a - b).collect()
+                };
+                let r_delta = if ovs[k].enabled { roughness_db - cmp_rough } else { cmp_rough - roughness_db };
+                (cmp_db, impact, Some(r_delta))
+            } else {
+                let nans = vec![f64::NAN; OUT_POINTS];
+                (nans.clone(), nans, None)
+            };
+
+            let (worst_cancel, best_boost, verdict) =
+                summarize_impact(&grid_vec, &impact_db, band, ovs[k].enabled, active_count, roughness_delta_db);
+
+            let base_delay_ms = if self.is_sub[k] && self.align_dt > 0.0 {
+                self.align_dt * 1e3
+            } else if !self.is_sub[k] && self.align_dt < 0.0 {
+                -self.align_dt * 1e3
+            } else {
+                0.0
+            };
+
+            components.push(BassComponent {
+                id: self.ids[k],
+                label: self.labels[k].0.clone(),
+                short_label: self.labels[k].1.clone(),
+                is_sub: self.is_sub[k],
+                enabled: ovs[k].enabled,
+                overrides: ovs[k],
+                base_delay_ms,
+                base_gain_db: 0.0,
+                base_invert: false,
+                curve_db,
+                compare_sum_db,
+                impact_db,
+                phase_vs_rest_deg: phase_vs_rest[k].clone(),
+                roughness_delta_db,
+                worst_cancel,
+                best_boost,
+                verdict,
+            });
+        }
+
+        BassBreakdown {
+            source_label: self.source_label.clone(),
+            grid: grid_vec,
+            band,
+            crossover_hz: (self.n_subs > 0).then_some(fc),
+            active_count,
+            has_overrides,
+            coherent_sum_db,
+            power_sum_db,
+            interference_db,
+            baseline_sum_db,
+            spread_db,
+            target_db: Some(self.target_db.to_vec()),
+            roughness_db,
+            baseline_roughness_db,
+            mean_interference_db,
+            worst_cancellation,
+            components,
+            note: None,
+        }
     }
 }
 
@@ -3367,7 +3869,12 @@ impl MapMask {
                 wall_gap_m: 0.3,
                 keep_out: layout.speakers.iter().map(|sp| (sp.pos.x, sp.pos.y, 0.6)).collect(),
                 mirror: None,
-                objects: layout.objects.iter().copied().filter(|o| o.kind.blocks_seat()).collect(),
+                objects: layout
+                    .objects
+                    .iter()
+                    .copied()
+                    .filter(|o| o.blocks_seat_for(layout.seat.z, layout.seat_style))
+                    .collect(),
                 object_gap_m: OBJECT_SEAT_GAP_M,
                 item_z: layout.seat.z,
                 mirror_z: layout.seat.z,
@@ -3388,7 +3895,7 @@ impl MapMask {
                     wall_gap_m: 0.1,
                     keep_out: vec![(seat.x, seat.y, 0.7)],
                     mirror: partner.map(|_| (layout.seat, layout.mirror_axis())),
-                    objects: layout.objects.iter().copied().filter(|o| o.kind.blocks()).collect(),
+                    objects: layout.objects.iter().copied().filter(|o| o.blocks_speakers()).collect(),
                     object_gap_m: OBJECT_SPEAKER_GAP_M,
                     item_z: sp.pos.z,
                     mirror_z,
@@ -3665,7 +4172,10 @@ fn heatmap_seat(layout: &Layout, room: RoomDims, xs: &[f64], ys: &[f64], cancel:
     let obstacles = direct_obstacles(room, &layout.objects);
     let obstacles_ref = &obstacles;
     let has_speakers = !layout.speakers.is_empty();
+    let has_sub = n_subs > 0;
     let eq = layout.eq;
+    let target_db = grid.target_curve(layout.bass_shelf_db);
+    let target_db_ref = &target_db;
 
     let n_threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(ny).max(1);
     let chunk_rows = ny.div_ceil(n_threads);
@@ -3756,7 +4266,7 @@ fn heatmap_seat(layout: &Layout, room: RoomDims, xs: &[f64], ys: &[f64], cancel:
                         }
 
                         let (bass_01, _, consistency_01, _) =
-                            score_from_powers(&area_pw, &pt_curves[..n_area], eq, grid_ref);
+                            score_from_powers(&area_pw, &pt_curves[..n_area], eq, target_db_ref, has_sub, grid_ref);
                         let image_01 = lr.map(|(lp, rp)| image_from_lr(room, cell, lp, rp, obstacles_ref).0);
                         let los_01 =
                             direct_los_factor(room, cell, &layout.speakers, |k| layout.speakers[k].pos, obstacles_ref);
@@ -3880,7 +4390,10 @@ fn heatmap_seat_general(
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));
     let obstacles = direct_obstacles(room, &layout.objects);
     let obstacles_ref = &obstacles;
+    let has_sub = n_subs > 0;
     let eq = layout.eq;
+    let target_db = grid.target_curve(layout.bass_shelf_db);
+    let target_db_ref = &target_db;
 
     let n_threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(ny).max(1);
     let chunk_rows = ny.div_ceil(n_threads);
@@ -3947,7 +4460,8 @@ fn heatmap_seat_general(
                                 pt_curves[pi] = smooth_sixth_oct(&pt_pw);
                             }
                         }
-                        let (bass_01, _, consistency_01, _) = score_from_powers(&area_pw, &pt_curves[..np], eq, grid);
+                        let (bass_01, _, consistency_01, _) =
+                            score_from_powers(&area_pw, &pt_curves[..np], eq, target_db_ref, has_sub, grid);
                         let image_01 = lr.map(|(lp, rp)| image_from_lr(room, cell, lp, rp, obstacles_ref).0);
                         let los_01 =
                             direct_los_factor(room, cell, &layout.speakers, |k| layout.speakers[k].pos, obstacles_ref);
@@ -4121,7 +4635,10 @@ fn heatmap_speaker(
     let lr_idx = find_lr(&layout.speakers);
     let obstacles = direct_obstacles(room, &layout.objects);
     let obstacles_ref = &obstacles;
+    let has_sub = n_subs > 0;
     let eq = layout.eq;
+    let target_db = grid.target_curve(layout.bass_shelf_db);
+    let target_db_ref = &target_db;
     let same_mir = mir_sp.is_some_and(|m| (m.bass_z() - sp.bass_z()).abs() < 1e-9 && mir_bass == sp_bass);
 
     let sp_bass_z = sp.bass_z();
@@ -4479,7 +4996,7 @@ fn heatmap_speaker(
                             }
 
                             let (bass_01, _, consistency_01, _) =
-                                score_from_powers(&area_pw, &pt_curves[..n_pts], eq, grid_ref);
+                                score_from_powers(&area_pw, &pt_curves[..n_pts], eq, target_db_ref, has_sub, grid_ref);
 
                             let pos_of = |idx: usize| -> Point3 {
                                 if idx == index {
@@ -4621,7 +5138,10 @@ fn heatmap_speaker_general(
     let lr_idx = find_lr(&layout.speakers);
     let obstacles = direct_obstacles(room, &layout.objects);
     let obstacles_ref = &obstacles;
+    let has_sub = n_subs > 0;
     let eq = layout.eq;
+    let target_db = grid.target_curve(layout.bass_shelf_db);
+    let target_db_ref = &target_db;
     let sp_bass_z = sp.bass_z();
     let mir_bass_z = mir_sp.map_or(sp_bass_z, |m| m.bass_z());
 
@@ -4899,7 +5419,7 @@ fn heatmap_speaker_general(
                             }
 
                             let (bass_01, _, consistency_01, _) =
-                                score_from_powers(&area_pw, &pt_curves[..n_pts], eq, grid);
+                                score_from_powers(&area_pw, &pt_curves[..n_pts], eq, target_db_ref, has_sub, grid);
                             let pos_of = |idx: usize| -> Point3 {
                                 if idx == index {
                                     p_new
@@ -5267,8 +5787,9 @@ fn eval_overall_with_kernel(layout: &Layout, kernel: &RoomKernel, grid: &BassGri
     let room = kernel.model.room;
     let seat = room.clamp(layout.seat, 0.05);
     let (pts_arr, n_pts) = layout_points(room, layout);
+    let target_db = grid.target_curve(layout.bass_shelf_db);
     let (bass_01, _, consistency_01, _) =
-        kernel.eval_bass(&layout.speakers, &pts_arr[..n_pts], layout.crossover_hz, layout.eq, grid);
+        kernel.eval_bass(&layout.speakers, &pts_arr[..n_pts], layout.crossover_hz, layout.eq, &target_db, grid);
     let obstacles = direct_obstacles(room, &layout.objects);
     let image_01 = find_lr(&layout.speakers)
         .map(|(li, ri)| image_from_lr(room, seat, layout.speakers[li].pos, layout.speakers[ri].pos, &obstacles).0);
@@ -5432,10 +5953,11 @@ const OBJECT_SEAT_GAP_M: f64 = 0.3;
 /// Clearance kept between a blocking object and a speaker's reference point / cabinet, m.
 const OBJECT_SPEAKER_GAP_M: f64 = 0.12;
 
-/// Whether `sp`'s cabinet keeps clear of every blocking object.
+/// Whether `sp`'s cabinet keeps clear of every active blocking object.
 fn speaker_clear_of_objects(objects: &[RoomObject], seat: Point3, sp: &PlannedSpeaker) -> bool {
     let p = sp.pos;
-    let clear = |x: f64, y: f64, r: f64| objects.iter().filter(|o| o.kind.blocks()).all(|o| o.gap(x, y) >= r - 1e-9);
+    let clear =
+        |x: f64, y: f64, r: f64| objects.iter().filter(|o| o.blocks_speakers()).all(|o| o.gap(x, y) >= r - 1e-9);
     if sp.role.is_sub() {
         return clear(p.x, p.y, (0.5 * sp.depth()).max(OBJECT_SPEAKER_GAP_M));
     }
@@ -5444,16 +5966,19 @@ fn speaker_clear_of_objects(objects: &[RoomObject], seat: Point3, sp: &PlannedSp
     [0.0, 0.5, 1.0].iter().all(|&t| clear(p.x - u.0 * d * t, p.y - u.1 * d * t, OBJECT_SPEAKER_GAP_M))
 }
 
-/// Whether everything [`optimize`] may move keeps clear of the blocking objects.
+/// Whether everything [`optimize`] may move keeps clear of the active blocking objects.
 fn movable_clear_of_objects(layout: &Layout, room: RoomDims, what: OptimizeWhat) -> bool {
-    if !layout.objects.iter().any(|o| o.kind.blocks()) {
+    if !layout.objects.iter().any(|o| o.blocks_speakers()) {
         return true;
     }
     if what.seat {
         let (pts, n) = layout_points(room, layout);
-        let blocked = pts[..n]
-            .iter()
-            .any(|p| layout.objects.iter().any(|o| o.kind.blocks_seat() && o.gap(p.x, p.y) < OBJECT_SEAT_GAP_M - 1e-9));
+        let blocked = pts[..n].iter().any(|p| {
+            layout
+                .objects
+                .iter()
+                .any(|o| o.blocks_seat_for(p.z, layout.seat_style) && o.gap(p.x, p.y) < OBJECT_SEAT_GAP_M - 1e-9)
+        });
         if blocked {
             return false;
         }
@@ -6553,8 +7078,9 @@ mod tests {
             *dst = (v * bookshelf_hp(f)).norm_sqr();
         }
         let ref_db = smooth_sixth_oct(&ref_pw);
+        let target_db = grid.target_curve(DEFAULT_BASS_SHELF_DB);
         let (_, _, _, k_db) =
-            kernel.eval_bass(&[PlannedSpeaker::new(Role::Left, sp)], &[rcv], 80.0, EqPlan::None, &grid);
+            kernel.eval_bass(&[PlannedSpeaker::new(Role::Left, sp)], &[rcv], 80.0, EqPlan::None, &target_db, &grid);
         let max_err = ref_db.iter().zip(&k_db).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
         assert!(max_err < 1e-11, "max err = {max_err}");
     }
@@ -7354,7 +7880,7 @@ mod tests {
 
     #[test]
     fn objects_have_edges_gaps_and_stay_in_the_room() {
-        let bed = RoomObject { kind: ObjectKind::Bed, x: 1.0, y: 2.0, w: 1.6, d: 2.0, h: 0.0 };
+        let bed = RoomObject { kind: ObjectKind::Bed, x: 1.0, y: 2.0, w: 1.6, d: 2.0, h: 0.0, disabled: false };
         assert_eq!(bed.centre(), (1.8, 3.0));
         assert!((bed.gap(1.8, 3.0) + 0.8).abs() < 1e-12, "inside: minus the distance to the nearest edge");
         assert!((bed.gap(0.5, 3.0) - 0.5).abs() < 1e-12);
@@ -7380,7 +7906,7 @@ mod tests {
         for kind in ObjectKind::ALL {
             let (cx, cy) = lay.spot_for_object(kind);
             let (w, d) = kind.default_size();
-            let o = RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0 };
+            let o = RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false };
             let r = lay.room;
             assert!(
                 o.x >= -1e-9 && o.y >= -1e-9 && o.x + o.w <= r.width + 1e-9 && o.y + o.d <= r.length + 1e-9,
@@ -7474,7 +8000,15 @@ mod tests {
         assert!(f.y > sp.y && f.y < lay.seat.y && !f.on_rug);
         let mid = ((sp.x + lay.seat.x) / 2.0, (sp.y + lay.seat.y) / 2.0);
         assert!(((f.x - sp.x).hypot(f.y - sp.y) - (mid.0 - sp.x).hypot(mid.1 - sp.y)).abs() < 0.2);
-        lay.objects.push(RoomObject { kind: ObjectKind::Rug, x: 0.25, y: f.y - 0.7, w: 4.0, d: 1.4, h: 0.0 });
+        lay.objects.push(RoomObject {
+            kind: ObjectKind::Rug,
+            x: 0.25,
+            y: f.y - 0.7,
+            w: 4.0,
+            d: 1.4,
+            h: 0.0,
+            disabled: false,
+        });
         let rug = analyze(&lay);
         assert!(rug.floor_reflections.iter().all(|f| f.on_rug));
         assert!(rug.tips.iter().any(|t| t.text.contains("The rug covers")));
@@ -7916,7 +8450,15 @@ mod tests {
         // Place a tall cabinet midway between speaker 0 and its left-wall bounce point.
         let mx = 0.5 * (flat.speakers[0].pos.x + left_refl.x);
         let my = 0.5 * (flat.speakers[0].pos.y + left_refl.y);
-        flat.objects.push(RoomObject { kind: ObjectKind::Cabinet, x: mx - 0.2, y: my - 0.2, w: 0.4, d: 0.4, h: 1.8 });
+        flat.objects.push(RoomObject {
+            kind: ObjectKind::Cabinet,
+            x: mx - 0.2,
+            y: my - 0.2,
+            w: 0.4,
+            d: 0.4,
+            h: 1.8,
+            disabled: false,
+        });
         let a_blocked = analyze(&flat);
         assert!(
             !a_blocked.reflections.iter().any(|r| r.speaker == 0 && r.wall == Wall::Left),
@@ -7997,5 +8539,140 @@ mod tests {
         assert!(cabinet_fits(sloped, lay.seat, &sp_fitted), "fit_cabinet must restore roof clearance");
         let mask = MapMask::new(&lay, MapKind::Speaker { index: 0, mirror: false }).unwrap();
         assert!(mask.margin(1.5, 1.1) < 0.0, "MapMask must also exclude rear-clipped roof spot");
+    }
+
+    #[test]
+    fn disabled_furniture_is_ignored_by_placement_acoustics_and_los() {
+        let mut lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
+        let base_analysis = analyze(&lay);
+        let cancel = AtomicBool::new(false);
+        let base_ac = crate::acoustics::simulate(&lay, &crate::acoustics::SimOptions::default(), &cancel).unwrap();
+
+        // Put a tall cabinet directly between Left speaker and seat, and a bed under the seat.
+        let l = lay.speakers[0].pos;
+        let s = lay.seat;
+        let mut cab = RoomObject::new(ObjectKind::Cabinet, 0.5 * (l.x + s.x), 0.5 * (l.y + s.y));
+        cab.h = 2.0;
+        let bed = RoomObject::new(ObjectKind::Bed, s.x, s.y);
+        lay.objects.push(cab);
+        lay.objects.push(bed);
+
+        assert!(blocked_by_objects(&lay), "active furniture must block placement");
+        let blocked_analysis = analyze(&lay);
+        assert!(!blocked_analysis.occluded.is_empty(), "active tall cabinet must occlude Left speaker");
+        let active_mask = MapMask::new(&lay, MapKind::Seat).unwrap();
+        assert!(active_mask.margin(s.x, s.y) < 0.0, "active bed must mask seat spot");
+
+        // Disable both objects: analysis, MapMask, blocked_by_objects, and 3D acoustics should match bare room.
+        for o in &mut lay.objects {
+            o.disabled = true;
+        }
+        assert!(!blocked_by_objects(&lay), "disabled furniture must not block Auto-place");
+        let disabled_analysis = analyze(&lay);
+        assert!(disabled_analysis.occluded.is_empty(), "disabled cabinet must not occlude");
+        assert!((disabled_analysis.scores.overall - base_analysis.scores.overall).abs() < 1e-9);
+        let disabled_mask = MapMask::new(&lay, MapKind::Seat).unwrap();
+        assert!(disabled_mask.margin(s.x, s.y) >= 0.0, "disabled bed must allow seat spot on map");
+
+        let disabled_ac = crate::acoustics::simulate(&lay, &crate::acoustics::SimOptions::default(), &cancel).unwrap();
+        assert!((disabled_ac.rt_mid() - base_ac.rt_mid()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn bass_rating_follows_user_preference_curve() {
+        let mut lay_flat = Layout::preset(living_room(), LayoutPreset::StereoSub);
+        lay_flat.bass_shelf_db = 0.0;
+        let a0 = analyze(&lay_flat);
+
+        let mut lay_warm = lay_flat.clone();
+        lay_warm.bass_shelf_db = 8.0;
+        let a8 = analyze(&lay_warm);
+
+        assert_eq!(a0.target_curve.len(), a0.curve.len());
+        assert_eq!(a8.target_curve.len(), a8.curve.len());
+        // Higher bass shelf tilts target curve higher at 30 Hz relative to 200 Hz.
+        let t0_30 = a0.target_curve.iter().find(|&&(f, _)| f >= 30.0).unwrap().1;
+        let t0_200 = a0.target_curve.iter().rfind(|&&(f, _)| f <= 200.0).unwrap().1;
+        let t8_30 = a8.target_curve.iter().find(|&&(f, _)| f >= 30.0).unwrap().1;
+        let t8_200 = a8.target_curve.iter().rfind(|&&(f, _)| f <= 200.0).unwrap().1;
+        assert!((t8_30 - t8_200) > (t0_30 - t0_200) + 4.0);
+        // Changing preference curve changes the bass rating.
+        assert!((a0.scores.rough_db - a8.scores.rough_db).abs() > 0.1);
+    }
+
+    #[test]
+    fn planner_bass_breakdown_matches_analyze_and_separates_towers_and_subs() {
+        let mut lay = Layout::preset(living_room(), LayoutPreset::StereoTwoSubs);
+        for sp in &mut lay.speakers {
+            if !sp.role.is_sub() {
+                sp.kind = SpeakerKind::Tower;
+            }
+        }
+        let a = analyze(&lay);
+        let ctx = PlannerBassContext::new(&lay).unwrap();
+        let bd = ctx.evaluate(&[], None);
+
+        assert_eq!(bd.components.len(), 4);
+        assert_eq!(bd.components[0].label, "Left tower");
+        assert_eq!(bd.components[1].label, "Right tower");
+        assert_eq!(bd.components[2].label, "Sub 1");
+        assert_eq!(bd.components[3].label, "Sub 2");
+        assert!((bd.roughness_db - a.scores.rough_db).abs() < 1e-9);
+        for ((&(_, expected), &got), &base) in a.curve.iter().zip(&bd.coherent_sum_db).zip(&bd.baseline_sum_db) {
+            assert!((expected - got).abs() < 1e-9, "sum mismatch: expected {expected}, got {got}");
+            assert!((expected - base).abs() < 1e-9);
+        }
+
+        // Muting one sub updates coherent_sum_db to match compare_sum_db of that sub.
+        let mut ovs = vec![crate::bass_breakdown::ComponentOverride::default(); 4];
+        ovs[3].enabled = false;
+        let muted = ctx.evaluate(&ovs, None);
+        assert_eq!(muted.active_count, 3);
+        for (&a_v, &b_v) in muted.coherent_sum_db.iter().zip(&bd.components[3].compare_sum_db) {
+            assert!((a_v - b_v).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn head_position_allows_desk_below_ears_but_keeps_speakers_and_tall_desks_blocked() {
+        let mut lay = Layout::preset(living_room(), LayoutPreset::Stereo);
+        let s = lay.seat; // z = 1.1 m
+        lay.objects.push(RoomObject::new(ObjectKind::Desk, s.x, s.y)); // default h = 0.75 m
+
+        // Default Chair / Sofa mode: desk blocks the seat.
+        assert_eq!(lay.seat_style, SeatStyle::Seat);
+        assert!(blocked_by_objects(&lay), "chair/sofa must be blocked by desk");
+        assert!(MapMask::new(&lay, MapKind::Seat).unwrap().margin(s.x, s.y) < 0.0);
+
+        // Head position mode with ears (1.1 m) above desk top (0.75 m): desk does not block head.
+        lay.seat_style = SeatStyle::Head;
+        assert!(!blocked_by_objects(&lay), "head above desk top must not be blocked");
+        assert!(MapMask::new(&lay, MapKind::Seat).unwrap().margin(s.x, s.y) >= 0.0);
+
+        // Standing desk at or above ear height still blocks the head.
+        lay.objects[0].h = 1.2;
+        assert!(blocked_by_objects(&lay), "desk taller than ear height must block head");
+        assert!(MapMask::new(&lay, MapKind::Seat).unwrap().margin(s.x, s.y) < 0.0);
+        lay.objects[0].h = 0.0; // back to default 0.75 m
+
+        // Speakers are still kept off the desk in Head position mode.
+        let sp = lay.speakers[0].pos;
+        lay.objects.push(RoomObject::new(ObjectKind::Desk, sp.x, sp.y));
+        assert!(blocked_by_objects(&lay), "speakers must stay blocked by desk even in head mode");
+        assert!(MapMask::new(&lay, MapKind::Speaker { index: 0, mirror: false }).unwrap().margin(sp.x, sp.y) < 0.0);
+        lay.objects.pop();
+
+        // Other blocking furniture (e.g. a bed) still blocks in Head position mode.
+        lay.objects[0] = RoomObject::new(ObjectKind::Bed, s.x, s.y);
+        assert!(blocked_by_objects(&lay), "bed must still block in head mode");
+        assert!(MapMask::new(&lay, MapKind::Seat).unwrap().margin(s.x, s.y) < 0.0);
+
+        // Serde round-trip and missing-field default compatibility.
+        let json = serde_json::to_string(&lay).unwrap();
+        let back: Layout = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.seat_style, SeatStyle::Head);
+        let old_json = json.replace("\"seat_style\":\"Head\",", "");
+        let old: Layout = serde_json::from_str(&old_json).unwrap();
+        assert_eq!(old.seat_style, SeatStyle::Seat);
     }
 }

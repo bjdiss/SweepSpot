@@ -7,8 +7,8 @@ use crate::plot::{self, channel_color, RoomMarker, TargetMode, View};
 use crate::session::TakeKind;
 use crate::settings::Settings;
 use crate::{
-    AppWindow, BestPick, ChipItem, CrossoverOption, HintItem, LegendItem, PartItem, PositionItem, SettingRow,
-    SpeakerCard,
+    AppWindow, BestPick, ChipItem, CompareDeltaChip, CrossoverOption, HintItem, LegendItem, PartItem, PositionItem,
+    RoomPlaceChip, SettingRow, SpeakerCard, StashedItem,
 };
 use slint::{ComponentHandle, SharedString, Weak};
 use sph_core::assess::{bass_members, mic_pattern, ComponentKind, SystemView};
@@ -17,10 +17,7 @@ use sph_core::crossover::CrossoverRecommendation;
 use sph_core::groupdelay::{longest_ringing, ringing_decays, Ringing, TimeFrequencyMap, BASS_TF, RINGING_DROP_DB};
 use sph_core::insights::{bass_grid, HintKind, SpeakerReport};
 use sph_core::ranking::Verdict;
-use sph_core::room::{
-    bass_map, describe_move, fit, BassMap, Ceiling, CutoutCorner, Footprint, Geometry, MapRequest, Point3,
-    PredictMember,
-};
+use sph_core::room::{bass_map, fit, BassMap, Ceiling, Geometry, MapRequest, Point3, PredictMember};
 use sph_core::score::{EqPlan, RINGING_BAD_MS, RINGING_GOOD_MS, SW_BASS, SW_REFLECTIONS, SW_RINGING, SW_TONAL};
 use sph_core::stereo_sub::{phase_deg_at_hz, StereoSubKind};
 use sph_core::sum::{MemberCfg, Xover};
@@ -57,10 +54,25 @@ fn pct(p: f64) -> String {
 // Ranking helpers
 // ------------------------------------------------------------------------------------------
 
-/// Every output channel measured in any position, with its label, in channel order.
+/// Indices in `st.positions` of all non-hidden (active) positions.
+pub fn active_indices(st: &State) -> Vec<usize> {
+    st.positions.iter().enumerate().filter(|(_, p)| !p.hidden).map(|(i, _)| i).collect()
+}
+
+/// Visible row index in the active Positions list for `pos_id`, if active.
+pub fn visible_index(st: &State, pos_id: usize) -> Option<usize> {
+    active_indices(st).iter().position(|&i| i == pos_id)
+}
+
+/// Number of active (non-hidden) positions.
+pub fn active_count(st: &State) -> usize {
+    st.positions.iter().filter(|p| !p.hidden).count()
+}
+
+/// Every output channel measured in any active position, with its label, in channel order.
 pub fn all_channels(st: &State) -> Vec<(usize, String)> {
     let mut map: BTreeMap<usize, String> = BTreeMap::new();
-    for p in &st.positions {
+    for p in st.positions.iter().filter(|p| !p.hidden) {
         for s in &p.report().speakers {
             map.entry(s.channel).or_insert_with(|| s.label.clone());
         }
@@ -76,10 +88,10 @@ fn focus_score(p: &Position, focus: Option<usize>) -> Option<f64> {
     }
 }
 
-/// Best position for one speaker by its own score (earliest wins ties).
+/// Best active position for one speaker by its own score (earliest wins ties).
 fn best_by_speaker(st: &State, channel: usize) -> Option<usize> {
     let mut best: Option<(usize, f64)> = None;
-    for (i, p) in st.positions.iter().enumerate() {
+    for (i, p) in st.positions.iter().enumerate().filter(|(_, p)| !p.hidden) {
         if let Some(s) = p.speaker_score(channel) {
             if best.is_none_or(|(_, b)| s > b + 1e-9) {
                 best = Some((i, s));
@@ -90,29 +102,52 @@ fn best_by_speaker(st: &State, channel: usize) -> Option<usize> {
 }
 
 fn count_with(st: &State, channel: usize) -> usize {
-    st.positions.iter().filter(|p| p.speaker(channel).is_some()).count()
+    st.positions.iter().filter(|p| !p.hidden && p.speaker(channel).is_some()).count()
 }
 
-/// The best position in the current focus, if there is anything to compare.
+/// The best active position in the current focus, if there is anything to compare.
 pub fn best_index(st: &State) -> Option<usize> {
     match st.focus {
-        None if st.positions.len() >= 2 => st.ranking.ranked.as_ref().map(|r| r.leader),
+        None if active_count(st) >= 2 => st.ranking.ranked.as_ref().map(|r| r.leader),
         None => None,
         Some(ch) => (count_with(st, ch) >= 2).then(|| best_by_speaker(st, ch)).flatten(),
     }
 }
 
-/// The overall leader (whole positions), if there are at least two.
-fn leader(st: &State) -> Option<usize> {
-    (st.positions.len() >= 2).then(|| st.ranking.ranked.as_ref().map(|r| r.leader)).flatten()
+/// The overall active leader (whole positions), if there are at least two.
+pub fn leader(st: &State) -> Option<usize> {
+    (active_count(st) >= 2).then(|| st.ranking.ranked.as_ref().map(|r| r.leader)).flatten()
 }
 
 fn best_for(st: &State, channel: usize) -> Option<usize> {
     (count_with(st, channel) >= 2).then(|| best_by_speaker(st, channel)).flatten()
 }
 
+pub fn prev_active(st: &State, i: usize) -> Option<usize> {
+    (0..i).rev().find(|&j| !st.positions[j].hidden)
+}
+
 fn prev_with(st: &State, i: usize, channel: usize) -> Option<usize> {
-    (0..i).rev().find(|&j| st.positions[j].speaker(channel).is_some())
+    (0..i).rev().find(|&j| !st.positions[j].hidden && st.positions[j].speaker(channel).is_some())
+}
+
+/// Active positions eligible as a comparison baseline (every active position other than `selected`).
+pub fn compare_dropdown_targets(st: &State) -> Vec<usize> {
+    st.positions.iter().enumerate().filter(|(i, p)| !p.hidden && st.selected != Some(*i)).map(|(i, _)| i).collect()
+}
+
+/// Effective comparison baseline position `B` for the currently selected position `A`.
+pub fn effective_compare(st: &State) -> Option<usize> {
+    let sel = st.selected.filter(|&s| s < st.positions.len() && !st.positions[s].hidden)?;
+    if let Some(c) = st.compare.filter(|&c| c < st.positions.len() && !st.positions[c].hidden && c != sel) {
+        return Some(c);
+    }
+    if st.settings.compare_best {
+        if let Some(b) = leader(st).filter(|&b| b != sel) {
+            return Some(b);
+        }
+    }
+    None
 }
 
 /// Two scores differ by more than their noise (90 % one-sided).
@@ -165,15 +200,18 @@ pub(crate) fn short_label(s: &SpeakerReport) -> String {
 
 pub fn push_positions(ui: &AppWindow, st: &State) {
     hide_tip(ui);
+    let active_n = active_count(st);
     let best = best_index(st);
+    let eff_cmp = effective_compare(st);
     let tied: Vec<usize> = match (st.focus, &st.ranking.ranked) {
-        (None, Some(r)) if st.positions.len() >= 2 && r.tied.len() > 1 => r.tied.clone(),
+        (None, Some(r)) if active_n >= 2 && r.tied.len() > 1 => r.tied.clone(),
         _ => Vec::new(),
     };
     let items: Vec<PositionItem> = st
         .positions
         .iter()
         .enumerate()
+        .filter(|(_, p)| !p.hidden)
         .map(|(i, p)| {
             let chips: Vec<ChipItem> = p
                 .report()
@@ -224,7 +262,7 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
                 .collect();
             let score = focus_score(p, st.focus);
             let delta = match st.focus {
-                None => (i > 0).then(|| p.score().zip(st.positions[i - 1].score()).map(|(a, b)| a - b)).flatten(),
+                None => prev_active(st, i).and_then(|j| p.score().zip(st.positions[j].score()).map(|(a, b)| a - b)),
                 Some(ch) => score
                     .and_then(|s| prev_with(st, i, ch).and_then(|j| st.positions[j].speaker_score(ch)).map(|v| s - v)),
             };
@@ -233,7 +271,7 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
             if st.focus.is_none() {
                 if let Some(e) = &p.eval {
                     meta.push(format!("±{:.1}", e.sigma));
-                    if st.positions.len() >= 2 {
+                    if active_n >= 2 {
                         meta.push(format!("{} best", pct(e.p_best)));
                     }
                 }
@@ -247,26 +285,47 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
                 meta.push("mic moved?".to_string());
                 warn = true;
             }
+            let (card_note, note_auto) = p.card_note();
             PositionItem {
+                id: i as i32,
                 title: p.name.clone().into(),
-                note: p.display_note().into(),
+                note: card_note.into(),
+                note_auto,
                 score: score.unwrap_or(0.0) as f32,
                 has_score: score.is_some(),
                 has_delta: delta.is_some(),
                 delta: delta.unwrap_or(0.0) as f32,
                 best: best == Some(i),
                 tied: tied.contains(&i) && best != Some(i),
+                is_compared: eff_cmp == Some(i),
                 meta: meta.join(" · ").into(),
                 meta_warn: warn,
                 chips: model(chips),
             }
         })
         .collect();
-    let chip_max = st.positions.iter().map(|p| p.report().speakers.len()).max().unwrap_or(0);
+    let stashed: Vec<StashedItem> = st
+        .positions
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.hidden)
+        .map(|(i, p)| {
+            let sc = focus_score(p, st.focus);
+            StashedItem {
+                id: i as i32,
+                title: p.name.clone().into(),
+                note: p.card_note().0.into(),
+                score: sc.unwrap_or(0.0) as f32,
+                has_score: sc.is_some(),
+            }
+        })
+        .collect();
+    let chip_max = st.positions.iter().filter(|p| !p.hidden).map(|p| p.report().speakers.len()).max().unwrap_or(0);
     ui.set_chip_max(chip_max as i32);
     ui.set_positions(model(items));
-    ui.set_selected_position(st.selected.map_or(-1, |s| s as i32));
-    ui.set_best_index(best.map_or(-1, |b| b as i32));
+    ui.set_stashed_positions(model(stashed));
+    ui.set_selected_position(st.selected.and_then(|s| visible_index(st, s)).map_or(-1, |v| v as i32));
+    ui.set_best_index(best.and_then(|b| visible_index(st, b)).map_or(-1, |v| v as i32));
     let mut focus: Vec<SharedString> = vec!["All speakers".into()];
     focus.extend(all_channels(st).into_iter().map(|(_, l)| SharedString::from(l)));
     ui.set_focus_options(model(focus));
@@ -278,6 +337,13 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
 
 fn clear_results(ui: &AppWindow) {
     ui.set_curves(model(Vec::new()));
+    ui.set_delta_curves(model(Vec::new()));
+    ui.set_delta_legend(model(Vec::new()));
+    ui.set_delta_plot_caption("".into());
+    ui.set_compare_active(false);
+    ui.set_compare_options(model(Vec::new()));
+    ui.set_compare_channels(model(Vec::new()));
+    ui.set_compare_deltas(model(Vec::new()));
     ui.set_parts(model(Vec::new()));
     ui.set_speaker_cards(model(Vec::new()));
     ui.set_best_picks(model(Vec::new()));
@@ -303,6 +369,11 @@ fn clear_results(ui: &AppWindow) {
     ui.set_alignment_title("Subwoofer settings for this placement".into());
     ui.set_alignment_lines(model(Vec::new()));
     ui.set_receiver_rows(model(Vec::new()));
+    ui.set_next_move_title("".into());
+    ui.set_next_move_detail("".into());
+    ui.set_next_move_kind(0);
+    ui.set_next_move_action_label("".into());
+    ui.set_next_move_action(0);
 }
 
 fn apply_plot(ui: &AppWindow, plot: plot::PlotData, caption: String) {
@@ -324,6 +395,45 @@ fn apply_plot(ui: &AppWindow, plot: plot::PlotData, caption: String) {
         None => ui.set_show_heatmap(false),
     }
     ui.set_plot_caption(caption.into());
+}
+
+fn apply_delta_plot(ui: &AppWindow, plot: plot::PlotData, caption: String) {
+    ui.set_delta_curves(model(plot.curves));
+    ui.set_delta_grid_commands(plot.grid.into());
+    ui.set_delta_x_ticks(model(plot.x_ticks));
+    ui.set_delta_y_ticks(model(plot.y_ticks));
+    ui.set_delta_legend(model(plot.legend));
+    ui.set_delta_log_f_min(plot.log_f_min);
+    ui.set_delta_log_f_max(plot.log_f_max);
+    ui.set_delta_y_top(plot.y_top);
+    ui.set_delta_y_bottom(plot.y_bottom);
+    ui.set_delta_y_unit(plot.y_unit.into());
+    ui.set_delta_plot_caption(caption.into());
+}
+
+fn short_component_label(k: ComponentKind) -> &'static str {
+    match k {
+        ComponentKind::BassSmoothness => "Bass",
+        ComponentKind::BassDecay => "Decay",
+        ComponentKind::BassLevel => "Level",
+        ComponentKind::Reflections => "Refl",
+        ComponentKind::Tonal => "Tonal",
+        ComponentKind::Image => "Image",
+    }
+}
+
+/// If the take explicitly moved only one speaker of the front L/R mirror pair, return that
+/// speaker's label so we can explain why L/R Image naturally shifted.
+fn single_moved_front_main(pos: &Position) -> Option<String> {
+    let moved = pos.main().data.moved.as_ref()?;
+    let r = pos.report();
+    let left = r.speakers.iter().find(|s| s.role == Role::Left)?;
+    let right = r.speakers.iter().find(|s| s.role == Role::Right)?;
+    match (moved.contains(&left.channel), moved.contains(&right.channel)) {
+        (true, false) => Some(left.label.clone()),
+        (false, true) => Some(right.label.clone()),
+        _ => None,
+    }
 }
 
 fn component_tip(kind: ComponentKind) -> String {
@@ -445,10 +555,11 @@ fn distance_fact(t: &Take, s: &SpeakerReport, c: f64) -> String {
 
 pub fn push_results(ui: &AppWindow, st: &State) {
     hide_tip(ui);
-    let Some(sel) = st.selected.filter(|s| *s < st.positions.len()) else {
+    let Some(sel) = st.selected.filter(|&s| s < st.positions.len() && !st.positions[s].hidden) else {
         clear_results(ui);
         return;
     };
+    let active_n = active_count(st);
     let pos = &st.positions[sel];
     let main = pos.main();
     let r = &main.report;
@@ -466,13 +577,80 @@ pub fn push_results(ui: &AppWindow, st: &State) {
     let tf_index = (ui.get_tf_speaker().max(0) as usize).min(r.speakers.len().saturating_sub(1));
     ui.set_tf_speaker(tf_index as i32);
 
+    // ---- Comparison dropdown & summary strip ----
+    let cmp_targets = compare_dropdown_targets(st);
+    let mut cmp_opts: Vec<SharedString> = vec!["Compare: Off".into()];
+    if !cmp_targets.is_empty() {
+        let best_lbl = match lead {
+            Some(b) if b != sel => format!("Compare: Best ({})", st.positions[b].name),
+            _ => "Compare: Best".to_string(),
+        };
+        cmp_opts.push(best_lbl.into());
+        for &idx in &cmp_targets {
+            cmp_opts.push(format!("vs {}", st.positions[idx].name).into());
+        }
+    }
+    let cmp_dropdown_idx = match st.compare {
+        Some(c_idx) => cmp_targets.iter().position(|&t| t == c_idx).map_or(0, |k| (k + 2) as i32),
+        None if st.settings.compare_best && !cmp_targets.is_empty() => 1,
+        None => 0,
+    };
+    ui.set_compare_options(model(cmp_opts));
+    ui.set_compare_index(cmp_dropdown_idx);
+
+    let compare_idx = effective_compare(st);
+    ui.set_compare_active(compare_idx.is_some());
+
+    // Channel filter for Response comparison (0 = All ch, 1.. = individual speaker).
+    let mut cmp_ch_labels: Vec<SharedString> = vec!["All ch".into()];
+    cmp_ch_labels.extend(r.speakers.iter().map(|s| SharedString::from(short_label(s))));
+    let cmp_ch_idx = (ui.get_compare_channel().max(0) as usize).min(r.speakers.len());
+    ui.set_compare_channels(model(cmp_ch_labels));
+    ui.set_compare_channel(cmp_ch_idx as i32);
+    let channel_filter = (compare_idx.is_some() && cmp_ch_idx > 0).then(|| r.speakers[cmp_ch_idx - 1].channel);
+
+    if let Some(b_idx) = compare_idx {
+        let cmp_pos = &st.positions[b_idx];
+        let sa = pos.score().unwrap_or(0.0);
+        let sb = cmp_pos.score().unwrap_or(0.0);
+        ui.set_compare_a_title(format!("{} ({:.0})", pos.name, sa).into());
+        ui.set_compare_b_title(format!("{} ({:.0})", cmp_pos.name, sb).into());
+        ui.set_compare_score_delta((sa - sb) as f32);
+        let mut dchips = Vec::new();
+        if let (Some(ea), Some(eb)) = (pos.eval.as_ref(), cmp_pos.eval.as_ref()) {
+            for ca in &ea.assessment.components {
+                if let (Some(va), Some(vb)) = (ca.value, eb.assessment.component(ca.kind).and_then(|c| c.value)) {
+                    let diff = (va - vb) * 100.0;
+                    if diff.abs() >= 0.5 {
+                        dchips.push(CompareDeltaChip {
+                            label: short_component_label(ca.kind).into(),
+                            delta: diff as f32,
+                            tip: format!(
+                                "{}: {:.0} in {} vs {:.0} in {} ({:+.0} pts)",
+                                ca.kind.label(),
+                                va * 100.0,
+                                pos.name,
+                                vb * 100.0,
+                                cmp_pos.name,
+                                diff
+                            )
+                            .into(),
+                        });
+                    }
+                }
+            }
+        }
+        ui.set_compare_deltas(model(dchips));
+    } else {
+        ui.set_compare_a_title("".into());
+        ui.set_compare_b_title("".into());
+        ui.set_compare_score_delta(0.0);
+        ui.set_compare_deltas(model(Vec::new()));
+    }
+
     // ---- Graph ----
     let mut timing_notes: Vec<SharedString> = Vec::new();
     let mode = TargetMode::from_index(ui.get_target_mode());
-    let compare_idx = match lead {
-        Some(b) if ui.get_compare_best() && b != sel => Some(b),
-        _ => None,
-    };
     match ui.get_graph_tab() {
         1 => match system {
             Some(sv) => {
@@ -490,6 +668,13 @@ pub fn push_results(ui: &AppWindow, st: &State) {
                 let pts = eval.map_or(1, |e| e.assessment.points.len());
                 let area = if pts > 1 { format!(" · average of {pts} mic points") } else { String::new() };
                 apply_plot(ui, plot, format!("dB · 1/{smoothing:.0} octave · {calibrated}{area}"));
+                if let Some((cmp_sv, cmp_name)) = cmp {
+                    let (dplot, dnotes) = plot::build_system_delta(sv, &pos.name, cmp_sv, cmp_name);
+                    apply_delta_plot(ui, dplot, format!("Δ dB ({} − {})", pos.name, cmp_name));
+                    for n in dnotes {
+                        timing_notes.push(n.into());
+                    }
+                }
                 if let Some(a) = &sv.alignment {
                     timing_notes.push(
                         format!(
@@ -502,6 +687,7 @@ pub fn push_results(ui: &AppWindow, st: &State) {
             }
             None => {
                 ui.set_curves(model(Vec::new()));
+                ui.set_delta_curves(model(Vec::new()));
                 ui.set_legend(model(Vec::new()));
                 ui.set_show_heatmap(false);
                 ui.set_plot_caption("".into());
@@ -531,8 +717,15 @@ pub fn push_results(ui: &AppWindow, st: &State) {
         }
         _ => {
             let compare = compare_idx.map(|b| (st.positions[b].report(), st.positions[b].name.as_str()));
-            let plot = plot::build_response(r, compare, view, Some((target, mode)));
+            let plot = plot::build_response(r, compare, view, Some((target, mode)), channel_filter);
             apply_plot(ui, plot, format!("dB (relative) · 1/{smoothing:.0} octave · {calibrated}"));
+            if let Some((cmp_rep, cmp_name)) = compare {
+                let (dplot, dnotes) = plot::build_response_delta(r, &pos.name, cmp_rep, cmp_name, view, channel_filter);
+                apply_delta_plot(ui, dplot, format!("Δ dB ({} − {})", pos.name, cmp_name));
+                if !dnotes.is_empty() {
+                    timing_notes.push(format!("Δ ({} − {}): {}", pos.name, cmp_name, dnotes.join("  |  ")).into());
+                }
+            }
         }
     }
     ui.set_timing_notes(model(timing_notes));
@@ -543,13 +736,13 @@ pub fn push_results(ui: &AppWindow, st: &State) {
     ui.set_result_title(pos.name.clone().into());
     ui.set_current_note(pos.note.clone().into());
     ui.set_is_best(is_best);
-    ui.set_is_tied(tied && st.positions.len() > 1);
+    ui.set_is_tied(tied && active_n > 1);
     let score = pos.score().unwrap_or(0.0);
     let sigma = sigma_of(pos);
     ui.set_position_score(score as f32);
     ui.set_position_sigma(sigma as f32);
-    if sel > 0 {
-        let prev = &st.positions[sel - 1];
+    if let Some(prev_i) = prev_active(st, sel) {
+        let prev = &st.positions[prev_i];
         let ps = prev.score().unwrap_or(0.0);
         ui.set_position_has_delta(true);
         ui.set_position_delta((score - ps) as f32);
@@ -559,17 +752,25 @@ pub fn push_results(ui: &AppWindow, st: &State) {
         ui.set_position_has_delta(false);
         ui.set_position_delta(0.0);
         ui.set_position_delta_ref(
-            if st.positions.len() == 1 { "First position: move a speaker and measure again to compare" } else { "" }
-                .into(),
+            if active_n == 1 { "First position: move a speaker and measure again to compare" } else { "" }.into(),
         );
     }
     ui.set_position_vs_best(verdict_text(st, sel).into());
+    let single_moved_main = single_moved_front_main(pos);
     let parts: Vec<PartItem> = eval
         .map(|e| {
             e.assessment
                 .components
                 .iter()
-                .map(|cp| part(cp.kind.label(), cp.value, cp.detail.clone(), &component_tip(cp.kind), cp.kind.weight()))
+                .map(|cp| {
+                    let mut detail = cp.detail.clone();
+                    if cp.kind == ComponentKind::Image && cp.value.is_some() {
+                        if let Some(who) = &single_moved_main {
+                            let _ = write!(detail, " · only {who} moved");
+                        }
+                    }
+                    part(cp.kind.label(), cp.value, detail, &component_tip(cp.kind), cp.kind.weight())
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -727,6 +928,18 @@ pub fn push_results(ui: &AppWindow, st: &State) {
     for p in &r.pairs {
         general.extend(p.notes.iter().map(|n| hint(6, n.clone())));
     }
+    if let Some(who) = &single_moved_main {
+        if st.settings.include_image {
+            general.push(hint(
+                6,
+                format!(
+                    "Only {who} was marked moved here, so L/R Image naturally drops until the other speaker is \
+                     matched. Judge {who} on its own card/focus tab, or turn off \u{201c}Score stereo image\u{201d} \
+                     under How to judge while tuning one speaker at a time."
+                ),
+            ));
+        }
+    }
     general.extend(r.chain_notes.iter().map(|n| hint(4, n.clone())));
     let mics: std::collections::BTreeSet<&str> =
         pos.takes.iter().map(|t| t.data.provenance.input_name.as_str()).filter(|n| !n.is_empty()).collect();
@@ -769,11 +982,257 @@ pub fn push_results(ui: &AppWindow, st: &State) {
         quality.push(format!("{t:.0} °C"));
     }
     ui.set_quality_line(quality.join("  ·  ").into());
+    push_next_move(ui, st);
+    crate::bass_view::refresh_with_state(ui, st);
+}
+
+/// One clear, prioritized physical next step shown right under the Hero score.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NextMove {
+    pub title: String,
+    pub detail: String,
+    /// 0 = info/accent, 1 = good/green, 2 = warn/amber.
+    pub kind: i32,
+    pub action_label: String,
+    /// 0 none, 1 repeat, 2 verify-area, 3 finish-stereo-tune, 4 open-room-tab, 5 rank-finalists, 6 open-planner.
+    pub action: i32,
+}
+
+/// Compute the highest-value next action for the selected position.
+pub fn compute_next_move(st: &State, sel: usize, graph_tab: i32) -> NextMove {
+    let pos = &st.positions[sel];
+    let main = pos.main();
+    let r = &main.report;
+    let active_n = active_count(st);
+    let c = st.options().speed_of_sound();
+
+    // 1. Mic movement invalidates comparisons — address first.
+    if main.link.as_ref().is_some_and(|l| l.mic_moved_suspected) {
+        return NextMove {
+            title: "Keep the microphone in one spot".to_string(),
+            detail: "Unmoved speakers changed since the previous measurement, so scores may not compare fairly. Put the mic back and measure again."
+                .to_string(),
+            kind: 2,
+            action_label: String::new(),
+            action: 0,
+        };
+    }
+
+    // 2. Active single-speaker tune mode in simple stereo.
+    if let Some((moved_ch, anchor_ch)) = st.stereo_tune_channels() {
+        let moved_name = st.role(moved_ch).name();
+        let anchor_name = st.role(anchor_ch).name();
+        return NextMove {
+            title: format!("Tuning {moved_name} — move it 15–30 cm and press Space"),
+            detail: format!(
+                "Fast chirp-anchored sweep (~6 s) keeps {anchor_name} fixed and ranks on {moved_name} without penalising L/R symmetry. When you find its sweet spot, finish with a full stereo sweep."
+            ),
+            kind: 0,
+            action_label: "Finish & measure both".to_string(),
+            action: 3,
+        };
+    }
+
+    // 3. Multi-point finalists ready to be compared on all shared mic points.
+    let multi_n = st.positions.iter().filter(|p| !p.hidden && p.points().len() > 1).count();
+    let single_n = st.positions.iter().filter(|p| !p.hidden && p.points().len() == 1).count();
+    if multi_n >= 2 && single_n >= 1 {
+        return NextMove {
+            title: format!("Compare your {multi_n} multi-point finalists"),
+            detail: format!(
+                "Stashes {single_n} earlier single-point position{} so your verified finalists rank across all shared listening-area points.",
+                if single_n == 1 { "" } else { "s" }
+            ),
+            kind: 0,
+            action_label: format!("Rank {multi_n} finalists"),
+            action: 5,
+        };
+    }
+
+    // 4. Concrete modal room-model suggestion when room geometry is entered and fit is reliable.
+    let key_now = (sel, pos.takes.len(), st.room.map_index, st.version);
+    if let Some(pred) = st.room.cache.as_ref().filter(|_| st.room.cache_key == Some(key_now)) {
+        if let (Some(map), Some(res)) = (&pred.map, pred.fit_residual_db) {
+            if res < 4.5 {
+                if let Some(s) = map.suggestion {
+                    let lbl = map_targets(st)
+                        .get(st.room.map_index.max(0) as usize)
+                        .map(|(_, _, l)| l.clone())
+                        .unwrap_or_else(|| "speakers".to_string());
+                    let (action_label, action) =
+                        if graph_tab != 3 { ("View Room Map".to_string(), 4) } else { (String::new(), 0) };
+                    return NextMove {
+                        title: format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m)),
+                        detail: format!(
+                            "Room model predicts bass smoothness ±{:.1} dB → ±{:.1} dB (fit ±{res:.1} dB). Measure to confirm.",
+                            map.current_db, s.predicted_db
+                        ),
+                        kind: 0,
+                        action_label,
+                        action,
+                    };
+                }
+            }
+        }
+    }
+
+    // 5. Close tie among finalists (≥ 3 positions): repeat the leader to separate noise.
+    if active_n >= 3 {
+        if let Some(rk) = &st.ranking.ranked {
+            if rk.leader == sel && rk.suggest_repeat && rk.tied.len() > 1 {
+                let others: Vec<&str> =
+                    rk.tied.iter().filter(|&&i| i != sel).map(|&i| st.positions[i].name.as_str()).collect();
+                return NextMove {
+                    title: format!("Close race — repeat {} to break the tie", pos.name),
+                    detail: format!(
+                        "Statistically tied with {} within measurement noise. One repeat shrinks the error bar and proves whether the gain is real.",
+                        others.join(", ")
+                    ),
+                    kind: 0,
+                    action_label: format!("Repeat {}", pos.name),
+                    action: 1,
+                };
+            }
+        }
+    }
+
+    // 6. Simple stereo physical distance nudge when L and R are noticeably asymmetric (≥ 3 cm).
+    if st.is_simple_stereo() {
+        if let Some(pair) = r.front_pair() {
+            if pair.distance_diff_cm.abs() >= 3.0 {
+                let d_str = sph_core::units::short(pair.distance_diff_cm.abs() / 100.0);
+                let (farther, nearer) = if pair.distance_diff_cm > 0.0 { ("Right", "Left") } else { ("Left", "Right") };
+                return NextMove {
+                    title: format!("Nudge {farther} {d_str} closer to match {nearer}"),
+                    detail: format!(
+                        "{farther} arrives {d_str} later than {nearer} at the seat. Matching their distance sharpens center imaging and coherent bass."
+                    ),
+                    kind: 0,
+                    action_label: String::new(),
+                    action: 0,
+                };
+            }
+        }
+    }
+
+    // 7. Biggest acoustic bottleneck from the measurement itself.
+    let worst_dip = r
+        .speakers
+        .iter()
+        .filter(|s| !s.is_sub)
+        .filter_map(|s| s.dip.filter(|d| d.level_db <= -6.0 && (55.0..=250.0).contains(&d.freq_hz)))
+        .min_by(|a, b| a.level_db.total_cmp(&b.level_db));
+    let room_entered = current_geometry(st).is_some();
+    if let Some(dip) = worst_dip {
+        let d_wall = sph_core::units::short(c / (4.0 * dip.freq_hz));
+        let (action_label, action) =
+            if !room_entered { ("Plan in Room Planner".to_string(), 6) } else { (String::new(), 0) };
+        return NextMove {
+            title: format!("Move speakers to smooth the {:.0} dB dip at {:.0} Hz", dip.level_db, dip.freq_hz),
+            detail: format!(
+                "Quarter-wave boundary bounce (~{d_wall} from a wall or floor). Pull both speakers 20–30 cm closer to or farther from the front wall and measure again."
+            ),
+            kind: 0,
+            action_label,
+            action,
+        };
+    }
+
+    let worst_refl = r
+        .speakers
+        .iter()
+        .filter(|s| !s.is_sub)
+        .filter_map(|s| s.early.filter(|e| e.strongest_db >= -8.0))
+        .max_by(|a, b| a.strongest_db.total_cmp(&b.strongest_db));
+    if let Some(e) = worst_refl {
+        let extra = sph_core::units::len(e.strongest_extra_m);
+        return NextMove {
+            title: format!("Weaken the {:.0} dB early reflection ({:.1} ms)", e.strongest_db, e.strongest_delay_ms),
+            detail: format!(
+                "A nearby surface ({extra} longer path: side wall, desk, or floor) is smearing clarity. Try slightly more toe-in or pulling away from the side wall."
+            ),
+            kind: 0,
+            action_label: String::new(),
+            action: 0,
+        };
+    }
+
+    let eq_plan = st.options().assess.eq_plan;
+    if eq_plan == EqPlan::None {
+        let worst_peak = r
+            .speakers
+            .iter()
+            .filter(|s| !s.is_sub)
+            .filter_map(|s| s.peak.filter(|p| p.level_db >= 6.0 && p.freq_hz <= 200.0))
+            .max_by(|a, b| a.level_db.total_cmp(&b.level_db));
+        if let Some(pk) = worst_peak {
+            return NextMove {
+                title: format!("Step off the +{:.0} dB bass peak at {:.0} Hz", pk.level_db, pk.freq_hz),
+                detail: "Room standing-wave resonance. Move the speakers or listening seat 20–30 cm forward or back to reduce boom."
+                    .to_string(),
+                kind: 0,
+                action_label: String::new(),
+                action: 0,
+            };
+        }
+    }
+
+    if active_n == 1 {
+        let (action_label, action) =
+            if !room_entered { ("Draw room for bass map".to_string(), 6) } else { (String::new(), 0) };
+        return NextMove {
+            title: "Move your speakers 20–30 cm and press Space".to_string(),
+            detail: "Try pulling both speakers out from the front wall (or widening/toeing in), then measure Position 2 to compare."
+                .to_string(),
+            kind: 0,
+            action_label,
+            action,
+        };
+    }
+
+    if leader(st) == Some(sel) && pos.points().len() == 1 {
+        return NextMove {
+            title: format!("{} is leading — verify across 3 mic points", pos.name),
+            detail: "Bass varies within a few centimetres. A quick 3-point check confirms this spot stays balanced across your listening seat."
+                .to_string(),
+            kind: 1,
+            action_label: "Verify 3 pts".to_string(),
+            action: 2,
+        };
+    }
+
+    NextMove {
+        title: "Looking balanced — fine-tune toe-in or compare placements".to_string(),
+        detail:
+            "Small 5–10° toe-in changes refine treble balance and side-wall reflections without disturbing your bass."
+                .to_string(),
+        kind: 1,
+        action_label: String::new(),
+        action: 0,
+    }
+}
+
+/// Update the "What to try next" card properties on the UI.
+pub fn push_next_move(ui: &AppWindow, st: &State) {
+    let Some(sel) = st.selected.filter(|&s| s < st.positions.len() && !st.positions[s].hidden) else {
+        ui.set_next_move_title("".into());
+        ui.set_next_move_detail("".into());
+        ui.set_next_move_kind(0);
+        ui.set_next_move_action_label("".into());
+        ui.set_next_move_action(0);
+        return;
+    };
+    let nm = compute_next_move(st, sel, ui.get_graph_tab());
+    ui.set_next_move_title(nm.title.into());
+    ui.set_next_move_detail(nm.detail.into());
+    ui.set_next_move_kind(nm.kind);
+    ui.set_next_move_action_label(nm.action_label.into());
+    ui.set_next_move_action(nm.action);
 }
 
 /// The headline sentence about where this position stands, with its uncertainty.
 fn verdict_text(st: &State, sel: usize) -> String {
-    let n = st.positions.len();
+    let n = active_count(st);
     let Some(r) = st.ranking.ranked.as_ref() else { return String::new() };
     if n < 2 {
         return String::new();
@@ -797,7 +1256,11 @@ fn verdict_text(st: &State, sel: usize) -> String {
                 pct(r.p_best[sel])
             );
             if r.suggest_repeat {
-                s.push_str(" Repeat it to separate them.");
+                if n <= 2 {
+                    s.push_str(" Try a bigger move (20–30 cm), or Repeat once picking a winner.");
+                } else {
+                    s.push_str(" Repeat it to separate them.");
+                }
             }
             s
         }
@@ -807,7 +1270,7 @@ fn verdict_text(st: &State, sel: usize) -> String {
             pct(r.p_best[sel])
         ),
         Some(Verdict::Behind) => format!(
-            "{} leads with {ls:.0}, {:.0} points ahead, more than the noise. Its curves are drawn faded.",
+            "{} leads with {ls:.0}, {:.0} points ahead, more than the noise.",
             lp.name,
             ls - pos.score().unwrap_or(0.0)
         ),
@@ -830,7 +1293,7 @@ fn change_hints(st: &State, sel: usize) -> Vec<HintItem> {
     };
     let prev_name = (0..sel)
         .rev()
-        .find(|&j| st.positions[j].points().contains(&main.data.point))
+        .find(|&j| !st.positions[j].hidden && st.positions[j].points().contains(&main.data.point))
         .map_or_else(|| "the previous position".to_string(), |j| st.positions[j].name.clone());
     if link.mic_moved_suspected {
         out.push(hint(
@@ -890,6 +1353,18 @@ fn push_system(ui: &AppWindow, st: &State, pos: &Position, eval: Option<&Eval>) 
     )];
     if let Some(cdb) = sv.consistency_db {
         lines.push(format!("Seat-to-seat difference ±{cdb:.1} dB across the listening area"));
+    } else if let Some(full) = eval.and_then(|e| e.full_assessment.as_ref()) {
+        let pts = full.points.len();
+        let spread = full
+            .system
+            .as_ref()
+            .and_then(|s| s.consistency_db)
+            .map(|c| format!(" · seat-to-seat ±{c:.1} dB"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "Full {pts}-point area: score {:.0}{spread} (ranked on seat point so all positions compare fairly)",
+            full.score
+        ));
     }
     if let Some(l) = sv.level_vs_target_db {
         lines.push(format!("Bass level {l:+.1} dB vs your curve"));
@@ -1128,7 +1603,7 @@ pub fn measurement_summary(st: &State, idx: usize, kind: &str, before_best: Opti
         }
         _ => {
             let mut s = format!("{}: {score:.0} ± {sigma:.1}.", p.name);
-            if st.positions.len() >= 2 {
+            if active_count(st) >= 2 {
                 if let Some(r) = &st.ranking.ranked {
                     if r.leader == idx {
                         if r.tied.len() > 1 {
@@ -1275,7 +1750,28 @@ fn selected_system(st: &State) -> Option<&SystemView> {
 #[derive(Clone)]
 pub struct RoomPrediction {
     pub map: Option<BassMap>,
+    pub fit_residual_db: Option<f64>,
+    pub move_title: String,
+    pub move_detail: String,
     pub text: String,
+}
+
+/// Format a suggested horizontal move in the user's current units (cm or inches).
+fn format_move_units(dx_m: f64, dy_m: f64) -> String {
+    let mut parts = Vec::new();
+    if dy_m.abs() >= 0.03 {
+        let dir = if dy_m > 0.0 { "away from the front wall" } else { "toward the front wall" };
+        parts.push(format!("{} {dir}", sph_core::units::short(dy_m.abs())));
+    }
+    if dx_m.abs() >= 0.03 {
+        let dir = if dx_m > 0.0 { "right" } else { "left" };
+        parts.push(format!("{} {dir}", sph_core::units::short(dx_m.abs())));
+    }
+    if parts.is_empty() {
+        "Keep it where it is".to_string()
+    } else {
+        parts.join(", ")
+    }
 }
 
 /// Inputs for the room worker.
@@ -1302,13 +1798,12 @@ fn room_job(st: &State) -> Result<RoomJob, String> {
             .to_string());
     }
     let geometry = current_geometry(st).ok_or(
-        "Enter the room: type its size above, then click where the seat and each speaker are \
-         (the list on the left says what the next click places).",
+        "Click \u{201c}Copy from Room Planner\u{201d} above to link your room dimensions and speaker layout to this measurement.",
     )?;
     let sv = selected_system(st).ok_or("This position has no bass system to predict.")?;
     if let Some(ch) = sv.channels.iter().find(|c| !geometry.speakers.contains_key(c)) {
         let name = p.speaker(*ch).map_or_else(|| st.label(*ch), |s| s.label.clone());
-        return Err(format!("Place {name} in the room first."));
+        return Err(format!("Place {name} on the map (or add it in the Room Planner and sync)."));
     }
     let targets = map_targets(st);
     let (moving, mirror, label) = targets
@@ -1373,7 +1868,10 @@ fn run_room_job(job: RoomJob) -> RoomPrediction {
     let Some(f) = fit(&job.geometry, &bass_grid(), &job.measured, job.c) else {
         return RoomPrediction {
             map: None,
-            text: "The room model could not be fitted (check the room size).".to_string(),
+            fit_residual_db: None,
+            move_title: String::new(),
+            move_detail: String::new(),
+            text: "The room model could not be fitted (check the room size in Room Planner).".to_string(),
         };
     };
     let req = MapRequest {
@@ -1387,35 +1885,34 @@ fn run_room_job(job: RoomJob) -> RoomPrediction {
         front_only: job.front_only,
     };
     let map = bass_map(&f, &req);
-    let trust = if f.residual_db < 2.5 {
-        "the model matches this measurement well"
-    } else if f.residual_db < 4.5 {
-        "the model matches this measurement roughly"
-    } else {
-        "the model matches this measurement poorly (furniture, openings or a non-rectangular room); treat it as a hint"
+    let (move_title, move_detail) = match &map.suggestion {
+        Some(s) => (
+            format!("Try moving {}: {}", job.label, format_move_units(s.dx_m, s.dy_m)),
+            format!(
+                "Predicted bass smoothness: ±{:.1} dB → ±{:.1} dB. Measure to confirm.",
+                map.current_db, s.predicted_db
+            ),
+        ),
+        None => (
+            format!("{} is near a local optimum", job.label),
+            format!("Predicted now ±{:.1} dB; nothing within 60 cm is clearly smoother.", map.current_db),
+        ),
     };
-    let mut text = format!(
-        "Green: smoother bass than now if {} moved there; red: rougher. Predicted now ±{:.1} dB; {trust} (±{:.1} dB).",
-        job.label, map.current_db, f.residual_db
-    );
-    match &map.suggestion {
-        Some(s) => {
-            let _ = write!(
-                text,
-                " Try: {} → predicted ±{:.1} dB. Then measure to confirm.",
-                describe_move(s.dx_m, s.dy_m),
-                s.predicted_db
-            );
-        }
-        None => text.push_str(" Nothing within 60 cm is clearly better: this spot is a local optimum."),
-    }
-    RoomPrediction { map: Some(map), text }
+    let text = if f.residual_db < 2.5 {
+        "Modal model matches this measurement closely — suggestions are high confidence.".to_string()
+    } else if f.residual_db < 4.5 {
+        "Modal model matches roughly — treat the green zones as a directional guide.".to_string()
+    } else {
+        "Weak model fit (furniture, open doorways or wall flex) — treat this map as a rough hint only.".to_string()
+    };
+    RoomPrediction { map: Some(map), fit_residual_db: Some(f.residual_db), move_title, move_detail, text }
 }
 
-/// Compute the room map on a worker if the Room tab is open and it is out of date.
+/// Compute the room map on a worker if the Room tab is open OR a room layout is entered (so the
+/// "What to try next" card receives the modal room suggestion even while viewing other tabs).
 pub fn maybe_compute_room(ui: &AppWindow, shared: &Shared) {
     let mut st = shared.lock().unwrap();
-    if ui.get_graph_tab() != 3 || st.reanalysing {
+    if st.reanalysing || (ui.get_graph_tab() != 3 && current_geometry(&st).is_none()) {
         return;
     }
     push_room(ui, &st);
@@ -1427,9 +1924,16 @@ pub fn maybe_compute_room(ui: &AppWindow, shared: &Shared) {
     let job = match room_job(&st) {
         Ok(j) => j,
         Err(msg) => {
-            st.room.cache = Some(RoomPrediction { map: None, text: msg });
+            st.room.cache = Some(RoomPrediction {
+                map: None,
+                fit_residual_db: None,
+                move_title: String::new(),
+                move_detail: String::new(),
+                text: msg,
+            });
             st.room.cache_key = Some(key);
             push_room(ui, &st);
+            push_next_move(ui, &st);
             return;
         }
     };
@@ -1454,6 +1958,7 @@ pub fn maybe_compute_room(ui: &AppWindow, shared: &Shared) {
                     st.room.cache = Some(pred);
                     st.room.cache_key = Some(key);
                     push_room(&ui, &st);
+                    push_next_move(&ui, &st);
                     return;
                 }
                 if now == Some(key) {
@@ -1469,92 +1974,31 @@ pub fn maybe_compute_room(ui: &AppWindow, shared: &Shared) {
 pub fn push_room(ui: &AppWindow, st: &State) {
     let g = display_geometry(st);
     let targets = place_targets(st);
-    let mut place: Vec<SharedString> = vec!["Seat (mic)".into()];
-    place.extend(targets.iter().map(|(_, l)| SharedString::from(l.as_str())));
-    ui.set_place_options(model(place));
-    ui.set_place_index(st.room.place_index.clamp(0, targets.len() as i32));
+    let entered = current_geometry(st).is_some();
+
+    let mut place_chips: Vec<RoomPlaceChip> =
+        vec![RoomPlaceChip { label: "Seat".into(), color: slint::Color::from_rgb_u8(150, 150, 160), index: 0 }];
+    for (k, (ch, label)) in targets.iter().enumerate() {
+        let short = label.split_once(" · ").map_or(label.as_str(), |(a, _)| a);
+        place_chips.push(RoomPlaceChip { label: short.into(), color: channel_color(*ch), index: (k + 1) as i32 });
+    }
+    ui.set_place_chips(model(place_chips));
+    ui.set_place_index(st.room.place_index.clamp(-1, targets.len() as i32));
     ui.set_map_options(model(map_targets(st).into_iter().map(|(_, _, l)| SharedString::from(l)).collect()));
     ui.set_map_index(st.room.map_index);
-    ui.set_room_w(format!("{:.2}", g.room.width).into());
-    ui.set_room_l(format!("{:.2}", g.room.length).into());
-    ui.set_room_h(format!("{:.2}", g.room.height).into());
-    let (ckind, cdir, chigh) = match g.room.ceiling {
-        Ceiling::Flat => (0, 1, g.room.height),
-        Ceiling::Slanted { high_wall, high_height } => (1, high_wall.index() as i32, high_height),
-        Ceiling::Gable { ridge, peak_height } => (2, ridge.index() as i32, peak_height),
-        Ceiling::DoubleGable { flat_height, .. } => (3, 0, flat_height),
-    };
-    let ang = g.room.slope_angle_deg();
-    let span = g.room.slope_span();
-    let (crun, cflat_frac) = match g.room.ceiling {
-        Ceiling::DoubleGable { slope_run, .. } => {
-            let half_min = 0.5 * g.room.width.min(g.room.length);
-            let run = slope_run.clamp(0.05, half_min);
-            let frac = ((1.0 - run / half_min.max(1e-6)) * 0.85).clamp(0.0, 0.82) as f32;
-            (run, frac)
-        }
-        _ => (0.0, 0.0),
-    };
-    let hint = match g.room.ceiling {
-        Ceiling::Flat => String::new(),
-        Ceiling::Slanted { high_wall, .. } => format!(
-            "Measure straight up at the {} (low) and {} (high) walls, or enter the angle.",
-            high_wall.opposite().name(),
-            high_wall.name()
-        ),
-        Ceiling::Gable { ridge, .. } => {
-            let eaves = match ridge {
-                sph_core::room::RidgeAxis::FrontToBack => "Left & Right",
-                sph_core::room::RidgeAxis::LeftToRight => "Front & Back",
-            };
-            format!("Measure at the {eaves} walls and the centre ridge peak, or enter the angle.")
-        }
-        Ceiling::DoubleGable { slope_run, .. } => {
-            let fw = (g.room.width - 2.0 * slope_run).max(0.0);
-            let fl = (g.room.length - 2.0 * slope_run).max(0.0);
-            if fw > 0.05 && fl > 0.05 {
-                format!("4-way attic ceiling with flat centre {fw:.2} × {fl:.2} m.")
-            } else {
-                "4-way pyramid hip ceiling.".to_string()
-            }
-        }
-    };
-    let (skind, sorient, cw, cl) = match g.room.footprint {
-        Footprint::Rectangle => (0, CutoutCorner::BackRight.index() as i32, 0.0, 0.0),
-        Footprint::LShape { corner, cut_width, cut_length } => (1, corner.index() as i32, cut_width, cut_length),
-        Footprint::UShape { side, notch_width, notch_depth, .. } => (2, side.index() as i32, notch_width, notch_depth),
-    };
-    ui.set_room_ceiling_kind(ckind);
-    ui.set_room_ceiling_dir(cdir);
-    ui.set_room_h_high(format!("{:.2}", chigh).into());
-    ui.set_room_h_lo_num(g.room.min_height() as f32);
-    ui.set_room_h_hi_num(g.room.max_height() as f32);
-    ui.set_room_ceiling_angle(format!("{ang:.1}").into());
-    ui.set_room_ceiling_run(format!("{crun:.2}").into());
-    ui.set_room_ceiling_flat_frac(cflat_frac);
-    ui.set_room_ceiling_angle_label(if g.room.is_flat() { "".into() } else { format!("{ang:.1}°").into() });
-    ui.set_room_ceiling_span_label(if span > 0.0 { format!("{span:.2} m").into() } else { "".into() });
-    ui.set_room_ceiling_hint(hint.into());
-    ui.set_room_shape_kind(skind);
-    ui.set_room_shape_orient(sorient);
-    ui.set_room_cut_w(format!("{cw:.2}").into());
-    ui.set_room_cut_l(format!("{cl:.2}").into());
-    ui.set_room_w_num(g.room.width as f32);
-    ui.set_room_l_num(g.room.length as f32);
-    if let Some([x0, y0, x1, y1]) = g.room.cutout_rect() {
-        ui.set_room_cut_x0(x0 as f32);
-        ui.set_room_cut_y0(y0 as f32);
-        ui.set_room_cut_x1(x1 as f32);
-        ui.set_room_cut_y1(y1 as f32);
-    } else {
-        ui.set_room_cut_x0(0.0);
-        ui.set_room_cut_y0(0.0);
-        ui.set_room_cut_x1(0.0);
-        ui.set_room_cut_y1(0.0);
-    }
-    ui.set_room_shape_area_label(format!("{:.1} m²", g.room.floor_area()).into());
+    ui.set_room_summary(crate::planner_view::room_summary(g.room).into());
+    ui.set_room_entered(entered);
     ui.set_room_aspect((g.room.width / g.room.length) as f32);
-    ui.set_room_entered(current_geometry(st).is_some());
+
+    let has_slope = !g.room.is_flat();
+    ui.set_room_has_ceiling_slope(has_slope);
+    let ceiling_badge = match g.room.ceiling {
+        Ceiling::Flat => String::new(),
+        Ceiling::Slanted { .. } => format!("Slope {:.1}°", g.room.slope_angle_deg()),
+        Ceiling::Gable { .. } => format!("Gable {:.1}°", g.room.slope_angle_deg()),
+        Ceiling::DoubleGable { .. } => format!("Attic {:.1}°", g.room.slope_angle_deg()),
+    };
+    ui.set_room_ceiling_badge(ceiling_badge.into());
 
     let sel = st.selected.filter(|s| *s < st.positions.len());
     let key_now = sel.map(|s| (s, st.positions[s].takes.len(), st.room.map_index, st.version));
@@ -1595,24 +2039,58 @@ pub fn push_room(ui: &AppWindow, st: &State) {
             tip: Default::default(),
         })
         .collect();
-    if let Some(a) = g.stereo_angle_deg(
-        targets.iter().find(|(ch, _)| st.role(*ch) == Role::Left).map_or(usize::MAX, |t| t.0),
-        targets.iter().find(|(ch, _)| st.role(*ch) == Role::Right).map_or(usize::MAX, |t| t.0),
-    ) {
-        legend.push(LegendItem {
-            label: format!("stereo angle {a:.0}°").into(),
-            color: slint::Color::from_rgb_u8(128, 128, 128),
-            kind: 2,
-            tip: Default::default(),
-        });
+    if entered {
+        if let Some(a) = g.stereo_angle_deg(
+            targets.iter().find(|(ch, _)| st.role(*ch) == Role::Left).map_or(usize::MAX, |t| t.0),
+            targets.iter().find(|(ch, _)| st.role(*ch) == Role::Right).map_or(usize::MAX, |t| t.0),
+        ) {
+            legend.push(LegendItem {
+                label: format!("Stereo angle: {a:.0}° (ideal ~60°)").into(),
+                color: slint::Color::from_rgb_u8(128, 128, 128),
+                kind: 0,
+                tip: Default::default(),
+            });
+        }
     }
     ui.set_room_legend(model(legend));
-    let text = if st.room.computing {
-        "Predicting the bass across the room…".to_string()
-    } else {
-        pred.map_or_else(String::new, |p| p.text.clone())
+    let (fit_label, fit_kind) = match pred.and_then(|p| p.fit_residual_db) {
+        Some(res) if res < 2.5 => (format!("Good fit ±{res:.1} dB"), 1),
+        Some(res) if res < 4.5 => (format!("Rough fit ±{res:.1} dB"), 2),
+        Some(res) => (format!("Weak fit ±{res:.1} dB"), 3),
+        None => (String::new(), 0),
     };
-    ui.set_room_text(text.into());
+    ui.set_room_fit_label(fit_label.into());
+    ui.set_room_fit_kind(fit_kind);
+    if st.room.computing {
+        ui.set_room_move_title("".into());
+        ui.set_room_move_detail("".into());
+        ui.set_room_text("Fitting modal room model to this measurement…".into());
+    } else if let Some(p) = pred {
+        // Re-format suggestion dynamically in case imperial/metric changed since caching.
+        let (title, detail) = match p.map.as_ref().and_then(|m| m.suggestion.map(|s| (m, s))) {
+            Some((m, s)) => {
+                let lbl = map_targets(st)
+                    .get(st.room.map_index.max(0) as usize)
+                    .map(|(_, _, l)| l.clone())
+                    .unwrap_or_else(|| "speaker".to_string());
+                (
+                    format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m)),
+                    format!(
+                        "Predicted bass smoothness: ±{:.1} dB → ±{:.1} dB. Measure to confirm.",
+                        m.current_db, s.predicted_db
+                    ),
+                )
+            }
+            None => (p.move_title.clone(), p.move_detail.clone()),
+        };
+        ui.set_room_move_title(title.into());
+        ui.set_room_move_detail(detail.into());
+        ui.set_room_text(p.text.clone().into());
+    } else {
+        ui.set_room_move_title("".into());
+        ui.set_room_move_detail("".into());
+        ui.set_room_text("".into());
+    }
 }
 
 // ------------------------------------------------------------------------------------------

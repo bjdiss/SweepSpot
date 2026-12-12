@@ -30,7 +30,21 @@ export component RoomPlanner inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 300px;
 
+            focus-changed-event => {
+                if (!self.has-focus) {
+                    canvas.shift-held = false;
+                    canvas.alt-held = false;
+                }
+            }
+
             key-pressed(event) => {
+                canvas.shift-held = event.modifiers.shift || event.text == Key.Shift;
+                canvas.alt-held = event.modifiers.alt || event.text == Key.Alt;
+
+                if (event.text == Key.Shift || event.text == Key.Alt) {
+                    return reject;
+                }
+
                 if (event.text == Key.Delete || event.text == Key.Backspace) {
                     if (Planner.selected >= 0 && Planner.selected-removable) {
                         Planner.remove-selected();
@@ -40,6 +54,10 @@ export component RoomPlanner inherits Rectangle {
                     if (Planner.show-intro) {
                         Planner.show-intro = false;
                         Planner.intro-dismissed();
+                        return accept;
+                    }
+                    if (canvas.drag-axis-override != 0) {
+                        canvas.drag-axis-override = 0;
                         return accept;
                     }
                     if (Planner.selected >= 0) {
@@ -62,11 +80,60 @@ export component RoomPlanner inherits Rectangle {
                         Planner.redo();
                     }
                     return accept;
+                } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "x" || event.text == "X")) {
+                    if (canvas.is-dragging) {
+                        canvas.drag-axis-override = canvas.drag-axis-override == 1 ? 0 : 1;
+                        return accept;
+                    } else if (Planner.selected >= 0) {
+                        Planner.toggle-axis-lock(0);
+                        return accept;
+                    }
+                } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "y" || event.text == "Y")) {
+                    if (canvas.is-dragging) {
+                        canvas.drag-axis-override = canvas.drag-axis-override == 2 ? 0 : 2;
+                        return accept;
+                    } else if (Planner.selected >= 0) {
+                        Planner.toggle-axis-lock(1);
+                        return accept;
+                    }
+                } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "r" || event.text == "R")) {
+                    if (Planner.selected >= 0 && Planner.selected-rotatable) {
+                        Planner.rotate-selected();
+                        return accept;
+                    }
+                } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "d" || event.text == "D")) {
+                    if (Planner.selected >= 0 && Planner.selected-disableable) {
+                        Planner.toggle-disable-selected();
+                        return accept;
+                    }
+                } else if (!event.modifiers.control && Planner.selected >= 0
+                    && (event.text == Key.LeftArrow || event.text == Key.RightArrow
+                        || event.text == Key.UpArrow || event.text == Key.DownArrow))
+                {
+                    let step = Planner.imperial
+                        ? (event.modifiers.shift ? 0.0762 : 0.0127)
+                        : (event.modifiers.shift ? 0.10 : 0.01);
+                    if (event.text == Key.LeftArrow) {
+                        Planner.nudge-selected(-step, 0);
+                    } else if (event.text == Key.RightArrow) {
+                        Planner.nudge-selected(step, 0);
+                    } else if (event.text == Key.UpArrow) {
+                        Planner.nudge-selected(0, -step);
+                    } else {
+                        Planner.nudge-selected(0, step);
+                    }
+                    return accept;
                 }
                 return reject;
             }
 
-            PlannerCanvas {
+            key-released(event) => {
+                canvas.shift-held = event.modifiers.shift && event.text != Key.Shift;
+                canvas.alt-held = event.modifiers.alt && event.text != Key.Alt;
+                return reject;
+            }
+
+            canvas := PlannerCanvas {
                 width: parent.width;
                 height: parent.height;
                 request-focus => { canvas-focus.focus(); }

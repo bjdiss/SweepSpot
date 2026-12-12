@@ -293,7 +293,7 @@ fn clip_2d(a: V3, b: V3, lo: V3, hi: V3) -> Option<(f64, f64)> {
 
 /// 3D bounding box `(lo, hi)` of a furniture object that blocks sound (`None` for rugs and doors).
 pub(crate) fn obstacle_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3])> {
-    if matches!(o.kind, ObjectKind::Rug | ObjectKind::Door) {
+    if o.disabled || matches!(o.kind, ObjectKind::Rug | ObjectKind::Door) {
         return None;
     }
     let o = o.clamped(room);
@@ -498,6 +498,9 @@ impl Scene {
         let mut obstacles = Vec::new();
         let mut rugs = Vec::new();
         for (k, o) in layout.objects.iter().enumerate() {
+            if o.disabled {
+                continue;
+            }
             let o = o.clamped(room);
             let Some(mat) = object_material(o.kind) else { continue };
             let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
@@ -1606,7 +1609,7 @@ fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
             let after = scene.eyring_with(std::array::from_fn(|b| gain[b]), 0.0);
             ideas.push(format!("a rug → {:.2} s", mid(&after)));
         }
-        if !layout.objects.iter().any(|o| o.kind == ObjectKind::Sofa || o.kind == ObjectKind::Bed) {
+        if !layout.objects.iter().any(|o| !o.disabled && (o.kind == ObjectKind::Sofa || o.kind == ObjectKind::Bed)) {
             // Typical 2.0 × 0.9 × 0.85 m sofa: 6.73 m² exposed surface covering 1.8 m² of floor.
             let (exposed, footprint) = (6.73, 1.8);
             let after = scene.eyring_with(
@@ -1782,7 +1785,7 @@ mod tests {
     fn a_rug_shortens_the_treble_reverb_not_the_bass() {
         let bare = stereo(Liveliness::Bare);
         let mut rug = bare.clone();
-        rug.objects.push(RoomObject { kind: ObjectKind::Rug, x: 0.5, y: 0.5, w: 3.5, d: 4.0, h: 0.0 });
+        rug.objects.push(RoomObject { kind: ObjectKind::Rug, x: 0.5, y: 0.5, w: 3.5, d: 4.0, h: 0.0, disabled: false });
         let (a0, a1) = (run(&bare), run(&rug));
         assert!(a1.rt60[B4K] < 0.8 * a0.rt60[B4K], "4 kHz {:.2} → {:.2}", a0.rt60[B4K], a1.rt60[B4K]);
         let bass = (a1.eyring[0] - a0.eyring[0]).abs() / a0.eyring[0];
@@ -1794,7 +1797,15 @@ mod tests {
     fn floor_bounce_landing_on_a_rug_is_softened_in_the_treble() {
         let bare = stereo(Liveliness::Furnished);
         let mut rug = bare.clone();
-        rug.objects.push(RoomObject { kind: ObjectKind::Rug, x: 0.25, y: 0.5, w: 4.0, d: 3.5, h: 0.0 });
+        rug.objects.push(RoomObject {
+            kind: ObjectKind::Rug,
+            x: 0.25,
+            y: 0.5,
+            w: 4.0,
+            d: 3.5,
+            h: 0.0,
+            disabled: false,
+        });
         let floor = |a: &Acoustics| {
             a.speakers[0].reflections.iter().find(|r| r.surface == Surface::Floor).cloned().expect("floor bounce")
         };
@@ -2110,8 +2121,16 @@ mod tests {
 
         // 3. Sofa resting on a rug conserves total floor area (no double-subtraction).
         let mut lay = stereo(Liveliness::Bare);
-        lay.objects.push(RoomObject { kind: ObjectKind::Rug, x: 1.0, y: 2.0, w: 2.5, d: 2.0, h: 0.0 });
-        lay.objects.push(RoomObject { kind: ObjectKind::Sofa, x: 1.2, y: 2.5, w: 2.0, d: 0.9, h: 0.85 });
+        lay.objects.push(RoomObject { kind: ObjectKind::Rug, x: 1.0, y: 2.0, w: 2.5, d: 2.0, h: 0.0, disabled: false });
+        lay.objects.push(RoomObject {
+            kind: ObjectKind::Sofa,
+            x: 1.2,
+            y: 2.5,
+            w: 2.0,
+            d: 0.9,
+            h: 0.85,
+            disabled: false,
+        });
         let scene = Scene::new(&lay);
         let (parts, surface) = scene.absorption();
         let rug_a = parts.iter().find(|(n, _)| n == RUG.name).unwrap().1[3];
@@ -2141,7 +2160,15 @@ mod tests {
         let seat = shad.seat;
         let mx = 0.5 * (sp.x + seat.x);
         let my = 0.5 * (sp.y + seat.y);
-        shad.objects.push(RoomObject { kind: ObjectKind::Cabinet, x: mx - 0.35, y: my - 0.15, w: 0.7, d: 0.3, h: 2.2 });
+        shad.objects.push(RoomObject {
+            kind: ObjectKind::Cabinet,
+            x: mx - 0.35,
+            y: my - 0.15,
+            w: 0.7,
+            d: 0.3,
+            h: 2.2,
+            disabled: false,
+        });
         let a_shad = run(&shad);
         for tip in &a_shad.tips {
             assert!(!tip.text.contains(" -") || !tip.text.contains("dB below"), "sign flip in tip: {}", tip.text);

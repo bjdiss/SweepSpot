@@ -145,6 +145,50 @@ pub fn bass_roughness(grid: &[f64], curve: &[f64], plan: EqPlan) -> f64 {
     (r.map(|d| plan.residual(d).powi(2)).sum::<f64>() / n as f64).sqrt()
 }
 
+/// Deviation of `curve` from the user's preferred target shape `target_db` over the bass band,
+/// dB RMS, after removing only a constant level offset (preserving the target's bass shelf and
+/// slope) and applying `plan`'s EQ residual.
+///
+/// Unlike [`bass_roughness`], this does not fit an arbitrary free slope: a flat or bass-shy curve
+/// is penalized when the user's preference curve asks for a rising bass shelf, while a smooth
+/// curve that follows the preference shelf scores close to 0 dB deviation.
+pub fn bass_target_roughness(curve: &[f64], target_db: &[f64], plan: EqPlan) -> f64 {
+    let n = curve.len().min(target_db.len());
+    if n < 3 {
+        return 0.0;
+    }
+    let ys = &curve[..n];
+    let ts = &target_db[..n];
+
+    let mut my = ys.iter().zip(ts).map(|(y, t)| y - t).sum::<f64>() / n as f64;
+    if plan != EqPlan::None {
+        // Fit the level offset to the body of the curve without narrow modal peaks (iteratively),
+        // matching how room EQ cuts peaks down to the target curve without pulling the whole
+        // target upward.
+        for _ in 0..4 {
+            let mut sum = 0.0;
+            let mut count = 0usize;
+            for (&y, &t) in ys.iter().zip(ts) {
+                let d = y - t;
+                if d - my < 2.0 {
+                    sum += d;
+                    count += 1;
+                }
+            }
+            if count < n / 3 {
+                break;
+            }
+            let next_my = sum / count as f64;
+            if (next_my - my).abs() < 1e-9 {
+                break;
+            }
+            my = next_my;
+        }
+    }
+    let sq: f64 = ys.iter().zip(ts).map(|(&y, &t)| plan.residual((y - t) - my).powi(2)).sum();
+    (sq / n as f64).sqrt()
+}
+
 /// Early-reflection measurements of one speaker (envelope of the broadband IR).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EarlyReflections {
@@ -301,5 +345,29 @@ mod tests {
         assert!(symmetry_quality(20.0, 4.0, 6.0) < 0.01);
         assert_eq!(angle_quality(60.0), 1.0);
         assert_eq!(angle_quality(90.0), 0.0);
+    }
+
+    #[test]
+    fn target_roughness_rewards_matching_preference_curve_over_flat() {
+        let g = crate::response::log_grid(30.0, 200.0, 60);
+        let harman6 = crate::preference::TargetCurve::harman(6.0);
+        let target: Vec<f64> = g.iter().map(|&f| harman6.db_at(f)).collect();
+        let flat: Vec<f64> = vec![0.0; g.len()];
+        // Matching the target (even shifted by an arbitrary SPL offset) gives ~0 dB roughness.
+        let exact: Vec<f64> = target.iter().map(|&t| t + 75.0).collect();
+        assert!(bass_target_roughness(&exact, &target, EqPlan::None) < 1e-9);
+        // Flat bass deviates noticeably from a +6 dB Harman preference curve.
+        let flat_err = bass_target_roughness(&flat, &target, EqPlan::None);
+        assert!(flat_err > 1.5, "flat vs +6 dB curve should deviate clearly, got {flat_err}");
+        // A higher bass shelf makes a flat curve deviate even more.
+        let harman10 = crate::preference::TargetCurve::harman(10.0);
+        let target10: Vec<f64> = g.iter().map(|&f| harman10.db_at(f)).collect();
+        assert!(bass_target_roughness(&flat, &target10, EqPlan::None) > flat_err);
+        // With CutOnly EQ, a peak above the target is mostly fixable while a dip below it hurts.
+        let bump = |f: f64, c: f64, h: f64| h * (-((f / c).log2() * 6.0).powi(2)).exp();
+        let peaky: Vec<f64> = g.iter().zip(&target).map(|(&f, &t)| t + bump(f, 60.0, 8.0)).collect();
+        let dippy: Vec<f64> = g.iter().zip(&target).map(|(&f, &t)| t + bump(f, 60.0, -8.0)).collect();
+        assert!(bass_target_roughness(&peaky, &target, EqPlan::CutOnly) < 0.5);
+        assert!(bass_target_roughness(&dippy, &target, EqPlan::CutOnly) > 1.0);
     }
 }
