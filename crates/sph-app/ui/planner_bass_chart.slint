@@ -1,0 +1,599 @@
+// Interactive live bass-response chart (20–250 Hz, ±15 dB default, 1000 × 300 view box)
+// with cursor snap, click-to-pin, drag-to-select frequency range average, and Y-axis pan/zoom/reset.
+
+import { Theme } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { PlannerFmt } from "planner_utils.slint";
+import { PlotProbe, AxisTick } from "plot_probe.slint";
+import { BassProbeCard, BassAxisPill } from "planner_bass_probe.slint";
+
+export component PlannerBassChart inherits Rectangle {
+    height: 132px;
+    border-radius: 8px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: plot-focus.has-focus ? Theme.accent.with-alpha(0.55) : Theme.line;
+
+    property <length> pad-left: 30px;
+    property <length> pad-right: 10px;
+    property <length> pad-top: 8px;
+    property <length> pad-bottom: 20px;
+
+    // Single-point pin & horizontal drag-to-select range state.
+    property <bool> pinned: false;
+    property <float> pinned-u: 0.5;
+    property <bool> dragging: false;
+    property <bool> drag-moved: false;
+    property <length> drag-start-x: 0px;
+    property <float> drag-start-u: 0.0;
+    property <float> drag-cur-u: 0.0;
+    property <bool> range-pinned: false;
+    property <float> range-u0: 0.0;
+    property <float> range-u1: 0.0;
+
+    property <bool> has-curve: Planner.curve-commands != "";
+    property <bool> range-active: ((self.dragging && self.drag-moved) || self.range-pinned) && self.has-curve;
+    property <float> sel-u0: self.dragging && self.drag-moved
+        ? Math.min(self.drag-start-u, self.drag-cur-u)
+        : Math.min(self.range-u0, self.range-u1);
+    property <float> sel-u1: self.dragging && self.drag-moved
+        ? Math.max(self.drag-start-u, self.drag-cur-u)
+        : Math.max(self.range-u0, self.range-u1);
+    property <length> sel-x0: self.sel-u0 * area.width;
+    property <length> sel-x1: self.sel-u1 * area.width;
+    property <float> range-f0: 20.0 * Math.pow(12.5, self.sel-u0);
+    property <float> range-f1: 20.0 * Math.pow(12.5, self.sel-u1);
+
+    // Interactive Y-axis pan/zoom state (default ±15 dB, span 30 dB).
+    property <float> y-pan: 0.0;
+    property <float> y-scale: 1.0;
+    property <bool> ctrl-held: false;
+    property <bool> shift-held: false;
+    property <bool> y-dragging: false;
+    property <length> y-drag-start-y: 0px;
+    property <float> y-drag-start-pan: 0.0;
+
+    out property <float> eff-span: Math.max(10.0, Math.min(160.0, 30.0 * root.y-scale));
+    property <float> eff-top: root.y-pan + self.eff-span * 0.5;
+    property <float> eff-bottom: root.y-pan - self.eff-span * 0.5;
+    out property <bool> y-modified: Math.abs(root.y-pan) > 0.01 || Math.abs(root.y-scale - 1.0) > 0.001;
+    property <[AxisTick]> active-y-ticks: self.y-modified
+        ? PlotProbe.y-ticks(self.eff-top, self.eff-bottom, "Δ dB")
+        : [
+            { pos: 1 / 6, label: "+10" },
+            { pos: 0.5, label: "0" },
+            { pos: 5 / 6, label: "−10" },
+        ];
+    property <length> path-y: self.y-modified ? ((self.eff-top - 15.0) / self.eff-span) * area.height : 0px;
+    property <length> path-h: self.y-modified ? (30.0 / self.eff-span) * area.height : area.height;
+
+    function pan-y(delta-db: float) {
+        root.y-pan = Math.max(-120.0, Math.min(120.0, root.y-pan + delta-db));
+        if (Math.abs(root.y-pan) < 0.01) { root.y-pan = 0.0; }
+    }
+
+    function zoom-y(zoom-in: bool) {
+        if (zoom-in) {
+            if (root.eff-span <= 20.0) {
+                root.y-scale = Math.max(10.0, Math.round((root.eff-span - 2.0) / 2.0) * 2.0) / 30.0;
+            } else {
+                root.y-scale = Math.max(10.0, Math.round(root.eff-span * 0.8 / 5.0) * 5.0) / 30.0;
+            }
+        } else {
+            if (root.eff-span < 20.0) {
+                root.y-scale = Math.min(160.0, Math.round((root.eff-span + 2.0) / 2.0) * 2.0) / 30.0;
+            } else {
+                root.y-scale = Math.min(160.0, Math.max(root.eff-span + 5.0, Math.round(root.eff-span * 1.25 / 5.0) * 5.0)) / 30.0;
+            }
+        }
+        if (Math.abs(30.0 * root.y-scale - 30.0) < 0.5) {
+            root.y-scale = 1.0;
+        }
+    }
+
+    public function reset-y() {
+        root.y-pan = 0.0;
+        root.y-scale = 1.0;
+    }
+
+    property <bool> probe-active: (self.range-active || self.pinned || plot-touch.has-hover) && self.has-curve;
+    property <float> probe-u: self.pinned
+        ? self.pinned-u
+        : PlannerFmt.clamp(plot-touch.mouse-x / Math.max(1px, area.width), 0, 1);
+    property <length> probe-x: self.probe-u * area.width;
+    property <float> probe-f: 20.0 * Math.pow(12.5, self.probe-u);
+    property <float> sim-val: self.range-active
+        ? PlotProbe.range-mean(Planner.curve-samples, self.sel-u0, self.sel-u1, false)
+        : PlotProbe.sample(Planner.curve-samples, self.probe-u);
+    property <float> tgt-val: self.range-active
+        ? PlotProbe.range-mean(Planner.target-curve-samples, self.sel-u0, self.sel-u1, false)
+        : PlotProbe.sample(Planner.target-curve-samples, self.probe-u);
+    property <float> sum-val: Planner.bass-view-mode >= 2
+        ? (self.range-active
+            ? PlotProbe.range-mean(Planner.curve-sum-ref-samples, self.sel-u0, self.sel-u1, false)
+            : PlotProbe.sample(Planner.curve-sum-ref-samples, self.probe-u))
+        : -10000.0;
+    property <bool> has-sim: self.sim-val > -9999.0;
+    property <bool> has-tgt: self.tgt-val > -9999.0;
+    property <float> delta-db: (self.has-sim && self.has-tgt) ? (self.sim-val - self.tgt-val) : -10000.0;
+    property <bool> has-delta: self.delta-db > -9999.0;
+    property <color> primary-color: Planner.bass-view-mode >= 2 ? Planner.curve-color : Theme.accent;
+    property <length> y-sim: ((self.eff-top - self.sim-val) / self.eff-span) * area.height;
+    property <length> y-tgt: ((self.eff-top - self.tgt-val) / self.eff-span) * area.height;
+    property <length> y-sum: ((self.eff-top - self.sum-val) / self.eff-span) * area.height;
+
+    plot-focus := FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-changed-event => {
+            if (!self.has-focus) {
+                root.ctrl-held = false;
+                root.shift-held = false;
+            }
+        }
+        key-pressed(ev) => {
+            root.ctrl-held = ev.modifiers.control || ev.text == Key.Control;
+            root.shift-held = ev.modifiers.shift || ev.text == Key.Shift;
+            if (ev.text == Key.Control || ev.text == Key.Shift) {
+                return reject;
+            }
+            if (ev.text == Key.UpArrow) {
+                root.pan-y(ev.modifiers.shift ? -1.0 : -5.0);
+                return accept;
+            } else if (ev.text == Key.DownArrow) {
+                root.pan-y(ev.modifiers.shift ? 1.0 : 5.0);
+                return accept;
+            } else if (ev.text == "+" || ev.text == "=") {
+                root.zoom-y(true);
+                return accept;
+            } else if (ev.text == "-" || ev.text == "_") {
+                root.zoom-y(false);
+                return accept;
+            } else if (ev.text == "0" || ev.text == "r" || ev.text == "R") {
+                root.reset-y();
+                return accept;
+            }
+            if (root.pinned && (ev.text == Key.LeftArrow || ev.text == Key.RightArrow)) {
+                root.pinned-u = PlannerFmt.clamp(
+                    root.pinned-u + (ev.text == Key.LeftArrow ? -1.0 : 1.0) * (ev.modifiers.shift ? 0.002 : 0.01),
+                    0.0,
+                    1.0
+                );
+                return accept;
+            }
+            if (ev.text == Key.Escape) {
+                if (root.pinned || root.range-pinned) {
+                    root.pinned = false;
+                    root.range-pinned = false;
+                    return accept;
+                } else if (root.y-modified) {
+                    root.reset-y();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+        key-released(ev) => {
+            root.ctrl-held = ev.modifiers.control && ev.text != Key.Control;
+            root.shift-held = ev.modifiers.shift && ev.text != Key.Shift;
+            return reject;
+        }
+    }
+
+    // X-axis frequency labels (20, 50, 100, 200 Hz).
+    for tick in [
+        { frac: 0.0, label: "20" },
+        { frac: Math.log(50 / 20, 12.5), label: "50" },
+        { frac: Math.log(100 / 20, 12.5), label: "100" },
+        { frac: Math.log(200 / 20, 12.5), label: "200 Hz" },
+    ]: Text {
+        x: Math.max(
+            root.pad-left - 4px,
+            Math.min(root.width - self.width - 4px, root.pad-left + tick.frac * area.width - self.width / 2)
+        );
+        y: root.height - root.pad-bottom + 4px;
+        text: tick.label;
+        font-size: 9.5px;
+        color: Theme.faint;
+    }
+
+    // Plot interior.
+    area := Rectangle {
+        x: root.pad-left;
+        y: root.pad-top;
+        width: Math.max(10px, root.width - root.pad-left - root.pad-right);
+        height: Math.max(10px, root.height - root.pad-top - root.pad-bottom);
+        clip: true;
+
+        // ±3 dB green target band.
+        if Planner.target-band-commands != "": Path {
+            x: 0px;
+            y: root.path-y;
+            width: area.width;
+            height: root.path-h;
+            viewbox-width: 1000;
+            viewbox-height: 300;
+            fit: fill;
+            commands: Planner.target-band-commands;
+            fill: Theme.green.with-alpha(Theme.dark ? 0.11 : 0.09);
+        }
+        if Planner.target-band-commands == "": Rectangle {
+            y: ((root.eff-top - 3.0) / root.eff-span) * area.height;
+            height: (6.0 / root.eff-span) * area.height;
+            width: parent.width;
+            background: Theme.green.with-alpha(Theme.dark ? 0.08 : 0.07);
+        }
+
+        // Multi-seat min–max spread ribbon (in Sum / All modes).
+        if Planner.curve-spread-commands != "" && Planner.bass-view-mode <= 1: Path {
+            x: 0px;
+            y: root.path-y;
+            width: area.width;
+            height: root.path-h;
+            viewbox-width: 1000;
+            viewbox-height: 300;
+            fit: fill;
+            commands: Planner.curve-spread-commands;
+            fill: Theme.accent.with-alpha(Theme.dark ? 0.14 : 0.11);
+        }
+
+        // Horizontal dB gridlines.
+        for t in root.active-y-ticks: Rectangle {
+            y: t.pos * parent.height;
+            width: parent.width;
+            height: 1px;
+            background: t.label == "0" ? Theme.line-strong : Theme.line;
+        }
+
+        // Vertical log-frequency gridlines (20, 50, 100, 200 Hz).
+        for frac in [
+            0.0,
+            Math.log(50 / 20, 12.5),
+            Math.log(100 / 20, 12.5),
+            Math.log(200 / 20, 12.5),
+        ]: Rectangle {
+            x: frac * parent.width;
+            width: 1px;
+            height: parent.height;
+            background: Theme.line;
+        }
+
+        // Preference curve (dashed green target line).
+        if Planner.target-curve-commands != "": Path {
+            x: 0px;
+            y: root.path-y;
+            width: area.width;
+            height: root.path-h;
+            viewbox-width: 1000;
+            viewbox-height: 300;
+            fit: fill;
+            commands: Planner.target-curve-commands;
+            stroke: Theme.green.with-alpha(Theme.dark ? 0.78 : 0.72);
+            stroke-width: 1.3px;
+            stroke-dash-array: [5px, 3px];
+        }
+
+        // Individual component overlay curves (when viewing "All").
+        if Planner.bass-view-mode == 1: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            for comp in Planner.bass-components: Path {
+                property <bool> is-sel: Planner.selected == comp.speaker-index + 1;
+                x: 0px;
+                y: root.path-y;
+                width: area.width;
+                height: root.path-h;
+                viewbox-width: 1000;
+                viewbox-height: 300;
+                fit: fill;
+                commands: comp.commands;
+                stroke: comp.color;
+                stroke-width: self.is-sel ? 2.0px : 1.35px;
+                opacity: self.is-sel ? 0.95 : 0.72;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+            }
+        }
+
+        // Dashed combined Sum reference when inspecting a single component.
+        if Planner.curve-sum-ref-commands != "" && Planner.bass-view-mode >= 2: Path {
+            x: 0px;
+            y: root.path-y;
+            width: area.width;
+            height: root.path-h;
+            viewbox-width: 1000;
+            viewbox-height: 300;
+            fit: fill;
+            commands: Planner.curve-sum-ref-commands;
+            stroke: Theme.accent;
+            stroke-width: 1.35px;
+            stroke-dash-array: [4px, 3px];
+            opacity: 0.55;
+        }
+
+        // Ghost curve (response before the current drag / last change).
+        if Planner.curve-ghost-commands != "": Path {
+            x: 0px;
+            y: root.path-y;
+            width: area.width;
+            height: root.path-h;
+            viewbox-width: 1000;
+            viewbox-height: 300;
+            fit: fill;
+            commands: Planner.curve-ghost-commands;
+            stroke: Theme.muted;
+            stroke-width: 1.4px;
+            stroke-dash-array: [4px, 3px];
+            opacity: 0.48;
+        }
+
+        // Primary live response curve (Sum or soloed component).
+        if root.has-curve: Path {
+            x: 0px;
+            y: root.path-y;
+            width: area.width;
+            height: root.path-h;
+            viewbox-width: 1000;
+            viewbox-height: 300;
+            fit: fill;
+            commands: Planner.curve-commands;
+            stroke: root.primary-color;
+            stroke-width: 2.2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+
+        if !root.has-curve: Text {
+            text: "No curve yet";
+            font-size: 11px;
+            color: Theme.faint;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        // Selected frequency range shaded band + left/right boundary lines.
+        if root.range-active: Rectangle {
+            x: root.sel-x0;
+            y: 0px;
+            width: Math.max(2px, root.sel-x1 - root.sel-x0);
+            height: parent.height;
+            background: Theme.accent.with-alpha(Theme.dark ? 0.16 : 0.12);
+        }
+        if root.range-active: Rectangle {
+            x: root.sel-x0;
+            y: 0px;
+            width: 1.5px;
+            height: parent.height;
+            background: Theme.accent;
+            opacity: 0.85;
+        }
+        if root.range-active: Rectangle {
+            x: root.sel-x1 - 1.5px;
+            y: 0px;
+            width: 1.5px;
+            height: parent.height;
+            background: Theme.accent;
+            opacity: 0.85;
+        }
+
+        // Vertical delta connector bar between simulated curve and Harman target.
+        if root.probe-active && !root.range-active && root.has-delta: Rectangle {
+            x: root.probe-x - 1.5px;
+            y: Math.min(root.y-sim, root.y-tgt);
+            width: 3px;
+            height: Math.max(2px, Math.abs(root.y-sim - root.y-tgt));
+            border-radius: 1.5px;
+            background: Math.abs(root.delta-db) <= 3.0
+                ? Theme.green.with-alpha(0.68)
+                : root.primary-color.with-alpha(0.58);
+        }
+
+        // Full-height vertical guide line from bottom frequency axis to top.
+        if root.probe-active && !root.range-active: Rectangle {
+            x: root.probe-x;
+            y: 0px;
+            width: root.pinned ? 1.5px : 1px;
+            height: parent.height;
+            background: root.pinned ? Theme.accent : Theme.text;
+            opacity: root.pinned ? 0.85 : 0.42;
+        }
+
+        // Snapped dot on Sum reference when soloed.
+        if root.probe-active && !root.range-active && root.sum-val > -9999.0 && root.y-sum >= -4px && root.y-sum <= area.height + 4px: Rectangle {
+            x: root.probe-x - 2.5px;
+            y: root.y-sum - 2.5px;
+            width: 5px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: Theme.accent;
+            opacity: 0.7;
+        }
+
+        // Snapped hollow ring on preference target curve.
+        if root.probe-active && !root.range-active && root.has-tgt && root.y-tgt >= -4px && root.y-tgt <= area.height + 4px: Rectangle {
+            x: root.probe-x - 3.5px;
+            y: root.y-tgt - 3.5px;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: Theme.sunken;
+            border-width: 1.8px;
+            border-color: Theme.green;
+        }
+
+        // Snapped dot on active simulated curve.
+        if root.probe-active && !root.range-active && root.has-sim && root.y-sim >= -4px && root.y-sim <= area.height + 4px: Rectangle {
+            x: root.probe-x - 4px;
+            y: root.y-sim - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.primary-color;
+            border-width: 1.5px;
+            border-color: Theme.card;
+        }
+    }
+
+    // Unified hover + click-to-pin + drag-to-select-range TouchArea spanning plot interior and frequency axis.
+    plot-touch := TouchArea {
+        x: root.pad-left;
+        y: root.pad-top;
+        width: area.width;
+        height: area.height + root.pad-bottom;
+        mouse-cursor: crosshair;
+        scroll-event(ev) => {
+            if (ev.delta-y != 0px) {
+                if (root.ctrl-held) {
+                    root.zoom-y(ev.delta-y > 0px);
+                    return accept;
+                } else if (root.shift-held) {
+                    root.pan-y(ev.delta-y > 0px ? -5.0 : 5.0);
+                    return accept;
+                }
+            }
+            return reject;
+        }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.pinned = false;
+                root.range-pinned = false;
+                root.dragging = false;
+                root.drag-moved = false;
+            } else if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                plot-focus.focus();
+                root.dragging = true;
+                root.drag-moved = false;
+                root.drag-start-x = self.mouse-x;
+                root.drag-start-u = PlannerFmt.clamp(self.mouse-x / Math.max(1px, area.width), 0, 1);
+                root.drag-cur-u = root.drag-start-u;
+            } else if (ev.kind == PointerEventKind.move && root.dragging) {
+                root.drag-cur-u = PlannerFmt.clamp(self.mouse-x / Math.max(1px, area.width), 0, 1);
+                if (Math.abs(self.mouse-x - root.drag-start-x) > 5px) {
+                    root.drag-moved = true;
+                    root.pinned = false;
+                }
+            } else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left && root.dragging) {
+                root.dragging = false;
+                if (root.drag-moved) {
+                    root.range-u0 = Math.min(root.drag-start-u, root.drag-cur-u);
+                    root.range-u1 = Math.max(root.drag-start-u, root.drag-cur-u);
+                    root.range-pinned = true;
+                    root.pinned = false;
+                    root.drag-moved = false;
+                } else if (root.range-pinned) {
+                    root.range-pinned = false;
+                } else if (root.pinned && Math.abs(self.mouse-x - root.pinned-u * area.width) <= 10px) {
+                    root.pinned = false;
+                } else if (root.has-curve) {
+                    root.pinned-u = PlannerFmt.clamp(self.mouse-x / Math.max(1px, area.width), 0, 1);
+                    root.pinned = true;
+                }
+            } else if (ev.kind == PointerEventKind.cancel) {
+                root.dragging = false;
+                root.drag-moved = false;
+            }
+        }
+    }
+
+    // Compact comparison readout card placed above plot-touch so its unpin button is clickable.
+    if root.probe-active: BassProbeCard {
+        property <length> anchor-right: root.range-active ? root.sel-x1 : root.probe-x;
+        property <length> anchor-left: root.range-active ? root.sel-x0 : root.probe-x;
+        property <length> rel-x: self.anchor-right + 8px + self.width <= area.width
+            ? self.anchor-right + 8px
+            : self.anchor-left - self.width - 8px >= 2px
+                ? self.anchor-left - self.width - 8px
+                : Math.max(2px, Math.min(area.width - self.width - 2px, (self.anchor-left + self.anchor-right - self.width) / 2));
+        x: root.pad-left + self.rel-x;
+        y: root.pad-top + Math.max(2px, Math.min(4px, area.height - self.height - 2px));
+        pinned: root.pinned;
+        range-active: root.range-active;
+        range-pinned: root.range-pinned;
+        probe-f: root.probe-f;
+        range-f0: root.range-f0;
+        range-f1: root.range-f1;
+        has-sim: root.has-sim;
+        has-tgt: root.has-tgt;
+        has-delta: root.has-delta;
+        sim-val: root.sim-val;
+        tgt-val: root.tgt-val;
+        delta-db: root.delta-db;
+        primary-color: root.primary-color;
+        area-width: area.width;
+        clear => {
+            root.pinned = false;
+            root.range-pinned = false;
+            root.dragging = false;
+            root.drag-moved = false;
+        }
+    }
+
+    // Bottom frequency axis live pill tied to the vertical line or selected range.
+    if root.probe-active: BassAxisPill {
+        property <length> center-x: root.range-active ? (root.sel-x0 + root.sel-x1) / 2 : root.probe-x;
+        property <length> raw-x: root.pad-left + self.center-x - self.width / 2;
+        x: Math.max(root.pad-left, Math.min(root.width - root.pad-right - self.width, self.raw-x));
+        y: root.height - root.pad-bottom + 1px;
+        locked: root.pinned || root.range-pinned;
+        range-active: root.range-active;
+        probe-f: root.probe-f;
+        range-f0: root.range-f0;
+        range-f1: root.range-f1;
+        clear => {
+            root.pinned = false;
+            root.range-pinned = false;
+        }
+    }
+
+    // Direct Y-axis strip: drag vertically to pan dB, scroll to zoom dB, double-click to reset.
+    Rectangle {
+        x: 1px;
+        y: root.pad-top;
+        width: root.pad-left - 2px;
+        height: area.height;
+        border-radius: 4px;
+        background: root.y-dragging
+            ? Theme.accent.with-alpha(Theme.dark ? 0.16 : 0.11)
+            : (y-axis-touch.has-hover ? Theme.card-hover.with-alpha(0.75) : transparent);
+
+        y-axis-touch := TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: ns-resize;
+            double-clicked => { root.reset-y(); }
+            scroll-event(ev) => {
+                if (ev.delta-y != 0px) {
+                    root.zoom-y(ev.delta-y > 0px);
+                    return accept;
+                }
+                return reject;
+            }
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    plot-focus.focus();
+                    root.y-dragging = true;
+                    root.y-drag-start-y = self.mouse-y;
+                    root.y-drag-start-pan = root.y-pan;
+                } else if (ev.kind == PointerEventKind.move && root.y-dragging) {
+                    root.y-pan = Math.max(-120.0, Math.min(120.0,
+                        root.y-drag-start-pan + ((self.mouse-y - root.y-drag-start-y) / Math.max(1px, area.height)) * root.eff-span));
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    root.y-dragging = false;
+                }
+            }
+        }
+    }
+
+    // Y-axis tick labels.
+    for tick in root.active-y-ticks: Text {
+        x: 2px;
+        width: root.pad-left - 6px;
+        y: root.pad-top + tick.pos * area.height - self.height / 2;
+        text: tick.label;
+        font-size: 9.5px;
+        font-weight: tick.label == "0" ? 700 : 500;
+        color: root.y-modified ? Theme.accent : (tick.label == "0" ? Theme.muted : Theme.faint);
+        opacity: root.y-modified ? 0.9 : 1.0;
+        horizontal-alignment: right;
+    }
+}

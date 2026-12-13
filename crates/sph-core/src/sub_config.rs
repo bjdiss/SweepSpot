@@ -16,6 +16,10 @@ pub const SUB_DELAY_STEP_MS: f64 = 0.25;
 pub const SUB_GAIN_MIN_DB: f64 = -12.0;
 pub const SUB_GAIN_MAX_DB: f64 = 12.0;
 
+/// Allowed continuous subwoofer phase range, degrees.
+pub const SUB_PHASE_MIN_DEG: f64 = 0.0;
+pub const SUB_PHASE_MAX_DEG: f64 = 360.0;
+
 /// Allowed custom crossover frequency range, Hz.
 pub const CROSSOVER_MIN_HZ: f64 = 30.0;
 pub const CROSSOVER_MAX_HZ: f64 = 200.0;
@@ -66,16 +70,36 @@ impl CrossoverFilterMode {
 pub struct SubTune {
     pub delay_ms: f64,
     pub invert: bool,
+    pub phase_deg: f64,
     pub gain_db: f64,
 }
 
 impl Default for SubTune {
     fn default() -> Self {
-        Self { delay_ms: 0.0, invert: false, gain_db: 0.0 }
+        Self { delay_ms: 0.0, invert: false, phase_deg: 0.0, gain_db: 0.0 }
     }
 }
 
 impl SubTune {
+    /// Total phase shift in degrees in `[0, 360)`, combining `phase_deg` and legacy `invert`.
+    #[inline]
+    pub fn effective_phase_deg(self) -> f64 {
+        let base = if self.phase_deg.is_finite() { self.phase_deg } else { 0.0 };
+        let total = base + if self.invert { 180.0 } else { 0.0 };
+        let wrapped = total.rem_euclid(360.0);
+        if wrapped < 0.05 || (360.0 - wrapped) < 0.05 {
+            0.0
+        } else {
+            wrapped.round()
+        }
+    }
+
+    /// Set continuous phase in degrees `[0, 360]` and clear the legacy `invert` flag.
+    pub fn set_phase_deg(&mut self, deg: f64) {
+        self.phase_deg = clamp_phase_deg(deg);
+        self.invert = false;
+    }
+
     pub fn clamped(self) -> Self {
         let delay = if self.delay_ms.is_finite() {
             (self.delay_ms.clamp(SUB_DELAY_MIN_MS, SUB_DELAY_MAX_MS) / SUB_DELAY_STEP_MS).round() * SUB_DELAY_STEP_MS
@@ -87,24 +111,61 @@ impl SubTune {
         } else {
             0.0
         };
+        let phase = if self.phase_deg.is_finite() {
+            let p = self.phase_deg.clamp(SUB_PHASE_MIN_DEG, SUB_PHASE_MAX_DEG).round();
+            if p >= 360.0 {
+                0.0
+            } else {
+                p
+            }
+        } else {
+            0.0
+        };
         Self {
             delay_ms: if delay.abs() < 1e-6 { 0.0 } else { delay },
             invert: self.invert,
+            phase_deg: if phase.abs() < 1e-6 { 0.0 } else { phase },
             gain_db: if gain.abs() < 1e-6 { 0.0 } else { gain },
         }
     }
 
     pub fn is_zero(self) -> bool {
-        self.delay_ms.abs() < 1e-6 && !self.invert && self.gain_db.abs() < 1e-6
+        self.delay_ms.abs() < 1e-6 && self.effective_phase_deg().abs() < 0.5 && self.gain_db.abs() < 1e-6
     }
 
     /// Complex transfer factor at frequency `f` (Hz).
     #[inline]
     pub fn factor(self, f: f64) -> Complex64 {
-        let g = crate::db_to_lin(self.gain_db) * if self.invert { -1.0 } else { 1.0 };
-        let phase = -2.0 * PI * f * self.delay_ms * 1e-3;
+        let g = crate::db_to_lin(self.gain_db);
+        let phase = -2.0 * PI * f * self.delay_ms * 1e-3 - self.effective_phase_deg().to_radians();
         Complex64::from_polar(g, phase)
     }
+}
+
+/// Clamp and normalize a continuous subwoofer phase angle in degrees (`0..=360`, wrapping 360 -> 0).
+pub fn clamp_phase_deg(deg: f64) -> f64 {
+    if !deg.is_finite() {
+        return 0.0;
+    }
+    let rounded = deg.rem_euclid(360.0).round();
+    if rounded >= 360.0 || rounded.abs() < 0.5 {
+        0.0
+    } else {
+        rounded
+    }
+}
+
+/// Parse a user-typed phase string (e.g. `"90"`, `"135°"`, `"-45 deg"`).
+pub fn parse_phase_deg(text: &str) -> Option<f64> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cleaned = trimmed.trim_end_matches(['°', ' ']);
+    let lower = cleaned.to_lowercase();
+    let num = lower.strip_suffix("deg").unwrap_or(&lower).trim();
+    let v = crate::units::eval_number(num)?;
+    v.is_finite().then(|| clamp_phase_deg(v))
 }
 
 /// Clamp and sanitize a custom crossover frequency in Hz.
@@ -185,14 +246,21 @@ mod tests {
 
     #[test]
     fn sub_tune_clamping_and_factor() {
-        let t = SubTune { delay_ms: 20.0, invert: true, gain_db: -20.0 }.clamped();
+        let t = SubTune { delay_ms: 20.0, invert: true, phase_deg: 0.0, gain_db: -20.0 }.clamped();
         assert_eq!(t.delay_ms, SUB_DELAY_MAX_MS);
         assert_eq!(t.gain_db, SUB_GAIN_MIN_DB);
         assert!(t.invert);
+        assert_eq!(t.effective_phase_deg(), 180.0);
 
-        let inv = SubTune { delay_ms: 0.0, invert: true, gain_db: 0.0 };
+        let inv = SubTune { delay_ms: 0.0, invert: true, phase_deg: 0.0, gain_db: 0.0 };
         let z = inv.factor(80.0);
         assert!((z.re + 1.0).abs() < 1e-12 && z.im.abs() < 1e-12);
+
+        let ph90 = SubTune { delay_ms: 0.0, invert: false, phase_deg: 90.0, gain_db: 0.0 };
+        let z90 = ph90.factor(80.0);
+        assert!(z90.re.abs() < 1e-12 && (z90.im + 1.0).abs() < 1e-12);
+        assert_eq!(parse_phase_deg("135°"), Some(135.0));
+        assert_eq!(parse_phase_deg("-45 deg"), Some(315.0));
     }
 
     #[test]

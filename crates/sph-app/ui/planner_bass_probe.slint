@@ -1,0 +1,176 @@
+// Compact floating probe readout card and bottom frequency axis pill for PlannerBassChart.
+
+import { Theme, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { PlannerFmt } from "planner_utils.slint";
+import { PlotProbe } from "plot_probe.slint";
+
+export component BassProbeCard inherits Rectangle {
+    in property <bool> pinned;
+    in property <bool> range-active;
+    in property <bool> range-pinned;
+    in property <float> probe-f;
+    in property <float> range-f0;
+    in property <float> range-f1;
+    in property <bool> has-sim;
+    in property <bool> has-tgt;
+    in property <bool> has-delta;
+    in property <float> sim-val;
+    in property <float> tgt-val;
+    in property <float> delta-db;
+    in property <color> primary-color;
+    in property <length> area-width;
+    callback clear();
+
+    property <bool> locked: root.pinned || root.range-pinned;
+
+    width: Math.min(Math.max(40px, root.area-width - 4px), p-col.preferred-width);
+    height: p-col.preferred-height;
+    border-radius: 5px;
+    background: Theme.card.with-alpha(0.96);
+    border-width: 1px;
+    border-color: self.locked ? Theme.accent.with-alpha(0.65) : Theme.line-strong;
+
+    p-col := VerticalLayout {
+        padding: 5px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: root.range-active
+                    ? PlotProbe.fmt-range(root.range-f0, root.range-f1)
+                    : Math.round(root.probe-f) + " Hz";
+                font-size: 10px;
+                font-weight: 750;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            if root.range-active: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 13px;
+                    width: p-avg.preferred-width + 6px;
+                    border-radius: 3px;
+                    background: Theme.accent-soft;
+                    p-avg := Text {
+                        text: "avg";
+                        font-size: 8.5px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if root.has-delta: Rectangle {
+                height: Math.max(14px, pd-txt.preferred-height + 2px);
+                width: pd-txt.preferred-width + 7px;
+                border-radius: 3.5px;
+                background: Math.abs(root.delta-db) <= 3.0
+                    ? Theme.green.with-alpha(Theme.dark ? 0.22 : 0.14)
+                    : Math.abs(root.delta-db) <= 6.0
+                        ? #f59e0b.with-alpha(Theme.dark ? 0.22 : 0.15)
+                        : #ef4444.with-alpha(Theme.dark ? 0.22 : 0.14);
+
+                pd-txt := Text {
+                    text: "Δ " + PlotProbe.fmt-delta(root.delta-db);
+                    font-size: 9.5px;
+                    font-weight: 750;
+                    color: Math.abs(root.delta-db) <= 3.0
+                        ? Theme.green
+                        : Math.abs(root.delta-db) <= 6.0
+                            ? #d97706
+                            : #ef4444;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            if root.locked: Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 3px;
+                background: clr-ta.has-hover ? Theme.accent.with-alpha(0.24) : Theme.accent-soft;
+                Text {
+                    text: "×";
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                clr-ta := TipArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    tip: root.range-pinned ? "Clear range (or right-click)" : "Unpin (or right-click)";
+                    clicked => { root.clear(); }
+                }
+            }
+        }
+
+        if root.has-sim: HorizontalLayout {
+            spacing: 5px;
+            Text {
+                text: Planner.curve-label + " " + PlannerFmt.fmt-db(root.sim-val);
+                font-size: 9.5px;
+                font-weight: 650;
+                color: root.primary-color;
+                vertical-alignment: center;
+            }
+            if root.has-tgt: Text {
+                text: "· Ref " + PlannerFmt.fmt-db(root.tgt-val);
+                font-size: 9.5px;
+                font-weight: 550;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component BassAxisPill inherits Rectangle {
+    in property <bool> locked;
+    in property <bool> range-active;
+    in property <float> probe-f;
+    in property <float> range-f0;
+    in property <float> range-f1;
+    callback clear();
+
+    width: pf-pill.preferred-width + (root.locked ? 16px : 8px);
+    height: 16px;
+    border-radius: 3.5px;
+    background: (root.locked || root.range-active) ? Theme.accent : Theme.card;
+    border-width: 1px;
+    border-color: (root.locked || root.range-active) ? Theme.accent : Theme.line-strong;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 3px;
+        spacing: 2.5px;
+        alignment: center;
+        pf-pill := Text {
+            text: root.range-active
+                ? PlotProbe.fmt-range(root.range-f0, root.range-f1)
+                : Math.round(root.probe-f) + " Hz";
+            font-size: 9px;
+            font-weight: 700;
+            color: (root.locked || root.range-active) ? #ffffff : Theme.text;
+            vertical-alignment: center;
+        }
+        if root.locked: Text {
+            text: "×";
+            font-size: 9.5px;
+            font-weight: 700;
+            color: #ffffff.with-alpha(0.85);
+            vertical-alignment: center;
+        }
+    }
+
+    if root.locked: TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clear(); }
+    }
+}

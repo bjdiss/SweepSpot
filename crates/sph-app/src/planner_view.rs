@@ -7,6 +7,7 @@ mod bass_panel;
 mod render;
 mod selection;
 mod selection_actions;
+mod sim_cost;
 mod storage;
 pub mod sub_controls;
 
@@ -1056,7 +1057,7 @@ fn build_items_with_locks(
             pinned: sp.pinned,
             depth: sp.depth() as f32,
             width: 0.0,
-            disabled: false,
+            disabled: sp.disabled,
             lock_x: lx,
             lock_y: ly,
         });
@@ -1530,8 +1531,8 @@ fn build_selection_card_with_locks(
         tips: field_labels(true, false).1,
         pinnable: true,
         height: String::new(),
-        disableable: false,
-        disabled: false,
+        disableable: sp.role.is_sub(),
+        disabled: sp.disabled,
         rotatable: false,
         lock_x,
         lock_y,
@@ -1906,6 +1907,8 @@ struct Controller {
     show_intro: bool,
 
     items_model: Rc<VecModel<PlannerItem>>,
+    cards_model: Rc<VecModel<PlannerSelectedCard>>,
+    properties_show_all: bool,
     marker_actions: Vec<MarkerAction>,
     bass_view_mode: i32,
     current_curve: String,
@@ -1914,6 +1917,7 @@ struct Controller {
 
     dragging: Option<usize>,
     drag_start_layout: Option<Layout>,
+    sub_drag_start_layout: Option<Layout>,
     resize_start_layout: Option<Layout>,
 
     undo: UndoStack<Layout>,
@@ -2035,7 +2039,7 @@ struct UiPatch {
     orientation: Option<Orientation>,
     selected: Option<i32>,
     selection_card: Option<SelectionCard>,
-    selected_cards: Option<Vec<PlannerSelectedCard>>,
+    cards_update: Option<(i32, selection::CardsUpdate)>,
     guides: Option<Vec<PlannerGuide>>,
     markers: Option<Vec<PlannerMarker>>,
     panels: Option<Vec<PlannerPanel>>,
@@ -2072,6 +2076,7 @@ struct AnalysisPatch {
     target_band_commands: String,
     target_curve_label: String,
     sub_panel: sub_controls::SubPanelPatch,
+    sim_cost: sim_cost::SimCost,
 }
 
 struct LegendPatch {
@@ -2091,7 +2096,7 @@ impl UiPatch {
             orientation: None,
             selected: None,
             selection_card: None,
-            selected_cards: None,
+            cards_update: None,
             guides: None,
             markers: None,
             panels: None,
@@ -2226,9 +2231,8 @@ impl UiPatch {
             p.set_selected_field_tips(strings(card.tips));
             p.set_selected_pinnable(card.pinnable);
         }
-        if let Some(cards) = self.selected_cards {
-            p.set_selected_count(cards.len() as i32);
-            p.set_selected_cards(ModelRc::new(VecModel::from(cards)));
+        if let Some((sel_count, upd)) = self.cards_update {
+            selection::apply_cards_update(&p, sel_count, upd);
         }
         if let Some(panels) = self.panels {
             p.set_panels(ModelRc::new(VecModel::from(panels)));
@@ -2251,6 +2255,7 @@ impl UiPatch {
             p.set_target_band_commands(a.target_band_commands.into());
             p.set_target_curve_label(a.target_curve_label.into());
             sub_controls::apply_sub_panel(&p, a.sub_panel);
+            sim_cost::apply_sim_cost(&p, a.sim_cost);
         }
         if let Some(sp) = self.sub_panel {
             sub_controls::apply_sub_panel(&p, sp);
@@ -2359,6 +2364,7 @@ fn prepare_analysis_patch(c: &Controller) -> AnalysisPatch {
         sub_panel: sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selection.primary(), |i| {
             c.selection.contains(i)
         }),
+        sim_cost: sim_cost::estimate_sim_cost(&c.layout),
     }
 }
 
@@ -2669,8 +2675,7 @@ fn prepare_full_patch(c: &mut Controller, include_room: bool) -> UiPatch {
         c.mirror_lock,
         &c.axis_locks,
     ));
-    patch.selected_cards =
-        Some(build_selected_cards(&c.layout, &c.analysis, &c.selection, c.mirror_lock, &c.axis_locks));
+    patch.cards_update = Some(selection::prepare_cards_update(c));
     let (guides, markers) = prepare_guides_and_markers(c);
     patch.guides = Some(guides);
     patch.markers = Some(markers);
@@ -3055,8 +3060,7 @@ fn start_move_animation(
                         c.mirror_lock,
                         &c.axis_locks,
                     ));
-                    patch.selected_cards =
-                        Some(build_selected_cards(&c.layout, &c.analysis, &c.selection, c.mirror_lock, &c.axis_locks));
+                    patch.cards_update = Some(selection::prepare_cards_update(&mut c));
                     let (guides, markers) = prepare_guides_and_markers(&mut c);
                     patch.guides = Some(guides);
                     patch.markers = Some(markers);
@@ -3094,6 +3098,9 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     let initial_sel = SelectionState::default();
     let initial_items = build_items_with_locks(&saved.layout, &initial_sel, &initial_locks);
     let items_model = Rc::new(VecModel::from(initial_items));
+    let initial_cards =
+        build_selected_cards(&saved.layout, &initial_analysis, &initial_sel, true, saved.mirror_lock, &initial_locks);
+    let cards_model = Rc::new(VecModel::from(initial_cards));
 
     let ctrl = Rc::new(RefCell::new(Controller {
         ui: ui.as_weak(),
@@ -3109,6 +3116,8 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         show_ceiling: saved.show_ceiling,
         show_intro: saved.show_intro,
         items_model: items_model.clone(),
+        cards_model: cards_model.clone(),
+        properties_show_all: true,
         marker_actions: Vec::new(),
         bass_view_mode: 0,
         current_curve: initial_curve,
@@ -3116,6 +3125,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         banner_tip: None,
         dragging: None,
         drag_start_layout: None,
+        sub_drag_start_layout: None,
         resize_start_layout: None,
         undo: UndoStack::new(MAX_UNDO),
         heatmap_gen: 0,
@@ -3154,6 +3164,8 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         p.set_layout_presets(ModelRc::new(VecModel::from(layout_presets)));
         p.set_length_unit(units::field_unit().into());
         p.set_items(ModelRc::from(items_model));
+        p.set_selected_cards(ModelRc::from(cards_model));
+        p.set_properties_show_all(true);
         p.set_heatmap(empty_image());
 
         let (patch, mirror_lock, show_reflections, show_ceiling) = {
@@ -3415,8 +3427,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     c.mirror_lock,
                     &c.axis_locks,
                 ));
-                patch.selected_cards =
-                    Some(build_selected_cards(&c.layout, &c.analysis, &c.selection, c.mirror_lock, &c.axis_locks));
+                patch.cards_update = Some(selection::prepare_cards_update(&mut c));
                 patch.sub_panel =
                     Some(sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selection.primary(), |i| {
                         c.selection.contains(i)
@@ -3481,8 +3492,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     c.mirror_lock,
                     &c.axis_locks,
                 ));
-                patch.selected_cards =
-                    Some(build_selected_cards(&c.layout, &c.analysis, &c.selection, c.mirror_lock, &c.axis_locks));
+                patch.cards_update = Some(selection::prepare_cards_update(&mut c));
                 patch.sub_panel =
                     Some(sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selection.primary(), |i| {
                         c.selection.contains(i)
@@ -3575,7 +3585,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 patch.orientation = Some(orientation_of(&c.layout));
                 patch.selected = Some(-1);
                 patch.selection_card = Some(SelectionCard::default());
-                patch.selected_cards = Some(Vec::new());
+                patch.cards_update = Some(selection::prepare_cards_update(&mut c));
                 patch.sub_panel = Some(sub_controls::build_sub_panel(&c.layout, &c.analysis, None, |_| false));
                 let (guides, markers) = prepare_guides_and_markers(&mut c);
                 patch.guides = Some(guides);
@@ -4211,18 +4221,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
         let weak = Rc::downgrade(ctrl);
         p.on_toggle_disable_selected(move || {
             let Some(ctrl) = weak.upgrade() else { return };
-            commit_edit(&ctrl, None, |c| {
-                let obj_indices: Vec<usize> =
-                    c.selection.items().iter().filter_map(|&i| object_index(&c.layout, i)).collect();
-                if obj_indices.is_empty() {
-                    return false;
-                }
-                let next_disabled = obj_indices.iter().any(|&k| !c.layout.objects[k].disabled);
-                for k in obj_indices {
-                    c.layout.objects[k].disabled = next_disabled;
-                }
-                true
-            });
+            commit_edit(&ctrl, None, selection_actions::toggle_disable_selected);
         });
     }
     {
@@ -4601,8 +4600,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                         c.mirror_lock,
                         &c.axis_locks,
                     ));
-                    patch.selected_cards =
-                        Some(build_selected_cards(&c.layout, &c.analysis, &c.selection, c.mirror_lock, &c.axis_locks));
+                    patch.cards_update = Some(selection::prepare_cards_update(&mut c));
                 }
                 if analysis_changed {
                     patch.analysis = Some(prepare_analysis_patch(&c));
@@ -5038,16 +5036,6 @@ mod tests {
         let pq = f_qtr.as_slice()[f_qtr.as_slice().len() / 2];
         assert_eq!((pq.r, pq.g, pq.b), FREQ_HI);
         assert!(pq.a > 100);
-    }
-
-    #[test]
-    fn curve_path_maps_viewbox_and_clamps_y() {
-        let path = curve_path(&[(20.0, 0.0), (250.0, 0.0), (250.0, 30.0), (20.0, -30.0)]);
-        assert_eq!(path, "M 0.0 150.0 L 1000.0 150.0 L 1000.0 0.0 L 0.0 300.0");
-        // Geometric midpoint of 20 and 250 Hz is sqrt(5000) ≈ 70.7107 Hz -> x = 500.0.
-        let mid = curve_path(&[(5000.0_f64.sqrt(), 5.0)]);
-        assert_eq!(mid, "M 500.0 100.0");
-        assert_eq!(curve_path(&[]), "");
     }
 
     #[test]

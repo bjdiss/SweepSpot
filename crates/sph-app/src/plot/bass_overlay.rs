@@ -1,7 +1,8 @@
 //! Bass Graphs overlay plot: coherent sum, leave-one-out, power sum, target, and per-speaker curves.
 
 use super::{
-    channel_color, legend_tip, line, Axes, PlotData, View, CROSSOVER_COLOR, POWER_SUM_COLOR, SPREAD_BAND, SYSTEM_COLOR,
+    channel_color, data_line, data_line_with_delta, fill_band, legend_tip, line, sample_delta, Axes, PlotData, View,
+    CROSSOVER_COLOR, POWER_SUM_COLOR, ROLE_PRIMARY, ROLE_REFERENCE, ROLE_SECONDARY, SPREAD_BAND, SYSTEM_COLOR,
     TARGET_LINE,
 };
 use crate::{Curve, LegendItem};
@@ -117,36 +118,52 @@ pub fn build_bass_overlay(bd: &BassBreakdown, opts: &BassOverlayOptions) -> Plot
 
     // Evaluation band marker along the top edge.
     let (ba, bb) = (axes.x(bd.band.0.max(f0)), axes.x(bd.band.1.min(f1)));
-    curves.push(Curve {
-        commands: format!("M {ba:.1} 0 L {bb:.1} 0 L {bb:.1} 12 L {ba:.1} 12 Z").into(),
-        color: Color::from_argb_u8(0, 0, 0, 0),
-        width: 0.0,
-        faded: false,
-        fill: SYSTEM_COLOR.with_alpha(0.32),
-    });
+    curves
+        .push(fill_band(format!("M {ba:.1} 0 L {bb:.1} 0 L {bb:.1} 12 L {ba:.1} 12 Z"), SYSTEM_COLOR.with_alpha(0.32)));
 
+    let mut target_samples: Option<Vec<f32>> = None;
     if opts.show_target {
         if let Some(target) = &bd.target_db {
-            curves.push(line(axes.dashed_path(&bd.grid, target, 10.0, 8.0), TARGET_LINE, 1.5, false));
-            leg.push(legend_tip("Target", "Preference curve aligned to baseline bass level", TARGET_LINE, 2));
+            let ts = axes.sample(&bd.grid, target);
+            curves.push(data_line(
+                axes.dashed_path(&bd.grid, target, 10.0, 8.0),
+                TARGET_LINE,
+                1.5,
+                false,
+                "Target (T)",
+                ROLE_REFERENCE,
+                ts.clone(),
+            ));
+            target_samples = Some(ts);
+            leg.push(legend_tip("Target (T)", "Preference curve aligned to baseline bass level", TARGET_LINE, 2));
         }
     }
 
     if let Some((lo, hi)) = &bd.spread_db {
-        curves.push(Curve {
-            commands: axes.band(&bd.grid, lo, hi).into(),
-            color: Color::from_argb_u8(0, 0, 0, 0),
-            width: 0.0,
-            faded: false,
-            fill: SPREAD_BAND,
-        });
+        curves.push(fill_band(axes.band(&bd.grid, lo, hi), SPREAD_BAND));
         leg.push(legend_tip("Seat range", "Min–max spread across listening points", SPREAD_BAND.with_alpha(0.65), 1));
     }
 
     push_crossover_marker(&axes, &mut curves, &mut leg, bd.crossover_hz, true);
 
+    let mut power_samples: Option<Vec<f32>> = None;
     if opts.show_power_sum && bd.active_count >= 2 {
-        curves.push(line(axes.dashed_path(&bd.grid, &bd.power_sum_db, 7.0, 6.0), POWER_SUM_COLOR, 1.3, false));
+        let ps = axes.sample(&bd.grid, &bd.power_sum_db);
+        let p_role = if target_samples.is_none() && !(opts.show_baseline && bd.has_overrides) {
+            ROLE_REFERENCE
+        } else {
+            ROLE_SECONDARY
+        };
+        curves.push(data_line(
+            axes.dashed_path(&bd.grid, &bd.power_sum_db, 7.0, 6.0),
+            POWER_SUM_COLOR,
+            1.3,
+            false,
+            "No interference",
+            p_role,
+            ps.clone(),
+        ));
+        power_samples = Some(ps);
         leg.push(legend_tip(
             "No interference",
             "Power sum of enabled speakers — what you would get if they had zero phase interaction",
@@ -155,13 +172,20 @@ pub fn build_bass_overlay(bd: &BassBreakdown, opts: &BassOverlayOptions) -> Plot
         ));
     }
 
+    let mut baseline_samples: Option<Vec<f32>> = None;
     if opts.show_baseline && bd.has_overrides {
-        curves.push(line(
+        let bs = axes.sample(&bd.grid, &bd.baseline_sum_db);
+        let b_role = if target_samples.is_none() { ROLE_REFERENCE } else { ROLE_SECONDARY };
+        curves.push(data_line(
             axes.dashed_path(&bd.grid, &bd.baseline_sum_db, 14.0, 9.0),
             SYSTEM_COLOR.with_alpha(0.75),
             1.7,
             false,
+            "Original sum",
+            b_role,
+            bs.clone(),
         ));
+        baseline_samples = Some(bs);
         leg.push(legend_tip(
             "Original sum",
             "Baseline coherent sum before muting or gain/delay/polarity adjustments",
@@ -175,7 +199,15 @@ pub fn build_bass_overlay(bd: &BassBreakdown, opts: &BassOverlayOptions) -> Plot
         let comp = &bd.components[fi];
         if comp.enabled && bd.active_count >= 2 {
             let cmp_color = Color::from_argb_u8(190, 156, 163, 175);
-            curves.push(line(axes.dashed_path(&bd.grid, &comp.compare_sum_db, 10.0, 7.0), cmp_color, 1.7, false));
+            curves.push(data_line(
+                axes.dashed_path(&bd.grid, &comp.compare_sum_db, 10.0, 7.0),
+                cmp_color,
+                1.7,
+                false,
+                format!("Without {}", comp.short_label),
+                ROLE_SECONDARY,
+                axes.sample(&bd.grid, &comp.compare_sum_db),
+            ));
             leg.push(legend_tip(
                 format!("Without {}", comp.short_label),
                 format!("Coherent sum of all other enabled speakers without {}", comp.label),
@@ -191,11 +223,14 @@ pub fn build_bass_overlay(bd: &BassBreakdown, opts: &BassOverlayOptions) -> Plot
         let is_focused = opts.focused == Some(k);
         if !comp.enabled {
             if is_focused {
-                curves.push(line(
+                curves.push(data_line(
                     axes.dashed_path(&bd.grid, &comp.curve_db, 8.0, 8.0),
                     color.with_alpha(0.6),
                     1.6,
                     false,
+                    format!("{} (muted)", comp.short_label),
+                    ROLE_SECONDARY,
+                    axes.sample(&bd.grid, &comp.curve_db),
                 ));
                 leg.push(legend_tip(
                     format!("{} (muted)", comp.short_label),
@@ -211,14 +246,84 @@ pub fn build_bass_overlay(bd: &BassBreakdown, opts: &BassOverlayOptions) -> Plot
             Some(_) => (1.3, true),
             None => (1.7, false),
         };
-        curves.push(line(axes.path(&bd.grid, &comp.curve_db), color, width, faded));
+        let cs = axes.sample(&bd.grid, &comp.curve_db);
+        let role = if is_focused { ROLE_PRIMARY } else { ROLE_SECONDARY };
+        if is_focused {
+            if let Some(ref ts) = target_samples {
+                let ds = sample_delta(&cs, ts);
+                curves.push(data_line_with_delta(
+                    axes.path(&bd.grid, &comp.curve_db),
+                    color,
+                    width,
+                    faded,
+                    comp.short_label.clone(),
+                    role,
+                    cs,
+                    ds,
+                    "T",
+                ));
+            } else {
+                curves.push(data_line(
+                    axes.path(&bd.grid, &comp.curve_db),
+                    color,
+                    width,
+                    faded,
+                    comp.short_label.clone(),
+                    role,
+                    cs,
+                ));
+            }
+        } else {
+            curves.push(data_line(
+                axes.path(&bd.grid, &comp.curve_db),
+                color,
+                width,
+                faded,
+                comp.short_label.clone(),
+                role,
+                cs,
+            ));
+        }
         leg.push(legend_tip(comp.short_label.clone(), comp.label.clone(), color, 0));
     }
 
     // Final coherent sum drawn boldest on top.
     if bd.active_count > 0 {
         let sum_color = if opts.dark { Color::from_rgb_u8(248, 250, 252) } else { Color::from_rgb_u8(15, 23, 42) };
-        curves.push(line(axes.path(&bd.grid, &bd.coherent_sum_db), sum_color, 2.8, false));
+        let sum_s = axes.sample(&bd.grid, &bd.coherent_sum_db);
+        let path = axes.path(&bd.grid, &bd.coherent_sum_db);
+        if let Some(ref ts) = target_samples {
+            let ds = sample_delta(&sum_s, ts);
+            curves.push(data_line_with_delta(path, sum_color, 2.8, false, "Final sum", ROLE_PRIMARY, sum_s, ds, "T"));
+        } else if let Some(ref bs) = baseline_samples {
+            let ds = sample_delta(&sum_s, bs);
+            curves.push(data_line_with_delta(
+                path,
+                sum_color,
+                2.8,
+                false,
+                "Final sum",
+                ROLE_PRIMARY,
+                sum_s,
+                ds,
+                "original",
+            ));
+        } else if let Some(ref ps) = power_samples {
+            let ds = sample_delta(&sum_s, ps);
+            curves.push(data_line_with_delta(
+                path,
+                sum_color,
+                2.8,
+                false,
+                "Final sum",
+                ROLE_PRIMARY,
+                sum_s,
+                ds,
+                "power sum",
+            ));
+        } else {
+            curves.push(data_line(path, sum_color, 2.8, false, "Final sum", ROLE_PRIMARY, sum_s));
+        }
         leg.push(legend_tip(
             "Final sum",
             "Actual coherent bass response heard at the listening area (all enabled components summed in phase)",

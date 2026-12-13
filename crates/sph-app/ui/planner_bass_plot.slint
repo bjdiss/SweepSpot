@@ -4,7 +4,8 @@
 
 import { Theme, Card, Overline, InfoTip, TipArea } from "widgets.slint";
 import { Planner, PlannerBassComp } from "planner_api.slint";
-import { PlannerFmt } from "planner_utils.slint";
+import { PlotViewReset } from "plot_probe.slint";
+import { PlannerBassChart } from "planner_bass_chart.slint";
 
 component ViewChip inherits Rectangle {
     in property <string> label;
@@ -99,6 +100,15 @@ export component PlannerBassCard inherits Card {
                     }
                 }
             }
+            VerticalLayout {
+                alignment: center;
+                PlotViewReset {
+                    modified: bass-chart.y-modified;
+                    span-db: bass-chart.eff-span;
+                    y-unit: "dB";
+                    clicked => { bass-chart.reset-y(); }
+                }
+            }
         }
 
         // Per-component selector bar (Sum / All / L / R / Sub ...)
@@ -154,232 +164,8 @@ export component PlannerBassCard inherits Card {
             }
         }
 
-        // Live bass-response chart (20–250 Hz, ±15 dB, 1000 × 300 view box).
-        chart := Rectangle {
-            height: 132px;
-            border-radius: 8px;
-            background: Theme.sunken;
-            border-width: 1px;
-            border-color: Theme.line;
-
-            property <length> pad-left: 28px;
-            property <length> pad-right: 10px;
-            property <length> pad-top: 8px;
-            property <length> pad-bottom: 20px;
-
-            // Y-axis labels (+10, 0, −10 dB).
-            for tick in [
-                { frac: 1 / 6, label: "+10" },
-                { frac: 0.5, label: "0" },
-                { frac: 5 / 6, label: "−10" },
-            ]: Text {
-                x: 2px;
-                width: chart.pad-left - 6px;
-                y: chart.pad-top + tick.frac * area.height - self.height / 2;
-                text: tick.label;
-                font-size: 9.5px;
-                font-weight: tick.label == "0" ? 700 : 500;
-                color: tick.label == "0" ? Theme.muted : Theme.faint;
-                horizontal-alignment: right;
-            }
-
-            // X-axis frequency labels (20, 50, 100, 200 Hz).
-            for tick in [
-                { frac: 0.0, label: "20" },
-                { frac: Math.log(50 / 20, 12.5), label: "50" },
-                { frac: Math.log(100 / 20, 12.5), label: "100" },
-                { frac: Math.log(200 / 20, 12.5), label: "200 Hz" },
-            ]: Text {
-                x: Math.max(
-                    chart.pad-left - 4px,
-                    Math.min(
-                        chart.width - self.width - 4px,
-                        chart.pad-left + tick.frac * area.width - self.width / 2
-                    )
-                );
-                y: chart.height - chart.pad-bottom + 4px;
-                text: tick.label;
-                font-size: 9.5px;
-                color: Theme.faint;
-            }
-
-            // Plot interior.
-            area := Rectangle {
-                x: chart.pad-left;
-                y: chart.pad-top;
-                width: Math.max(10px, chart.width - chart.pad-left - chart.pad-right);
-                height: Math.max(10px, chart.height - chart.pad-top - chart.pad-bottom);
-                clip: true;
-
-                // ±3 dB green target band.
-                if Planner.target-band-commands != "": Path {
-                    viewbox-width: 1000;
-                    viewbox-height: 300;
-                    fit: fill;
-                    commands: Planner.target-band-commands;
-                    fill: Theme.green.with-alpha(Theme.dark ? 0.11 : 0.09);
-                }
-                if Planner.target-band-commands == "": Rectangle {
-                    y: parent.height * 0.4;
-                    height: parent.height * 0.2;
-                    width: parent.width;
-                    background: Theme.green.with-alpha(Theme.dark ? 0.08 : 0.07);
-                }
-
-                // Multi-seat min–max spread ribbon (in Sum / All modes).
-                if Planner.curve-spread-commands != "" && Planner.bass-view-mode <= 1: Path {
-                    viewbox-width: 1000;
-                    viewbox-height: 300;
-                    fit: fill;
-                    commands: Planner.curve-spread-commands;
-                    fill: Theme.accent.with-alpha(Theme.dark ? 0.14 : 0.11);
-                }
-
-                // Horizontal dB gridlines (+10, 0, −10 dB).
-                for frac in [1 / 6, 5 / 6]: Rectangle {
-                    y: frac * parent.height;
-                    width: parent.width;
-                    height: 1px;
-                    background: Theme.line;
-                }
-                Rectangle {
-                    y: 0.5 * parent.height;
-                    width: parent.width;
-                    height: 1px;
-                    background: Theme.line-strong;
-                }
-
-                // Vertical log-frequency gridlines (20, 50, 100, 200 Hz).
-                for frac in [
-                    0.0,
-                    Math.log(50 / 20, 12.5),
-                    Math.log(100 / 20, 12.5),
-                    Math.log(200 / 20, 12.5),
-                ]: Rectangle {
-                    x: frac * parent.width;
-                    width: 1px;
-                    height: parent.height;
-                    background: Theme.line;
-                }
-
-                // Preference curve (dashed green target line).
-                if Planner.target-curve-commands != "": Path {
-                    viewbox-width: 1000;
-                    viewbox-height: 300;
-                    fit: fill;
-                    commands: Planner.target-curve-commands;
-                    stroke: Theme.green.with-alpha(Theme.dark ? 0.78 : 0.72);
-                    stroke-width: 1.3px;
-                    stroke-dash-array: [5px, 3px];
-                }
-
-                // Individual component overlay curves (when viewing "All").
-                if Planner.bass-view-mode == 1: Rectangle {
-                    width: parent.width;
-                    height: parent.height;
-                    for comp in Planner.bass-components: Path {
-                        property <bool> is-sel: Planner.selected == comp.speaker-index + 1;
-                        viewbox-width: 1000;
-                        viewbox-height: 300;
-                        fit: fill;
-                        commands: comp.commands;
-                        stroke: comp.color;
-                        stroke-width: self.is-sel ? 2.0px : 1.35px;
-                        opacity: self.is-sel ? 0.95 : 0.72;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                    }
-                }
-
-                // Dashed combined Sum reference when inspecting a single component.
-                if Planner.curve-sum-ref-commands != "" && Planner.bass-view-mode >= 2: Path {
-                    viewbox-width: 1000;
-                    viewbox-height: 300;
-                    fit: fill;
-                    commands: Planner.curve-sum-ref-commands;
-                    stroke: Theme.accent;
-                    stroke-width: 1.35px;
-                    stroke-dash-array: [4px, 3px];
-                    opacity: 0.55;
-                }
-
-                // Ghost curve (response before the current drag / last change).
-                if Planner.curve-ghost-commands != "": Path {
-                    viewbox-width: 1000;
-                    viewbox-height: 300;
-                    fit: fill;
-                    commands: Planner.curve-ghost-commands;
-                    stroke: Theme.muted;
-                    stroke-width: 1.4px;
-                    stroke-dash-array: [4px, 3px];
-                    opacity: 0.48;
-                }
-
-                // Primary live response curve (Sum or soloed component).
-                if Planner.curve-commands != "": Path {
-                    viewbox-width: 1000;
-                    viewbox-height: 300;
-                    fit: fill;
-                    commands: Planner.curve-commands;
-                    stroke: Planner.bass-view-mode >= 2 ? Planner.curve-color : Theme.accent;
-                    stroke-width: 2.2px;
-                    stroke-line-cap: round;
-                    stroke-line-join: round;
-                }
-
-                if Planner.curve-commands == "": Text {
-                    text: "No curve yet";
-                    font-size: 11px;
-                    color: Theme.faint;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                // Hover crosshair & live Hz / dB readout.
-                plot-touch := TouchArea {
-                    mouse-cursor: crosshair;
-                }
-
-                property <float> cur-f: 20 * Math.pow(12.5, PlannerFmt.clamp(plot-touch.mouse-x / Math.max(1px, area.width), 0, 1));
-                property <float> cur-db: 15 - 30 * PlannerFmt.clamp(plot-touch.mouse-y / Math.max(1px, area.height), 0, 1);
-
-                if plot-touch.has-hover: Rectangle {
-                    x: plot-touch.mouse-x;
-                    width: 1px;
-                    height: parent.height;
-                    background: Theme.text.with-alpha(0.32);
-                }
-
-                if plot-touch.has-hover: Rectangle {
-                    y: plot-touch.mouse-y;
-                    width: parent.width;
-                    height: 1px;
-                    background: Theme.text.with-alpha(0.18);
-                }
-
-                if plot-touch.has-hover: Rectangle {
-                    x: plot-touch.mouse-x + 6px + self.width > area.width
-                        ? Math.max(2px, plot-touch.mouse-x - self.width - 6px)
-                        : plot-touch.mouse-x + 6px;
-                    y: plot-touch.mouse-y - self.height - 6px < 2px
-                        ? Math.min(area.height - self.height - 2px, plot-touch.mouse-y + 6px)
-                        : plot-touch.mouse-y - self.height - 6px;
-                    width: readout.preferred-width + 10px;
-                    height: readout.preferred-height + 4px;
-                    border-radius: 5px;
-                    background: Theme.card.with-alpha(0.95);
-                    border-width: 1px;
-                    border-color: Theme.line-strong;
-
-                    readout := Text {
-                        text: Math.round(area.cur-f) + " Hz · " + PlannerFmt.fmt-db(area.cur-db);
-                        font-size: 10px;
-                        font-weight: 650;
-                        color: Theme.text;
-                    }
-                }
-            }
-        }
+        // Live bass-response chart (20–250 Hz, ±15 dB default, 1000 × 300 view box).
+        bass-chart := PlannerBassChart { }
 
         // Caption + area-weighting info + legend
         VerticalLayout {

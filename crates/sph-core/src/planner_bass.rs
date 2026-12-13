@@ -1,9 +1,11 @@
 //! Precomputed per-speaker modal bass breakdown for the Room planner.
 
-use super::planner_sub::{eval_bass_for_layout, source_factors_for_mode, PlannedSubAlignment};
+use super::planner_sub::{
+    eval_bass_for_layout, source_factors_for_mode, sub_align_dt, PlannedSubAlignment, SubEvalMode,
+};
 use super::{
-    bass_roles, layout_points, safe_room, safe_xover, smooth_sixth_oct, sub_align_dt, BassGrid, BassRole, Layout,
-    RoomKernel, FINE_POINTS, OUT_POINTS,
+    bass_roles, layout_points, safe_room, safe_xover, smooth_sixth_oct, BassGrid, BassRole, Layout, RoomKernel,
+    FINE_POINTS, OUT_POINTS,
 };
 use crate::bass_breakdown::{
     disambiguate_labels, summarize_impact, summarize_interference, BassBreakdown, BassComponent, ComponentOverride,
@@ -75,8 +77,9 @@ impl PlannerBassContext {
         let pts = &pts_arr[..n_pts];
         let seat_weights = seat_weights::normalize(layout.seat_weights, n_pts);
         let target_db = grid.target_curve(layout.bass_shelf_db);
-        let sub_res = eval_bass_for_layout(&kernel, layout, pts, &target_db, &grid, true);
-        let align_dt = if pts.is_empty() { 0.0 } else { sub_align_dt(pts[0], &layout.speakers) };
+        let sub_res = eval_bass_for_layout(&kernel, layout, pts, &target_db, &grid, SubEvalMode::FullAuto);
+        let align_dt =
+            if !layout.sub_use_delay || pts.is_empty() { 0.0 } else { sub_align_dt(pts[0], &layout.speakers) };
         let n_modes = kernel.model.modes.len();
 
         let mut tx = vec![0.0; kernel.nx_count];
@@ -371,7 +374,7 @@ impl PlannerBassContext {
                 overrides: ovs[k],
                 base_delay_ms: bt.delay_ms,
                 base_gain_db: bt.gain_db,
-                base_invert: bt.invert,
+                base_invert: (bt.effective_phase_deg() - 180.0).abs() < 0.5,
                 curve_db,
                 compare_sum_db,
                 impact_db,
@@ -427,7 +430,7 @@ pub(super) fn compute_planner_components(
     }
 
     let seat_w = seat_weights::normalize(layout.seat_weights, pts.len());
-    let align_dt = sub_align_dt(pts[0], &layout.speakers);
+    let align_dt = if layout.sub_use_delay { sub_align_dt(pts[0], &layout.speakers) } else { 0.0 };
     let n_modes = kernel.model.modes.len();
     let mut tx = vec![0.0; kernel.nx_count];
     let mut ty = vec![0.0; kernel.ny_count];

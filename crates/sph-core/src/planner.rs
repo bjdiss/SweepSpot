@@ -19,6 +19,7 @@ mod planner_sub;
 
 pub use planner_bass::{PlannerBassComponent, PlannerBassContext, SeatSpread};
 pub use planner_objects::{ObjectKind, Panel, RoomObject, SeatStyle, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M};
+use planner_sub::{sub_align_dt, sub_align_dt_by, SubEvalMode};
 pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 
 use crate::channels::Role;
@@ -93,29 +94,22 @@ pub struct PlannedSpeaker {
     /// ([`TOWER_WOOFER_Z_M`]). The bass is radiated from there, not from the tweeter.
     #[serde(default)]
     pub woofer_z: f64,
-    /// Subwoofers: manual delay (ms relative to geometric time-of-flight), polarity, and gain trim
-    /// used when `Layout::auto_align_subs` is `false`.
     #[serde(default)]
     pub sub_tune: SubTune,
+    #[serde(default)]
+    pub disabled: bool,
 }
 
-/// What kind of box a main speaker is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SpeakerKind {
-    /// Bookshelf / stand-mount (or any speaker whose woofer sits just under the tweeter).
     #[default]
     StandMount,
-    /// Floor-standing tower: tweeter at ear height, woofers low down near the floor.
     Tower,
 }
 
-/// Typical bookshelf / stand-mount cabinet depth, m.
 pub const MAIN_DEPTH_M: f64 = 0.25;
-/// Typical tower cabinet depth, m.
 pub const TOWER_DEPTH_M: f64 = 0.32;
-/// Typical height of a tower's woofers (middle of a pair), m.
 pub const TOWER_WOOFER_Z_M: f64 = 0.4;
-/// Typical subwoofer cabinet size (width and depth), m.
 pub const SUB_SIZE_M: f64 = 0.40;
 
 impl PlannedSpeaker {
@@ -127,16 +121,19 @@ impl PlannedSpeaker {
             cabinet_m: 0.0,
             kind: SpeakerKind::StandMount,
             woofer_z: 0.0,
-            sub_tune: SubTune { delay_ms: 0.0, invert: false, gain_db: 0.0 },
+            sub_tune: SubTune { delay_ms: 0.0, invert: false, phase_deg: 0.0, gain_db: 0.0 },
+            disabled: false,
         }
     }
 
-    /// A floor-standing tower (main speakers only; subwoofers stay subwoofers).
+    pub fn is_active_sub(&self) -> bool {
+        self.role.is_sub() && !self.disabled
+    }
+
     pub fn is_tower(&self) -> bool {
         self.kind == SpeakerKind::Tower && !self.role.is_sub()
     }
 
-    /// Cabinet depth (subwoofer: width and depth), m.
     pub fn depth(&self) -> f64 {
         if self.cabinet_m.is_finite() && self.cabinet_m > 0.0 {
             self.cabinet_m.clamp(0.05, 1.5)
@@ -197,10 +194,10 @@ pub struct Layout {
     /// Crossover filter topology (`Lr24Both` vs `MainsFullRange`).
     #[serde(default)]
     pub crossover_mode: CrossoverFilterMode,
-    /// Live per-subwoofer auto-alignment (delay ±15 ms, polarity, gain). When `false`, each sub
-    /// uses its own [`PlannedSpeaker::sub_tune`].
     #[serde(default = "default_true")]
     pub auto_align_subs: bool,
+    #[serde(default = "default_true")]
+    pub sub_use_delay: bool,
     /// Room EQ the user will apply afterwards (changes how dips vs peaks count).
     pub eq: EqPlan,
     /// User preference curve bass shelf (Harman in-room target, 0–10 dB; default +4 dB).
@@ -335,6 +332,7 @@ impl Layout {
             auto_crossover: false,
             crossover_mode: CrossoverFilterMode::Lr24Both,
             auto_align_subs: true,
+            sub_use_delay: true,
             eq: EqPlan::None,
             bass_shelf_db: DEFAULT_BASS_SHELF_DB,
             rt60_s: 0.4,
@@ -1564,7 +1562,7 @@ fn bass_roles(speakers: &[PlannedSpeaker]) -> (Vec<BassRole>, usize, usize) {
     let mut n_mains = 0usize;
     let mut n_subs = 0usize;
     for (i, sp) in speakers.iter().enumerate() {
-        if sp.role.is_sub() {
+        if sp.is_active_sub() {
             roles[i] = BassRole::Sub;
             n_subs += 1;
         }
@@ -1584,28 +1582,6 @@ fn bass_roles(speakers: &[PlannedSpeaker]) -> (Vec<BassRole>, usize, usize) {
     (roles, n_mains, n_subs)
 }
 
-/// Acoustic time-of-flight delay `dt` (seconds) to apply to the subwoofer group so its mean
-/// acoustic arrival at `seat` aligns with the primary bass mains' mean arrival across the crossover
-/// (like standard AVR distance settings, while keeping multiple subs in phase for modal cancellation).
-fn sub_align_dt_by(seat: Point3, speakers: &[PlannedSpeaker], pos_of: impl Fn(usize) -> Point3) -> f64 {
-    let (roles, n_mains, n_subs) = bass_roles(speakers);
-    if n_mains == 0 || n_subs == 0 {
-        return 0.0;
-    }
-    let (mut m_sum, mut s_sum) = (0.0, 0.0);
-    for (i, &role) in roles.iter().enumerate() {
-        match role {
-            BassRole::Main => m_sum += pos_of(i).dist(&seat),
-            BassRole::Sub => s_sum += pos_of(i).dist(&seat),
-            BassRole::None => {}
-        }
-    }
-    (m_sum / n_mains as f64 - s_sum / n_subs as f64) / SPEED_OF_SOUND
-}
-
-fn sub_align_dt(seat: Point3, speakers: &[PlannedSpeaker]) -> f64 {
-    sub_align_dt_by(seat, speakers, |i| speakers[i].bass_pos())
-}
 #[cfg(test)]
 fn source_factors_at(
     f: f64,
@@ -1906,7 +1882,7 @@ const BOUNDARY_POINTS: usize = 36;
 /// Lower frequency of main-speaker boundary-interference evaluation, Hz: full-range starts at
 /// 40 Hz; when crossed over to a subwoofer, mains barely play below `0.75 * crossover_hz`.
 fn boundary_lo_hz_for(speakers: &[PlannedSpeaker], crossover_hz: f64) -> f64 {
-    if speakers.iter().any(|s| s.role.is_sub()) {
+    if speakers.iter().any(PlannedSpeaker::is_active_sub) {
         (0.75 * safe_xover(crossover_hz)).clamp(BOUNDARY_LO_HZ, 180.0)
     } else {
         BOUNDARY_LO_HZ
@@ -2809,7 +2785,8 @@ fn build_tips(
     }
 
     // 5. Deep cancellation dip or tall modal peak vs the user's preference curve.
-    let lo_hz = if layout.speakers.iter().any(|s| s.role.is_sub()) { SCORE_LO_HZ } else { BOOKSHELF_SCORE_LO_HZ };
+    let lo_hz =
+        if layout.speakers.iter().any(PlannedSpeaker::is_active_sub) { SCORE_LO_HZ } else { BOOKSHELF_SCORE_LO_HZ };
     let in_band: Vec<(f64, f64)> = curve
         .iter()
         .zip(target_curve)
@@ -2856,7 +2833,7 @@ fn build_tips(
     // 6. Seat-to-seat consistency.
     if let Some(c) = scores.consistency {
         if c < 50.0 {
-            let n_subs = layout.speakers.iter().filter(|s| s.role.is_sub()).count();
+            let n_subs = layout.speakers.iter().filter(|s| s.is_active_sub()).count();
             // Welti & Devantier (JAES 2006): of 1–4 subwoofers, wall midpoints evened out seat-to-seat
             // bass best; two at opposite wall midpoints came close to four.
             let (advice, detail) = if n_subs < 2 {
@@ -3001,7 +2978,7 @@ pub fn analyze(layout: &Layout) -> Analysis {
     let pts = &pts_arr[..n_pts];
     let target_db = grid.target_curve(layout.bass_shelf_db);
 
-    let sub_res = planner_sub::eval_bass_for_layout(&kernel, layout, pts, &target_db, &grid, true);
+    let sub_res = planner_sub::eval_bass_for_layout(&kernel, layout, pts, &target_db, &grid, SubEvalMode::FullAuto);
     let (bass_01, rough_db, consistency_01, area_db) =
         (sub_res.bass_01, sub_res.rough_db, sub_res.consistency_01, sub_res.area_db);
     let eff_xo = sub_res.effective_crossover_hz;
@@ -3608,8 +3585,11 @@ fn heatmap_seat(layout: &Layout, room: RoomDims, xs: &[f64], ys: &[f64], cancel:
                         }
 
                         let cell = Point3::new(x, y, seat.z);
-                        let align_dt =
-                            if both_groups { sub_align_dt(room.clamp(cell, 0.05), &layout.speakers) } else { 0.0 };
+                        let align_dt = if both_groups && layout.sub_use_delay {
+                            sub_align_dt(room.clamp(cell, 0.05), &layout.speakers)
+                        } else {
+                            0.0
+                        };
                         let offsets = area_offsets(snap8(listener_facing(cell, &layout.speakers)));
                         area_pw.fill(0.0);
                         for (pi, off) in offsets.iter().take(n_area).enumerate() {
@@ -3818,7 +3798,11 @@ fn heatmap_seat_general(
                         let cell = Point3::new(x, y, seat.z.min((room.ceiling_height_at(x, y) - 0.05).max(0.05)));
                         let (pts_arr, np) =
                             listening_points(room, cell, layout.area, snap8(listener_facing(cell, &layout.speakers)));
-                        let align_dt = if both_groups { sub_align_dt(pts_arr[0], &layout.speakers) } else { 0.0 };
+                        let align_dt = if both_groups && layout.sub_use_delay {
+                            sub_align_dt(pts_arr[0], &layout.speakers)
+                        } else {
+                            0.0
+                        };
                         area_pw.fill(0.0);
                         for (pi, &pt) in pts_arr.iter().take(np).enumerate() {
                             if use_f2d {
@@ -4280,7 +4264,7 @@ fn heatmap_speaker(
 
                             let p_new = Point3::new(x, y, sp.pos.z);
                             let p_mir = mir_sp.map(|_| partner_at_ref(x, y));
-                            let align_dt = if both_groups {
+                            let align_dt = if both_groups && layout.sub_use_delay {
                                 let p_new_bass = Point3::new(x, y, sp_bass_z);
                                 let p_mir_bass = p_mir.map(|pm| Point3::new(pm.x, pm.y, mir_bass_z));
                                 sub_align_dt_by(seat, &layout.speakers, |idx| {
@@ -4709,7 +4693,7 @@ fn heatmap_speaker_general(
                             }
                             let p_new = Point3::new(x, y, sp.pos.z);
                             let p_mir = mir_sp.map(|_| partner_at_ref(x, y));
-                            let align_dt = if both_groups {
+                            let align_dt = if both_groups && layout.sub_use_delay {
                                 let p_new_bass = Point3::new(x, y, sp_bass_z);
                                 let p_mir_bass = p_mir.map(|pm| Point3::new(pm.x, pm.y, mir_bass_z));
                                 sub_align_dt_by(seat, &layout.speakers, |idx| {
@@ -4914,7 +4898,7 @@ fn heatmap_frequency(
     let nz_count = model.iz_count();
 
     let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
-    let align_dt = sub_align_dt(seat, &layout.speakers);
+    let align_dt = if layout.sub_use_delay { sub_align_dt(seat, &layout.speakers) } else { 0.0 };
     let (g_main, g_sub) = planner_sub::source_factors_for_mode(
         freq,
         n_mains,
@@ -5058,7 +5042,7 @@ fn heatmap_frequency_general(
     let n_basis = if use_f2d { f2d_count } else { n_modes };
 
     let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
-    let align_dt = sub_align_dt(seat, &layout.speakers);
+    let align_dt = if layout.sub_use_delay { sub_align_dt(seat, &layout.speakers) } else { 0.0 };
     let (g_main, g_sub) = planner_sub::source_factors_for_mode(
         freq,
         n_mains,
@@ -5202,14 +5186,18 @@ fn find_best_cell(
 }
 
 fn eval_overall_with_kernel(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid) -> f64 {
-    eval_overall_impl(layout, kernel, grid, false)
+    eval_overall_impl(layout, kernel, grid, SubEvalMode::Fixed)
+}
+
+fn eval_overall_with_kernel_align(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid) -> f64 {
+    eval_overall_impl(layout, kernel, grid, SubEvalMode::AlignFast)
 }
 
 fn eval_overall_with_kernel_full(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid) -> f64 {
-    eval_overall_impl(layout, kernel, grid, true)
+    eval_overall_impl(layout, kernel, grid, SubEvalMode::FullAuto)
 }
 
-fn eval_overall_impl(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid, full_auto: bool) -> f64 {
+fn eval_overall_impl(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid, eval_mode: SubEvalMode) -> f64 {
     if layout.speakers.is_empty() {
         return 0.0;
     }
@@ -5217,7 +5205,7 @@ fn eval_overall_impl(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid, full
     let seat = room.clamp(layout.seat, 0.05);
     let (pts_arr, n_pts) = layout_points(room, layout);
     let target_db = grid.target_curve(layout.bass_shelf_db);
-    let sub_res = planner_sub::eval_bass_for_layout(kernel, layout, &pts_arr[..n_pts], &target_db, grid, full_auto);
+    let sub_res = planner_sub::eval_bass_for_layout(kernel, layout, &pts_arr[..n_pts], &target_db, grid, eval_mode);
     let obstacles = direct_obstacles(room, &layout.objects);
     let image_01 = find_lr(&layout.speakers)
         .map(|(li, ri)| image_from_lr(room, seat, layout.speakers[li].pos, layout.speakers[ri].pos, &obstacles).0);
@@ -5257,7 +5245,7 @@ fn classify_speakers(layout: &Layout) -> SpeakerGroups {
         }
         // Pinned speakers stay put. A mirror pair moves together or not at all, so pinning
         // either half holds both.
-        if sp.pinned {
+        if sp.pinned || sp.disabled {
             paired[i] = true;
             if let Some(j) = layout.mirror_of(i) {
                 paired[j] = true;
@@ -5416,7 +5404,7 @@ fn movable_clear_of_objects(layout: &Layout, room: RoomDims, what: OptimizeWhat)
         }
     }
     layout.speakers.iter().all(|sp| {
-        let moved = !sp.pinned && if sp.role.is_sub() { what.subs } else { what.mains };
+        let moved = !sp.pinned && !sp.disabled && if sp.role.is_sub() { what.subs } else { what.mains };
         !moved || speaker_clear_of_objects(&layout.objects, layout.seat, sp)
     })
 }
@@ -5442,7 +5430,8 @@ fn candidate_valid(layout: &Layout, room: RoomDims, what: OptimizeWhat) -> bool 
     let mut facing: Option<Dir> = None;
     for sp in &layout.speakers {
         let p = sp.pos;
-        let moved = !sp.pinned && ((sp.role.is_sub() && what.subs) || (!sp.role.is_sub() && what.mains));
+        let moved =
+            !sp.pinned && !sp.disabled && ((sp.role.is_sub() && what.subs) || (!sp.role.is_sub() && what.mains));
         if moved
             && (room.signed_wall_distance_xy(p.x, p.y) < 0.1 - 1e-9 || !room.fits_under_ceiling(p.x, p.y, p.z, 0.05))
         {
@@ -5524,13 +5513,16 @@ fn refine_local(
     cancel: &AtomicBool,
 ) -> Option<(Layout, f64)> {
     let room = kernel.model.room;
-    let mut best = seed.clone();
-    // A seed with something standing on furniture (the starting layout) loses to any valid move.
-    let mut best_score = if movable_clear_of_objects(&best, room, what) {
-        eval_overall_with_kernel(&best, kernel, grid)
-    } else {
-        f64::NEG_INFINITY
+    let use_sub_align = seed.auto_align_subs && seed.speakers.iter().any(PlannedSpeaker::is_active_sub);
+    let eval_cand = |c: &Layout| {
+        if use_sub_align {
+            eval_overall_with_kernel_align(c, kernel, grid)
+        } else {
+            eval_overall_with_kernel(c, kernel, grid)
+        }
     };
+    let mut best = seed.clone();
+    let mut best_score = if movable_clear_of_objects(&best, room, what) { eval_cand(&best) } else { f64::NEG_INFINITY };
 
     for &step in &[0.40, 0.20, 0.10, 0.05, 0.02] {
         for _pass in 0..3 {
@@ -5579,7 +5571,7 @@ fn refine_local(
                         }
                     }
                     if candidate_valid(&cand, room, what) {
-                        let s = eval_overall_with_kernel(&cand, kernel, grid);
+                        let s = eval_cand(&cand);
                         if s > next_score + 1e-9 {
                             next_score = s;
                             next_best = cand;
@@ -5596,7 +5588,7 @@ fn refine_local(
                             let hd60 = ((cand2.seat.y - py) * 30.0_f64.to_radians().tan()).clamp(0.3, max_hd.max(0.3));
                             set_pair(&mut cand2, l, r, hd60, py);
                             if candidate_valid(&cand2, room, what) {
-                                let s = eval_overall_with_kernel(&cand2, kernel, grid);
+                                let s = eval_cand(&cand2);
                                 if s > next_score + 1e-9 {
                                     next_score = s;
                                     next_best = cand2;
@@ -5642,7 +5634,7 @@ fn refine_local(
                         let mut cand = best.clone();
                         set_pair(&mut cand, l, r, hd.clamp(0.3, max_hd.max(0.3)), y);
                         if candidate_valid(&cand, room, what) {
-                            let s = eval_overall_with_kernel(&cand, kernel, grid);
+                            let s = eval_cand(&cand);
                             if s > next_score + 1e-9 {
                                 next_score = s;
                                 next_best = cand;
@@ -5677,7 +5669,7 @@ fn refine_local(
                         }
                         cand.speakers[idx].pos.y += dy;
                         if candidate_valid(&cand, room, what) {
-                            let s = eval_overall_with_kernel(&cand, kernel, grid);
+                            let s = eval_cand(&cand);
                             if s > next_score + 1e-9 {
                                 next_score = s;
                                 next_best = cand;
@@ -5714,7 +5706,7 @@ fn refine_local(
                         cand.speakers[idx].pos.x += dx;
                         cand.speakers[idx].pos.y += dy;
                         if candidate_valid(&cand, room, what) {
-                            let s = eval_overall_with_kernel(&cand, kernel, grid);
+                            let s = eval_cand(&cand);
                             if s > next_score + 1e-9 {
                                 next_score = s;
                                 next_best = cand;
@@ -5762,13 +5754,13 @@ pub fn optimize(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> Opt
     // only accepts layouts where every movable cabinet fits.
     let fitted;
     let layout = if layout.speakers.iter().any(|sp| {
-        let movable = !sp.pinned && if sp.role.is_sub() { what.subs } else { what.mains };
+        let movable = !sp.pinned && !sp.disabled && if sp.role.is_sub() { what.subs } else { what.mains };
         movable && !cabinet_fits(safe_room(layout.room), layout.seat, sp)
     }) {
         let room = safe_room(layout.room);
         let mut l = layout.clone();
         for sp in &mut l.speakers {
-            let movable = !sp.pinned && if sp.role.is_sub() { what.subs } else { what.mains };
+            let movable = !sp.pinned && !sp.disabled && if sp.role.is_sub() { what.subs } else { what.mains };
             if movable {
                 sp.pos = fit_cabinet(room, l.seat, sp);
             }
@@ -5937,7 +5929,7 @@ fn optimize_diagonal(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -
         }
     }
 
-    if what.subs && best.speakers.iter().any(|s| s.role.is_sub()) {
+    if what.subs && best.speakers.iter().any(PlannedSpeaker::is_active_sub) {
         let subs_only = OptimizeWhat { seat: false, mains: false, subs: true };
         let out = optimize_front(&best, subs_only, cancel)?;
         let sc = eval_overall_with_kernel(&out, &kernel, &grid);
@@ -6178,14 +6170,26 @@ fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> O
         let subs_ref = &groups.subs;
         let spots_ref = &spots;
 
+        let use_sub_align = layout.auto_align_subs;
         let mut updated: Vec<Option<(f64, Layout)>> = vec![None; top_seeds.len()];
         std::thread::scope(|scope| {
             for (seed_pair, slot) in top_seeds.iter().zip(updated.iter_mut()) {
                 let seed_lay = &seed_pair.1;
                 let seed_sc = seed_pair.0;
                 scope.spawn(move || {
+                    let eval_sub = |c: &Layout| {
+                        if use_sub_align {
+                            eval_overall_with_kernel_align(c, kernel_ref, grid_ref)
+                        } else {
+                            eval_overall_with_kernel(c, kernel_ref, grid_ref)
+                        }
+                    };
                     let mut cur = seed_lay.clone();
-                    let mut cur_sc = seed_sc;
+                    let mut cur_sc = if use_sub_align && movable_clear_of_objects(&cur, room, what) {
+                        eval_sub(&cur)
+                    } else {
+                        seed_sc
+                    };
 
                     // If exactly 2 subs, first test symmetric perimeter pairs (classic mode cancellation).
                     if subs_ref.len() == 2 {
@@ -6201,7 +6205,7 @@ fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> O
                             cand.speakers[s1].pos.x = mx;
                             cand.speakers[s1].pos.y = y;
                             if candidate_valid(&cand, room, what) {
-                                let sc = eval_overall_with_kernel(&cand, kernel_ref, grid_ref);
+                                let sc = eval_sub(&cand);
                                 if sc > cur_sc + 1e-9 {
                                     cur_sc = sc;
                                     cur = cand;
@@ -6215,7 +6219,7 @@ fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> O
                             cand2.speakers[s1].pos.x = mx;
                             cand2.speakers[s1].pos.y = my;
                             if candidate_valid(&cand2, room, what) {
-                                let sc = eval_overall_with_kernel(&cand2, kernel_ref, grid_ref);
+                                let sc = eval_sub(&cand2);
                                 if sc > cur_sc + 1e-9 {
                                     cur_sc = sc;
                                     cur = cand2;
@@ -6239,7 +6243,7 @@ fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> O
                                 cand.speakers[si].pos.x = x;
                                 cand.speakers[si].pos.y = y;
                                 if candidate_valid(&cand, room, what) {
-                                    let sc = eval_overall_with_kernel(&cand, kernel_ref, grid_ref);
+                                    let sc = eval_sub(&cand);
                                     if sc > best_sub_sc + 1e-9 {
                                         best_sub_sc = sc;
                                         best_sub = cand;
@@ -6297,7 +6301,7 @@ fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> O
 
     // Stage 2B: Re-rank top refined layouts under full per-sub auto-align & auto-crossover.
     let use_full_stage2 =
-        (layout.auto_align_subs || layout.auto_crossover) && layout.speakers.iter().any(|s| s.role.is_sub());
+        (layout.auto_align_subs || layout.auto_crossover) && layout.speakers.iter().any(PlannedSpeaker::is_active_sub);
     let mut best_layout = layout.clone();
     let mut best_score = if use_full_stage2 && movable_clear_of_objects(layout, room, what) {
         eval_overall_with_kernel_full(layout, &kernel, &grid)
@@ -6521,7 +6525,8 @@ mod tests {
         let target_db = grid.target_curve(DEFAULT_BASS_SHELF_DB);
         let mut lay = Layout::preset(room, LayoutPreset::Stereo);
         lay.speakers = vec![PlannedSpeaker::new(Role::Left, sp)];
-        let k_db = planner_sub::eval_bass_for_layout(&kernel, &lay, &[rcv], &target_db, &grid, false).area_db;
+        let k_db =
+            planner_sub::eval_bass_for_layout(&kernel, &lay, &[rcv], &target_db, &grid, SubEvalMode::Fixed).area_db;
         let max_err = ref_db.iter().zip(&k_db).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
         assert!(max_err < 1e-11, "max err = {max_err}");
     }

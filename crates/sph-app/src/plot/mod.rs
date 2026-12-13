@@ -4,6 +4,7 @@ mod bass_impact;
 mod bass_overlay;
 mod delta;
 mod measure;
+mod probe;
 mod room;
 #[cfg(test)]
 mod tests;
@@ -12,9 +13,11 @@ pub use bass_impact::{build_bass_impact, build_bass_phase, ImpactPlotMode};
 pub use bass_overlay::{build_bass_overlay, BassOverlayOptions};
 pub use delta::{build_response_delta, build_system_delta};
 pub use measure::{build_response, build_system, build_time_frequency, target_offset, TF_RANGE_DB};
+pub use probe::{sample_delta, sample_log_grid, sample_log_pairs, sample_log_phase, setup as setup_probe};
 pub use room::{room_image, RoomMarker};
 
 use crate::{AxisTick, Curve, LegendItem};
+use probe::{data_line, data_line_with_delta, fill_band, line, ROLE_PRIMARY, ROLE_REFERENCE, ROLE_SECONDARY};
 use slint::{Color, Image};
 use std::fmt::Write;
 
@@ -144,7 +147,7 @@ impl Axes {
     }
 
     fn y(&self, v: f64) -> f64 {
-        ((self.top - v) / (self.top - self.bottom) * 1000.0).clamp(-200.0, 1200.0)
+        ((self.top - v) / (self.top - self.bottom) * 1000.0).clamp(-2000.0, 3000.0)
     }
 
     /// Open polyline through the points inside the frequency range, breaking across NaN gaps.
@@ -354,10 +357,14 @@ impl Axes {
     fn data(self, view: View, step: f64, unit: &'static str, fmt: impl Fn(f64) -> String) -> PlotData {
         self.data_with_ticks(view.ticks(), step, unit, fmt)
     }
-}
 
-fn line(commands: String, color: Color, width: f32, faded: bool) -> Curve {
-    Curve { commands: commands.into(), color, width, faded, fill: Color::from_argb_u8(0, 0, 0, 0) }
+    fn sample(&self, grid: &[f64], values: &[f64]) -> Vec<f32> {
+        sample_log_grid(self.f0, self.f1, grid, values)
+    }
+
+    fn sample_phase(&self, grid: &[f64], degs: &[f64]) -> Vec<f32> {
+        sample_log_phase(self.f0, self.f1, grid, degs)
+    }
 }
 
 /// A legend entry with a short label and a longer hover text.
@@ -371,7 +378,7 @@ fn legend_tip(
 }
 
 /// A "nice" grid step giving about `n` divisions over `span`.
-fn nice_step(span: f64, n: f64) -> f64 {
+pub(super) fn nice_step(span: f64, n: f64) -> f64 {
     let raw = (span / n).max(1e-6);
     let mag = 10f64.powf(raw.log10().floor());
     for m in [1.0, 2.0, 5.0, 10.0] {

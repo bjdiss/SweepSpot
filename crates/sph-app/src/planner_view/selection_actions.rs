@@ -1,6 +1,6 @@
 //! Per-item and multi-selection editing actions and Slint callbacks for the Room planner.
 
-use super::selection::build_selected_cards;
+use super::selection::prepare_cards_update;
 use super::{
     apply_item_move, build_selection_card_with_locks, commit_edit, item_count, item_locks, object_index,
     orientation_of, parse_len, prepare_full_patch, prepare_guides_and_markers, prepare_items_update, request_heatmap,
@@ -9,6 +9,7 @@ use super::{
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
 use sph_core::planner::{RoomObject, SpeakerKind};
+use sph_core::sub_config::parse_phase_deg;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -91,6 +92,30 @@ pub(super) fn apply_center_for_item(c: &mut Controller, idx: usize, axis: i32) -
     let before = c.layout.clone();
     apply_item_move(&mut c.layout, idx, nx, ny, mirror && axis != 0);
     c.layout != before
+}
+
+pub(super) fn toggle_disable_selected(c: &mut Controller) -> bool {
+    let obj_indices: Vec<usize> = c.selection.items().iter().filter_map(|&i| object_index(&c.layout, i)).collect();
+    let sub_indices: Vec<usize> = c
+        .selection
+        .items()
+        .iter()
+        .filter_map(|&i| {
+            i.checked_sub(1).filter(|&s| s < c.layout.speakers.len() && c.layout.speakers[s].role.is_sub())
+        })
+        .collect();
+    if obj_indices.is_empty() && sub_indices.is_empty() {
+        return false;
+    }
+    let next_disabled = obj_indices.iter().any(|&k| !c.layout.objects[k].disabled)
+        || sub_indices.iter().any(|&s| !c.layout.speakers[s].disabled);
+    for k in obj_indices {
+        c.layout.objects[k].disabled = next_disabled;
+    }
+    for s in sub_indices {
+        c.layout.speakers[s].disabled = next_disabled;
+    }
+    true
 }
 
 pub(super) fn apply_rotate_for_item(c: &mut Controller, idx: usize) -> bool {
@@ -269,8 +294,7 @@ pub(super) fn refresh_selection_only(
             c.mirror_lock,
             &c.axis_locks,
         ));
-        patch.selected_cards =
-            Some(build_selected_cards(&c.layout, &c.analysis, &c.selection, c.mirror_lock, &c.axis_locks));
+        patch.cards_update = Some(prepare_cards_update(&mut c));
         patch.sub_panel = Some(sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selection.primary(), |i| {
             c.selection.contains(i)
         }));
@@ -352,7 +376,20 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
         let weak = Rc::downgrade(ctrl);
         p.on_cards_collapse_all(move |collapsed| {
             let Some(ctrl) = weak.upgrade() else { return };
-            refresh_selection_only(&ctrl, false, move |c| c.selection.set_all_collapsed(collapsed));
+            refresh_selection_only(&ctrl, false, move |c| {
+                let total = item_count(&c.layout);
+                let show_all = c.properties_show_all;
+                c.selection.set_all_collapsed(collapsed, total, show_all);
+            });
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_properties_show_all_toggled(move |show_all| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            refresh_selection_only(&ctrl, false, move |c| {
+                c.properties_show_all = show_all;
+            });
         });
     }
     {
@@ -418,9 +455,17 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             let Some(ctrl) = weak.upgrade() else { return };
             let Ok(idx) = usize::try_from(index) else { return };
             commit_edit(&ctrl, None, move |c| {
-                let Some(k) = object_index(&c.layout, idx) else { return false };
-                c.layout.objects[k].disabled = !c.layout.objects[k].disabled;
-                true
+                if let Some(k) = object_index(&c.layout, idx) {
+                    c.layout.objects[k].disabled = !c.layout.objects[k].disabled;
+                    return true;
+                }
+                if let Some(sp_idx) = idx.checked_sub(1).filter(|&i| i < c.layout.speakers.len()) {
+                    if c.layout.speakers[sp_idx].role.is_sub() {
+                        c.layout.speakers[sp_idx].disabled = !c.layout.speakers[sp_idx].disabled;
+                        return true;
+                    }
+                }
+                false
             });
         });
     }
@@ -452,9 +497,25 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
     }
     {
         let ctrl = ctrl.clone();
+        p.on_item_sub_delay_live(move |index, v| {
+            if let Ok(idx) = usize::try_from(index) {
+                sub_controls::live_edit_sub_at_item(&ctrl, idx, |t| t.delay_ms = v as f64);
+            }
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
         p.on_item_sub_delay_changed(move |index, v| {
             if let Ok(idx) = usize::try_from(index) {
-                sub_controls::edit_sub_at_item(&ctrl, idx, |t| t.delay_ms = v as f64);
+                sub_controls::finish_sub_edit_at_item(&ctrl, idx, |t| t.delay_ms = v as f64);
+            }
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        p.on_item_sub_gain_live(move |index, v| {
+            if let Ok(idx) = usize::try_from(index) {
+                sub_controls::live_edit_sub_at_item(&ctrl, idx, |t| t.gain_db = v as f64);
             }
         });
     }
@@ -462,15 +523,42 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
         let ctrl = ctrl.clone();
         p.on_item_sub_gain_changed(move |index, v| {
             if let Ok(idx) = usize::try_from(index) {
-                sub_controls::edit_sub_at_item(&ctrl, idx, |t| t.gain_db = v as f64);
+                sub_controls::finish_sub_edit_at_item(&ctrl, idx, |t| t.gain_db = v as f64);
             }
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        p.on_item_sub_phase_live(move |index, v| {
+            if let Ok(idx) = usize::try_from(index) {
+                sub_controls::live_edit_sub_at_item(&ctrl, idx, |t| t.set_phase_deg(v as f64));
+            }
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        p.on_item_sub_phase_changed(move |index, v| {
+            if let Ok(idx) = usize::try_from(index) {
+                sub_controls::finish_sub_edit_at_item(&ctrl, idx, |t| t.set_phase_deg(v as f64));
+            }
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        p.on_item_sub_phase_text_entered(move |index, txt| {
+            let Ok(idx) = usize::try_from(index) else { return };
+            let Some(deg) = parse_phase_deg(&txt) else {
+                commit_edit(&ctrl, None, |_| false);
+                return;
+            };
+            sub_controls::edit_sub_at_item(&ctrl, idx, |t| t.set_phase_deg(deg));
         });
     }
     {
         let ctrl = ctrl.clone();
         p.on_item_sub_invert_toggled(move |index, inv| {
             if let Ok(idx) = usize::try_from(index) {
-                sub_controls::edit_sub_at_item(&ctrl, idx, |t| t.invert = inv);
+                sub_controls::edit_sub_at_item(&ctrl, idx, |t| t.set_phase_deg(if inv { 180.0 } else { 0.0 }));
             }
         });
     }

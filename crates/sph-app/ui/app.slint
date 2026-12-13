@@ -10,7 +10,7 @@
 // All logic lives in Rust; this file only binds properties and forwards callbacks.
 
 import { Button, ComboBox, LineEdit, Slider, ScrollView, Palette, AboutSlint } from "std-widgets.slint";
-import { ResponsePlot, Curve, AxisTick, LegendItem } from "plot.slint";
+import { ResponsePlot, PlotProbe, Curve, AxisTick, LegendItem } from "plot.slint";
 import { TitleBar } from "titlebar.slint";
 import { RoomPlanner } from "room_planner.slint";
 import { Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard } from "planner_api.slint";
@@ -20,7 +20,7 @@ import { SubCrossoverControl } from "sub_controls.slint";
 import { CrossoverOption, CrossoverTile, MeasureSubRow, MeasureSubCard } from "measure_sub_ui.slint";
 import { Theme, Icons, Tip, TipArea, InfoTip, TipBubble, ElideText, AppMark, Card, Overline, Badge, Crown, Delta, Segmented, ScoreRing, ScoreBar, HintLine, LevelMeter, SpeakerToggle, StepHeader, GhostButton, IconButton, BigButton } from "widgets.slint";
 
-export { Curve, AxisTick, LegendItem, Tip, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, BassStudio, BassComponentItem, CrossoverOption, MeasureSubRow }
+export { PlotProbe, Curve, AxisTick, LegendItem, Tip, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, BassStudio, BassComponentItem, CrossoverOption, MeasureSubRow }
 
 export struct SpeakerItem {
     name: string,

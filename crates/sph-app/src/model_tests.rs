@@ -82,7 +82,7 @@ fn session_flow_links_ranks_and_round_trips() {
 
     // Per-position manual sub settings round-trip through SessionFile.
     positions[0].sub_align_manual = true;
-    positions[0].manual_subs.insert(2, SubTune { delay_ms: 3.25, invert: true, gain_db: -1.5 });
+    positions[0].manual_subs.insert(2, SubTune { delay_ms: 3.25, invert: true, phase_deg: 0.0, gain_db: -1.5 });
     positions[0].force_reassess();
     evaluate(&mut positions, None, &o, 1);
 

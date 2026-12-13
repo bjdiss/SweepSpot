@@ -5,82 +5,10 @@
 // constant pixel width. An optional heatmap image is stretched underneath.
 
 import { Palette } from "std-widgets.slint";
-import { Theme, TipArea, ElideText } from "widgets.slint";
+import { Theme } from "widgets.slint";
+import { PlotProbe, Curve, AxisTick, LegendItem, ProbeCard, PlotHeader } from "plot_probe.slint";
 
-export struct Curve {
-    commands: string,
-    color: color,
-    width: float,
-    faded: bool,
-    // Fill colour for closed shapes (bands); transparent for plain lines.
-    fill: color,
-}
-
-export struct AxisTick {
-    pos: float, // 0..1 along the axis (x: left→right, y: top→bottom)
-    label: string,
-}
-
-export struct LegendItem {
-    label: string,
-    color: color,
-    // 0 solid line, 1 filled band, 2 dashed line
-    kind: int,
-    // Hover text ("" = the label).
-    tip: string,
-}
-
-component LegendChip inherits Rectangle {
-    in property <LegendItem> item;
-    horizontal-stretch: 1;
-    max-width: leg-row.preferred-width;
-    min-width: Math.min(leg-row.preferred-width, 32px);
-    clip: true;
-    leg-row := HorizontalLayout {
-        spacing: 4px;
-        VerticalLayout {
-            alignment: center;
-            if root.item.kind != 2: Rectangle {
-                width: 12px;
-                height: root.item.kind == 1 ? 9px : 3px;
-                border-radius: root.item.kind == 1 ? 2px : 1.5px;
-                background: root.item.color;
-            }
-            if root.item.kind == 2: HorizontalLayout {
-                width: 14px;
-                height: 3px;
-                spacing: 2px;
-                Rectangle {
-                    width: 6px;
-                    height: 3px;
-                    border-radius: 1.5px;
-                    background: root.item.color;
-                }
-                Rectangle {
-                    width: 6px;
-                    height: 3px;
-                    border-radius: 1.5px;
-                    background: root.item.color;
-                }
-            }
-        }
-        Text {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            text: root.item.label;
-            vertical-alignment: center;
-            font-size: 11.5px;
-            color: Palette.foreground;
-            overflow: elide;
-        }
-    }
-    TipArea {
-        width: 100%;
-        height: 100%;
-        tip: root.item.tip != "" ? root.item.tip : root.item.label;
-        mouse-cursor: help;
-    }
-}
+export { PlotProbe, Curve, AxisTick, LegendItem }
 
 export component ResponsePlot inherits Rectangle {
     in property <[Curve]> curves;
@@ -90,7 +18,6 @@ export component ResponsePlot inherits Rectangle {
     in property <[LegendItem]> legend;
     in property <float> log-f-min: 1.30103; // log10(20)
     in property <float> log-f-max: 4.30103; // log10(20000)
-    // Values at the top and bottom edge of the plot area, and their unit (cursor readout).
     in property <float> y-top: 0;
     in property <float> y-bottom: -50;
     in property <string> y-unit: "dB";
@@ -109,58 +36,170 @@ export component ResponsePlot inherits Rectangle {
     property <length> pad-top: self.two-row-header ? 48px : 30px;
     property <length> pad-bottom: 26px;
 
-    background: Theme.sunken;
-    border-radius: 10px;
-    border-width: 1px;
-    border-color: Theme.line;
-    min-height: 240px;
+    // Single-point pin & horizontal drag-to-select range state.
+    property <bool> pinned: false;
+    property <float> pinned-u: 0.5;
+    property <bool> dragging: false;
+    property <bool> drag-moved: false;
+    property <length> drag-start-x: 0px;
+    property <float> drag-start-u: 0.0;
+    property <float> drag-cur-u: 0.0;
+    property <bool> range-pinned: false;
+    property <float> range-u0: 0.0;
+    property <float> range-u1: 0.0;
 
-    // Single-row caption + legend when there is ample width.
-    if !root.two-row-header: HorizontalLayout {
-        x: root.pad-left;
-        y: 5px;
-        height: 20px;
-        width: root.header-w;
-        spacing: 8px;
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            min-width: 48px;
-            ElideText {
-                text: root.caption;
-                font-size: 12px;
-                text-color: Palette.foreground.with-alpha(0.72);
+    property <bool> range-active: (self.dragging && self.drag-moved) || self.range-pinned;
+    property <float> sel-u0: self.dragging && self.drag-moved
+        ? Math.min(self.drag-start-u, self.drag-cur-u)
+        : Math.min(self.range-u0, self.range-u1);
+    property <float> sel-u1: self.dragging && self.drag-moved
+        ? Math.max(self.drag-start-u, self.drag-cur-u)
+        : Math.max(self.range-u0, self.range-u1);
+    property <length> sel-x0: self.sel-u0 * area.width;
+    property <length> sel-x1: self.sel-u1 * area.width;
+    property <float> range-f0: Math.pow(10, root.log-f-min + self.sel-u0 * (root.log-f-max - root.log-f-min));
+    property <float> range-f1: Math.pow(10, root.log-f-min + self.sel-u1 * (root.log-f-max - root.log-f-min));
+
+    // Interactive Y-axis pan/zoom state (enabled for dB and Δ dB plots).
+    property <bool> y-zoomable: !root.show-heatmap && (root.y-unit == "dB" || root.y-unit == "Δ dB");
+    property <float> y-pan: 0.0;
+    property <float> y-scale: 1.0;
+    property <bool> ctrl-held: false;
+    property <bool> shift-held: false;
+    property <bool> y-dragging: false;
+    property <length> y-drag-start-y: 0px;
+    property <float> y-drag-start-pan: 0.0;
+
+    property <float> base-span: Math.abs(root.y-top - root.y-bottom) < 0.001 ? 1.0 : (root.y-top - root.y-bottom);
+    property <float> base-center: (root.y-top + root.y-bottom) * 0.5;
+    property <float> eff-span: self.y-zoomable ? Math.max(10.0, Math.min(160.0, self.base-span * root.y-scale)) : self.base-span;
+    property <float> eff-center: self.y-zoomable ? (self.base-center + root.y-pan) : self.base-center;
+    property <float> eff-top: self.eff-center + self.eff-span * 0.5;
+    property <float> eff-bottom: self.eff-center - self.eff-span * 0.5;
+    property <bool> y-modified: self.y-zoomable && (Math.abs(root.y-pan) > 0.01 || Math.abs(root.y-scale - 1.0) > 0.001);
+    property <[AxisTick]> active-y-ticks: self.y-modified
+        ? PlotProbe.y-ticks(self.eff-top, self.eff-bottom, root.y-unit)
+        : root.y-ticks;
+
+    function pan-y(delta-db: float) {
+        if (!root.y-zoomable) { return; }
+        root.y-pan = Math.max(-120.0, Math.min(120.0, root.y-pan + delta-db));
+        if (Math.abs(root.y-pan) < 0.01) { root.y-pan = 0.0; }
+    }
+
+    function zoom-y(zoom-in: bool) {
+        if (!root.y-zoomable) { return; }
+        // Step cleanly through acoustic dB spans (2 dB steps <= 20 dB, 5 dB steps above).
+        if (zoom-in) {
+            if (root.eff-span <= 20.0) {
+                root.y-scale = Math.max(10.0, Math.round((root.eff-span - 2.0) / 2.0) * 2.0) / root.base-span;
+            } else {
+                root.y-scale = Math.max(10.0, Math.round(root.eff-span * 0.8 / 5.0) * 5.0) / root.base-span;
+            }
+        } else {
+            if (root.eff-span < 20.0) {
+                root.y-scale = Math.min(160.0, Math.round((root.eff-span + 2.0) / 2.0) * 2.0) / root.base-span;
+            } else {
+                root.y-scale = Math.min(160.0, Math.max(root.eff-span + 5.0, Math.round(root.eff-span * 1.25 / 5.0) * 5.0)) / root.base-span;
             }
         }
-        for item in root.legend: LegendChip {
-            item: item;
+        if (Math.abs(root.base-span * root.y-scale - root.base-span) < 0.5) {
+            root.y-scale = 1.0;
         }
     }
 
-    // Two-row header on narrower plots or dense legends so labels stay readable (full text on hover).
-    if root.two-row-header: VerticalLayout {
+    function reset-y() {
+        root.y-pan = 0.0;
+        root.y-scale = 1.0;
+    }
+
+    property <bool> probe-active: self.range-active || self.pinned || hover-touch.has-hover;
+    property <float> probe-u: self.pinned
+        ? self.pinned-u
+        : Math.max(0.0, Math.min(1.0, hover-touch.mouse-x / Math.max(1px, area.width)));
+    property <length> probe-x: self.probe-u * area.width;
+    property <float> probe-f: Math.pow(10, root.log-f-min + self.probe-u * (root.log-f-max - root.log-f-min));
+    property <bool> in-plot-y: hover-touch.has-hover && hover-touch.mouse-y >= 0px && hover-touch.mouse-y <= area.height;
+    property <float> cursor-y: root.eff-top
+        + Math.max(0.0, Math.min(1.0, hover-touch.mouse-y / Math.max(1px, area.height)))
+        * (root.eff-bottom - root.eff-top);
+    property <float> y-span: self.eff-span;
+
+    background: Theme.sunken;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: plot-focus.has-focus && root.y-zoomable ? Theme.accent.with-alpha(0.55) : Theme.line;
+    min-height: 240px;
+
+    plot-focus := FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-changed-event => {
+            if (!self.has-focus) {
+                root.ctrl-held = false;
+                root.shift-held = false;
+            }
+        }
+        key-pressed(ev) => {
+            root.ctrl-held = ev.modifiers.control || ev.text == Key.Control;
+            root.shift-held = ev.modifiers.shift || ev.text == Key.Shift;
+            if (ev.text == Key.Control || ev.text == Key.Shift) {
+                return reject;
+            }
+            if (root.y-zoomable) {
+                if (ev.text == Key.UpArrow) {
+                    root.pan-y(ev.modifiers.shift ? -1.0 : -5.0);
+                    return accept;
+                } else if (ev.text == Key.DownArrow) {
+                    root.pan-y(ev.modifiers.shift ? 1.0 : 5.0);
+                    return accept;
+                } else if (ev.text == "+" || ev.text == "=") {
+                    root.zoom-y(true);
+                    return accept;
+                } else if (ev.text == "-" || ev.text == "_") {
+                    root.zoom-y(false);
+                    return accept;
+                } else if (ev.text == "0" || ev.text == "r" || ev.text == "R") {
+                    root.reset-y();
+                    return accept;
+                }
+            }
+            if (root.pinned && (ev.text == Key.LeftArrow || ev.text == Key.RightArrow)) {
+                root.pinned-u = Math.max(0.0, Math.min(1.0,
+                    root.pinned-u + (ev.text == Key.LeftArrow ? -1.0 : 1.0) * (ev.modifiers.shift ? 0.002 : 0.01)));
+                return accept;
+            }
+            if (ev.text == Key.Escape) {
+                if (root.pinned || root.range-pinned) {
+                    root.pinned = false;
+                    root.range-pinned = false;
+                    return accept;
+                } else if (root.y-modified) {
+                    root.reset-y();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+        key-released(ev) => {
+            root.ctrl-held = ev.modifiers.control && ev.text != Key.Control;
+            root.shift-held = ev.modifiers.shift && ev.text != Key.Shift;
+            return reject;
+        }
+    }
+
+    PlotHeader {
         x: root.pad-left;
-        y: 4px;
+        y: root.two-row-header ? 4px : 5px;
         width: root.header-w;
-        height: 40px;
-        spacing: 2px;
-        VerticalLayout {
-            alignment: center;
-            height: 19px;
-            ElideText {
-                text: root.caption;
-                font-size: 11.5px;
-                text-color: Palette.foreground.with-alpha(0.72);
-            }
-        }
-        HorizontalLayout {
-            height: 19px;
-            spacing: 8px;
-            for item in root.legend: LegendChip {
-                item: item;
-            }
-            Rectangle { horizontal-stretch: 0; }
-        }
+        caption: root.caption;
+        legend: root.legend;
+        two-row: root.two-row-header;
+        y-zoomable: root.y-zoomable;
+        y-modified: root.y-modified;
+        eff-span: root.eff-span;
+        y-unit: root.y-unit;
+        reset-y => { root.reset-y(); }
     }
 
     area := Rectangle {
@@ -178,7 +217,7 @@ export component ResponsePlot inherits Rectangle {
             image-rendering: smooth;
         }
 
-        Path {
+        if !root.y-modified: Path {
             width: 100%;
             height: 100%;
             viewbox-width: 1000;
@@ -190,9 +229,32 @@ export component ResponsePlot inherits Rectangle {
             stroke-width: 1px;
         }
 
-        for c in root.curves: Path {
+        if root.y-modified: Rectangle {
             width: 100%;
             height: 100%;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            for t in root.x-ticks: Rectangle {
+                x: t.pos * parent.width;
+                y: 0px;
+                width: 1px;
+                height: parent.height;
+                background: Theme.line-strong;
+            }
+            for t in root.active-y-ticks: Rectangle {
+                x: 0px;
+                y: t.pos * parent.height;
+                width: parent.width;
+                height: 1px;
+                background: Theme.line-strong;
+            }
+        }
+
+        for c in root.curves: Path {
+            x: 0px;
+            y: root.y-modified ? ((root.eff-top - root.y-top) / root.eff-span) * area.height : 0px;
+            width: area.width;
+            height: root.y-modified ? (root.base-span / root.eff-span) * area.height : area.height;
             viewbox-width: 1000;
             viewbox-height: 1000;
             fit: fill;
@@ -203,41 +265,90 @@ export component ResponsePlot inherits Rectangle {
             opacity: c.faded ? 0.35 : 1.0;
         }
 
-        touch := TouchArea {
-            mouse-cursor: crosshair;
+        // Selected frequency range shaded band + left/right boundary lines.
+        if root.range-active: Rectangle {
+            x: root.sel-x0;
+            y: 0px;
+            width: Math.max(2px, root.sel-x1 - root.sel-x0);
+            height: parent.height;
+            background: Theme.accent.with-alpha(Theme.dark ? 0.16 : 0.12);
+        }
+        if root.range-active: Rectangle {
+            x: root.sel-x0;
+            y: 0px;
+            width: 1.5px;
+            height: parent.height;
+            background: Theme.accent;
+            opacity: 0.85;
+        }
+        if root.range-active: Rectangle {
+            x: root.sel-x1 - 1.5px;
+            y: 0px;
+            width: 1.5px;
+            height: parent.height;
+            background: Theme.accent;
+            opacity: 0.85;
         }
 
-        property <float> cursor-f: Math.pow(10, root.log-f-min + (touch.mouse-x / self.width) * (root.log-f-max - root.log-f-min));
-        property <float> cursor-y: root.y-top + (touch.mouse-y / self.height) * (root.y-bottom - root.y-top);
-        if touch.has-hover: Rectangle {
-            x: touch.mouse-x;
-            width: 1px;
-            background: root.show-heatmap ? #ffffff : Palette.foreground;
-            opacity: 0.4;
+        // Vertical delta connector bars between primary curves and their reference curve.
+        if root.probe-active && !root.range-active && !root.show-heatmap: Rectangle {
+            width: 100%;
+            height: 100%;
+            for c in root.curves: Rectangle {
+                property <float> val: c.role == 1 ? PlotProbe.sample-unit(c.samples, root.probe-u, root.y-unit == "°") : -10000.0;
+                property <float> dval: c.role == 1 ? PlotProbe.sample(c.delta-samples, root.probe-u) : -10000.0;
+                property <bool> show-bar: val > -9999.0 && dval > -9999.0;
+                property <length> y-cur: ((root.eff-top - val) / root.y-span) * area.height;
+                property <length> y-ref: ((root.eff-top - (val - dval)) / root.y-span) * area.height;
+                visible: self.show-bar;
+                x: root.probe-x - 1.5px;
+                y: Math.min(self.y-cur, self.y-ref);
+                width: 3px;
+                height: Math.max(2px, Math.abs(self.y-cur - self.y-ref));
+                border-radius: 1.5px;
+                background: Math.abs(self.dval) <= 3.0 ? Theme.green.with-alpha(0.62) : c.color.with-alpha(0.55);
+            }
         }
-        if touch.has-hover: Rectangle {
-            y: touch.mouse-y;
+
+        // Full-height vertical guide line from top to bottom of plot.
+        if root.probe-active && !root.range-active: Rectangle {
+            x: root.probe-x;
+            y: 0px;
+            width: root.pinned ? 1.5px : 1px;
+            height: parent.height;
+            background: root.pinned
+                ? Theme.accent
+                : (root.show-heatmap ? #ffffff : Palette.foreground);
+            opacity: root.pinned ? 0.85 : 0.45;
+        }
+
+        // Horizontal crosshair only for 2D heatmaps where cursor-Y is meaningful.
+        if root.show-heatmap && root.in-plot-y && !root.range-active: Rectangle {
+            y: hover-touch.mouse-y;
+            width: parent.width;
             height: 1px;
-            background: root.show-heatmap ? #ffffff : Palette.foreground;
-            opacity: 0.2;
+            background: #ffffff;
+            opacity: 0.25;
         }
-        if touch.has-hover: Rectangle {
-            x: touch.mouse-x + 8px + self.width > area.width ? touch.mouse-x - self.width - 8px : touch.mouse-x + 8px;
-            y: touch.mouse-y + 8px + self.height > area.height ? touch.mouse-y - self.height - 8px : touch.mouse-y + 8px;
-            width: readout.preferred-width + 12px;
-            height: readout.preferred-height + 6px;
-            border-radius: 4px;
-            background: Palette.background;
-            border-width: 1px;
-            border-color: Palette.border;
-            opacity: 0.94;
-            readout := Text {
-                property <float> ry: Math.round(area.cursor-y * 10) / 10;
-                text: (area.cursor-f >= 1000 ? "\{Math.round(area.cursor-f / 100) / 10} kHz" : "\{Math.round(area.cursor-f)} Hz")
-                    + "   " + ((root.y-unit == "Δ dB" || root.y-unit == "°") && self.ry > 0 ? "+" : "")
-                    + "\{self.ry}" + (root.y-unit == "°" ? "°" : " " + root.y-unit);
-                font-size: 12px;
-                color: Palette.foreground;
+
+        // Snapped dots on every interactive curve at the hovered/pinned frequency.
+        if root.probe-active && !root.range-active: Rectangle {
+            width: 100%;
+            height: 100%;
+            for c in root.curves: Rectangle {
+                property <float> val: c.role > 0 ? PlotProbe.sample-unit(c.samples, root.probe-u, root.y-unit == "°") : -10000.0;
+                property <length> cy: ((root.eff-top - val) / root.y-span) * area.height;
+                property <length> sz: c.role == 1 ? 8px : c.role == 2 ? 7px : 5px;
+                visible: c.role > 0 && val > -9999.0 && self.cy >= -4px && self.cy <= area.height + 4px;
+                x: root.probe-x - self.sz / 2;
+                y: self.cy - self.sz / 2;
+                width: self.sz;
+                height: self.sz;
+                border-radius: self.sz / 2;
+                background: c.role == 2 ? Palette.background : c.color;
+                border-width: c.role == 1 ? 1.5px : c.role == 2 ? 2px : 0px;
+                border-color: c.role == 2 ? c.color : Palette.background;
+                opacity: c.role == 3 ? 0.72 : 1.0;
             }
         }
     }
@@ -251,14 +362,194 @@ export component ResponsePlot inherits Rectangle {
         opacity: 0.7;
     }
 
-    for t in root.y-ticks: Text {
+    // Unified hover + click-to-pin + drag-to-select-range TouchArea spanning plot interior and frequency axis.
+    hover-touch := TouchArea {
+        x: root.pad-left;
+        y: root.pad-top;
+        width: area.width;
+        height: area.height + root.pad-bottom;
+        mouse-cursor: crosshair;
+        scroll-event(ev) => {
+            if (root.y-zoomable && ev.delta-y != 0px) {
+                if (root.ctrl-held) {
+                    root.zoom-y(ev.delta-y > 0px);
+                    return accept;
+                } else if (root.shift-held) {
+                    root.pan-y(ev.delta-y > 0px ? -5.0 : 5.0);
+                    return accept;
+                }
+            }
+            return reject;
+        }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.pinned = false;
+                root.range-pinned = false;
+                root.dragging = false;
+                root.drag-moved = false;
+            } else if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                plot-focus.focus();
+                root.dragging = true;
+                root.drag-moved = false;
+                root.drag-start-x = self.mouse-x;
+                root.drag-start-u = Math.max(0.0, Math.min(1.0, self.mouse-x / Math.max(1px, area.width)));
+                root.drag-cur-u = root.drag-start-u;
+            } else if (ev.kind == PointerEventKind.move && root.dragging) {
+                root.drag-cur-u = Math.max(0.0, Math.min(1.0, self.mouse-x / Math.max(1px, area.width)));
+                if (Math.abs(self.mouse-x - root.drag-start-x) > 5px) {
+                    root.drag-moved = true;
+                    root.pinned = false;
+                }
+            } else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left && root.dragging) {
+                root.dragging = false;
+                if (root.drag-moved) {
+                    root.range-u0 = Math.min(root.drag-start-u, root.drag-cur-u);
+                    root.range-u1 = Math.max(root.drag-start-u, root.drag-cur-u);
+                    root.range-pinned = true;
+                    root.pinned = false;
+                    root.drag-moved = false;
+                } else if (root.range-pinned) {
+                    root.range-pinned = false;
+                } else if (root.pinned && Math.abs(self.mouse-x - root.pinned-u * area.width) <= 10px) {
+                    root.pinned = false;
+                } else {
+                    root.pinned-u = Math.max(0.0, Math.min(1.0, self.mouse-x / Math.max(1px, area.width)));
+                    root.pinned = true;
+                }
+            } else if (ev.kind == PointerEventKind.cancel) {
+                root.dragging = false;
+                root.drag-moved = false;
+            }
+        }
+    }
+
+    // Floating comparison card placed above hover-touch so its direct unpin button is clickable.
+    if root.probe-active: ProbeCard {
+        property <length> anchor-right: root.range-active ? root.sel-x1 : root.probe-x;
+        property <length> anchor-left: root.range-active ? root.sel-x0 : root.probe-x;
+        property <length> rel-x: self.anchor-right + 10px + self.width <= area.width
+            ? self.anchor-right + 10px
+            : self.anchor-left - self.width - 10px >= 4px
+                ? self.anchor-left - self.width - 10px
+                : Math.max(4px, Math.min(area.width - self.width - 4px, (self.anchor-left + self.anchor-right - self.width) / 2));
+        x: root.pad-left + self.rel-x;
+        y: root.pad-top + Math.max(2px, Math.min(6px, area.height - self.height - 2px));
+        curves: root.curves;
+        y-unit: root.y-unit;
+        pinned: root.pinned;
+        range-active: root.range-active;
+        range-pinned: root.range-pinned;
+        probe-u: root.probe-u;
+        probe-f: root.probe-f;
+        range-u0: root.sel-u0;
+        range-u1: root.sel-u1;
+        range-f0: root.range-f0;
+        range-f1: root.range-f1;
+        show-heatmap: root.show-heatmap;
+        in-plot-y: root.in-plot-y;
+        cursor-y: root.cursor-y;
+        area-width: area.width;
+        unpin => {
+            root.pinned = false;
+            root.range-pinned = false;
+            root.dragging = false;
+            root.drag-moved = false;
+        }
+    }
+
+    // Bottom frequency axis live badge tied to the vertical line or selected range.
+    if root.probe-active: axis-pill := Rectangle {
+        property <bool> locked: root.pinned || root.range-pinned;
+        property <length> center-x: root.range-active ? (root.sel-x0 + root.sel-x1) / 2 : root.probe-x;
+        property <length> raw-x: root.pad-left + self.center-x - self.width / 2;
+        x: Math.max(root.pad-left, Math.min(root.width - root.pad-right - self.width, self.raw-x));
+        y: root.height - root.pad-bottom + 2px;
+        width: f-pill.preferred-width + (self.locked ? 18px : 10px);
+        height: 19px;
+        border-radius: 4px;
+        background: (self.locked || root.range-active) ? Theme.accent : Palette.background;
+        border-width: 1px;
+        border-color: (self.locked || root.range-active) ? Theme.accent : Palette.border;
+
+        HorizontalLayout {
+            padding-left: 5px;
+            padding-right: 4px;
+            spacing: 3px;
+            alignment: center;
+            f-pill := Text {
+                text: root.range-active
+                    ? PlotProbe.fmt-range(root.range-f0, root.range-f1)
+                    : PlotProbe.fmt-freq(root.probe-f);
+                font-size: 10.5px;
+                font-weight: 700;
+                color: (axis-pill.locked || root.range-active) ? #ffffff : Palette.foreground;
+                vertical-alignment: center;
+            }
+            if axis-pill.locked: Text {
+                text: "×";
+                font-size: 11px;
+                font-weight: 700;
+                color: #ffffff.with-alpha(0.85);
+                vertical-alignment: center;
+            }
+        }
+
+        if axis-pill.locked: TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.pinned = false;
+                root.range-pinned = false;
+            }
+        }
+    }
+
+    // Direct Y-axis strip: drag vertically to pan dB, scroll to zoom dB, double-click to reset.
+    if root.y-zoomable: Rectangle {
+        x: 1px;
+        y: root.pad-top;
+        width: root.pad-left - 2px;
+        height: area.height;
+        border-radius: 4px;
+        background: root.y-dragging
+            ? Theme.accent.with-alpha(Theme.dark ? 0.16 : 0.11)
+            : (y-axis-touch.has-hover ? Theme.card-hover.with-alpha(0.75) : transparent);
+
+        y-axis-touch := TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: ns-resize;
+            double-clicked => { root.reset-y(); }
+            scroll-event(ev) => {
+                if (ev.delta-y != 0px) {
+                    root.zoom-y(ev.delta-y > 0px);
+                    return accept;
+                }
+                return reject;
+            }
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    plot-focus.focus();
+                    root.y-dragging = true;
+                    root.y-drag-start-y = self.mouse-y;
+                    root.y-drag-start-pan = root.y-pan;
+                } else if (ev.kind == PointerEventKind.move && root.y-dragging) {
+                    root.y-pan = Math.max(-120.0, Math.min(120.0,
+                        root.y-drag-start-pan + ((self.mouse-y - root.y-drag-start-y) / Math.max(1px, area.height)) * root.eff-span));
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    root.y-dragging = false;
+                }
+            }
+        }
+    }
+
+    for t in root.active-y-ticks: Text {
         x: 2px;
         width: root.pad-left - 8px;
         y: root.pad-top + t.pos * area.height - self.height / 2;
         horizontal-alignment: right;
         text: t.label;
         font-size: 11px;
-        color: Palette.foreground;
-        opacity: 0.7;
+        color: root.y-modified ? Theme.accent : Palette.foreground;
+        opacity: root.y-modified ? 0.9 : 0.7;
     }
 }

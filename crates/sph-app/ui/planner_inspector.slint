@@ -273,6 +273,66 @@ export component PlannerInspector inherits Rectangle {
                 vertical-alignment: center;
             }
             Rectangle { horizontal-stretch: 1; }
+
+            // Live simulation cost indicator (scales with speakers, subs, furniture, seats & geometry).
+            VerticalLayout {
+                alignment: center;
+                cost-pill := Rectangle {
+                    property <color> cost-color: Planner.sim-cost-level == 0
+                        ? Theme.green
+                        : Planner.sim-cost-level == 1
+                        ? Theme.accent
+                        : Planner.sim-cost-level == 2 ? Theme.amber : Theme.red;
+                    height: 20px;
+                    width: cost-row.preferred-width;
+                    border-radius: 6px;
+                    background: self.cost-color.with-alpha(Theme.dark ? 0.16 : 0.10);
+                    border-width: 1px;
+                    border-color: self.cost-color.with-alpha(cost-tip.has-hover ? 0.65 : 0.35);
+                    animate border-color { duration: 120ms; }
+
+                    cost-row := HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 7px;
+                        spacing: 5px;
+                        alignment: center;
+
+                        // 4-bar workload meter.
+                        HorizontalLayout {
+                            spacing: 1.5px;
+                            alignment: center;
+                            for b in [0, 1, 2, 3]: VerticalLayout {
+                                alignment: end;
+                                padding-bottom: 4px;
+                                Rectangle {
+                                    width: 2.5px;
+                                    height: (4 + b * 2) * 1px;
+                                    border-radius: 1px;
+                                    background: b <= Planner.sim-cost-level
+                                        ? cost-pill.cost-color
+                                        : Theme.line-strong;
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: (Planner.acoustics-busy || Planner.heatmap-busy || Planner.optimizing)
+                                ? ("Sim: " + Planner.sim-cost-label + "…")
+                                : ("Sim: " + Planner.sim-cost-label);
+                            font-size: 9.5px;
+                            font-weight: 700;
+                            color: cost-pill.cost-color;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    cost-tip := TipArea {
+                        tip: Planner.sim-cost-detail;
+                        mouse-cursor: help;
+                    }
+                }
+            }
+
             VerticalLayout {
                 alignment: center;
                 Rectangle {

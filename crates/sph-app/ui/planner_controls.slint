@@ -1040,8 +1040,34 @@ export component PlannerControls inherits Rectangle {
                                 alignment: center;
                                 PlannerToggle {
                                     checked <=> Planner.sub-auto-align;
-                                    tip: "Toggle live per-subwoofer delay, polarity & level optimization";
+                                    tip: "Toggle live per-subwoofer delay, phase & level optimization";
                                     toggled => { Planner.sub-auto-align-toggled(Planner.sub-auto-align); }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Use sub delay";
+                                font-size: 12px;
+                                font-weight: 500;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                InfoTip {
+                                    text: "Include electronic delay / AVR distance when integrating subwoofers.\n\nTurn off if your subwoofer only has a phase knob and level control (Auto-align will optimize 0°–360° phase and level without delay).";
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                PlannerToggle {
+                                    checked <=> Planner.sub-use-delay;
+                                    tip: "Enable or disable subwoofer delay (turn off for subs without delay control)";
+                                    toggled => { Planner.sub-use-delay-toggled(Planner.sub-use-delay); }
                                 }
                             }
                         }

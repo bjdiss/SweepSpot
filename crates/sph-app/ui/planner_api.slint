@@ -184,6 +184,7 @@ export struct PlannerSelectedCard {
     reference: string,
     color: color,
     collapsed: bool,
+    selected: bool,
     is-primary: bool,
     removable: bool,
     pinnable: bool,
@@ -215,6 +216,7 @@ export struct PlannerSelectedCard {
     sub-delay-ms: float,
     sub-gain-db: float,
     sub-invert: bool,
+    sub-phase-deg: float,
     sub-hw: string,
 }
 
@@ -284,6 +286,7 @@ export global Planner {
     in property <[PlannerSelectedCard]> selected-cards: [];
     in property <int> selected-count: 0;
     in-out property <bool> properties-open: true;
+    in-out property <bool> properties-show-all: true;
     in property <[PlannerGuide]> guides;
     in property <[PlannerMarker]> markers;
     in property <[PlannerPanel]> panels;
@@ -327,11 +330,13 @@ export global Planner {
     in-out property <float> selected-sub-delay-ms: 0;
     in-out property <float> selected-sub-gain-db: 0;
     in-out property <bool> selected-sub-invert: false;
+    in-out property <float> selected-sub-phase-deg: 0;
     in property <string> selected-sub-hw: "";
 
     // ---- Subwoofer integration ----
     in property <bool> has-subs: false;
     in-out property <bool> sub-auto-align: true;
+    in-out property <bool> sub-use-delay: true;
     in-out property <bool> sub-auto-crossover: false;
     in-out property <int> sub-crossover-hz: 80;
     in property <int> sub-effective-crossover-hz: 80;
@@ -403,6 +408,11 @@ export global Planner {
     in property <string> target-curve-commands;
     in property <string> target-band-commands;
     in property <string> target-curve-label; // "Harman +4 dB"
+    // Uniformly sampled log-frequency arrays (20–250 Hz, 256 pts) for hover-snap & auto-delta.
+    in property <[float]> curve-samples;
+    in property <string> curve-label: "Sum";
+    in property <[float]> target-curve-samples;
+    in property <[float]> curve-sum-ref-samples;
     in property <string> curve-caption; // "±3.1 dB vs +4 dB curve"
     // Short badge clarifying single seat vs weighted multi-seat average ("3 seats · C 50% / L 25% / R 25%").
     in property <string> bass-area-badge;
@@ -438,10 +448,14 @@ export global Planner {
     // "Rays traced in 3D above ≈ 170 Hz, with furniture, rugs and panels; the bass is the room modes above."
     in property <string> acoustics-note;
 
-    // ---- Busy / history ----
+    // ---- Busy / history / simulation cost ----
     in property <bool> optimizing;
     in property <bool> can-undo;
     in property <bool> can-redo;
+    in property <int> sim-cost-level: 0;
+    in property <float> sim-cost-load: 0.15;
+    in property <string> sim-cost-label: "Light";
+    in property <string> sim-cost-detail: "";
     // Shown once for a first-time user; set false by the view when dismissed.
     in-out property <bool> show-intro: true;
 
@@ -452,7 +466,8 @@ export global Planner {
     callback select-all-items(); // select every item in the room
     callback clear-selection(); // clear selection list
     callback card-collapse-toggled(int); // manually collapse / expand one card in Properties panel
-    callback cards-collapse-all(bool); // manually collapse (true) or expand (false) all selected cards
+    callback cards-collapse-all(bool); // manually collapse (true) or expand (false) all visible cards
+    callback properties-show-all-toggled(bool); // true: show all room items, false: only selected items
     callback item-moved(int, float, float); // while dragging, item index and new x, y (metres)
     callback item-released(int, float, float); // drag finished (record undo step)
     callback background-clicked(); // deselect
@@ -469,8 +484,13 @@ export global Planner {
     callback item-rotate(int); // swap width & depth of specific object around its centre
     callback item-toggle-disable(int); // disable / re-enable specific object (never auto-collapses card)
     callback item-toggle-axis-lock(int, int); // (item_idx, axis: 0 X, 1 Y)
+    callback item-sub-delay-live(int, float);
     callback item-sub-delay-changed(int, float);
+    callback item-sub-gain-live(int, float);
     callback item-sub-gain-changed(int, float);
+    callback item-sub-phase-live(int, float);
+    callback item-sub-phase-changed(int, float);
+    callback item-sub-phase-text-entered(int, string);
     callback item-sub-invert-toggled(int, bool);
     callback item-sub-reset(int);
     // Exact position typed in the selection card: from left wall, from front wall, height,
@@ -511,12 +531,15 @@ export global Planner {
     callback mode-picked(float); // a room mode in the list was clicked: show it (Hz)
     callback options-changed(); // mirror-lock, show-reflections, area-index, seat-style-index, eq-index or liveliness-index changed
     callback sub-auto-align-toggled(bool);
+    callback sub-use-delay-toggled(bool);
     callback sub-auto-crossover-toggled(bool);
     callback sub-crossover-hz-changed(int);
     callback sub-crossover-text-entered(string);
     callback sub-filter-mode-changed(int);
     callback selected-sub-delay-changed(float);
     callback selected-sub-gain-changed(float);
+    callback selected-sub-phase-changed(float);
+    callback selected-sub-phase-text-entered(string);
     callback selected-sub-invert-toggled(bool);
     callback selected-sub-reset();
     callback auto-place();

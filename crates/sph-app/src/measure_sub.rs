@@ -128,7 +128,10 @@ fn seed_position_manual(pos: &mut Position) {
     let mut map = BTreeMap::new();
     if let Some(sv) = pos.eval.as_ref().and_then(|e| e.assessment.system.as_ref()) {
         for s in &sv.active_subs {
-            map.insert(s.channel, SubTune { delay_ms: s.delay_ms, invert: s.invert, gain_db: s.gain_db }.clamped());
+            map.insert(
+                s.channel,
+                SubTune { delay_ms: s.delay_ms, invert: s.invert, phase_deg: 0.0, gain_db: s.gain_db }.clamped(),
+            );
         }
     }
     pos.manual_subs = map;

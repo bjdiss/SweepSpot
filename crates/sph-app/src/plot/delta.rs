@@ -1,7 +1,9 @@
 //! A vs B delta comparison plots (Selected − Compared) for frequency response and summed bass.
 
-use super::{channel_color, legend_tip, line, Axes, PlotData, View, DELTA_QUIET_BAND, DELTA_ZERO_LINE, SYSTEM_COLOR};
-use crate::Curve;
+use super::{
+    channel_color, data_line, fill_band, legend_tip, line, Axes, PlotData, View, DELTA_QUIET_BAND, DELTA_ZERO_LINE,
+    ROLE_PRIMARY, SYSTEM_COLOR,
+};
 use slint::Color;
 use sph_core::assess::SystemView;
 use sph_core::insights::MeasurementReport;
@@ -133,13 +135,8 @@ pub fn build_response_delta(
     // Subtle ±1.5 dB reference band and 0 dB centerline.
     let y_hi = axes.y(1.5);
     let y_lo = axes.y(-1.5);
-    curves.push(Curve {
-        commands: format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z").into(),
-        color: Color::from_argb_u8(0, 0, 0, 0),
-        width: 0.0,
-        faded: false,
-        fill: DELTA_QUIET_BAND,
-    });
+    curves
+        .push(fill_band(format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z"), DELTA_QUIET_BAND));
     let y0 = axes.y(0.0);
     curves.push(line(format!("M 0 {y0:.1} L 1000 {y0:.1}"), DELTA_ZERO_LINE, 1.4, false));
 
@@ -149,22 +146,10 @@ pub fn build_response_delta(
         if single {
             let (pos, neg) = axes.zero_fills(&selected.grid, delta);
             if !pos.is_empty() {
-                curves.push(Curve {
-                    commands: pos.into(),
-                    color: Color::from_argb_u8(0, 0, 0, 0),
-                    width: 0.0,
-                    faded: false,
-                    fill: DELTA_POS_FILL,
-                });
+                curves.push(fill_band(pos, DELTA_POS_FILL));
             }
             if !neg.is_empty() {
-                curves.push(Curve {
-                    commands: neg.into(),
-                    color: Color::from_argb_u8(0, 0, 0, 0),
-                    width: 0.0,
-                    faded: false,
-                    fill: DELTA_NEG_FILL,
-                });
+                curves.push(fill_band(neg, DELTA_NEG_FILL));
             }
             leg.push(legend_tip(
                 format!("+ {selected_name} louder"),
@@ -179,7 +164,15 @@ pub fn build_response_delta(
                 1,
             ));
         }
-        curves.push(line(axes.path(&selected.grid, delta), channel_color(*ch), 2.1, false));
+        curves.push(data_line(
+            axes.path(&selected.grid, delta),
+            channel_color(*ch),
+            2.1,
+            false,
+            format!("Δ {short}"),
+            ROLE_PRIMARY,
+            axes.sample(&selected.grid, delta),
+        ));
         leg.push(legend_tip(
             format!("Δ {short}"),
             format!("{full}: {selected_name} minus {compare_name} (dB)"),
@@ -219,45 +212,30 @@ pub fn build_system_delta(
 
     let y_hi = axes.y(1.5);
     let y_lo = axes.y(-1.5);
-    curves.push(Curve {
-        commands: format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z").into(),
-        color: Color::from_argb_u8(0, 0, 0, 0),
-        width: 0.0,
-        faded: false,
-        fill: DELTA_QUIET_BAND,
-    });
+    curves
+        .push(fill_band(format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z"), DELTA_QUIET_BAND));
     let y0 = axes.y(0.0);
     curves.push(line(format!("M 0 {y0:.1} L 1000 {y0:.1}"), DELTA_ZERO_LINE, 1.4, false));
 
     let (pos, neg) = axes.zero_fills(&selected.grid, &delta);
     if !pos.is_empty() {
-        curves.push(Curve {
-            commands: pos.into(),
-            color: Color::from_argb_u8(0, 0, 0, 0),
-            width: 0.0,
-            faded: false,
-            fill: DELTA_POS_FILL,
-        });
+        curves.push(fill_band(pos, DELTA_POS_FILL));
     }
     if !neg.is_empty() {
-        curves.push(Curve {
-            commands: neg.into(),
-            color: Color::from_argb_u8(0, 0, 0, 0),
-            width: 0.0,
-            faded: false,
-            fill: DELTA_NEG_FILL,
-        });
+        curves.push(fill_band(neg, DELTA_NEG_FILL));
     }
-    curves.push(line(axes.path(&selected.grid, &delta), SYSTEM_COLOR, 2.4, false));
+    curves.push(data_line(
+        axes.path(&selected.grid, &delta),
+        SYSTEM_COLOR,
+        2.4,
+        false,
+        "Δ System",
+        ROLE_PRIMARY,
+        axes.sample(&selected.grid, &delta),
+    ));
     // Mark the bass score band along the top edge.
     let (a, b) = (axes.x(selected.band.0.max(f0)), axes.x(selected.band.1.min(f1)));
-    curves.push(Curve {
-        commands: format!("M {a:.1} 0 L {b:.1} 0 L {b:.1} 12 L {a:.1} 12 Z").into(),
-        color: Color::from_argb_u8(0, 0, 0, 0),
-        width: 0.0,
-        faded: false,
-        fill: SYSTEM_COLOR.with_alpha(0.35),
-    });
+    curves.push(fill_band(format!("M {a:.1} 0 L {b:.1} 0 L {b:.1} 12 L {a:.1} 12 Z"), SYSTEM_COLOR.with_alpha(0.35)));
 
     leg.push(legend_tip(
         format!("+ {selected_name} louder"),

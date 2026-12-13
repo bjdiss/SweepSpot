@@ -1,8 +1,10 @@
 //! Bass Graphs lower plots: leave-one-out component impact, coherent interference, and relative phase.
 
 use super::bass_overlay::{bass_ticks_for, opts_is_focused, push_crossover_marker};
-use super::{channel_color, legend_tip, line, Axes, PlotData, DELTA_QUIET_BAND, DELTA_ZERO_LINE, SYSTEM_COLOR};
-use crate::Curve;
+use super::{
+    channel_color, data_line, fill_band, legend_tip, line, Axes, PlotData, DELTA_QUIET_BAND, DELTA_ZERO_LINE,
+    ROLE_PRIMARY, ROLE_SECONDARY, SYSTEM_COLOR,
+};
 use slint::Color;
 use sph_core::bass_breakdown::{BassBreakdown, ImpactVerdict};
 
@@ -82,22 +84,12 @@ pub fn build_bass_impact(
 
     // Evaluation band strip at top, subtle ±1.5 dB band, 0 dB line, crossover marker.
     let (ba, bb) = (axes.x(bd.band.0.max(f0)), axes.x(bd.band.1.min(f1)));
-    curves.push(Curve {
-        commands: format!("M {ba:.1} 0 L {bb:.1} 0 L {bb:.1} 10 L {ba:.1} 10 Z").into(),
-        color: Color::from_argb_u8(0, 0, 0, 0),
-        width: 0.0,
-        faded: false,
-        fill: SYSTEM_COLOR.with_alpha(0.30),
-    });
+    curves
+        .push(fill_band(format!("M {ba:.1} 0 L {bb:.1} 0 L {bb:.1} 10 L {ba:.1} 10 Z"), SYSTEM_COLOR.with_alpha(0.30)));
     let y_hi = axes.y(1.5);
     let y_lo = axes.y(-1.5);
-    curves.push(Curve {
-        commands: format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z").into(),
-        color: Color::from_argb_u8(0, 0, 0, 0),
-        width: 0.0,
-        faded: false,
-        fill: DELTA_QUIET_BAND,
-    });
+    curves
+        .push(fill_band(format!("M 0 {y_hi:.1} L 1000 {y_hi:.1} L 1000 {y_lo:.1} L 0 {y_lo:.1} Z"), DELTA_QUIET_BAND));
     let y0 = axes.y(0.0);
     curves.push(line(format!("M 0 {y0:.1} L 1000 {y0:.1}"), DELTA_ZERO_LINE, 1.4, false));
     push_crossover_marker(&axes, &mut curves, &mut leg, bd.crossover_hz, false);
@@ -109,24 +101,20 @@ pub fn build_bass_impact(
             } else {
                 let (pos, neg) = axes.zero_fills(&bd.grid, &bd.interference_db);
                 if !pos.is_empty() {
-                    curves.push(Curve {
-                        commands: pos.into(),
-                        color: Color::from_argb_u8(0, 0, 0, 0),
-                        width: 0.0,
-                        faded: false,
-                        fill: IMPACT_POS_FILL,
-                    });
+                    curves.push(fill_band(pos, IMPACT_POS_FILL));
                 }
                 if !neg.is_empty() {
-                    curves.push(Curve {
-                        commands: neg.into(),
-                        color: Color::from_argb_u8(0, 0, 0, 0),
-                        width: 0.0,
-                        faded: false,
-                        fill: IMPACT_NEG_FILL,
-                    });
+                    curves.push(fill_band(neg, IMPACT_NEG_FILL));
                 }
-                curves.push(line(axes.path(&bd.grid, &bd.interference_db), SYSTEM_COLOR, 2.3, false));
+                curves.push(data_line(
+                    axes.path(&bd.grid, &bd.interference_db),
+                    SYSTEM_COLOR,
+                    2.3,
+                    false,
+                    "Coherent − Power",
+                    ROLE_PRIMARY,
+                    axes.sample(&bd.grid, &bd.interference_db),
+                ));
                 leg.push(legend_tip(
                     "+ in-phase boost",
                     "Above 0 dB: speakers sum constructively above their power sum",
@@ -167,29 +155,25 @@ pub fn build_bass_impact(
                 } else {
                     let (pos, neg) = axes.zero_fills(&bd.grid, &c.impact_db);
                     if !pos.is_empty() {
-                        curves.push(Curve {
-                            commands: pos.into(),
-                            color: Color::from_argb_u8(0, 0, 0, 0),
-                            width: 0.0,
-                            faded: false,
-                            fill: IMPACT_POS_FILL,
-                        });
+                        curves.push(fill_band(pos, IMPACT_POS_FILL));
                     }
                     if !neg.is_empty() {
-                        curves.push(Curve {
-                            commands: neg.into(),
-                            color: Color::from_argb_u8(0, 0, 0, 0),
-                            width: 0.0,
-                            faded: false,
-                            fill: IMPACT_NEG_FILL,
-                        });
+                        curves.push(fill_band(neg, IMPACT_NEG_FILL));
                     }
                     let path = if c.enabled {
                         axes.path(&bd.grid, &c.impact_db)
                     } else {
                         axes.dashed_path(&bd.grid, &c.impact_db, 10.0, 7.0)
                     };
-                    curves.push(line(path, color, 2.3, false));
+                    curves.push(data_line(
+                        path,
+                        color,
+                        2.3,
+                        false,
+                        format!("Δ {}", c.short_label),
+                        ROLE_PRIMARY,
+                        axes.sample(&bd.grid, &c.impact_db),
+                    ));
                     leg.push(legend_tip(
                         format!("+ {} adds output", c.short_label),
                         format!("Above 0 dB: {} boosts the summed bass here", c.label),
@@ -252,7 +236,15 @@ pub fn build_bass_impact(
                         continue;
                     }
                     let color = channel_color(k);
-                    curves.push(line(axes.path(&bd.grid, &c.impact_db), color, 2.0, false));
+                    curves.push(data_line(
+                        axes.path(&bd.grid, &c.impact_db),
+                        color,
+                        2.0,
+                        false,
+                        format!("Δ {}", c.short_label),
+                        ROLE_PRIMARY,
+                        axes.sample(&bd.grid, &c.impact_db),
+                    ));
                     leg.push(legend_tip(
                         format!("Δ {}", c.short_label),
                         format!("{} impact (Final sum minus sum without {})", c.label, c.label),
@@ -299,19 +291,11 @@ pub fn build_bass_phase(bd: &BassBreakdown, focused: Option<usize>, f_max_hz: f6
     let mut leg = Vec::new();
 
     // Shaded cancellation danger zones (+120..+180 and -180..-120) and in-phase zone (-60..+60).
-    let band_rect = |hi: f64, lo: f64, fill: Color| Curve {
-        commands: format!(
-            "M 0 {:.1} L 1000 {:.1} L 1000 {:.1} L 0 {:.1} Z",
-            axes.y(hi),
-            axes.y(hi),
-            axes.y(lo),
-            axes.y(lo)
+    let band_rect = |hi: f64, lo: f64, fill: Color| {
+        fill_band(
+            format!("M 0 {:.1} L 1000 {:.1} L 1000 {:.1} L 0 {:.1} Z", axes.y(hi), axes.y(hi), axes.y(lo), axes.y(lo)),
+            fill,
         )
-        .into(),
-        color: Color::from_argb_u8(0, 0, 0, 0),
-        width: 0.0,
-        faded: false,
-        fill,
     };
     curves.push(band_rect(180.0, 120.0, PHASE_CANCEL_BAND));
     curves.push(band_rect(-120.0, -180.0, PHASE_CANCEL_BAND));
@@ -344,12 +328,20 @@ pub fn build_bass_phase(bd: &BassBreakdown, focused: Option<usize>, f_max_hz: f6
             continue;
         }
         let color = channel_color(k);
-        let (width, faded) = match focused {
-            Some(fi) if fi == k => (2.4, false),
-            Some(_) => (1.2, true),
-            None => (1.9, false),
+        let (width, faded, role) = match focused {
+            Some(fi) if fi == k => (2.4, false, ROLE_PRIMARY),
+            Some(_) => (1.2, true, ROLE_SECONDARY),
+            None => (1.9, false, ROLE_PRIMARY),
         };
-        curves.push(line(path, color, width, faded));
+        curves.push(data_line(
+            path,
+            color,
+            width,
+            faded,
+            format!("φ {}", c.short_label),
+            role,
+            axes.sample_phase(&bd.grid, &c.phase_vs_rest_deg),
+        ));
         if focused.is_none() || is_focused {
             leg.push(legend_tip(
                 format!("φ {}", c.short_label),

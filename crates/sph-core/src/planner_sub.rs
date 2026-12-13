@@ -1,8 +1,8 @@
 //! Subwoofer crossover, per-sub auto-alignment, and auto-crossover optimization for the Room planner.
 
 use super::{
-    bass_roles, bookshelf_hp, safe_xover, score_from_powers, smooth_sixth_oct, sub_align_dt, sub_hp, BassGrid,
-    BassRole, Layout, PlannedSpeaker, RoomKernel, FINE_POINTS, OUT_POINTS, SPEED_OF_SOUND,
+    bass_roles, bookshelf_hp, safe_xover, score_from_powers, smooth_sixth_oct, sub_hp, BassGrid, BassRole, Layout,
+    PlannedSpeaker, RoomKernel, FINE_POINTS, OUT_POINTS, SPEED_OF_SOUND,
 };
 use crate::room::Point3;
 use crate::score::EqPlan;
@@ -14,12 +14,41 @@ use std::f64::consts::PI;
 /// Standard crossover candidates tested when `Layout::auto_crossover` is enabled, Hz.
 pub const PLANNER_AUTO_CROSSOVERS_HZ: [f64; 7] = [50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 120.0];
 
-/// Effective alignment and hardware translation for one subwoofer in a Room planner layout.
+/// Acoustic time-of-flight delay `dt` (s) aligning mean sub arrival with mean main arrival at `seat`.
+pub(super) fn sub_align_dt_by(seat: Point3, speakers: &[PlannedSpeaker], pos_of: impl Fn(usize) -> Point3) -> f64 {
+    let (roles, n_mains, n_subs) = bass_roles(speakers);
+    if n_mains == 0 || n_subs == 0 {
+        return 0.0;
+    }
+    let (mut m_sum, mut s_sum) = (0.0, 0.0);
+    for (i, &role) in roles.iter().enumerate() {
+        match role {
+            BassRole::Main => m_sum += pos_of(i).dist(&seat),
+            BassRole::Sub => s_sum += pos_of(i).dist(&seat),
+            BassRole::None => {}
+        }
+    }
+    (m_sum / n_mains as f64 - s_sum / n_subs as f64) / SPEED_OF_SOUND
+}
+
+pub(super) fn sub_align_dt(seat: Point3, speakers: &[PlannedSpeaker]) -> f64 {
+    sub_align_dt_by(seat, speakers, |i| speakers[i].bass_pos())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SubEvalMode {
+    Fixed,
+    AlignFast,
+    FullAuto,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlannedSubAlignment {
     pub speaker_index: usize,
     pub delay_ms: f64,
+    pub total_delay_ms: f64,
     pub invert: bool,
+    pub tune_phase_deg: f64,
     pub gain_db: f64,
     pub distance_m: f64,
     pub avr_distance_m: f64,
@@ -28,7 +57,8 @@ pub struct PlannedSubAlignment {
 
 impl PlannedSubAlignment {
     pub fn tune(self) -> SubTune {
-        SubTune { delay_ms: self.delay_ms, invert: self.invert, gain_db: self.gain_db }.clamped()
+        SubTune { delay_ms: self.delay_ms, invert: false, phase_deg: self.tune_phase_deg, gain_db: self.gain_db }
+            .clamped()
     }
 }
 
@@ -83,11 +113,11 @@ struct PrecomputedModal {
 }
 
 impl PrecomputedModal {
-    fn compute(kernel: &RoomKernel, speakers: &[PlannedSpeaker], pts: &[Point3]) -> Self {
+    fn compute(kernel: &RoomKernel, speakers: &[PlannedSpeaker], pts: &[Point3], use_delay: bool) -> Self {
         let (b_roles, n_mains, n_subs) = bass_roles(speakers);
         let sub_indices: Vec<usize> =
             b_roles.iter().enumerate().filter(|(_, r)| matches!(r, BassRole::Sub)).map(|(i, _)| i).collect();
-        let align_dt = if pts.is_empty() { 0.0 } else { sub_align_dt(pts[0], speakers) };
+        let align_dt = if !use_delay || pts.is_empty() { 0.0 } else { sub_align_dt(pts[0], speakers) };
         let n_modes = kernel.model.modes.len();
         let mut tx = vec![0.0; kernel.nx_count];
         let mut ty = vec![0.0; kernel.ny_count];
@@ -261,10 +291,13 @@ fn eval_tunes(
     EvalMetrics { bass_01, rough_db, consistency_01, area_db, seat_spread_raw, eff_db, cost }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn optimize_sub_tunes(
     pre: &PrecomputedModal,
     fc: f64,
     mode: CrossoverFilterMode,
+    use_delay: bool,
+    fast: bool,
     seat_w: &[f64],
     eq: EqPlan,
     target_db: &[f64; OUT_POINTS],
@@ -279,8 +312,12 @@ fn optimize_sub_tunes(
     }
 
     let mut best_m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
-    let rel_gains: &[f64] = if n_subs > 1 { &[-6.0, -3.0, 0.0, 3.0] } else { &[0.0] };
-    let rounds = if n_subs > 1 { 2 } else { 1 };
+    let rel_gains: &[f64] = match (n_subs > 1, fast) {
+        (true, true) => &[-3.0, 0.0, 3.0],
+        (true, false) => &[-6.0, -3.0, 0.0, 3.0],
+        (false, _) => &[0.0],
+    };
+    let rounds = if n_subs > 1 && !fast { 2 } else { 1 };
 
     for _ in 0..rounds {
         let mut improved = false;
@@ -288,11 +325,26 @@ fn optimize_sub_tunes(
             let start_tune = tunes[s];
             let mut best_t = start_tune;
 
-            for &invert in &[false, true] {
-                for di in -15..=15 {
-                    let delay_ms = di as f64;
-                    for &gain_db in rel_gains {
-                        tunes[s] = SubTune { delay_ms, invert, gain_db };
+            if use_delay {
+                let d_step = if fast { 2 } else { 1 };
+                for &phase_deg in &[0.0, 180.0] {
+                    for di in (-15..=15).step_by(d_step) {
+                        let delay_ms = di as f64;
+                        for &gain_db in rel_gains {
+                            tunes[s] = SubTune { delay_ms, invert: false, phase_deg, gain_db };
+                            let m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
+                            if m.cost < best_m.cost - 1e-6 {
+                                best_m = m;
+                                best_t = tunes[s];
+                            }
+                        }
+                    }
+                }
+                if !fast {
+                    let center = best_t.delay_ms;
+                    for step in -5..=5 {
+                        let delay_ms = (center + step as f64 * 0.25).clamp(-15.0, 15.0);
+                        tunes[s] = SubTune { delay_ms, ..best_t };
                         let m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
                         if m.cost < best_m.cost - 1e-6 {
                             best_m = m;
@@ -300,16 +352,30 @@ fn optimize_sub_tunes(
                         }
                     }
                 }
-            }
-
-            let center = best_t.delay_ms;
-            for step in -5..=5 {
-                let delay_ms = (center + step as f64 * 0.25).clamp(-15.0, 15.0);
-                tunes[s] = SubTune { delay_ms, ..best_t };
-                let m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
-                if m.cost < best_m.cost - 1e-6 {
-                    best_m = m;
-                    best_t = tunes[s];
+            } else {
+                let (n_ph, ph_step) = if fast { (12, 30) } else { (24, 15) };
+                for pi in 0..n_ph {
+                    let phase_deg = (pi * ph_step) as f64;
+                    for &gain_db in rel_gains {
+                        tunes[s] = SubTune { delay_ms: 0.0, invert: false, phase_deg, gain_db };
+                        let m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
+                        if m.cost < best_m.cost - 1e-6 {
+                            best_m = m;
+                            best_t = tunes[s];
+                        }
+                    }
+                }
+                if !fast {
+                    let center_ph = best_t.phase_deg;
+                    for step in -4..=4 {
+                        let phase_deg = (center_ph + step as f64 * 3.0).rem_euclid(360.0);
+                        tunes[s] = SubTune { delay_ms: 0.0, invert: false, phase_deg, ..best_t };
+                        let m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
+                        if m.cost < best_m.cost - 1e-6 {
+                            best_m = m;
+                            best_t = tunes[s];
+                        }
+                    }
                 }
             }
 
@@ -326,8 +392,9 @@ fn optimize_sub_tunes(
     if pre.n_mains > 0 {
         let base_tunes = tunes.clone();
         let mut best_trim = 0.0;
-        for ti in -12..=12 {
-            let trim = ti as f64 * 0.5;
+        let (t_lo, t_hi, t_step) = if fast { (-4, 4, 1.5) } else { (-12, 12, 0.5) };
+        for ti in t_lo..=t_hi {
+            let trim = ti as f64 * t_step;
             for (dst, src) in tunes.iter_mut().zip(&base_tunes) {
                 *dst = SubTune { gain_db: src.gain_db + trim, ..*src }.clamped();
             }
@@ -352,7 +419,7 @@ pub(super) fn eval_bass_for_layout(
     pts: &[Point3],
     target_db: &[f64; OUT_POINTS],
     grid: &BassGrid,
-    full_auto: bool,
+    eval_mode: SubEvalMode,
 ) -> PlannerSubResult {
     let fixed_fc = safe_xover(layout.crossover_hz);
     if layout.speakers.is_empty() || pts.is_empty() {
@@ -372,27 +439,42 @@ pub(super) fn eval_bass_for_layout(
 
     let seat_w_arr = crate::seat_weights::normalize(layout.seat_weights, pts.len());
     let seat_w = &seat_w_arr[..pts.len().min(5)];
-    let pre = PrecomputedModal::compute(kernel, &layout.speakers, pts);
+    let use_delay = layout.sub_use_delay;
+    let pre = PrecomputedModal::compute(kernel, &layout.speakers, pts, use_delay);
     let n_subs = pre.sub_indices.len();
     let mode = layout.crossover_mode;
 
     let build_alignments = |tunes: &[SubTune], fc: f64| -> Vec<PlannedSubAlignment> {
         let seat = pts[0];
+        let mean_sub_dist = if pre.sub_indices.is_empty() {
+            0.0
+        } else {
+            pre.sub_indices.iter().map(|&idx| layout.speakers[idx].bass_pos().dist(&seat)).sum::<f64>()
+                / pre.sub_indices.len() as f64
+        };
         pre.sub_indices
             .iter()
             .enumerate()
             .map(|(k, &sp_idx)| {
-                let t = tunes.get(k).copied().unwrap_or_default().clamped();
+                let mut t = tunes.get(k).copied().unwrap_or_default().clamped();
+                if !use_delay {
+                    t.delay_ms = 0.0;
+                }
+                let tune_phase_deg = t.effective_phase_deg();
                 let dist_m = layout.speakers[sp_idx].bass_pos().dist(&seat);
-                let hw = SubHardwareReadout::compute(t.delay_ms, fc, SPEED_OF_SOUND, Some(dist_m));
+                let total_delay_ms = if use_delay { pre.align_dt * 1e3 + t.delay_ms } else { 0.0 };
+                let hw_avr = SubHardwareReadout::compute(t.delay_ms, fc, SPEED_OF_SOUND, Some(mean_sub_dist));
+                let hw_tot = SubHardwareReadout::compute(total_delay_ms, fc, SPEED_OF_SOUND, None);
                 PlannedSubAlignment {
                     speaker_index: sp_idx,
                     delay_ms: t.delay_ms,
-                    invert: t.invert,
+                    total_delay_ms,
+                    invert: (tune_phase_deg - 180.0).abs() < 0.5,
+                    tune_phase_deg,
                     gain_db: t.gain_db,
                     distance_m: dist_m,
-                    avr_distance_m: hw.avr_distance_m.unwrap_or(dist_m),
-                    phase_deg: hw.phase_deg,
+                    avr_distance_m: hw_avr.avr_distance_m.unwrap_or(mean_sub_dist),
+                    phase_deg: hw_tot.phase_deg,
                 }
             })
             .collect()
@@ -414,10 +496,19 @@ pub(super) fn eval_bass_for_layout(
         };
     }
 
-    let manual_tunes: Vec<SubTune> =
-        pre.sub_indices.iter().map(|&idx| layout.speakers[idx].sub_tune.clamped()).collect();
+    let manual_tunes: Vec<SubTune> = pre
+        .sub_indices
+        .iter()
+        .map(|&idx| {
+            let mut t = layout.speakers[idx].sub_tune.clamped();
+            if !use_delay {
+                t.delay_ms = 0.0;
+            }
+            t
+        })
+        .collect();
 
-    if !full_auto {
+    if eval_mode == SubEvalMode::Fixed {
         let tunes = if layout.auto_align_subs { vec![SubTune::default(); n_subs] } else { manual_tunes };
         let m = eval_tunes(&pre, fixed_fc, mode, &tunes, seat_w, layout.eq, target_db, grid);
         return PlannerSubResult {
@@ -434,9 +525,11 @@ pub(super) fn eval_bass_for_layout(
         };
     }
 
+    let fast = eval_mode == SubEvalMode::AlignFast;
     let eval_at_fc = |fc: f64| -> (Vec<SubTune>, Option<EvalMetrics>, EvalMetrics) {
         if layout.auto_align_subs {
-            let (tunes, before, after) = optimize_sub_tunes(&pre, fc, mode, seat_w, layout.eq, target_db, grid);
+            let (tunes, before, after) =
+                optimize_sub_tunes(&pre, fc, mode, use_delay, fast, seat_w, layout.eq, target_db, grid);
             (tunes, Some(before), after)
         } else {
             let after = eval_tunes(&pre, fc, mode, &manual_tunes, seat_w, layout.eq, target_db, grid);
@@ -444,7 +537,7 @@ pub(super) fn eval_bass_for_layout(
         }
     };
 
-    let (best_fc, best_tunes, best_before, best_after) = if layout.auto_crossover && pre.n_mains > 0 {
+    let (best_fc, best_tunes, best_before, best_after) = if !fast && layout.auto_crossover && pre.n_mains > 0 {
         struct ChosenCrossover {
             total: f64,
             fc: f64,
@@ -491,61 +584,5 @@ pub(super) fn eval_bass_for_layout(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::{analyze, Layout, LayoutPreset, PlannerBassContext};
-    use crate::room::RoomDims;
-    use crate::sub_config::{CrossoverFilterMode, SubTune};
-
-    #[test]
-    fn auto_align_subs_never_worsens_bass_and_produces_hardware_readouts() {
-        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoTwoSubs);
-        lay.auto_align_subs = true;
-        let a = analyze(&lay);
-        assert_eq!(a.sub_alignments.len(), 2);
-        assert!(a.sub_align_rms_before_db.is_some());
-        for sa in &a.sub_alignments {
-            assert!(sa.delay_ms.abs() <= 15.0);
-            assert!(sa.avr_distance_m >= 0.0);
-            assert!(sa.phase_deg.is_finite());
-        }
-        // PlannerBassContext matches analyze() curve & effective crossover.
-        let ctx = PlannerBassContext::new(&lay).unwrap();
-        let bd = ctx.evaluate(&[], None);
-        assert!((bd.roughness_db - a.scores.rough_db).abs() < 0.05);
-    }
-
-    #[test]
-    fn manual_sub_tune_applies_and_matches_bass_context() {
-        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
-        lay.auto_align_subs = false;
-        let sub_idx = lay.speakers.iter().position(|s| s.role.is_sub()).unwrap();
-        lay.speakers[sub_idx].sub_tune = SubTune { delay_ms: 4.5, invert: true, gain_db: -2.0 };
-        let a = analyze(&lay);
-        assert_eq!(a.sub_alignments.len(), 1);
-        assert!((a.sub_alignments[0].delay_ms - 4.5).abs() < 1e-6);
-        assert!(a.sub_alignments[0].invert);
-        assert!((a.sub_alignments[0].gain_db + 2.0).abs() < 1e-6);
-
-        let ctx = PlannerBassContext::new(&lay).unwrap();
-        let bd = ctx.evaluate(&[], None);
-        let sub_comp = bd.components.iter().find(|c| c.is_sub).unwrap();
-        assert!((sub_comp.base_delay_ms - 4.5).abs() < 1e-6);
-        assert!(sub_comp.base_invert);
-        assert!((sub_comp.base_gain_db + 2.0).abs() < 1e-6);
-        assert!((bd.roughness_db - a.scores.rough_db).abs() < 0.05);
-    }
-
-    #[test]
-    fn auto_crossover_and_mains_full_range_work_and_deserialize_legacy() {
-        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
-        lay.auto_crossover = true;
-        lay.crossover_mode = CrossoverFilterMode::MainsFullRange;
-        let a = analyze(&lay);
-        assert!((50.0..=120.0).contains(&a.effective_crossover_hz));
-
-        let legacy: Layout = serde_json::from_str(r#"{"crossover_hz": 90.0}"#).unwrap();
-        assert!(legacy.auto_align_subs);
-        assert!(!legacy.auto_crossover);
-        assert_eq!(legacy.crossover_mode, CrossoverFilterMode::Lr24Both);
-    }
-}
+#[path = "planner_sub_tests.rs"]
+mod tests;

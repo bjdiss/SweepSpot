@@ -347,12 +347,19 @@ export component SelectionCard inherits Rectangle {
             label: "Alignment";
             dot-color: root.item-color == transparent ? Theme.violet : root.item-color;
             is-auto: Planner.sub-auto-align;
+            show-delay-toggle: true;
+            delay-enabled: Planner.sub-use-delay;
+            use-continuous-phase: true;
             delay-ms <=> Planner.selected-sub-delay-ms;
             gain-db <=> Planner.selected-sub-gain-db;
             invert <=> Planner.selected-sub-invert;
+            phase-deg <=> Planner.selected-sub-phase-deg;
             hardware-readout: Planner.selected-sub-hw;
+            delay-enabled-toggled(v) => { Planner.sub-use-delay-toggled(v); }
             delay-changed(v) => { Planner.selected-sub-delay-changed(v); }
             gain-changed(v) => { Planner.selected-sub-gain-changed(v); }
+            phase-changed(v) => { Planner.selected-sub-phase-changed(v); }
+            phase-text-entered(t) => { Planner.selected-sub-phase-text-entered(t); }
             invert-toggled(v) => { Planner.selected-sub-invert-toggled(v); }
             auto-clicked => { Planner.sub-auto-align-toggled(true); }
             reset-clicked => { Planner.selected-sub-reset(); }

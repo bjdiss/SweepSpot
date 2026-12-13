@@ -23,6 +23,7 @@ fn main() -> Result<(), slint::PlatformError> {
         _ => a.strip_prefix("--demo=").and_then(|n| n.parse::<u32>().ok()),
     });
     let ui = AppWindow::new()?;
+    plot::setup_probe(&ui);
     center_on_screen(&ui);
     setup_window_chrome(&ui);
     let _app = app::setup(&ui, demo_runs);

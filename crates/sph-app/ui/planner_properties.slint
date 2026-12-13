@@ -3,7 +3,7 @@
 // items can be selected, inspected, and edited simultaneously in a stable scrollable list.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Overline, GhostButton, TipArea } from "widgets.slint";
+import { Theme, Overline, GhostButton, TipArea, Segmented } from "widgets.slint";
 import { Planner, PlannerItem } from "planner_api.slint";
 import { PlannerItemCard } from "planner_item_card.slint";
 
@@ -187,7 +187,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
 
             Rectangle { horizontal-stretch: 1; }
 
-            if Planner.selected-count >= 2: VerticalLayout {
+            if Planner.selected-cards.length >= 2: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     width: 22px;
@@ -208,7 +208,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
                             : "M 3 3 L 7 6 L 11 3 M 3 11 L 7 8 L 11 11";
                     }
                     fold-touch := TipArea {
-                        tip: root.all-collapsed ? "Expand all selected cards" : "Collapse all selected cards";
+                        tip: root.all-collapsed ? "Expand all visible cards" : "Collapse all visible cards";
                         mouse-cursor: pointer;
                         clicked => {
                             root.all-collapsed = !root.all-collapsed;
@@ -252,6 +252,37 @@ export component PlannerPropertiesPanel inherits Rectangle {
                         mouse-cursor: pointer;
                         clicked => { Planner.properties-open = false; }
                     }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+
+        // View scope toggle: Show all items in room (default) vs Only selected items.
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 7px;
+            padding-bottom: 7px;
+            spacing: 6px;
+
+            Segmented {
+                horizontal-stretch: 1;
+                small: true;
+                height: 24px;
+                items: ["All in room", "Selected only"];
+                tips: [
+                    "Show property cards for every item in the room",
+                    "Show property cards only for the currently selected item(s)"
+                ];
+                current: Planner.properties-show-all ? 0 : 1;
+                changed(i) => {
+                    let show-all = (i == 0);
+                    Planner.properties-show-all = show-all;
+                    Planner.properties-show-all-toggled(show-all);
                 }
             }
         }

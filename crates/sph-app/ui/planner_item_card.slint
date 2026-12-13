@@ -173,10 +173,11 @@ export component PlannerItemCard inherits Rectangle {
     height: col.preferred-height;
     border-radius: 10px;
     background: Theme.card;
-    border-width: root.card.is-primary ? 1.5px : 1px;
+    border-width: root.card.is-primary ? 1.5px : root.card.selected ? 1.2px : 1px;
     border-color: root.card.disabled
         ? Theme.line
-        : root.card.is-primary ? root.dot-tint.with-alpha(0.75) : Theme.line-strong;
+        : root.card.is-primary ? root.dot-tint.with-alpha(0.75)
+        : root.card.selected ? root.dot-tint.with-alpha(0.45) : Theme.line;
     animate border-color { duration: 110ms; }
 
     col := VerticalLayout {
@@ -301,7 +302,7 @@ export component PlannerItemCard inherits Rectangle {
                 InfoTip { text: root.card.detail; }
             }
 
-            VerticalLayout {
+            if root.card.selected: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     width: 20px;
@@ -485,15 +486,27 @@ export component PlannerItemCard inherits Rectangle {
 
             // Subwoofer alignment controls.
             if root.card.is-sub: SubTunePanel {
+                opacity: root.card.disabled ? 0.55 : 1.0;
                 label: "Alignment";
                 dot-color: root.dot-tint;
                 is-auto: Planner.sub-auto-align;
+                show-delay-toggle: true;
+                delay-enabled: Planner.sub-use-delay;
+                use-continuous-phase: true;
+                has-live-callbacks: true;
                 delay-ms: root.card.sub-delay-ms;
                 gain-db: root.card.sub-gain-db;
                 invert: root.card.sub-invert;
+                phase-deg: root.card.sub-phase-deg;
                 hardware-readout: root.card.sub-hw;
+                delay-enabled-toggled(v) => { Planner.sub-use-delay-toggled(v); }
+                delay-live(v) => { Planner.item-sub-delay-live(root.card.item-index, v); }
                 delay-changed(v) => { Planner.item-sub-delay-changed(root.card.item-index, v); }
+                gain-live(v) => { Planner.item-sub-gain-live(root.card.item-index, v); }
                 gain-changed(v) => { Planner.item-sub-gain-changed(root.card.item-index, v); }
+                phase-live(v) => { Planner.item-sub-phase-live(root.card.item-index, v); }
+                phase-changed(v) => { Planner.item-sub-phase-changed(root.card.item-index, v); }
+                phase-text-entered(t) => { Planner.item-sub-phase-text-entered(root.card.item-index, t); }
                 invert-toggled(v) => { Planner.item-sub-invert-toggled(root.card.item-index, v); }
                 auto-clicked => { Planner.sub-auto-align-toggled(true); }
                 reset-clicked => { Planner.item-sub-reset(root.card.item-index); }

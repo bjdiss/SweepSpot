@@ -1,11 +1,52 @@
 //! Multi-selection state and docked Properties-panel card projection for the Room planner.
 
-use super::{build_selection_card_with_locks, item_count, object_index, seat_color, speaker_color, sub_controls};
-use crate::PlannerSelectedCard;
-use slint::Color;
+use super::{
+    build_selection_card_with_locks, item_count, object_index, seat_color, speaker_color, sub_controls, Controller,
+};
+use crate::{Planner, PlannerSelectedCard};
+use slint::{Color, Model, ModelRc, VecModel};
 use sph_core::planner::{Analysis, Layout, ObjectKind};
 use sph_core::units;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+pub(super) enum CardsUpdate {
+    InPlace { model: Rc<VecModel<PlannerSelectedCard>>, rows: Vec<PlannerSelectedCard> },
+    Replace(Rc<VecModel<PlannerSelectedCard>>),
+}
+
+pub(super) fn prepare_cards_update(c: &mut Controller) -> (i32, CardsUpdate) {
+    let rows =
+        build_selected_cards(&c.layout, &c.analysis, &c.selection, c.properties_show_all, c.mirror_lock, &c.axis_locks);
+    let sel_count = c.selection.len() as i32;
+    let same_keys = rows.len() == c.cards_model.row_count()
+        && rows.iter().enumerate().all(|(i, r)| {
+            c.cards_model.row_data(i).is_some_and(|old| old.item_index == r.item_index && old.kind == r.kind)
+        });
+    if same_keys {
+        (sel_count, CardsUpdate::InPlace { model: c.cards_model.clone(), rows })
+    } else {
+        let model = Rc::new(VecModel::from(rows));
+        c.cards_model = model.clone();
+        (sel_count, CardsUpdate::Replace(model))
+    }
+}
+
+pub(super) fn apply_cards_update(p: &Planner, sel_count: i32, upd: CardsUpdate) {
+    p.set_selected_count(sel_count);
+    match upd {
+        CardsUpdate::InPlace { model, rows } => {
+            for (i, row) in rows.into_iter().enumerate() {
+                if model.row_data(i).as_ref() != Some(&row) {
+                    model.set_row_data(i, row);
+                }
+            }
+        }
+        CardsUpdate::Replace(model) => {
+            p.set_selected_cards(ModelRc::from(model));
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct SelectionState {
@@ -96,11 +137,19 @@ impl SelectionState {
         }
     }
 
-    pub fn set_all_collapsed(&mut self, collapsed: bool) {
+    pub fn set_all_collapsed(&mut self, collapsed: bool, total_count: usize, show_all: bool) {
         if collapsed {
-            for &idx in &self.items {
-                self.collapsed.insert(idx);
+            if show_all {
+                for idx in 0..total_count {
+                    self.collapsed.insert(idx);
+                }
+            } else {
+                for &idx in &self.items {
+                    self.collapsed.insert(idx);
+                }
             }
+        } else if show_all {
+            self.collapsed.clear();
         } else {
             for &idx in &self.items {
                 self.collapsed.remove(&idx);
@@ -216,18 +265,20 @@ pub(super) fn build_selected_cards(
     layout: &Layout,
     analysis: &Analysis,
     selection: &SelectionState,
+    show_all: bool,
     mirror_lock: bool,
     axis_locks: &HashMap<usize, (bool, bool)>,
 ) -> Vec<PlannerSelectedCard> {
     let count = item_count(layout);
-    let mut out = Vec::with_capacity(selection.len());
-    for &idx in selection.items() {
+    let indices: Vec<usize> = if show_all { (0..count).collect() } else { selection.items().to_vec() };
+    let mut out = Vec::with_capacity(indices.len());
+    for idx in indices {
         if idx >= count {
             continue;
         }
         let card = build_selection_card_with_locks(layout, analysis, Some(idx), mirror_lock, axis_locks);
         let (kind, color) = item_kind_and_color(layout, idx);
-        let (is_sub, sub_delay_ms, sub_gain_db, sub_invert, sub_hw) =
+        let (is_sub, sub_delay_ms, sub_gain_db, sub_invert, sub_phase_deg, sub_hw) =
             sub_controls::sub_card_fields(layout, analysis, idx);
         let full_detail = if card.reference.is_empty() {
             card.detail.clone()
@@ -245,6 +296,7 @@ pub(super) fn build_selected_cards(
             reference: card.reference.into(),
             color,
             collapsed: selection.is_collapsed(idx),
+            selected: selection.contains(idx),
             is_primary: selection.primary() == Some(idx),
             removable: card.removable,
             pinnable: card.pinnable,
@@ -276,6 +328,7 @@ pub(super) fn build_selected_cards(
             sub_delay_ms,
             sub_gain_db,
             sub_invert,
+            sub_phase_deg,
             sub_hw: sub_hw.into(),
         });
     }
@@ -328,7 +381,7 @@ mod tests {
         sel.select_single(1);
         sel.toggle_item(desk_idx);
         let a = analyze(&lay);
-        let cards_on = build_selected_cards(&lay, &a, &sel, true, &HashMap::new());
+        let cards_on = build_selected_cards(&lay, &a, &sel, false, true, &HashMap::new());
         assert_eq!(cards_on.len(), 2);
         assert!(!cards_on[1].collapsed);
         assert!(!cards_on[1].disabled);
@@ -336,15 +389,20 @@ mod tests {
 
         lay.objects[0].disabled = true;
         let a2 = analyze(&lay);
-        let cards_off = build_selected_cards(&lay, &a2, &sel, true, &HashMap::new());
+        let cards_off = build_selected_cards(&lay, &a2, &sel, false, true, &HashMap::new());
         assert_eq!(cards_off.len(), 2);
         assert!(!cards_off[1].collapsed);
         assert!(cards_off[1].disabled);
         assert_eq!(cards_off[1].title.as_str(), "Desk");
 
         sel.toggle_collapsed(desk_idx);
-        let cards_manual = build_selected_cards(&lay, &a2, &sel, true, &HashMap::new());
+        let cards_manual = build_selected_cards(&lay, &a2, &sel, false, true, &HashMap::new());
         assert!(cards_manual[1].collapsed);
         assert!(!cards_manual[0].collapsed);
+
+        // show_all = true returns all room items even when only 2 are selected.
+        let cards_all = build_selected_cards(&lay, &a2, &sel, true, true, &HashMap::new());
+        assert_eq!(cards_all.len(), item_count(&lay));
+        assert!(cards_all.iter().any(|c| !c.selected));
     }
 }

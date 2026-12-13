@@ -1,10 +1,16 @@
 //! Room planner subwoofer integration panel state, callbacks, and Bass Graphs two-way sync.
 
-use super::{commit_edit, speaker_color, speaker_name, with_active, Controller};
+use super::selection::prepare_cards_update;
+use super::{
+    build_selection_card_with_locks, commit_edit, prepare_analysis_patch, prepare_full_patch, request_heatmap,
+    schedule_save, speaker_color, speaker_name, with_active, Controller, UiPatch,
+};
 use crate::{AppWindow, Planner, PlannerSubItem};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use sph_core::planner::{Analysis, Layout, PlannedSubAlignment};
-use sph_core::sub_config::{clamp_crossover_hz, parse_crossover_hz, CrossoverFilterMode, SubHardwareReadout, SubTune};
+use sph_core::sub_config::{
+    clamp_crossover_hz, parse_crossover_hz, parse_phase_deg, CrossoverFilterMode, SubHardwareReadout, SubTune,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -12,6 +18,7 @@ use std::rc::Rc;
 pub(super) struct SubPanelPatch {
     pub has_subs: bool,
     pub auto_align: bool,
+    pub use_delay: bool,
     pub auto_crossover: bool,
     pub crossover_hz: i32,
     pub effective_crossover_hz: i32,
@@ -22,19 +29,26 @@ pub(super) struct SubPanelPatch {
     pub selected_delay_ms: f32,
     pub selected_gain_db: f32,
     pub selected_invert: bool,
+    pub selected_phase_deg: f32,
     pub selected_hw: String,
 }
 
 pub(super) fn align_for_speaker(layout: &Layout, analysis: &Analysis, sp_idx: usize) -> PlannedSubAlignment {
     let eff_fc = clamp_crossover_hz(analysis.effective_crossover_hz);
     analysis.sub_alignments.iter().find(|a| a.speaker_index == sp_idx).copied().unwrap_or_else(|| {
-        let t = layout.speakers[sp_idx].sub_tune.clamped();
+        let mut t = layout.speakers[sp_idx].sub_tune.clamped();
+        if !layout.sub_use_delay {
+            t.delay_ms = 0.0;
+        }
+        let tune_phase_deg = t.effective_phase_deg();
         let d = layout.speakers[sp_idx].bass_pos().dist(&layout.seat);
         let hw = SubHardwareReadout::compute(t.delay_ms, eff_fc, sph_core::SPEED_OF_SOUND, Some(d));
         PlannedSubAlignment {
             speaker_index: sp_idx,
             delay_ms: t.delay_ms,
-            invert: t.invert,
+            total_delay_ms: t.delay_ms,
+            invert: (tune_phase_deg - 180.0).abs() < 0.5,
+            tune_phase_deg,
             gain_db: t.gain_db,
             distance_m: d,
             avr_distance_m: hw.avr_distance_m.unwrap_or(d),
@@ -43,16 +57,33 @@ pub(super) fn align_for_speaker(layout: &Layout, analysis: &Analysis, sp_idx: us
     })
 }
 
-pub(super) fn sub_card_fields(layout: &Layout, analysis: &Analysis, item_idx: usize) -> (bool, f32, f32, bool, String) {
+pub(super) fn sub_card_fields(
+    layout: &Layout,
+    analysis: &Analysis,
+    item_idx: usize,
+) -> (bool, f32, f32, bool, f32, String) {
     let eff_fc = clamp_crossover_hz(analysis.effective_crossover_hz);
     let sel_sp_idx = item_idx.checked_sub(1).filter(|&i| i < layout.speakers.len());
     match sel_sp_idx {
         Some(idx) if layout.speakers[idx].role.is_sub() => {
+            let sp = &layout.speakers[idx];
             let al = align_for_speaker(layout, analysis, idx);
-            let hw = SubHardwareReadout::compute(al.delay_ms, eff_fc, sph_core::SPEED_OF_SOUND, Some(al.distance_m));
-            (true, al.delay_ms as f32, al.gain_db as f32, al.invert, hw.format_compact())
+            let hw_text = if sp.disabled {
+                "Disabled — ignored by bass & Auto-place".to_string()
+            } else if !layout.sub_use_delay {
+                format!("Phase {:.0}° · Delay disabled", al.tune_phase_deg)
+            } else {
+                let avr = format!("AVR {}", sph_core::units::len(al.avr_distance_m));
+                let ph = if al.phase_deg.abs() < 0.5 { "0°".to_string() } else { format!("{:+.0}°", al.phase_deg) };
+                if (al.total_delay_ms - al.delay_ms).abs() >= 0.05 {
+                    format!("{avr} · DSP {:+.2} ms · {ph} @ {eff_fc:.0} Hz", al.total_delay_ms)
+                } else {
+                    format!("{avr} · {ph} @ {eff_fc:.0} Hz")
+                }
+            };
+            (true, al.delay_ms as f32, al.gain_db as f32, al.invert, al.tune_phase_deg as f32, hw_text)
         }
-        _ => (false, 0.0, 0.0, false, String::new()),
+        _ => (false, 0.0, 0.0, false, 0.0, String::new()),
     }
 }
 
@@ -69,11 +100,21 @@ pub(super) fn build_sub_panel(
 
     let mut items = Vec::with_capacity(sub_indices.len());
     for &sp_idx in &sub_indices {
-        let al = align_for_speaker(layout, analysis, sp_idx);
+        let sp = &layout.speakers[sp_idx];
         let item_idx = 1 + sp_idx;
-        let pol = if al.invert { " · 180°" } else { "" };
-        let gain = if al.gain_db.abs() >= 0.05 { format!(" · {:+.1} dB", al.gain_db) } else { String::new() };
-        let summary = format!("{:+.2} ms{pol}{gain}", al.delay_ms);
+        let summary = if sp.disabled {
+            "Disabled".to_string()
+        } else {
+            let al = align_for_speaker(layout, analysis, sp_idx);
+            let gain = if al.gain_db.abs() >= 0.05 { format!(" · {:+.1} dB", al.gain_db) } else { String::new() };
+            if layout.sub_use_delay {
+                let ph =
+                    if al.tune_phase_deg >= 0.5 { format!(" · {:.0}°", al.tune_phase_deg) } else { String::new() };
+                format!("{:+.2} ms{ph}{gain}", al.delay_ms)
+            } else {
+                format!("{:.0}°{gain}", al.tune_phase_deg)
+            }
+        };
         items.push(PlannerSubItem {
             item_index: item_idx as i32,
             label: speaker_name(&layout.speakers, sp_idx).replace("Subwoofer", "Sub").into(),
@@ -83,8 +124,11 @@ pub(super) fn build_sub_panel(
         });
     }
 
+    let any_active_sub = sub_indices.iter().any(|&i| !layout.speakers[i].disabled);
     let summary = if !has_subs {
         String::new()
+    } else if !any_active_sub {
+        "Disabled".to_string()
     } else if layout.auto_align_subs {
         if let Some(before) = analysis.sub_align_rms_before_db {
             if before - analysis.scores.rough_db >= 0.15 {
@@ -99,12 +143,13 @@ pub(super) fn build_sub_panel(
         "Manual".to_string()
     };
 
-    let (selected_is_sub, selected_delay_ms, selected_gain_db, selected_invert, selected_hw) =
-        selected.map_or((false, 0.0, 0.0, false, String::new()), |idx| sub_card_fields(layout, analysis, idx));
+    let (selected_is_sub, selected_delay_ms, selected_gain_db, selected_invert, selected_phase_deg, selected_hw) =
+        selected.map_or((false, 0.0, 0.0, false, 0.0, String::new()), |idx| sub_card_fields(layout, analysis, idx));
 
     SubPanelPatch {
         has_subs,
         auto_align: layout.auto_align_subs,
+        use_delay: layout.sub_use_delay,
         auto_crossover: layout.auto_crossover,
         crossover_hz: clamp_crossover_hz(layout.crossover_hz) as i32,
         effective_crossover_hz: eff_fc as i32,
@@ -115,6 +160,7 @@ pub(super) fn build_sub_panel(
         selected_delay_ms,
         selected_gain_db,
         selected_invert,
+        selected_phase_deg,
         selected_hw,
     }
 }
@@ -122,6 +168,7 @@ pub(super) fn build_sub_panel(
 pub(super) fn apply_sub_panel(p: &Planner, sp: SubPanelPatch) {
     p.set_has_subs(sp.has_subs);
     p.set_sub_auto_align(sp.auto_align);
+    p.set_sub_use_delay(sp.use_delay);
     p.set_sub_auto_crossover(sp.auto_crossover);
     p.set_sub_crossover_hz(sp.crossover_hz);
     p.set_sub_effective_crossover_hz(sp.effective_crossover_hz);
@@ -132,6 +179,7 @@ pub(super) fn apply_sub_panel(p: &Planner, sp: SubPanelPatch) {
     p.set_selected_sub_delay_ms(sp.selected_delay_ms);
     p.set_selected_sub_gain_db(sp.selected_gain_db);
     p.set_selected_sub_invert(sp.selected_invert);
+    p.set_selected_sub_phase_deg(sp.selected_phase_deg);
     p.set_selected_sub_hw(sp.selected_hw.into());
 }
 
@@ -149,6 +197,91 @@ pub(super) fn seed_manual_from_auto(c: &mut Controller) {
         }
     }
     c.layout.auto_align_subs = false;
+}
+
+/// Fast live slider drag update: mutates `sub_tune`, re-runs bass analysis, and updates cards
+/// in-place without pushing undo steps or spawning heatmap/acoustics workers.
+pub(super) fn live_edit_sub_at_item(
+    ctrl: &Rc<RefCell<Controller>>,
+    item_idx: usize,
+    mutate: impl FnOnce(&mut SubTune),
+) {
+    let (ui, patch) = {
+        let mut c = ctrl.borrow_mut();
+        let Some(sp_idx) = item_idx.checked_sub(1).filter(|&i| i < c.layout.speakers.len()) else {
+            return;
+        };
+        if !c.layout.speakers[sp_idx].role.is_sub() {
+            return;
+        }
+        let was_auto = c.layout.auto_align_subs;
+        let prev_layout = if c.sub_drag_start_layout.is_none() { Some(c.layout.clone()) } else { None };
+        let before_tune = c.layout.speakers[sp_idx].sub_tune;
+        seed_manual_from_auto(&mut c);
+        mutate(&mut c.layout.speakers[sp_idx].sub_tune);
+        c.layout.speakers[sp_idx].sub_tune = c.layout.speakers[sp_idx].sub_tune.clamped();
+        if !was_auto && c.layout.speakers[sp_idx].sub_tune == before_tune {
+            return;
+        }
+        if let Some(prev) = prev_layout {
+            c.sub_drag_start_layout = Some(prev);
+        }
+        c.run_analyze();
+        let mut patch = UiPatch::empty();
+        patch.analysis = Some(prepare_analysis_patch(&c));
+        patch.selection_card = Some(build_selection_card_with_locks(
+            &c.layout,
+            &c.analysis,
+            c.selection.primary(),
+            c.mirror_lock,
+            &c.axis_locks,
+        ));
+        patch.cards_update = Some(prepare_cards_update(&mut c));
+        (c.ui.upgrade(), patch)
+    };
+    if let Some(ui) = ui {
+        patch.apply(&ui);
+    }
+}
+
+/// Commit a subwoofer slider release (or discrete button edit) with a single undo step and
+/// background heatmap/save refresh.
+pub(super) fn finish_sub_edit_at_item(
+    ctrl: &Rc<RefCell<Controller>>,
+    item_idx: usize,
+    mutate: impl FnOnce(&mut SubTune),
+) {
+    let had_drag = ctrl.borrow().sub_drag_start_layout.is_some();
+    if !had_drag {
+        edit_sub_at_item(ctrl, item_idx, mutate);
+        return;
+    }
+    let (ui, patch) = {
+        let mut c = ctrl.borrow_mut();
+        let prev = c.sub_drag_start_layout.take();
+        let Some(sp_idx) = item_idx.checked_sub(1).filter(|&i| i < c.layout.speakers.len()) else {
+            return;
+        };
+        if !c.layout.speakers[sp_idx].role.is_sub() {
+            return;
+        }
+        seed_manual_from_auto(&mut c);
+        mutate(&mut c.layout.speakers[sp_idx].sub_tune);
+        c.layout.speakers[sp_idx].sub_tune = c.layout.speakers[sp_idx].sub_tune.clamped();
+        if let Some(p) = prev {
+            if p != c.layout {
+                c.push_undo_step(p);
+            }
+        }
+        c.run_analyze();
+        let patch = prepare_full_patch(&mut c, false);
+        (c.ui.upgrade(), patch)
+    };
+    if let Some(ui) = ui {
+        patch.apply(&ui);
+    }
+    request_heatmap(ctrl, false, true);
+    schedule_save(ctrl);
 }
 
 pub(super) fn edit_sub_at_item(ctrl: &Rc<RefCell<Controller>>, item_idx: usize, mutate: impl FnOnce(&mut SubTune)) {
@@ -184,6 +317,25 @@ pub(super) fn connect_sub_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller
                     c.layout.auto_align_subs = true;
                 } else {
                     seed_manual_from_auto(c);
+                }
+                true
+            });
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        p.on_sub_use_delay_toggled(move |enabled| {
+            commit_edit(&ctrl, None, |c| {
+                if c.layout.sub_use_delay == enabled {
+                    return false;
+                }
+                c.layout.sub_use_delay = enabled;
+                if !enabled {
+                    for sp in &mut c.layout.speakers {
+                        if sp.role.is_sub() {
+                            sp.sub_tune.delay_ms = 0.0;
+                        }
+                    }
                 }
                 true
             });
@@ -250,8 +402,24 @@ pub(super) fn connect_sub_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller
     }
     {
         let ctrl = ctrl.clone();
+        p.on_selected_sub_phase_changed(move |v| {
+            edit_selected_sub(&ctrl, |t| t.set_phase_deg(v as f64));
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        p.on_selected_sub_phase_text_entered(move |txt| {
+            let Some(deg) = parse_phase_deg(&txt) else {
+                commit_edit(&ctrl, None, |_| false);
+                return;
+            };
+            edit_selected_sub(&ctrl, |t| t.set_phase_deg(deg));
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
         p.on_selected_sub_invert_toggled(move |inv| {
-            edit_selected_sub(&ctrl, |t| t.invert = inv);
+            edit_selected_sub(&ctrl, |t| t.set_phase_deg(if inv { 180.0 } else { 0.0 }));
         });
     }
     {

@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-13
+
+### Added
+
+- Interactive cursor probe on the Bass-at-seat, Bass Graphs, and delta plots that snaps to curves and reads out frequency and level.
+- Simulation cost indicator in the Room Planner showing how heavy the current layout is for the live 3D and bass simulation.
+- Continuous subwoofer phase control (0–360°) alongside delay and level, replacing the polarity-only toggle.
+
+### Changed
+
+- Reworked the Room Planner bass panel, subwoofer controls, and Properties panel for clearer and more consistent tuning.
+- Refactored the subwoofer optimization model with expanded test coverage.
+
 ## [0.1.7] - 2026-12-13
 
 ### Added

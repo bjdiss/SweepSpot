@@ -2753,7 +2753,8 @@ export component PlannerCanvas inherits Rectangle {
                 y: (parent.height - parent.icon-h) / 2;
                 width: parent.icon-w;
                 height: parent.icon-h;
-                tint: it.color;
+                tint: it.disabled ? Theme.faint : it.color;
+                opacity: it.disabled ? 0.45 : 1.0;
                 selected: parent.is-selected;
                 hovered: item-touch.has-hover;
                 dragging: parent.is-dragging;
@@ -2764,10 +2765,11 @@ export component PlannerCanvas inherits Rectangle {
             if it.label != "": Text {
                 width: parent.width;
                 height: parent.height;
-                text: it.label;
-                font-size: it.kind == 2 ? 10.5px : 11px;
+                text: it.disabled ? (it.label + "\nOFF") : it.label;
+                font-size: it.kind == 2 ? (it.disabled ? 8.5px : 10.5px) : 11px;
                 font-weight: 800;
-                color: white;
+                color: it.disabled ? Theme.text : white;
+                opacity: it.disabled ? 0.72 : 1.0;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }

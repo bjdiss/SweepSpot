@@ -12,7 +12,7 @@ use std::fmt::Write;
 const ACCENT_DEFAULT: Color = Color::from_rgb_u8(59, 130, 246);
 
 /// Convert a 20–250 Hz curve to SVG path commands in the 1000 × 300 view box:
-/// `x = 1000 · log(f/20) / log(250/20)`, `y = 150 − 10 · dB` clamped to `0..=300`.
+/// `x = 1000 · log(f/20) / log(250/20)`, `y = 150 − 10 · dB` (unclipped beyond ±15 dB for pan/zoom).
 pub(super) fn curve_path(curve: &[(f64, f64)]) -> String {
     let log_span = (250.0_f64 / 20.0).ln();
     let mut s = String::with_capacity(curve.len() * 14);
@@ -22,7 +22,7 @@ pub(super) fn curve_path(curve: &[(f64, f64)]) -> String {
             continue;
         }
         let x = (1000.0 * (f / 20.0).ln() / log_span).clamp(0.0, 1000.0);
-        let y = (150.0 - 10.0 * db).clamp(0.0, 300.0);
+        let y = (150.0 - 10.0 * db).clamp(-600.0, 900.0);
         if first {
             let _ = write!(s, "M {x:.1} {y:.1}");
             first = false;
@@ -46,7 +46,7 @@ pub(super) fn curve_band_path(curve: &[(f64, f64)], half_db: f64) -> String {
     }
     let mut s = String::with_capacity(pts.len() * 28);
     let to_x = |f: f64| (1000.0 * (f / 20.0).ln() / log_span).clamp(0.0, 1000.0);
-    let to_y = |db: f64| (150.0 - 10.0 * db).clamp(0.0, 300.0);
+    let to_y = |db: f64| (150.0 - 10.0 * db).clamp(-600.0, 900.0);
     for (i, &(f, db)) in pts.iter().enumerate() {
         let (x, y) = (to_x(f), to_y(db + half_db));
         let _ = if i == 0 { write!(s, "M {x:.1} {y:.1}") } else { write!(s, " L {x:.1} {y:.1}") };
@@ -65,7 +65,7 @@ pub(super) fn curve_envelope_path(lo: &[(f64, f64)], hi: &[(f64, f64)]) -> Strin
     }
     let log_span = (250.0_f64 / 20.0).ln();
     let to_x = |f: f64| (1000.0 * (f / 20.0).ln() / log_span).clamp(0.0, 1000.0);
-    let to_y = |db: f64| (150.0 - 10.0 * db).clamp(0.0, 300.0);
+    let to_y = |db: f64| (150.0 - 10.0 * db).clamp(-600.0, 900.0);
     let valid: Vec<(f64, f64, f64)> = lo
         .iter()
         .zip(hi)
@@ -117,7 +117,11 @@ pub(super) struct BassViewPatch {
     pub view_mode: i32,
     pub curve_commands: String,
     pub curve_color: Color,
+    pub curve_label: String,
+    pub curve_samples: Vec<f32>,
+    pub target_curve_samples: Vec<f32>,
     pub curve_sum_ref_commands: String,
+    pub curve_sum_ref_samples: Vec<f32>,
     pub curve_spread_commands: String,
     pub curve_caption: String,
     pub bass_area_badge: String,
@@ -149,13 +153,27 @@ pub(super) fn build_bass_view(
         })
         .collect();
 
-    let (curve_commands, curve_color, curve_sum_ref_commands, curve_caption) = if mode >= 2 {
+    let sum_samples = crate::plot::sample_log_pairs(20.0, 250.0, &analysis.curve);
+    let target_curve_samples = crate::plot::sample_log_pairs(20.0, 250.0, &analysis.target_curve);
+
+    let (
+        curve_commands,
+        curve_color,
+        curve_label,
+        curve_samples,
+        curve_sum_ref_commands,
+        curve_sum_ref_samples,
+        curve_caption,
+    ) = if mode >= 2 {
         let comp = &analysis.bass_components[(mode - 2) as usize];
         let ui_comp = &components[(mode - 2) as usize];
         (
             ui_comp.commands.to_string(),
             ui_comp.color,
+            comp.short_label.clone(),
+            crate::plot::sample_log_pairs(20.0, 250.0, &comp.curve),
             sum_path,
+            sum_samples,
             format!(
                 "{} alone · ±{:.1} dB vs +{shelf:.0} dB (sum ±{:.1} dB)",
                 comp.label, comp.rough_db, analysis.scores.rough_db
@@ -165,14 +183,20 @@ pub(super) fn build_bass_view(
         (
             sum_path,
             ACCENT_DEFAULT,
+            "Sum".to_string(),
+            sum_samples,
             String::new(),
+            Vec::new(),
             format!("Sum + {} components · ±{:.1} dB vs +{shelf:.0} dB", components.len(), analysis.scores.rough_db),
         )
     } else {
         (
             sum_path,
             ACCENT_DEFAULT,
+            "Sum".to_string(),
+            sum_samples,
             String::new(),
+            Vec::new(),
             format!("±{:.1} dB vs +{shelf:.0} dB curve · Schroeder ≈ {schroeder_hz:.0} Hz", analysis.scores.rough_db),
         )
     };
@@ -192,7 +216,11 @@ pub(super) fn build_bass_view(
         view_mode: mode,
         curve_commands,
         curve_color,
+        curve_label,
+        curve_samples,
+        target_curve_samples,
         curve_sum_ref_commands,
+        curve_sum_ref_samples,
         curve_spread_commands: spread_path,
         curve_caption,
         bass_area_badge,
@@ -204,7 +232,11 @@ pub(super) fn apply_bass_view(p: &Planner<'_>, patch: BassViewPatch) {
     p.set_bass_view_mode(patch.view_mode);
     p.set_curve_commands(patch.curve_commands.into());
     p.set_curve_color(patch.curve_color);
+    p.set_curve_label(patch.curve_label.into());
+    p.set_curve_samples(ModelRc::new(VecModel::from(patch.curve_samples)));
+    p.set_target_curve_samples(ModelRc::new(VecModel::from(patch.target_curve_samples)));
     p.set_curve_sum_ref_commands(patch.curve_sum_ref_commands.into());
+    p.set_curve_sum_ref_samples(ModelRc::new(VecModel::from(patch.curve_sum_ref_samples)));
     p.set_curve_spread_commands(patch.curve_spread_commands.into());
     p.set_curve_caption(patch.curve_caption.into());
     p.set_bass_area_badge(patch.bass_area_badge.into());
@@ -359,5 +391,17 @@ mod tests {
         let note = treatment_selection_note(lay.room, &sof);
         assert!(note.contains("Corner placement"), "{note}");
         assert!(note.contains("0.88 @ 125 Hz"), "{note}");
+    }
+
+    #[test]
+    fn curve_path_maps_viewbox_and_clamps_y() {
+        let path = curve_path(&[(20.0, 0.0), (250.0, 0.0), (250.0, 30.0), (20.0, -30.0)]);
+        assert_eq!(path, "M 0.0 150.0 L 1000.0 150.0 L 1000.0 -150.0 L 0.0 450.0");
+        let extreme = curve_path(&[(20.0, 100.0), (250.0, -100.0)]);
+        assert_eq!(extreme, "M 0.0 -600.0 L 1000.0 900.0");
+        // Geometric midpoint of 20 and 250 Hz is sqrt(5000) ≈ 70.7107 Hz -> x = 500.0.
+        let mid = curve_path(&[(5000.0_f64.sqrt(), 5.0)]);
+        assert_eq!(mid, "M 500.0 100.0");
+        assert_eq!(curve_path(&[]), "");
     }
 }

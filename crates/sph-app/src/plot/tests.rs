@@ -1,5 +1,6 @@
 use super::delta::{delta_axes, delta_summary_line, interp_on_grid};
 use super::measure::colormap;
+use super::probe::{dynamic_y_ticks, range_mean, PROBE_MISSING, PROBE_SAMPLES};
 use super::*;
 
 #[test]
@@ -92,4 +93,76 @@ fn bass_breakdown_plots_generate_overlay_impact_and_phase() {
     assert_eq!(ph.y_top, 180.0);
     assert_eq!(ph.y_bottom, -180.0);
     assert!(ph.legend.iter().any(|l| l.label.as_str() == "φ Sub 2"));
+
+    // Verify interactive hover-snap samples and auto-delta are attached.
+    use slint::Model;
+    let sum_curve = ov.curves.iter().find(|c| c.label.as_str() == "Final sum").expect("Final sum curve");
+    assert_eq!(sum_curve.role, 1);
+    assert_eq!(sum_curve.samples.row_count(), PROBE_SAMPLES);
+    assert_eq!(sum_curve.delta_samples.row_count(), PROBE_SAMPLES);
+    assert_eq!(sum_curve.delta_ref.as_str(), "T");
+
+    let target_curve = ov.curves.iter().find(|c| c.label.as_str() == "Target (T)").expect("Target (T) curve");
+    assert_eq!(target_curve.role, 2);
+    assert_eq!(target_curve.samples.row_count(), PROBE_SAMPLES);
+    // Delta at midpoint equals Final sum − Target.
+    let mid = PROBE_SAMPLES / 2;
+    let expected = sum_curve.samples.row_data(mid).unwrap() - target_curve.samples.row_data(mid).unwrap();
+    let got = sum_curve.delta_samples.row_data(mid).unwrap();
+    assert!((got - expected).abs() < 1e-4, "expected {expected}, got {got}");
+}
+
+#[test]
+fn probe_sampling_interpolates_log_frequency_delta_and_phase_wrap() {
+    let grid = vec![20.0, 100.0, 500.0];
+    let vals = vec![0.0, 10.0, 20.0];
+    let s = sample_log_grid(20.0, 500.0, &grid, &vals);
+    assert_eq!(s.len(), PROBE_SAMPLES);
+    assert!((s[0] - 0.0).abs() < 1e-3);
+    assert!((s[PROBE_SAMPLES - 1] - 20.0).abs() < 1e-3);
+
+    // Out-of-range / NaN propagates PROBE_MISSING through sample_delta.
+    let pairs = vec![(50.0, 4.0), (200.0, 8.0)];
+    let p = sample_log_pairs(20.0, 500.0, &pairs);
+    assert_eq!(p[0], PROBE_MISSING);
+    assert_eq!(p[PROBE_SAMPLES - 1], PROBE_MISSING);
+    let d = sample_delta(&s, &p);
+    assert_eq!(d[0], PROBE_MISSING);
+    assert!(d[PROBE_SAMPLES / 2] > -9999.0);
+
+    // Phase wrapping across ±180° stays near ±180° rather than passing through 0°.
+    let ph = sample_log_phase(20.0, 200.0, &[20.0, 200.0], &[170.0, -170.0]);
+    let mid = ph[PROBE_SAMPLES / 2];
+    assert!(mid.abs() > 165.0, "expected wrapped phase near ±180°, got {mid}");
+
+    // Range mean averages valid samples, ignores PROBE_MISSING, and handles reversed bounds.
+    let model = slint::ModelRc::new(slint::VecModel::from(vec![PROBE_MISSING, 2.0, 4.0, 6.0, PROBE_MISSING]));
+    assert!((range_mean(&model, 0.0, 1.0, false) - 4.0).abs() < 1e-4);
+    assert!((range_mean(&model, 0.75, 0.25, false) - 4.0).abs() < 1e-4);
+    assert_eq!(range_mean(&model, 0.0, 0.0, false), PROBE_MISSING);
+
+    // Circular phase mean across ±180° stays near ±180° instead of averaging to 0°.
+    let ph_model = slint::ModelRc::new(slint::VecModel::from(vec![175.0, -175.0]));
+    assert!(range_mean(&ph_model, 0.0, 1.0, true).abs() > 179.0);
+}
+
+#[test]
+fn dynamic_y_ticks_formats_db_and_delta_db_cleanly() {
+    use slint::Model;
+
+    // Standard dB range (−5..−35 dB -> 30 dB span, step = 5 dB).
+    let db = dynamic_y_ticks(-5.0, -35.0, "dB");
+    let labels: Vec<String> = (0..db.row_count()).map(|i| db.row_data(i).unwrap().label.to_string()).collect();
+    assert_eq!(labels, vec!["-5", "-10", "-15", "-20", "-25", "-30", "-35"]);
+    assert!((db.row_data(0).unwrap().pos - 0.0).abs() < 1e-5);
+    assert!((db.row_data(db.row_count() - 1).unwrap().pos - 1.0).abs() < 1e-5);
+
+    // Signed Δ dB range (+10..−10 dB -> step = 5 dB, unsigned 0).
+    let delta = dynamic_y_ticks(10.0, -10.0, "Δ dB");
+    let dlabels: Vec<String> = (0..delta.row_count()).map(|i| delta.row_data(i).unwrap().label.to_string()).collect();
+    assert_eq!(dlabels, vec!["+10", "+5", "0", "-5", "-10"]);
+
+    // Degenerate / inverted span returns empty model.
+    assert_eq!(dynamic_y_ticks(0.0, 0.0, "dB").row_count(), 0);
+    assert_eq!(dynamic_y_ticks(-10.0, 10.0, "dB").row_count(), 0);
 }
