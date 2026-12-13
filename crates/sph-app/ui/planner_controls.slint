@@ -4,307 +4,23 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Overline, Segmented, InfoTip, TipArea, CeilingDiagram, RoomShapeDiagram } from "widgets.slint";
 import { Planner } from "planner_api.slint";
-import { PlannerFmt, PlannerToggle, PlannerSpinner } from "planner_utils.slint";
+import { PlannerFmt, PlannerToggle, PlannerSpinner, CollapsibleHeader } from "planner_utils.slint";
+import { DimField, PresetChip, AnchorPicker } from "planner_control_parts.slint";
 import { AddItemButton, HistoryButton } from "planner_widgets.slint";
 import { SubCrossoverControl, SubSummaryRow } from "sub_controls.slint";
-
-// Compact numeric field for a single room dimension (W, L, H, or slope angle).
-component DimField inherits VerticalLayout {
-    in property <string> label;
-    in property <string> tip;
-    in property <string> value;
-    in property <string> unit-override;
-    in property <color> dot-color: transparent;
-    out property <string> text <=> edit.text;
-    out property <bool> editing <=> edit.has-focus;
-    out property <bool> hovered: lbl-tip.has-hover || box-tip.has-hover;
-    out property <bool> active: edit.has-focus || lbl-tip.has-hover || box-tip.has-hover;
-    private property <bool> dirty;
-    callback commit();
-    callback active-changed(bool);
-
-    changed active => { root.active-changed(self.active); }
-
-    spacing: 3px;
-
-    changed value => {
-        if (!edit.has-focus) {
-            edit.text = root.value;
-        }
-    }
-    init => { edit.text = root.value; }
-
-    Rectangle {
-        height: lbl-row.preferred-height;
-
-        lbl-row := HorizontalLayout {
-            spacing: 4px;
-            alignment: start;
-
-            if root.dot-color != transparent: VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 6px;
-                    height: 6px;
-                    border-radius: 3px;
-                    background: root.dot-color;
-                }
-            }
-
-            Text {
-                text: root.label;
-                font-size: 9.5px;
-                font-weight: 700;
-                letter-spacing: 0.4px;
-                color: edit.has-focus
-                    ? (root.dot-color != transparent ? root.dot-color : Theme.accent)
-                    : Theme.muted;
-                animate color { duration: 120ms; }
-            }
-        }
-
-        lbl-tip := TipArea {
-            tip: root.tip;
-            enabled: root.tip != "";
-            mouse-cursor: help;
-        }
-    }
-
-    Rectangle {
-        height: 29px;
-        border-radius: 7px;
-        background: edit.has-focus ? Theme.card : Theme.sunken;
-        border-width: 1px;
-        border-color: edit.has-focus
-            ? (root.dot-color != transparent ? root.dot-color : Theme.accent)
-            : box-tip.has-hover && root.dot-color != transparent ? root.dot-color.with-alpha(0.65) : Theme.line-strong;
-        animate background, border-color { duration: 120ms; }
-
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 5px;
-            spacing: 2px;
-
-            edit := TextInput {
-                horizontal-stretch: 1;
-                min-width: 22px;
-                font-size: 11.5px;
-                font-weight: 600;
-                color: Theme.text;
-                single-line: true;
-                selection-background-color: Theme.accent.with-alpha(0.35);
-                vertical-alignment: center;
-                edited => {
-                    root.dirty = true;
-                }
-                accepted => {
-                    root.dirty = false;
-                    self.clear-focus();
-                    root.commit();
-                    edit.text = root.value;
-                }
-            }
-
-            Text {
-                text: root.unit-override != "" ? root.unit-override : Planner.length-unit;
-                font-size: 10px;
-                color: Theme.faint;
-                vertical-alignment: center;
-            }
-        }
-
-        box-tip := TipArea {
-            tip: root.tip;
-            enabled: !edit.has-focus;
-            mouse-cursor: MouseCursor.text;
-            clicked => {
-                edit.focus();
-                edit.select-all();
-            }
-        }
-    }
-
-    changed editing => {
-        if (!self.editing) {
-            if (root.dirty) {
-                root.dirty = false;
-                root.commit();
-            }
-            edit.text = root.value;
-        }
-    }
-}
-
-// Clickable chip button for room and layout presets.
-component PresetChip inherits Rectangle {
-    in property <string> text;
-    in property <string> tip;
-    in property <bool> compact;
-    in property <string> icon-commands;
-    callback clicked();
-
-    height: root.compact ? 30px : 28px;
-    border-radius: 7px;
-    background: touch.pressed
-        ? Theme.accent-soft
-        : touch.has-hover ? Theme.card-hover : Theme.card;
-    border-width: 1px;
-    border-color: touch.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line;
-    animate background, border-color { duration: 110ms; }
-
-    HorizontalLayout {
-        padding-left: root.compact ? 8px : 9px;
-        padding-right: 8px;
-        spacing: 7px;
-        alignment: root.compact ? center : start;
-
-        if root.icon-commands != "": VerticalLayout {
-            alignment: center;
-            Path {
-                width: 12px;
-                height: 12px;
-                viewbox-width: 16;
-                viewbox-height: 16;
-                stroke: touch.has-hover ? Theme.accent : Theme.faint;
-                stroke-width: 1.5px;
-                stroke-line-cap: round;
-                stroke-line-join: round;
-                commands: root.icon-commands;
-            }
-        }
-
-        Text {
-            text: root.text;
-            font-size: 11.5px;
-            font-weight: 550;
-            color: touch.has-hover ? Theme.text : Theme.text.with-alpha(0.88);
-            vertical-alignment: center;
-            horizontal-alignment: root.compact ? center : left;
-            overflow: elide;
-            horizontal-stretch: root.compact ? 0 : 1;
-        }
-    }
-
-    touch := TipArea {
-        tip: root.tip != "" ? root.tip : root.text;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-// One clickable wall or corner on the "Aim at" mini plan.
-component AnchorTarget inherits Rectangle {
-    in property <bool> active;
-    in property <bool> corner;
-    in property <string> tip;
-    callback clicked();
-
-    width: root.corner ? 18px : 26px;
-    height: root.corner ? 18px : 12px;
-    border-radius: root.corner ? 9px : 6px;
-    background: root.active
-        ? Theme.accent
-        : touch.pressed ? Theme.accent-soft : touch.has-hover ? Theme.card-hover : Theme.card;
-    border-width: 1.5px;
-    border-color: root.active || touch.has-hover ? Theme.accent : Theme.line-strong;
-    drop-shadow-blur: touch.has-hover ? 6px : 0px;
-    drop-shadow-color: Theme.dark ? #00000055 : #0f172a22;
-    animate background, border-color, drop-shadow-blur { duration: 110ms; }
-
-    Rectangle {
-        width: 6px;
-        height: 6px;
-        border-radius: 3px;
-        background: root.active ? Theme.card : touch.has-hover ? Theme.accent : Theme.faint;
-    }
-
-    touch := TipArea {
-        tip: root.tip;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-// Mini top view of the room: click a wall to line the speakers up along it, or a corner to set
-// them up across it at 45° (seat on the corner's diagonal). The seat always faces the speakers.
-component AnchorPicker inherits Rectangle {
-    in property <int> current;
-    in property <float> room-w;
-    in property <float> room-l;
-    callback picked(int);
-
-    property <float> aspect: Math.max(0.2, root.room-w) / Math.max(0.2, root.room-l);
-    property <length> box-w: Math.min(root.width - 30px, (root.height - 30px) * root.aspect);
-    property <length> box-h: root.box-w / root.aspect;
-    property <length> box-x: (root.width - root.box-w) / 2;
-    property <length> box-y: (root.height - root.box-h) / 2;
-    height: 118px;
-
-        Rectangle {
-            x: root.box-x;
-            y: root.box-y;
-            width: root.box-w;
-            height: root.box-h;
-            border-radius: 4px;
-            background: Theme.sunken;
-            border-width: 1.5px;
-            border-color: Theme.line-strong;
-
-            // Show live L/U cutout on the mini orientation plan.
-            if Planner.has-cutout: Rectangle {
-                x: (Planner.cut-x0 / Math.max(0.5, root.room-w)) * parent.width;
-                y: (Planner.cut-y0 / Math.max(0.5, root.room-l)) * parent.height;
-                width: ((Planner.cut-x1 - Planner.cut-x0) / Math.max(0.5, root.room-w)) * parent.width;
-                height: ((Planner.cut-y1 - Planner.cut-y0) / Math.max(0.5, root.room-l)) * parent.height;
-                background: Theme.panel;
-                border-width: 1px;
-                border-color: Theme.line-strong;
-            }
-
-            Text {
-                text: "front";
-                y: 5px;
-                font-size: 9px;
-                font-weight: 650;
-                letter-spacing: 0.4px;
-                color: Theme.faint;
-                horizontal-alignment: center;
-                width: parent.width;
-            }
-        }
-
-    for t[i] in [
-        { fx: 0.5, fy: 0.0, corner: false, tip: "Speakers along the front wall" },
-        { fx: 1.0, fy: 0.0, corner: true, tip: "Speakers across the front-right corner at 45°" },
-        { fx: 1.0, fy: 0.5, corner: false, tip: "Speakers along the right wall" },
-        { fx: 1.0, fy: 1.0, corner: true, tip: "Speakers across the back-right corner at 45°" },
-        { fx: 0.5, fy: 1.0, corner: false, tip: "Speakers along the back wall" },
-        { fx: 0.0, fy: 1.0, corner: true, tip: "Speakers across the back-left corner at 45°" },
-        { fx: 0.0, fy: 0.5, corner: false, tip: "Speakers along the left wall" },
-        { fx: 0.0, fy: 0.0, corner: true, tip: "Speakers across the front-left corner at 45°" },
-    ]: AnchorTarget {
-        // Side-wall targets stand upright.
-        property <bool> upright: !t.corner && t.fy == 0.5;
-        corner: t.corner;
-        width: t.corner ? 18px : self.upright ? 12px : 26px;
-        height: t.corner ? 18px : self.upright ? 26px : 12px;
-        x: root.box-x + t.fx * root.box-w - self.width / 2;
-        y: root.box-y + t.fy * root.box-h - self.height / 2;
-        active: root.current == i;
-        tip: t.tip;
-        clicked => { root.picked(i); }
-    }
-}
+import { PlannerTreatmentPicker } from "planner_treatment_picker.slint";
+import { SeatWeightsCard } from "planner_seat_weights.slint";
 
 export component PlannerControls inherits Rectangle {
-    // Narrower on small windows (set by the room planner from its own width).
     in property <bool> compact;
-    width: root.compact ? 232px : 248px;
-    background: Theme.panel;
+    private property <bool> room-collapsed: false;
+    private property <bool> layout-collapsed: false;
+    private property <bool> add-collapsed: false;
+    private property <bool> options-collapsed: false;
+    private property <bool> sub-collapsed: false;
 
-    function commit-wl(h-text: string) {
-        Planner.room-dims-entered(w-field.text, l-field.text, h-text);
-    }
+    width: root.compact ? 222px : 242px;
+    background: Theme.panel;
 
     function commit-ceiling(kind: int, dir: int, high-text: string) {
         Planner.ceiling-changed(kind, dir, high-text);
@@ -332,20 +48,15 @@ export component PlannerControls inherits Rectangle {
                 VerticalLayout {
                     spacing: 8px;
 
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Overline {
-                            text: "ROOM";
-                            vertical-alignment: center;
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            InfoTip {
-                                text: "Inside dimensions: overall width (left to right), length (front to back), floor shape (Rectangle, L-shape, or U-shape) and ceiling profile (Flat, Sloped, Gable, or 4-way Attic with flat centre). Type values and press Enter, or drag the outer walls and inner cutout handles directly on the plan.";
-                            }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
+                    CollapsibleHeader {
+                        title: "ROOM";
+                        info-tip: "Inside dimensions: overall width (left to right), length (front to back), floor shape (Rectangle, L-shape, or U-shape) and ceiling profile (Flat, Sloped, Gable, or 4-way Attic with flat centre). Type values and press Enter, or drag the outer walls and inner cutout handles directly on the plan.";
+                        badge: root.room-collapsed ? (Planner.room-w-text + " × " + Planner.room-l-text) : "";
+                        collapsed <=> root.room-collapsed;
                     }
+
+                    if !root.room-collapsed: VerticalLayout {
+                        spacing: 8px;
 
                     HorizontalLayout {
                         spacing: 6px;
@@ -354,21 +65,21 @@ export component PlannerControls inherits Rectangle {
                             label: "WIDTH";
                             tip: "Inside distance from left wall to right wall (Enter to apply)";
                             value: Planner.room-w-text;
-                            commit => { root.commit-wl(Planner.room-h-text); }
+                            commit => { Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text); }
                         }
                         l-field := DimField {
                             horizontal-stretch: 1;
                             label: "LENGTH";
                             tip: "Inside distance from front wall to back wall (Enter to apply)";
                             value: Planner.room-l-text;
-                            commit => { root.commit-wl(Planner.room-h-text); }
+                            commit => { Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text); }
                         }
                         if Planner.ceiling-kind == 0: DimField {
                             horizontal-stretch: 1;
                             label: "HEIGHT";
                             tip: "Floor-to-ceiling height (Enter to apply)";
                             value: Planner.room-h-text;
-                            commit => { root.commit-wl(self.text); }
+                            commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
                         }
                     }
 
@@ -649,7 +360,7 @@ export component PlannerControls inherits Rectangle {
                                     dot-color: Theme.amber;
                                     tip: Planner.ceiling-low-wall-tip;
                                     value: Planner.room-h-text;
-                                    commit => { root.commit-wl(self.text); }
+                                    commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
                                 }
 
                                 hi-h-field := DimField {
@@ -771,6 +482,7 @@ export component PlannerControls inherits Rectangle {
                             clicked => { Planner.import-layout(); }
                         }
                     }
+                    }
                 }
 
                 Rectangle {
@@ -782,9 +494,13 @@ export component PlannerControls inherits Rectangle {
                 if Planner.layout-presets.length > 0: VerticalLayout {
                     spacing: 8px;
 
-                    Overline {
-                        text: "LAYOUT";
+                    CollapsibleHeader {
+                        title: "LAYOUT";
+                        collapsed <=> root.layout-collapsed;
                     }
+
+                    if !root.layout-collapsed: VerticalLayout {
+                        spacing: 8px;
 
                     layout-grid := Rectangle {
                         property <length> gap: 6px;
@@ -836,6 +552,7 @@ export component PlannerControls inherits Rectangle {
                         horizontal-alignment: center;
                         wrap: word-wrap;
                     }
+                    }
                 }
 
                 if Planner.layout-presets.length > 0: Rectangle {
@@ -847,9 +564,13 @@ export component PlannerControls inherits Rectangle {
                 VerticalLayout {
                     spacing: 8px;
 
-                    Overline {
-                        text: "ADD";
+                    CollapsibleHeader {
+                        title: "ADD";
+                        collapsed <=> root.add-collapsed;
                     }
+
+                    if !root.add-collapsed: VerticalLayout {
+                        spacing: 8px;
 
                     HorizontalLayout {
                         spacing: 8px;
@@ -940,6 +661,9 @@ export component PlannerControls inherits Rectangle {
                             clicked => { Planner.add-object(5); }
                         }
                     }
+
+                    PlannerTreatmentPicker { }
+                    }
                 }
 
                 Rectangle {
@@ -951,9 +675,13 @@ export component PlannerControls inherits Rectangle {
                 VerticalLayout {
                     spacing: 10px;
 
-                    Overline {
-                        text: "OPTIONS";
+                    CollapsibleHeader {
+                        title: "OPTIONS";
+                        collapsed <=> root.options-collapsed;
                     }
+
+                    if !root.options-collapsed: VerticalLayout {
+                        spacing: 10px;
 
                     // Mirror L/R
                     HorizontalLayout {
@@ -1051,7 +779,7 @@ export component PlannerControls inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 InfoTip {
-                                    text: "Number of listening positions, 55 cm apart. The bass is judged at all of them; the middle one is the main seat (where the microphone goes).";
+                                    text: "Number of listening positions, 55 cm apart. The predicted bass profile is the weighted power average across these seats (equal by default, or weighted below so your main seat counts more than side seats).";
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }
@@ -1063,6 +791,7 @@ export component PlannerControls inherits Rectangle {
                             current <=> Planner.area-index;
                             changed => { Planner.options-changed(); }
                         }
+                        if Planner.area-index > 0: SeatWeightsCard { }
                     }
 
                     // Listening location visualization: Chair / Sofa vs Head position
@@ -1260,6 +989,7 @@ export component PlannerControls inherits Rectangle {
                             }
                         }
                     }
+                    }
                     if Planner.has-subs: Rectangle {
                         height: 1px;
                         background: Theme.line;
@@ -1268,21 +998,15 @@ export component PlannerControls inherits Rectangle {
                     if Planner.has-subs: VerticalLayout {
                         spacing: 9px;
 
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Overline {
-                                text: "SUBWOOFER";
-                                vertical-alignment: center;
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            if Planner.sub-align-summary != "": Text {
-                                text: Planner.sub-align-summary;
-                                font-size: 10px;
-                                font-weight: 650;
-                                color: Planner.sub-auto-align ? Theme.green : Theme.amber;
-                                vertical-alignment: center;
-                            }
+                        CollapsibleHeader {
+                            title: "SUBWOOFER";
+                            badge: Planner.sub-align-summary;
+                            badge-color: Planner.sub-auto-align ? Theme.green : Theme.amber;
+                            collapsed <=> root.sub-collapsed;
                         }
+
+                        if !root.sub-collapsed: VerticalLayout {
+                            spacing: 9px;
 
                         SubCrossoverControl {
                             show-in-chain: false;
@@ -1329,8 +1053,9 @@ export component PlannerControls inherits Rectangle {
                                 summary: s.summary;
                                 dot-color: s.color;
                                 selected: s.selected;
-                                clicked => { Planner.item-pressed(s.item-index); }
+                                clicked => { Planner.item-toggle-select(s.item-index); }
                             }
+                        }
                         }
                     }
                 }

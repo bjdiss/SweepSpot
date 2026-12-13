@@ -1,0 +1,114 @@
+// Acoustic treatment picker for the Room planner left rail: Soffit bass traps & 5/10/15 cm panels.
+
+import { Theme, InfoTip, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+
+component TreatChip inherits Rectangle {
+    in property <string> text;
+    in property <string> badge;
+    in property <string> tip;
+    in property <bool> is-soffit: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 7px;
+    background: touch.pressed
+        ? Theme.green.with-alpha(0.22)
+        : touch.has-hover ? Theme.green.with-alpha(Theme.dark ? 0.14 : 0.10) : Theme.card;
+    border-width: 1px;
+    border-color: touch.has-hover
+        ? Theme.green.with-alpha(0.65)
+        : Theme.green.with-alpha(Theme.dark ? 0.28 : 0.24);
+    animate background, border-color { duration: 110ms; }
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 5px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: root.is-soffit ? 8px : 5px;
+                height: root.is-soffit ? 8px : 11px;
+                border-radius: 2px;
+                background: Theme.green.with-alpha(0.75);
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PlannerTreatmentPicker inherits VerticalLayout {
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "Acoustic treatment";
+            font-size: 11.5px;
+            font-weight: 500;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            InfoTip {
+                text: "Place broadband acoustic treatment on the plan to tune BOTH bass modes (20–250 Hz) and 3D room acoustics (125 Hz–4 kHz).\n\n• Soffit trap: floor-to-ceiling corner bass trap (42 × 42 × 240 cm) that strongly damps room modes where pressure peaks in corners.\n• 5 / 10 / 15 cm panels: standard 60 × 120 cm wall panels — thicker panels absorb much deeper into the low mids & upper bass while treating first reflections.\n\nClick any piece to resize, Rotate (R), or Disable (D) to A/B test its effect.";
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        TreatChip {
+            horizontal-stretch: 1;
+            preferred-width: 10px;
+            is-soffit: true;
+            text: "Soffit trap";
+            tip: "Add a floor-to-ceiling corner soffit bass trap (42 × 42 × 240 cm): damps room modes in the bass & lowers 125 Hz+ decay";
+            clicked => { Planner.add-object(6); }
+        }
+        TreatChip {
+            horizontal-stretch: 1;
+            preferred-width: 10px;
+            text: "5 cm panel";
+            tip: "Add a 5 cm porous wall panel (60 × 5 × 120 cm): treats first reflections & mid/high decay";
+            clicked => { Planner.add-object(7); }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        TreatChip {
+            horizontal-stretch: 1;
+            preferred-width: 10px;
+            text: "10 cm panel";
+            tip: "Add a 10 cm broadband panel (60 × 10 × 120 cm): strong absorption down to 125–250 Hz";
+            clicked => { Planner.add-object(8); }
+        }
+        TreatChip {
+            horizontal-stretch: 1;
+            preferred-width: 10px;
+            text: "15 cm panel";
+            tip: "Add a 15 cm deep broadband panel (60 × 15 × 120 cm): extends absorption into the upper bass";
+            clicked => { Planner.add-object(9); }
+        }
+    }
+}

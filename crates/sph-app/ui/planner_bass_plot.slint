@@ -1,0 +1,452 @@
+// Live Bass-at-seat inspector card for the Room planner: combined response, multi-seat spread,
+// per-component overlay ("All"), and individual component isolation (L, R, Sub 1, Sub 2...)
+// right inside the planning step.
+
+import { Theme, Card, Overline, InfoTip, TipArea } from "widgets.slint";
+import { Planner, PlannerBassComp } from "planner_api.slint";
+import { PlannerFmt } from "planner_utils.slint";
+
+component ViewChip inherits Rectangle {
+    in property <string> label;
+    in property <color> dot-color: transparent;
+    in property <bool> active;
+    in property <string> tip;
+    callback clicked();
+
+    height: 21px;
+    min-width: row.preferred-width;
+    border-radius: 5.5px;
+    background: root.active
+        ? (root.dot-color != transparent ? root.dot-color.with-alpha(Theme.dark ? 0.24 : 0.16) : Theme.accent-soft)
+        : touch.pressed ? Theme.line-strong
+        : touch.has-hover ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.active
+        ? (root.dot-color != transparent ? root.dot-color.with-alpha(0.82) : Theme.accent.with-alpha(0.75))
+        : touch.has-hover ? Theme.line-strong : Theme.line;
+    animate background, border-color { duration: 100ms; }
+
+    row := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        alignment: center;
+
+        if root.dot-color != transparent: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.dot-color;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 9.5px;
+            font-weight: root.active ? 750 : 600;
+            color: root.active
+                ? (root.dot-color != transparent ? Theme.text : Theme.accent)
+                : Theme.muted;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PlannerBassCard inherits Card {
+    VerticalLayout {
+        padding: 13px;
+        spacing: 8px;
+
+        // Header row
+        HorizontalLayout {
+            spacing: 6px;
+            Overline {
+                text: "BASS AT YOUR SEAT";
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "Predicted bass response (20–250 Hz) from the room modes, boundary loading, and any acoustic treatment placed on the plan, scored against your Harman preference curve (dashed green line ±3 dB).\n\nMultiple seats: this curve is the weighted power average across the seats you chose (equal by default, or weighted under Options → Seats). The subtle shaded ribbon shows the min–max spread across those seats.\n\nPer-component view: switch between Sum (combined), All (every speaker/sub overlaid), or click an individual speaker/sub chip (L, R, Sub…) to inspect and tune it separately as you drag it on the plan.";
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if Planner.target-curve-label != "": VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 17px;
+                    width: tc-lbl.preferred-width + 10px;
+                    border-radius: 5px;
+                    background: Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11);
+                    border-width: 1px;
+                    border-color: Theme.green.with-alpha(0.35);
+                    tc-lbl := Text {
+                        text: Planner.target-curve-label;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        color: Theme.green;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Per-component selector bar (Sum / All / L / R / Sub ...)
+        if Planner.bass-components.length >= 2: VerticalLayout {
+            spacing: 4px;
+
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+
+                ViewChip {
+                    label: "Sum";
+                    active: Planner.bass-view-mode == 0;
+                    tip: "Show the combined coherent bass response of all speakers and subwoofers together";
+                    clicked => { Planner.bass-view-changed(0); }
+                }
+
+                ViewChip {
+                    label: "All";
+                    active: Planner.bass-view-mode == 1;
+                    tip: "Overlay every individual speaker and subwoofer curve behind the combined Sum (selecting a speaker on the plan emphasizes its curve)";
+                    clicked => { Planner.bass-view-changed(1); }
+                }
+
+                for comp[idx] in Planner.bass-components: ViewChip {
+                    visible: idx < 3;
+                    max-width: self.visible ? 120px : 0px;
+                    label: comp.short-label;
+                    dot-color: comp.color;
+                    active: Planner.bass-view-mode == idx + 2;
+                    tip: "Inspect " + comp.label + " alone (" + comp.rough-text + ") with the combined Sum dashed behind it. Drag on the plan to tune live.";
+                    clicked => {
+                        Planner.bass-view-changed(Planner.bass-view-mode == idx + 2 ? 0 : idx + 2);
+                    }
+                }
+            }
+
+            if Planner.bass-components.length > 3: HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+
+                for comp[idx] in Planner.bass-components: ViewChip {
+                    visible: idx >= 3;
+                    max-width: self.visible ? 120px : 0px;
+                    label: comp.short-label;
+                    dot-color: comp.color;
+                    active: Planner.bass-view-mode == idx + 2;
+                    tip: "Inspect " + comp.label + " alone (" + comp.rough-text + ") with the combined Sum dashed behind it. Drag on the plan to tune live.";
+                    clicked => {
+                        Planner.bass-view-changed(Planner.bass-view-mode == idx + 2 ? 0 : idx + 2);
+                    }
+                }
+            }
+        }
+
+        // Live bass-response chart (20–250 Hz, ±15 dB, 1000 × 300 view box).
+        chart := Rectangle {
+            height: 132px;
+            border-radius: 8px;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            property <length> pad-left: 28px;
+            property <length> pad-right: 10px;
+            property <length> pad-top: 8px;
+            property <length> pad-bottom: 20px;
+
+            // Y-axis labels (+10, 0, −10 dB).
+            for tick in [
+                { frac: 1 / 6, label: "+10" },
+                { frac: 0.5, label: "0" },
+                { frac: 5 / 6, label: "−10" },
+            ]: Text {
+                x: 2px;
+                width: chart.pad-left - 6px;
+                y: chart.pad-top + tick.frac * area.height - self.height / 2;
+                text: tick.label;
+                font-size: 9.5px;
+                font-weight: tick.label == "0" ? 700 : 500;
+                color: tick.label == "0" ? Theme.muted : Theme.faint;
+                horizontal-alignment: right;
+            }
+
+            // X-axis frequency labels (20, 50, 100, 200 Hz).
+            for tick in [
+                { frac: 0.0, label: "20" },
+                { frac: Math.log(50 / 20, 12.5), label: "50" },
+                { frac: Math.log(100 / 20, 12.5), label: "100" },
+                { frac: Math.log(200 / 20, 12.5), label: "200 Hz" },
+            ]: Text {
+                x: Math.max(
+                    chart.pad-left - 4px,
+                    Math.min(
+                        chart.width - self.width - 4px,
+                        chart.pad-left + tick.frac * area.width - self.width / 2
+                    )
+                );
+                y: chart.height - chart.pad-bottom + 4px;
+                text: tick.label;
+                font-size: 9.5px;
+                color: Theme.faint;
+            }
+
+            // Plot interior.
+            area := Rectangle {
+                x: chart.pad-left;
+                y: chart.pad-top;
+                width: Math.max(10px, chart.width - chart.pad-left - chart.pad-right);
+                height: Math.max(10px, chart.height - chart.pad-top - chart.pad-bottom);
+                clip: true;
+
+                // ±3 dB green target band.
+                if Planner.target-band-commands != "": Path {
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.target-band-commands;
+                    fill: Theme.green.with-alpha(Theme.dark ? 0.11 : 0.09);
+                }
+                if Planner.target-band-commands == "": Rectangle {
+                    y: parent.height * 0.4;
+                    height: parent.height * 0.2;
+                    width: parent.width;
+                    background: Theme.green.with-alpha(Theme.dark ? 0.08 : 0.07);
+                }
+
+                // Multi-seat min–max spread ribbon (in Sum / All modes).
+                if Planner.curve-spread-commands != "" && Planner.bass-view-mode <= 1: Path {
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.curve-spread-commands;
+                    fill: Theme.accent.with-alpha(Theme.dark ? 0.14 : 0.11);
+                }
+
+                // Horizontal dB gridlines (+10, 0, −10 dB).
+                for frac in [1 / 6, 5 / 6]: Rectangle {
+                    y: frac * parent.height;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.line;
+                }
+                Rectangle {
+                    y: 0.5 * parent.height;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.line-strong;
+                }
+
+                // Vertical log-frequency gridlines (20, 50, 100, 200 Hz).
+                for frac in [
+                    0.0,
+                    Math.log(50 / 20, 12.5),
+                    Math.log(100 / 20, 12.5),
+                    Math.log(200 / 20, 12.5),
+                ]: Rectangle {
+                    x: frac * parent.width;
+                    width: 1px;
+                    height: parent.height;
+                    background: Theme.line;
+                }
+
+                // Preference curve (dashed green target line).
+                if Planner.target-curve-commands != "": Path {
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.target-curve-commands;
+                    stroke: Theme.green.with-alpha(Theme.dark ? 0.78 : 0.72);
+                    stroke-width: 1.3px;
+                    stroke-dash-array: [5px, 3px];
+                }
+
+                // Individual component overlay curves (when viewing "All").
+                if Planner.bass-view-mode == 1: Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    for comp in Planner.bass-components: Path {
+                        property <bool> is-sel: Planner.selected == comp.speaker-index + 1;
+                        viewbox-width: 1000;
+                        viewbox-height: 300;
+                        fit: fill;
+                        commands: comp.commands;
+                        stroke: comp.color;
+                        stroke-width: self.is-sel ? 2.0px : 1.35px;
+                        opacity: self.is-sel ? 0.95 : 0.72;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                    }
+                }
+
+                // Dashed combined Sum reference when inspecting a single component.
+                if Planner.curve-sum-ref-commands != "" && Planner.bass-view-mode >= 2: Path {
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.curve-sum-ref-commands;
+                    stroke: Theme.accent;
+                    stroke-width: 1.35px;
+                    stroke-dash-array: [4px, 3px];
+                    opacity: 0.55;
+                }
+
+                // Ghost curve (response before the current drag / last change).
+                if Planner.curve-ghost-commands != "": Path {
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.curve-ghost-commands;
+                    stroke: Theme.muted;
+                    stroke-width: 1.4px;
+                    stroke-dash-array: [4px, 3px];
+                    opacity: 0.48;
+                }
+
+                // Primary live response curve (Sum or soloed component).
+                if Planner.curve-commands != "": Path {
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.curve-commands;
+                    stroke: Planner.bass-view-mode >= 2 ? Planner.curve-color : Theme.accent;
+                    stroke-width: 2.2px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+
+                if Planner.curve-commands == "": Text {
+                    text: "No curve yet";
+                    font-size: 11px;
+                    color: Theme.faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                // Hover crosshair & live Hz / dB readout.
+                plot-touch := TouchArea {
+                    mouse-cursor: crosshair;
+                }
+
+                property <float> cur-f: 20 * Math.pow(12.5, PlannerFmt.clamp(plot-touch.mouse-x / Math.max(1px, area.width), 0, 1));
+                property <float> cur-db: 15 - 30 * PlannerFmt.clamp(plot-touch.mouse-y / Math.max(1px, area.height), 0, 1);
+
+                if plot-touch.has-hover: Rectangle {
+                    x: plot-touch.mouse-x;
+                    width: 1px;
+                    height: parent.height;
+                    background: Theme.text.with-alpha(0.32);
+                }
+
+                if plot-touch.has-hover: Rectangle {
+                    y: plot-touch.mouse-y;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.text.with-alpha(0.18);
+                }
+
+                if plot-touch.has-hover: Rectangle {
+                    x: plot-touch.mouse-x + 6px + self.width > area.width
+                        ? Math.max(2px, plot-touch.mouse-x - self.width - 6px)
+                        : plot-touch.mouse-x + 6px;
+                    y: plot-touch.mouse-y - self.height - 6px < 2px
+                        ? Math.min(area.height - self.height - 2px, plot-touch.mouse-y + 6px)
+                        : plot-touch.mouse-y - self.height - 6px;
+                    width: readout.preferred-width + 10px;
+                    height: readout.preferred-height + 4px;
+                    border-radius: 5px;
+                    background: Theme.card.with-alpha(0.95);
+                    border-width: 1px;
+                    border-color: Theme.line-strong;
+
+                    readout := Text {
+                        text: Math.round(area.cur-f) + " Hz · " + PlannerFmt.fmt-db(area.cur-db);
+                        font-size: 10px;
+                        font-weight: 650;
+                        color: Theme.text;
+                    }
+                }
+            }
+        }
+
+        // Caption + area-weighting info + legend
+        VerticalLayout {
+            spacing: 3px;
+
+            if Planner.curve-caption != "" || Planner.curve-ghost-commands != "": HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: Planner.curve-caption;
+                    font-size: 10.5px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+
+                if Planner.curve-ghost-commands != "": HorizontalLayout {
+                    spacing: 4px;
+                    alignment: end;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 12px;
+                            height: 1.5px;
+                            background: Theme.muted.with-alpha(0.55);
+                        }
+                    }
+                    Text {
+                        text: "before";
+                        font-size: 9.5px;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if Planner.bass-area-badge != "" || Planner.bass-view-mode >= 2: HorizontalLayout {
+                spacing: 6px;
+                if Planner.bass-area-badge != "": Text {
+                    text: Planner.bass-area-badge;
+                    font-size: 9.5px;
+                    font-weight: 600;
+                    color: Theme.faint;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if Planner.bass-view-mode >= 2: HorizontalLayout {
+                    spacing: 4px;
+                    alignment: end;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 12px;
+                            height: 1.5px;
+                            background: Theme.accent.with-alpha(0.60);
+                        }
+                    }
+                    Text {
+                        text: "sum";
+                        font-size: 9.5px;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

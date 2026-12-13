@@ -38,6 +38,7 @@ pub(super) struct PlannerSubResult {
     pub rough_db: f64,
     pub consistency_01: Option<f64>,
     pub area_db: [f64; OUT_POINTS],
+    pub seat_spread_raw: Option<([f64; OUT_POINTS], [f64; OUT_POINTS])>,
     pub effective_crossover_hz: f64,
     pub alignments: Vec<PlannedSubAlignment>,
     pub rms_before_db: Option<f64>,
@@ -152,15 +153,18 @@ struct EvalMetrics {
     rough_db: f64,
     consistency_01: Option<f64>,
     area_db: [f64; OUT_POINTS],
+    seat_spread_raw: Option<([f64; OUT_POINTS], [f64; OUT_POINTS])>,
     eff_db: f64,
     cost: f64,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_tunes(
     pre: &PrecomputedModal,
     fc: f64,
     mode: CrossoverFilterMode,
     tunes: &[SubTune],
+    seat_w: &[f64],
     eq: EqPlan,
     target_db: &[f64; OUT_POINTS],
     grid: &BassGrid,
@@ -173,6 +177,7 @@ fn eval_tunes(
             rough_db: 0.0,
             consistency_01: None,
             area_db: [0.0; OUT_POINTS],
+            seat_spread_raw: None,
             eff_db: 0.0,
             cost: 0.0,
         };
@@ -198,11 +203,11 @@ fn eval_tunes(
 
     let mut area_power = [0.0; FINE_POINTS];
     let mut point_curves = [[0.0; OUT_POINTS]; 5];
-    let inv_pts = 1.0 / n_pts as f64;
     let (xo_lo, xo_hi) = (fc / 1.6, fc * 1.6);
-    let (mut eff_sum, mut eff_n) = (0.0, 0usize);
+    let (mut eff_sum, mut eff_w) = (0.0, 0.0);
 
     for pi in 0..n_pts {
+        let w = seat_w.get(pi).copied().unwrap_or(1.0 / n_pts as f64);
         let mut pt_power = [0.0; FINE_POINTS];
         for fi in 0..FINE_POINTS {
             let mut sum = Complex64::new(0.0, 0.0);
@@ -219,12 +224,12 @@ fn eval_tunes(
             }
             let pw = sum.norm_sqr();
             pt_power[fi] = pw;
-            area_power[fi] += pw * inv_pts;
+            area_power[fi] += pw * w;
 
             let f = grid.fine[fi];
-            if f >= xo_lo && f <= xo_hi && inc > 1e-30 {
-                eff_sum += (10.0 * (pw.max(1e-30) / inc).log10()).max(-20.0);
-                eff_n += 1;
+            if f >= xo_lo && f <= xo_hi && inc > 1e-30 && w > 0.0 {
+                eff_sum += w * (10.0 * (pw.max(1e-30) / inc).log10()).max(-20.0);
+                eff_w += w;
             }
         }
         if n_pts > 1 && pi < 5 {
@@ -232,34 +237,48 @@ fn eval_tunes(
         }
     }
 
+    let n_c = n_pts.min(5);
     let (bass_01, rough_db, consistency_01, area_db) =
-        score_from_powers(&area_power, &point_curves[..n_pts.min(5)], eq, target_db, n_subs > 0, grid);
-    let eff_db = if eff_n > 0 { eff_sum / eff_n as f64 } else { 0.0 };
+        score_from_powers(&area_power, &point_curves[..n_c], &seat_w[..n_c], eq, target_db, n_subs > 0, grid);
+    let active_seats: Vec<usize> = (0..n_c).filter(|&i| seat_w.get(i).copied().unwrap_or(0.0) > 1e-6).collect();
+    let seat_spread_raw = (active_seats.len() >= 2).then(|| {
+        let mut lo = [f64::INFINITY; OUT_POINTS];
+        let mut hi = [f64::NEG_INFINITY; OUT_POINTS];
+        for &pi in &active_seats {
+            for i in 0..OUT_POINTS {
+                lo[i] = lo[i].min(point_curves[pi][i]);
+                hi[i] = hi[i].max(point_curves[pi][i]);
+            }
+        }
+        (lo, hi)
+    });
+    let eff_db = if eff_w > 1e-12 { eff_sum / eff_w } else { 0.0 };
     let cons_pen = consistency_01.map_or(0.0, |c| (1.0 - c) * 2.5);
     let delay_pen: f64 = tunes.iter().map(|t| 0.015 * t.delay_ms.abs()).sum();
     let gain_pen: f64 = tunes.iter().map(|t| 0.02 * t.gain_db.abs()).sum();
     let cost = rough_db + cons_pen - 0.35 * eff_db + delay_pen + gain_pen;
 
-    EvalMetrics { bass_01, rough_db, consistency_01, area_db, eff_db, cost }
+    EvalMetrics { bass_01, rough_db, consistency_01, area_db, seat_spread_raw, eff_db, cost }
 }
 
 fn optimize_sub_tunes(
     pre: &PrecomputedModal,
     fc: f64,
     mode: CrossoverFilterMode,
+    seat_w: &[f64],
     eq: EqPlan,
     target_db: &[f64; OUT_POINTS],
     grid: &BassGrid,
 ) -> (Vec<SubTune>, EvalMetrics, EvalMetrics) {
     let n_subs = pre.sub_indices.len();
     let mut tunes = vec![SubTune::default(); n_subs];
-    let before = eval_tunes(pre, fc, mode, &tunes, eq, target_db, grid);
+    let before = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
     if n_subs == 0 || (pre.n_mains == 0 && n_subs < 2) {
-        let after = eval_tunes(pre, fc, mode, &tunes, eq, target_db, grid);
+        let after = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
         return (tunes, before, after);
     }
 
-    let mut best_m = eval_tunes(pre, fc, mode, &tunes, eq, target_db, grid);
+    let mut best_m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
     let rel_gains: &[f64] = if n_subs > 1 { &[-6.0, -3.0, 0.0, 3.0] } else { &[0.0] };
     let rounds = if n_subs > 1 { 2 } else { 1 };
 
@@ -274,7 +293,7 @@ fn optimize_sub_tunes(
                     let delay_ms = di as f64;
                     for &gain_db in rel_gains {
                         tunes[s] = SubTune { delay_ms, invert, gain_db };
-                        let m = eval_tunes(pre, fc, mode, &tunes, eq, target_db, grid);
+                        let m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
                         if m.cost < best_m.cost - 1e-6 {
                             best_m = m;
                             best_t = tunes[s];
@@ -287,7 +306,7 @@ fn optimize_sub_tunes(
             for step in -5..=5 {
                 let delay_ms = (center + step as f64 * 0.25).clamp(-15.0, 15.0);
                 tunes[s] = SubTune { delay_ms, ..best_t };
-                let m = eval_tunes(pre, fc, mode, &tunes, eq, target_db, grid);
+                let m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
                 if m.cost < best_m.cost - 1e-6 {
                     best_m = m;
                     best_t = tunes[s];
@@ -312,7 +331,7 @@ fn optimize_sub_tunes(
             for (dst, src) in tunes.iter_mut().zip(&base_tunes) {
                 *dst = SubTune { gain_db: src.gain_db + trim, ..*src }.clamped();
             }
-            let m = eval_tunes(pre, fc, mode, &tunes, eq, target_db, grid);
+            let m = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
             if m.cost < best_m.cost - 1e-6 {
                 best_m = m;
                 best_trim = trim;
@@ -323,7 +342,7 @@ fn optimize_sub_tunes(
         }
     }
 
-    let after = eval_tunes(pre, fc, mode, &tunes, eq, target_db, grid);
+    let after = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
     (tunes, before, after)
 }
 
@@ -342,6 +361,7 @@ pub(super) fn eval_bass_for_layout(
             rough_db: 0.0,
             consistency_01: None,
             area_db: [0.0; OUT_POINTS],
+            seat_spread_raw: None,
             effective_crossover_hz: fixed_fc,
             alignments: Vec::new(),
             rms_before_db: None,
@@ -350,6 +370,8 @@ pub(super) fn eval_bass_for_layout(
         };
     }
 
+    let seat_w_arr = crate::seat_weights::normalize(layout.seat_weights, pts.len());
+    let seat_w = &seat_w_arr[..pts.len().min(5)];
     let pre = PrecomputedModal::compute(kernel, &layout.speakers, pts);
     let n_subs = pre.sub_indices.len();
     let mode = layout.crossover_mode;
@@ -377,12 +399,13 @@ pub(super) fn eval_bass_for_layout(
     };
 
     if n_subs == 0 {
-        let m = eval_tunes(&pre, fixed_fc, mode, &[], layout.eq, target_db, grid);
+        let m = eval_tunes(&pre, fixed_fc, mode, &[], seat_w, layout.eq, target_db, grid);
         return PlannerSubResult {
             bass_01: m.bass_01,
             rough_db: m.rough_db,
             consistency_01: m.consistency_01,
             area_db: m.area_db,
+            seat_spread_raw: m.seat_spread_raw,
             effective_crossover_hz: fixed_fc,
             alignments: Vec::new(),
             rms_before_db: None,
@@ -396,12 +419,13 @@ pub(super) fn eval_bass_for_layout(
 
     if !full_auto {
         let tunes = if layout.auto_align_subs { vec![SubTune::default(); n_subs] } else { manual_tunes };
-        let m = eval_tunes(&pre, fixed_fc, mode, &tunes, layout.eq, target_db, grid);
+        let m = eval_tunes(&pre, fixed_fc, mode, &tunes, seat_w, layout.eq, target_db, grid);
         return PlannerSubResult {
             bass_01: m.bass_01,
             rough_db: m.rough_db,
             consistency_01: m.consistency_01,
             area_db: m.area_db,
+            seat_spread_raw: m.seat_spread_raw,
             effective_crossover_hz: fixed_fc,
             alignments: build_alignments(&tunes, fixed_fc),
             rms_before_db: None,
@@ -412,10 +436,10 @@ pub(super) fn eval_bass_for_layout(
 
     let eval_at_fc = |fc: f64| -> (Vec<SubTune>, Option<EvalMetrics>, EvalMetrics) {
         if layout.auto_align_subs {
-            let (tunes, before, after) = optimize_sub_tunes(&pre, fc, mode, layout.eq, target_db, grid);
+            let (tunes, before, after) = optimize_sub_tunes(&pre, fc, mode, seat_w, layout.eq, target_db, grid);
             (tunes, Some(before), after)
         } else {
-            let after = eval_tunes(&pre, fc, mode, &manual_tunes, layout.eq, target_db, grid);
+            let after = eval_tunes(&pre, fc, mode, &manual_tunes, seat_w, layout.eq, target_db, grid);
             (manual_tunes.clone(), None, after)
         }
     };
@@ -457,6 +481,7 @@ pub(super) fn eval_bass_for_layout(
         rough_db: best_after.rough_db,
         consistency_01: best_after.consistency_01,
         area_db: best_after.area_db,
+        seat_spread_raw: best_after.seat_spread_raw,
         effective_crossover_hz: best_fc,
         alignments: build_alignments(&best_tunes, best_fc),
         rms_before_db: best_before.as_ref().map(|b| b.rough_db),

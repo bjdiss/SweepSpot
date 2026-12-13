@@ -1,0 +1,312 @@
+//! Room planner objects (furniture, rugs, doors, acoustic treatment), wall panels, and seat style.
+
+use super::Wall;
+use crate::room::RoomDims;
+use serde::{Deserialize, Serialize};
+
+/// Furniture, rugs, doors, and acoustic treatment components in the room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ObjectKind {
+    Bed,
+    Desk,
+    /// A sideboard, bookcase, TV stand, wardrobe…
+    Cabinet,
+    /// A door and the floor its swing needs.
+    Door,
+    /// A rug: things can stand on it; it softens floor reflections that land on it.
+    Rug,
+    /// A sofa or armchair: the seat may be on it, speakers keep off it.
+    Sofa,
+    /// Floor-to-ceiling broadband corner / boundary soffit bass trap (~42 × 42 cm).
+    Soffit,
+    /// Standard 5 cm (2") porous acoustic wall panel (60 × 5 × 120 cm).
+    Panel5,
+    /// Standard 10 cm (4") broadband porous acoustic panel (60 × 10 × 120 cm).
+    Panel10,
+    /// Deep 15 cm (6") broadband / upper-bass porous acoustic panel (60 × 15 × 120 cm).
+    Panel15,
+}
+
+impl ObjectKind {
+    pub const ALL: [ObjectKind; 10] = [
+        ObjectKind::Bed,
+        ObjectKind::Desk,
+        ObjectKind::Cabinet,
+        ObjectKind::Door,
+        ObjectKind::Rug,
+        ObjectKind::Sofa,
+        ObjectKind::Soffit,
+        ObjectKind::Panel5,
+        ObjectKind::Panel10,
+        ObjectKind::Panel15,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            ObjectKind::Bed => "Bed",
+            ObjectKind::Desk => "Desk",
+            ObjectKind::Cabinet => "Cabinet",
+            ObjectKind::Door => "Door",
+            ObjectKind::Rug => "Rug",
+            ObjectKind::Sofa => "Sofa",
+            ObjectKind::Soffit => "Soffit trap",
+            ObjectKind::Panel5 => "5 cm panel",
+            ObjectKind::Panel10 => "10 cm panel",
+            ObjectKind::Panel15 => "15 cm panel",
+        }
+    }
+
+    /// Compact label drawn on the floor plan icon.
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            ObjectKind::Soffit => "Soffit",
+            ObjectKind::Panel5 => "5 cm",
+            ObjectKind::Panel10 => "10 cm",
+            ObjectKind::Panel15 => "15 cm",
+            _ => self.name(),
+        }
+    }
+
+    /// Whether this object is an acoustic treatment component (bass trap or absorber panel).
+    pub const fn is_treatment(self) -> bool {
+        matches!(self, ObjectKind::Soffit | ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15)
+    }
+
+    /// Whether this object is a wall-hung porous absorber panel (5/10/15 cm).
+    pub const fn is_wall_panel(self) -> bool {
+        matches!(self, ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15)
+    }
+
+    /// Typical size (along the room's width, along its length), m.
+    pub const fn default_size(self) -> (f64, f64) {
+        match self {
+            ObjectKind::Bed => (1.6, 2.0),
+            ObjectKind::Desk => (1.2, 0.6),
+            ObjectKind::Cabinet => (1.0, 0.45),
+            ObjectKind::Door => (0.9, 0.9),
+            ObjectKind::Rug => (2.0, 1.4),
+            ObjectKind::Sofa => (2.0, 0.9),
+            ObjectKind::Soffit => (0.42, 0.42),
+            ObjectKind::Panel5 => (0.60, 0.05),
+            ObjectKind::Panel10 => (0.60, 0.10),
+            ObjectKind::Panel15 => (0.60, 0.15),
+        }
+    }
+
+    /// Typical height (its top above the floor), m; 0 for a door (only its swing is drawn).
+    pub const fn default_height(self) -> f64 {
+        match self {
+            ObjectKind::Bed => 0.55,
+            ObjectKind::Desk => 0.75,
+            ObjectKind::Cabinet => 0.9,
+            ObjectKind::Door => 0.0,
+            ObjectKind::Rug => 0.01,
+            ObjectKind::Sofa => 0.85,
+            ObjectKind::Soffit => 2.40,
+            ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 1.20,
+        }
+    }
+
+    /// Whether its height can be set (furniture and treatment: not a door's swing or a rug).
+    pub const fn has_height(self) -> bool {
+        !matches!(self, ObjectKind::Door | ObjectKind::Rug)
+    }
+
+    /// Whether speakers must stay off it (everything but a rug).
+    pub const fn blocks(self) -> bool {
+        !matches!(self, ObjectKind::Rug)
+    }
+
+    /// Whether the seat must stay off it (a rug or a sofa is where you sit).
+    pub const fn blocks_seat(self) -> bool {
+        !matches!(self, ObjectKind::Rug | ObjectKind::Sofa)
+    }
+}
+
+/// A rectangular object on the floor, edges parallel to the walls.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomObject {
+    pub kind: ObjectKind,
+    /// Left edge (distance from the left wall), m.
+    pub x: f64,
+    /// Front edge (distance from the front wall), m.
+    pub y: f64,
+    /// Size along the room's width, m.
+    pub w: f64,
+    /// Size along the room's length, m.
+    pub d: f64,
+    /// Height of its top above the floor, m; 0 = the kind's typical height
+    /// ([`RoomObject::height`]).
+    #[serde(default)]
+    pub h: f64,
+    /// Temporarily disabled (greyed out): kept on the plan so the user can toggle it back on,
+    /// but ignored by Auto-place, heatmaps, line-of-sight, reflections and 3D acoustics.
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+/// Lowest and highest height an object can be given, m.
+pub const OBJECT_HEIGHT_RANGE_M: (f64, f64) = (0.1, 2.6);
+
+impl RoomObject {
+    /// A `kind` of its typical size with its centre at `(cx, cy)`.
+    pub fn new(kind: ObjectKind, cx: f64, cy: f64) -> Self {
+        let (w, d) = kind.default_size();
+        Self { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }
+    }
+
+    /// Whether this object is active (not disabled).
+    pub const fn is_active(&self) -> bool {
+        !self.disabled
+    }
+
+    /// Whether this object currently blocks speakers (active and its kind blocks).
+    pub const fn blocks_speakers(&self) -> bool {
+        !self.disabled && self.kind.blocks()
+    }
+
+    /// Whether this object currently blocks the listening seat (active and its kind blocks the seat).
+    pub const fn blocks_seat(&self) -> bool {
+        !self.disabled && self.kind.blocks_seat()
+    }
+
+    /// Whether this object currently blocks the listening location at ear height `seat_z`
+    /// under `seat_style`.
+    ///
+    /// In [`SeatStyle::Head`] mode, a desk whose top is below the listener's ears does not block
+    /// the head (you can sit right at or over a desk while Auto-place still keeps speakers off it).
+    pub fn blocks_seat_for(&self, seat_z: f64, seat_style: SeatStyle) -> bool {
+        if !self.blocks_seat() {
+            return false;
+        }
+        if seat_style.is_head() && self.kind == ObjectKind::Desk && seat_z > self.height() {
+            return false;
+        }
+        true
+    }
+
+    /// Height of its top above the floor, m (the kind's typical height unless set).
+    pub fn height(&self) -> f64 {
+        if self.kind.has_height() && self.h.is_finite() && self.h > 0.0 {
+            self.h.clamp(OBJECT_HEIGHT_RANGE_M.0, OBJECT_HEIGHT_RANGE_M.1)
+        } else {
+            self.kind.default_height()
+        }
+    }
+
+    pub fn centre(&self) -> (f64, f64) {
+        (self.x + 0.5 * self.w, self.y + 0.5 * self.d)
+    }
+
+    /// Signed distance from `(px, py)` to the object, m: positive outside, negative inside.
+    pub fn gap(&self, px: f64, py: f64) -> f64 {
+        let (cx, cy) = self.centre();
+        let dx = (px - cx).abs() - 0.5 * self.w;
+        let dy = (py - cy).abs() - 0.5 * self.d;
+        if dx > 0.0 || dy > 0.0 {
+            dx.max(0.0).hypot(dy.max(0.0))
+        } else {
+            dx.max(dy)
+        }
+    }
+
+    /// The same object kept inside `room` (shrunk only if it does not fit inside any wing).
+    pub fn clamped(&self, room: RoomDims) -> Self {
+        let (x, y, w, d) = room.clamp_rect(self.x, self.y, self.w, self.d);
+        let max_h = room.min_ceiling_over_rect(x, y, x + w, y + d);
+        let h = if self.h.is_finite() { self.h.clamp(0.0, max_h) } else { 0.0 };
+        Self { kind: self.kind, x, y, w, d, h, disabled: self.disabled }
+    }
+}
+
+/// An absorbing panel on a wall, where first reflections land.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Panel {
+    pub wall: Wall,
+    /// Its centre along the wall, m (from the front wall on a side wall, from the left wall on
+    /// the front and back walls).
+    pub at: f64,
+    /// Its width along the wall, m.
+    pub width: f64,
+    /// Optional fixed coordinate of the wall line (`x` for Left/Right, `y` for Front/Back), m.
+    /// `None` means the outer bounding wall (`0`, `width`, or `length`).
+    #[serde(default)]
+    pub coord: Option<f64>,
+}
+
+/// Width of a panel added at a reflection point, m (covers it with room to spare for small
+/// speaker moves).
+pub const PANEL_WIDTH_M: f64 = 0.6;
+
+impl Panel {
+    /// Fixed wall-line coordinate (`x` for Left/Right, `y` for Front/Back) in `room`.
+    pub fn wall_coord(&self, room: RoomDims) -> f64 {
+        self.coord.unwrap_or(match self.wall {
+            Wall::Left | Wall::Front => 0.0,
+            Wall::Right => room.width,
+            Wall::Back => room.length,
+        })
+    }
+
+    /// Whether it covers the point `(x, y)` of `wall` (on an outer wall).
+    pub fn covers(&self, wall: Wall, x: f64, y: f64) -> bool {
+        let along = match wall {
+            Wall::Left | Wall::Right => y,
+            Wall::Front | Wall::Back => x,
+        };
+        self.wall == wall && (along - self.at).abs() <= 0.5 * self.width.max(0.0) + 1e-9
+    }
+
+    /// Whether it covers the point `(x, y)` on `wall` at wall line `coord` (handles inner L/U walls).
+    pub fn covers_on_coord(&self, wall: Wall, coord: Option<f64>, room: RoomDims, x: f64, y: f64) -> bool {
+        if !self.covers(wall, x, y) {
+            return false;
+        }
+        match coord {
+            Some(c) => (self.wall_coord(room) - c).abs() <= 0.08,
+            None => true,
+        }
+    }
+
+    /// The panel's two ends in room coordinates (on its wall).
+    pub fn ends(&self, room: RoomDims) -> ((f64, f64), (f64, f64)) {
+        let (a, b) = (self.at - 0.5 * self.width, self.at + 0.5 * self.width);
+        let c = self.wall_coord(room);
+        match self.wall {
+            Wall::Left | Wall::Right => ((c, a), (c, b)),
+            Wall::Front | Wall::Back => ((a, c), (b, c)),
+        }
+    }
+}
+
+/// How the listening location is drawn on the floor plan and how it interacts with desks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SeatStyle {
+    /// Chair (1 seat) or sofa (3 / 5 seats): Auto-place keeps it clear of desks and other
+    /// blocking furniture.
+    #[default]
+    Seat,
+    /// Compact top-down head marker(s) centred on the listener's ears: may sit at or over a desk
+    /// when ear height is above the desk top.
+    Head,
+}
+
+impl SeatStyle {
+    pub const fn index(self) -> i32 {
+        match self {
+            SeatStyle::Seat => 0,
+            SeatStyle::Head => 1,
+        }
+    }
+
+    pub const fn from_index(i: i32) -> Self {
+        match i {
+            1 => SeatStyle::Head,
+            _ => SeatStyle::Seat,
+        }
+    }
+
+    pub const fn is_head(self) -> bool {
+        matches!(self, SeatStyle::Head)
+    }
+}

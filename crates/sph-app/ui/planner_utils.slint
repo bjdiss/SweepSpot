@@ -1,6 +1,6 @@
 // Shared formatting helpers and small visual primitives for the Room planner.
 
-import { Theme, TipArea } from "widgets.slint";
+import { Theme, Overline, InfoTip, TipArea } from "widgets.slint";
 
 export global PlannerFmt {
     // Clamp `v` into `[lo, hi]`.
@@ -106,5 +106,73 @@ export component PlannerSpinner inherits Rectangle {
         stroke-line-cap: round;
         transform-rotation: root.phase;
         commands: "M 8 2 A 6 6 0 0 1 14 8";
+    }
+}
+
+// Reusable manual-collapse section header (overline + optional InfoTip + optional right badge).
+export component CollapsibleHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> info-tip;
+    in property <string> badge;
+    in property <color> badge-color: Theme.muted;
+    in-out property <bool> collapsed: false;
+
+    spacing: 5px;
+
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        background: chev-touch.has-hover ? Theme.line : transparent;
+        animate background { duration: 100ms; }
+
+        Path {
+            width: 8.5px;
+            height: 8.5px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            stroke: chev-touch.has-hover ? Theme.text : Theme.muted;
+            stroke-width: 1.6px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: root.collapsed
+                ? "M 3.5 2 L 7 5 L 3.5 8"
+                : "M 2 3.5 L 5 7 L 8 3.5";
+        }
+
+        chev-touch := TipArea {
+            tip: root.collapsed ? "Expand " + root.title : "Collapse " + root.title;
+            mouse-cursor: pointer;
+            clicked => { root.collapsed = !root.collapsed; }
+        }
+    }
+
+    Rectangle {
+        width: lbl.preferred-width;
+        height: 18px;
+        lbl := Overline {
+            text: root.title;
+            vertical-alignment: center;
+            height: parent.height;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.collapsed = !root.collapsed; }
+        }
+    }
+
+    if root.info-tip != "": VerticalLayout {
+        alignment: center;
+        InfoTip { text: root.info-tip; }
+    }
+
+    Rectangle { horizontal-stretch: 1; }
+
+    if root.badge != "": Text {
+        text: root.badge;
+        font-size: 10px;
+        font-weight: 650;
+        color: root.badge-color;
+        vertical-alignment: center;
     }
 }

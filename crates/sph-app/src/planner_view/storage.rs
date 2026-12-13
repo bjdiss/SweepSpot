@@ -121,6 +121,14 @@ impl SavedPlanner {
         self.area_index = self.area_index.clamp(0, 2);
         self.eq_index = self.eq_index.clamp(0, 2);
         self.layout.area = self.area_index as u8;
+        for w in &mut self.layout.seat_weights {
+            if !w.is_finite() || *w < 0.0 {
+                *w = 0.0;
+            }
+        }
+        if self.layout.seat_weights.iter().all(|&w| w <= 1e-9) {
+            self.layout.seat_weights = sph_core::seat_weights::DEFAULT_SEAT_WEIGHTS;
+        }
         self.layout.eq = EqPlan::from_index(self.eq_index);
         self.layout.bass_shelf_db = if self.layout.bass_shelf_db.is_finite() {
             self.layout.bass_shelf_db.clamp(0.0, 10.0)

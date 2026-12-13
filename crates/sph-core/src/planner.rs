@@ -12,10 +12,13 @@
 
 #[path = "planner_bass.rs"]
 mod planner_bass;
+#[path = "planner_objects.rs"]
+mod planner_objects;
 #[path = "planner_sub.rs"]
 mod planner_sub;
 
-pub use planner_bass::PlannerBassContext;
+pub use planner_bass::{PlannerBassComponent, PlannerBassContext, SeatSpread};
+pub use planner_objects::{ObjectKind, Panel, RoomObject, SeatStyle, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M};
 pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 
 use crate::channels::Role;
@@ -49,6 +52,10 @@ fn default_bass_shelf_db() -> f64 {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_seat_weights() -> [f64; 5] {
+    crate::seat_weights::DEFAULT_SEAT_WEIGHTS
 }
 const NORM_LO_HZ: f64 = 40.0;
 const NORM_HI_HZ: f64 = 160.0;
@@ -159,264 +166,6 @@ impl PlannedSpeaker {
     }
 }
 
-/// Furniture and other things in the room the plan has to work around.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ObjectKind {
-    Bed,
-    Desk,
-    /// A sideboard, bookcase, TV stand, wardrobe…
-    Cabinet,
-    /// A door and the floor its swing needs.
-    Door,
-    /// A rug: things can stand on it; it softens floor reflections that land on it.
-    Rug,
-    /// A sofa or armchair: the seat may be on it, speakers keep off it.
-    Sofa,
-}
-
-impl ObjectKind {
-    pub const ALL: [ObjectKind; 6] =
-        [ObjectKind::Bed, ObjectKind::Desk, ObjectKind::Cabinet, ObjectKind::Door, ObjectKind::Rug, ObjectKind::Sofa];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            ObjectKind::Bed => "Bed",
-            ObjectKind::Desk => "Desk",
-            ObjectKind::Cabinet => "Cabinet",
-            ObjectKind::Door => "Door",
-            ObjectKind::Rug => "Rug",
-            ObjectKind::Sofa => "Sofa",
-        }
-    }
-
-    /// Typical size (along the room's width, along its length), m.
-    pub const fn default_size(self) -> (f64, f64) {
-        match self {
-            ObjectKind::Bed => (1.6, 2.0),
-            ObjectKind::Desk => (1.2, 0.6),
-            ObjectKind::Cabinet => (1.0, 0.45),
-            ObjectKind::Door => (0.9, 0.9),
-            ObjectKind::Rug => (2.0, 1.4),
-            ObjectKind::Sofa => (2.0, 0.9),
-        }
-    }
-
-    /// Typical height (its top above the floor), m; 0 for a door (only its swing is drawn).
-    pub const fn default_height(self) -> f64 {
-        match self {
-            ObjectKind::Bed => 0.55,
-            ObjectKind::Desk => 0.75,
-            ObjectKind::Cabinet => 0.9,
-            ObjectKind::Door => 0.0,
-            ObjectKind::Rug => 0.01,
-            ObjectKind::Sofa => 0.85,
-        }
-    }
-
-    /// Whether its height can be set (furniture: not a door's swing or a rug).
-    pub const fn has_height(self) -> bool {
-        !matches!(self, ObjectKind::Door | ObjectKind::Rug)
-    }
-
-    /// Whether speakers must stay off it (everything but a rug).
-    pub const fn blocks(self) -> bool {
-        !matches!(self, ObjectKind::Rug)
-    }
-
-    /// Whether the seat must stay off it (a rug or a sofa is where you sit).
-    pub const fn blocks_seat(self) -> bool {
-        !matches!(self, ObjectKind::Rug | ObjectKind::Sofa)
-    }
-}
-
-/// A rectangular object on the floor, edges parallel to the walls.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RoomObject {
-    pub kind: ObjectKind,
-    /// Left edge (distance from the left wall), m.
-    pub x: f64,
-    /// Front edge (distance from the front wall), m.
-    pub y: f64,
-    /// Size along the room's width, m.
-    pub w: f64,
-    /// Size along the room's length, m.
-    pub d: f64,
-    /// Height of its top above the floor, m; 0 = the kind's typical height
-    /// ([`RoomObject::height`]).
-    #[serde(default)]
-    pub h: f64,
-    /// Temporarily disabled (greyed out): kept on the plan so the user can toggle it back on,
-    /// but ignored by Auto-place, heatmaps, line-of-sight, reflections and 3D acoustics.
-    #[serde(default)]
-    pub disabled: bool,
-}
-
-/// Lowest and highest height an object can be given, m.
-pub const OBJECT_HEIGHT_RANGE_M: (f64, f64) = (0.1, 2.6);
-
-impl RoomObject {
-    /// A `kind` of its typical size with its centre at `(cx, cy)`.
-    pub fn new(kind: ObjectKind, cx: f64, cy: f64) -> Self {
-        let (w, d) = kind.default_size();
-        Self { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }
-    }
-
-    /// Whether this object is active (not disabled).
-    pub const fn is_active(&self) -> bool {
-        !self.disabled
-    }
-
-    /// Whether this object currently blocks speakers (active and its kind blocks).
-    pub const fn blocks_speakers(&self) -> bool {
-        !self.disabled && self.kind.blocks()
-    }
-
-    /// Whether this object currently blocks the listening seat (active and its kind blocks the seat).
-    pub const fn blocks_seat(&self) -> bool {
-        !self.disabled && self.kind.blocks_seat()
-    }
-
-    /// Whether this object currently blocks the listening location at ear height `seat_z`
-    /// under `seat_style`.
-    ///
-    /// In [`SeatStyle::Head`] mode, a desk whose top is below the listener's ears does not block
-    /// the head (you can sit right at or over a desk while Auto-place still keeps speakers off it).
-    pub fn blocks_seat_for(&self, seat_z: f64, seat_style: SeatStyle) -> bool {
-        if !self.blocks_seat() {
-            return false;
-        }
-        if seat_style.is_head() && self.kind == ObjectKind::Desk && seat_z > self.height() {
-            return false;
-        }
-        true
-    }
-
-    /// Height of its top above the floor, m (the kind's typical height unless set).
-    pub fn height(&self) -> f64 {
-        if self.kind.has_height() && self.h.is_finite() && self.h > 0.0 {
-            self.h.clamp(OBJECT_HEIGHT_RANGE_M.0, OBJECT_HEIGHT_RANGE_M.1)
-        } else {
-            self.kind.default_height()
-        }
-    }
-
-    pub fn centre(&self) -> (f64, f64) {
-        (self.x + 0.5 * self.w, self.y + 0.5 * self.d)
-    }
-
-    /// Signed distance from `(px, py)` to the object, m: positive outside, negative inside.
-    pub fn gap(&self, px: f64, py: f64) -> f64 {
-        let (cx, cy) = self.centre();
-        let dx = (px - cx).abs() - 0.5 * self.w;
-        let dy = (py - cy).abs() - 0.5 * self.d;
-        if dx > 0.0 || dy > 0.0 {
-            dx.max(0.0).hypot(dy.max(0.0))
-        } else {
-            dx.max(dy)
-        }
-    }
-
-    /// The same object kept inside `room` (shrunk only if it does not fit inside any wing).
-    pub fn clamped(&self, room: RoomDims) -> Self {
-        let (x, y, w, d) = room.clamp_rect(self.x, self.y, self.w, self.d);
-        let max_h = room.min_ceiling_over_rect(x, y, x + w, y + d);
-        let h = if self.h.is_finite() { self.h.clamp(0.0, max_h) } else { 0.0 };
-        Self { kind: self.kind, x, y, w, d, h, disabled: self.disabled }
-    }
-}
-
-/// An absorbing panel on a wall, where first reflections land.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Panel {
-    pub wall: Wall,
-    /// Its centre along the wall, m (from the front wall on a side wall, from the left wall on
-    /// the front and back walls).
-    pub at: f64,
-    /// Its width along the wall, m.
-    pub width: f64,
-    /// Optional fixed coordinate of the wall line (`x` for Left/Right, `y` for Front/Back), m.
-    /// `None` means the outer bounding wall (`0`, `width`, or `length`).
-    #[serde(default)]
-    pub coord: Option<f64>,
-}
-
-/// Width of a panel added at a reflection point, m (covers it with room to spare for small
-/// speaker moves).
-pub const PANEL_WIDTH_M: f64 = 0.6;
-
-impl Panel {
-    /// Fixed wall-line coordinate (`x` for Left/Right, `y` for Front/Back) in `room`.
-    pub fn wall_coord(&self, room: RoomDims) -> f64 {
-        self.coord.unwrap_or(match self.wall {
-            Wall::Left | Wall::Front => 0.0,
-            Wall::Right => room.width,
-            Wall::Back => room.length,
-        })
-    }
-
-    /// Whether it covers the point `(x, y)` of `wall` (on an outer wall).
-    pub fn covers(&self, wall: Wall, x: f64, y: f64) -> bool {
-        let along = match wall {
-            Wall::Left | Wall::Right => y,
-            Wall::Front | Wall::Back => x,
-        };
-        self.wall == wall && (along - self.at).abs() <= 0.5 * self.width.max(0.0) + 1e-9
-    }
-
-    /// Whether it covers the point `(x, y)` on `wall` at wall line `coord` (handles inner L/U walls).
-    pub fn covers_on_coord(&self, wall: Wall, coord: Option<f64>, room: RoomDims, x: f64, y: f64) -> bool {
-        if !self.covers(wall, x, y) {
-            return false;
-        }
-        match coord {
-            Some(c) => (self.wall_coord(room) - c).abs() <= 0.08,
-            None => true,
-        }
-    }
-
-    /// The panel's two ends in room coordinates (on its wall).
-    pub fn ends(&self, room: RoomDims) -> ((f64, f64), (f64, f64)) {
-        let (a, b) = (self.at - 0.5 * self.width, self.at + 0.5 * self.width);
-        let c = self.wall_coord(room);
-        match self.wall {
-            Wall::Left | Wall::Right => ((c, a), (c, b)),
-            Wall::Front | Wall::Back => ((a, c), (b, c)),
-        }
-    }
-}
-
-/// How the listening location is drawn on the floor plan and how it interacts with desks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SeatStyle {
-    /// Chair (1 seat) or sofa (3 / 5 seats): Auto-place keeps it clear of desks and other
-    /// blocking furniture.
-    #[default]
-    Seat,
-    /// Compact top-down head marker(s) centred on the listener's ears: may sit at or over a desk
-    /// when ear height is above the desk top.
-    Head,
-}
-
-impl SeatStyle {
-    pub const fn index(self) -> i32 {
-        match self {
-            SeatStyle::Seat => 0,
-            SeatStyle::Head => 1,
-        }
-    }
-
-    pub const fn from_index(i: i32) -> Self {
-        match i {
-            1 => SeatStyle::Head,
-            _ => SeatStyle::Seat,
-        }
-    }
-
-    pub const fn is_head(self) -> bool {
-        matches!(self, SeatStyle::Head)
-    }
-}
-
 /// Everything the planner knows about a room and what is in it.
 ///
 /// Missing fields default (an older or hand-written file still loads).
@@ -436,6 +185,10 @@ pub struct Layout {
     /// Listening area judged: 0 one seat, 1 a three-seat sofa (the seat and one seat either
     /// side, [`SEAT_PITCH_M`] apart), 2 five seats in a row.
     pub area: u8,
+    /// Relative importance weights for the listening seats `[Center, Left, Right, FarL, FarR]`.
+    /// Normalized over the active `area` seats; equal by default.
+    #[serde(default = "default_seat_weights")]
+    pub seat_weights: [f64; 5],
     /// Mains/sub crossover when a sub is present (LR24), Hz.
     pub crossover_hz: f64,
     /// Automatically pick the optimal crossover frequency (50–120 Hz) for the current layout.
@@ -577,6 +330,7 @@ impl Layout {
             seat_style: SeatStyle::Seat,
             speakers,
             area: 1,
+            seat_weights: default_seat_weights(),
             crossover_hz: 80.0,
             auto_crossover: false,
             crossover_mode: CrossoverFilterMode::Lr24Both,
@@ -948,8 +702,23 @@ impl Layout {
         }
     }
 
-    /// A new `kind` object of its typical size where [`Layout::spot_for_object`] puts it.
+    /// A new `kind` object of its typical size placed smartly for this layout.
     pub fn new_object(&self, kind: ObjectKind) -> RoomObject {
+        if kind.is_treatment() {
+            let room = safe_room(self.room);
+            let seat = room.clamp(self.seat, 0.05);
+            let obstacles = direct_obstacles(room, &self.objects);
+            let refls = compute_reflections(room, seat, &self.speakers, &self.panels, &self.objects, &obstacles);
+            let (seats, n_seats) = layout_points(room, self);
+            return crate::treatment::new_treatment_object(
+                room,
+                kind,
+                &refls,
+                &self.objects,
+                &self.speakers,
+                &seats[..n_seats],
+            );
+        }
         let (w, d) = self.object_size(kind);
         let (cx, cy) = self.spot_for_object(kind);
         RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }.clamped(self.room)
@@ -1620,9 +1389,14 @@ pub struct OccludedSpeaker {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Analysis {
     pub scores: Scores,
-    /// Predicted bass response at the seat (power average over the listening area), 1/6-octave
-    /// smoothed, on a log grid from 20 to 250 Hz: (Hz, dB), mean level over 40–160 Hz at 0 dB.
+    /// Predicted bass response at the seat (weighted power average over the listening area),
+    /// 1/6-octave smoothed, on a log grid from 20 to 250 Hz: (Hz, dB), mean over 40–160 Hz at 0 dB.
     pub curve: Vec<(f64, f64)>,
+    /// Per-component predicted bass curves (each main speaker and subwoofer separately) on the
+    /// same 20–250 Hz grid and 0 dB reference, for live per-component inspection while planning.
+    pub bass_components: Vec<PlannerBassComponent>,
+    /// Multi-seat min/max bass envelope `(lo, hi)` when 2+ weighted seats are active.
+    pub seat_spread: Option<SeatSpread>,
     /// User's preference target curve on the same 20–250 Hz grid: (Hz, dB), mean over 40–160 Hz at
     /// 0 dB so it overlays directly on [`Analysis::curve`].
     pub target_curve: Vec<(f64, f64)>,
@@ -2000,10 +1774,15 @@ struct RoomKernel {
 }
 
 impl RoomKernel {
-    fn new(room: RoomDims, rt60_s: f64, grid: &BassGrid) -> Self {
+    fn for_layout(room: RoomDims, layout: &Layout, grid: &BassGrid) -> Self {
+        Self::new_with_objects(room, layout.rt60_s, &layout.objects, grid)
+    }
+
+    fn new_with_objects(room: RoomDims, rt60_s: f64, objects: &[RoomObject], grid: &BassGrid) -> Self {
         let room = safe_room(room);
         let rt60 = safe_rt60(rt60_s);
-        let model = ModalModel::new(room, MODAL_MAX_HZ, rt60, SPEED_OF_SOUND);
+        let mut model = ModalModel::new(room, MODAL_MAX_HZ, rt60, SPEED_OF_SOUND);
+        crate::treatment::apply_modal_damping(&mut model, objects);
         let n_modes = model.modes.len();
         let nx_count = model.ix_count();
         let ny_count = model.iy_count();
@@ -2057,6 +1836,7 @@ fn target_roughness_quality(rough_db: f64) -> f64 {
 fn score_from_powers(
     area_power: &[f64; FINE_POINTS],
     point_curves: &[[f64; OUT_POINTS]],
+    seat_weights: &[f64],
     eq: EqPlan,
     target_db: &[f64; OUT_POINTS],
     has_sub: bool,
@@ -2067,30 +1847,8 @@ fn score_from_powers(
     let rough_db = bass_target_roughness(&area_db[sr.clone()], &target_db[sr.clone()], eq);
     let bass_01 = target_roughness_quality(rough_db);
 
-    let consistency_01 = if point_curves.len() >= 2 {
-        let p = point_curves.len() as f64;
-        let inv_p = 1.0 / p;
-        let inv_pm1 = 1.0 / (p - 1.0);
-        let mut var_sum = 0.0;
-        let n_f = (sr.end - sr.start).max(1) as f64;
-        for i in sr {
-            let mut mean = 0.0;
-            for c in point_curves {
-                mean += c[i];
-            }
-            mean *= inv_p;
-            let mut sq = 0.0;
-            for c in point_curves {
-                let d = c[i] - mean;
-                sq += d * d;
-            }
-            var_sum += sq * inv_pm1;
-        }
-        let spread_db = (var_sum / n_f).sqrt();
-        Some(ramp(spread_db, 1.5, 6.0))
-    } else {
-        None
-    };
+    let consistency_01 = crate::seat_weights::weighted_spread_db(point_curves, seat_weights, sr)
+        .map(|spread_db| ramp(spread_db, 1.5, 6.0));
 
     (bass_01, rough_db, consistency_01, area_db)
 }
@@ -2564,10 +2322,13 @@ fn wall_name(wall: Wall) -> &'static str {
 /// bounded mirror-image method on each wall segment with non-convex occlusion checking.
 /// Whether the 3D segment `a → b` is blocked by any furniture obstacle (lowering any obstacle's
 /// top below an endpoint inside it, e.g. the sofa under the listening seat).
-fn segment_blocked_by_obstacles(a: Point3, b: Point3, obstacles: &[DirectObstacle]) -> bool {
+fn segment_blocked_by_obstacles(a: Point3, b: Point3, obstacles: &[DirectObstacle], skip_obj: Option<usize>) -> bool {
     let pa = [a.x, a.y, a.z];
     let pb = [b.x, b.y, b.z];
     for ob in obstacles {
+        if skip_obj == Some(ob.object) {
+            continue;
+        }
         let mut hi = ob.hi;
         for p in [pa, pb] {
             if p[0] > ob.lo[0] && p[0] < hi[0] && p[1] > ob.lo[1] && p[1] < hi[1] && p[2] > ob.lo[2] && p[2] < hi[2] {
@@ -2591,6 +2352,7 @@ fn compute_reflections(
     seat: Point3,
     speakers: &[PlannedSpeaker],
     panels: &[Panel],
+    objects: &[RoomObject],
     obstacles: &[DirectObstacle],
 ) -> Vec<Reflection> {
     let mut out = Vec::new();
@@ -2641,16 +2403,18 @@ fn compute_reflections(
             if bounce.z < -1e-5 || bounce.z > room.ceiling_height_at(x, y) + 1e-5 {
                 continue;
             }
-            // Furniture occlusion on either leg of the reflection path.
-            if segment_blocked_by_obstacles(s, bounce, obstacles)
-                || segment_blocked_by_obstacles(bounce, seat, obstacles)
+            let wall = wall_from_side(seg.side);
+            let treat_obj = crate::treatment::covers_wall_reflection(room, objects, wall, seg.coord(), x, y, bounce.z);
+            // Furniture occlusion on either leg of the reflection path (ignoring a wall treatment covering this bounce).
+            if segment_blocked_by_obstacles(s, bounce, obstacles, treat_obj)
+                || segment_blocked_by_obstacles(bounce, seat, obstacles, treat_obj)
             {
                 continue;
             }
             let (ix, iy) = seg.reflect_xy(seat.x, seat.y);
             let image = Point3::new(ix, iy, seat.z);
-            let wall = wall_from_side(seg.side);
-            let treated = panels.iter().any(|p| p.covers_on_coord(wall, Some(seg.coord()), room, x, y));
+            let treated =
+                treat_obj.is_some() || panels.iter().any(|p| p.covers_on_coord(wall, Some(seg.coord()), room, x, y));
             let path = s.dist(&image);
             let extra_m = (path - direct).max(0.0);
             out.push(Reflection {
@@ -3231,7 +2995,7 @@ pub fn analyze(layout: &Layout) -> Analysis {
     let room = safe_room(layout.room);
     let seat = room.clamp(layout.seat, 0.05);
     let grid = BassGrid::new();
-    let kernel = RoomKernel::new(room, layout.rt60_s, &grid);
+    let kernel = RoomKernel::for_layout(room, layout, &grid);
 
     let (pts_arr, n_pts) = layout_points(room, layout);
     let pts = &pts_arr[..n_pts];
@@ -3255,6 +3019,21 @@ pub fn analyze(layout: &Layout) -> Analysis {
         .zip(&area_db)
         .map(|(&f, &db)| (f, if layout.speakers.is_empty() { 0.0 } else { db - norm_mean }))
         .collect();
+    let seat_spread = (!layout.speakers.is_empty()).then_some(sub_res.seat_spread_raw).flatten().map(|(lo, hi)| {
+        let lo_v = grid.out.iter().zip(&lo).map(|(&f, &db)| (f, db - norm_mean)).collect();
+        let hi_v = grid.out.iter().zip(&hi).map(|(&f, &db)| (f, db - norm_mean)).collect();
+        (lo_v, hi_v)
+    });
+    let bass_components = planner_bass::compute_planner_components(
+        &kernel,
+        layout,
+        pts,
+        eff_xo,
+        &sub_res.alignments,
+        &target_db,
+        norm_mean,
+        &grid,
+    );
     let target_curve: Vec<(f64, f64)> = grid.out.iter().zip(&target_db).map(|(&f, &db)| (f, db)).collect();
 
     let obstacles = direct_obstacles(room, &layout.objects);
@@ -3276,7 +3055,7 @@ pub fn analyze(layout: &Layout) -> Analysis {
         })
         .collect();
 
-    let reflections = compute_reflections(room, seat, &layout.speakers, &layout.panels, &obstacles);
+    let reflections = compute_reflections(room, seat, &layout.speakers, &layout.panels, &layout.objects, &obstacles);
     let floor_reflections = compute_floor_reflections(room, seat, &layout.speakers, &layout.objects);
 
     let b_lo = if layout.crossover_mode == CrossoverFilterMode::MainsFullRange {
@@ -3353,10 +3132,13 @@ pub fn analyze(layout: &Layout) -> Analysis {
         &occluded,
     );
 
-    let schroeder_hz = 2000.0 * (safe_rt60(layout.rt60_s) / room.volume()).sqrt();
+    let eff_rt60 = crate::treatment::effective_lf_rt60(&kernel.model);
+    let schroeder_hz = 2000.0 * (eff_rt60 / room.volume()).sqrt();
     Analysis {
         scores,
         curve,
+        bass_components,
+        seat_spread,
         target_curve,
         stereo_angle_deg,
         distance_diff_m,
@@ -3633,7 +3415,7 @@ fn heatmap_seat(layout: &Layout, room: RoomDims, xs: &[f64], ys: &[f64], cancel:
     let ny = ys.len();
     let seat = room.clamp(layout.seat, 0.05);
     let grid = BassGrid::new();
-    let kernel = RoomKernel::new(room, layout.rt60_s, &grid);
+    let kernel = RoomKernel::for_layout(room, layout, &grid);
 
     if cancel.load(Ordering::Relaxed) {
         return None;
@@ -3790,7 +3572,7 @@ fn heatmap_seat(layout: &Layout, room: RoomDims, xs: &[f64], ys: &[f64], cancel:
                 let mut pt_pw = [0.0; FINE_POINTS];
                 let mut area_pw = [0.0; FINE_POINTS];
                 let mut pt_curves = [[0.0; OUT_POINTS]; 5];
-                let inv_pts = 1.0 / n_area as f64;
+                let seat_w = crate::seat_weights::normalize(layout.seat_weights, n_area);
 
                 for local_j in 0..rows_in_chunk {
                     if cancel.load(Ordering::Relaxed) {
@@ -3840,16 +3622,24 @@ fn heatmap_seat(layout: &Layout, room: RoomDims, xs: &[f64], ys: &[f64], cancel:
                             } else {
                                 eval_x_power(&c_re[yi], &c_im[yi], nx_count, wx, None, None, &mut pt_pw);
                             }
+                            let w_pt = seat_w[pi];
                             for f in 0..FINE_POINTS {
-                                area_pw[f] += pt_pw[f] * inv_pts;
+                                area_pw[f] += pt_pw[f] * w_pt;
                             }
                             if n_area > 1 {
                                 pt_curves[pi] = smooth_sixth_oct(&pt_pw);
                             }
                         }
 
-                        let (bass_01, _, consistency_01, _) =
-                            score_from_powers(&area_pw, &pt_curves[..n_area], eq, target_db_ref, has_sub, grid_ref);
+                        let (bass_01, _, consistency_01, _) = score_from_powers(
+                            &area_pw,
+                            &pt_curves[..n_area],
+                            &seat_w[..n_area],
+                            eq,
+                            target_db_ref,
+                            has_sub,
+                            grid_ref,
+                        );
                         let image_01 = lr.map(|(lp, rp)| image_from_lr(room, cell, lp, rp, obstacles_ref).0);
                         let los_01 =
                             direct_los_factor(room, cell, &layout.speakers, |k| layout.speakers[k].pos, obstacles_ref);
@@ -4009,7 +3799,7 @@ fn heatmap_seat_general(
                 let mut pt_pw = [0.0; FINE_POINTS];
                 let mut area_pw = [0.0; FINE_POINTS];
                 let mut pt_curves = [[0.0; OUT_POINTS]; 5];
-                let inv_pts = 1.0 / n_area as f64;
+                let seat_w = crate::seat_weights::normalize(layout.seat_weights, n_area);
 
                 for local_j in 0..rows_in_chunk {
                     if cancel.load(Ordering::Relaxed) {
@@ -4043,15 +3833,23 @@ fn heatmap_seat_general(
                             } else {
                                 eval_x_power(b_re_ref, b_im_ref, n_basis, &basis_buf, None, None, &mut pt_pw);
                             }
+                            let w_pt = seat_w[pi];
                             for f in 0..FINE_POINTS {
-                                area_pw[f] += pt_pw[f] * inv_pts;
+                                area_pw[f] += pt_pw[f] * w_pt;
                             }
                             if np > 1 {
                                 pt_curves[pi] = smooth_sixth_oct(&pt_pw);
                             }
                         }
-                        let (bass_01, _, consistency_01, _) =
-                            score_from_powers(&area_pw, &pt_curves[..np], eq, target_db_ref, has_sub, grid);
+                        let (bass_01, _, consistency_01, _) = score_from_powers(
+                            &area_pw,
+                            &pt_curves[..np],
+                            &seat_w[..np],
+                            eq,
+                            target_db_ref,
+                            has_sub,
+                            grid,
+                        );
                         let image_01 = lr.map(|(lp, rp)| image_from_lr(room, cell, lp, rp, obstacles_ref).0);
                         let los_01 =
                             direct_los_factor(room, cell, &layout.speakers, |k| layout.speakers[k].pos, obstacles_ref);
@@ -4158,7 +3956,7 @@ fn heatmap_speaker(
     let partner_at = |x: f64, y: f64| reflect(mseat, maxis, Point3::new(x, y, mz));
 
     let grid = BassGrid::new();
-    let kernel = RoomKernel::new(room, layout.rt60_s, &grid);
+    let kernel = RoomKernel::for_layout(room, layout, &grid);
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
@@ -4428,7 +4226,7 @@ fn heatmap_speaker(
                     let mut pt_pw = [0.0; FINE_POINTS];
                     let mut area_pw = [0.0; FINE_POINTS];
                     let mut pt_curves = [[0.0; OUT_POINTS]; 5];
-                    let inv_pts = 1.0 / n_pts as f64;
+                    let seat_w = crate::seat_weights::normalize(layout.seat_weights, n_pts);
 
                     for local_j in 0..rows_in_chunk {
                         if cancel.load(Ordering::Relaxed) {
@@ -4578,16 +4376,24 @@ fn heatmap_speaker(
                                         pt_pw[f] = p_re[f] * p_re[f] + p_im[f] * p_im[f];
                                     }
                                 }
+                                let w_pt = seat_w[pi];
                                 for f in 0..FINE_POINTS {
-                                    area_pw[f] += pt_pw[f] * inv_pts;
+                                    area_pw[f] += pt_pw[f] * w_pt;
                                 }
                                 if n_pts > 1 {
                                     pt_curves[pi] = smooth_sixth_oct(&pt_pw);
                                 }
                             }
 
-                            let (bass_01, _, consistency_01, _) =
-                                score_from_powers(&area_pw, &pt_curves[..n_pts], eq, target_db_ref, has_sub, grid_ref);
+                            let (bass_01, _, consistency_01, _) = score_from_powers(
+                                &area_pw,
+                                &pt_curves[..n_pts],
+                                &seat_w[..n_pts],
+                                eq,
+                                target_db_ref,
+                                has_sub,
+                                grid_ref,
+                            );
 
                             let pos_of = |idx: usize| -> Point3 {
                                 if idx == index {
@@ -4884,7 +4690,7 @@ fn heatmap_speaker_general(
                     let mut pt_pw = [0.0; FINE_POINTS];
                     let mut area_pw = [0.0; FINE_POINTS];
                     let mut pt_curves = [[0.0; OUT_POINTS]; 5];
-                    let inv_pts = 1.0 / n_pts as f64;
+                    let seat_w = crate::seat_weights::normalize(layout.seat_weights, n_pts);
 
                     for local_j in 0..rows_in_chunk {
                         if cancel.load(Ordering::Relaxed) {
@@ -5002,16 +4808,24 @@ fn heatmap_speaker_general(
                                         pt_pw[f] = p_re[f] * p_re[f] + p_im[f] * p_im[f];
                                     }
                                 }
+                                let w_pt = seat_w[pi];
                                 for f in 0..FINE_POINTS {
-                                    area_pw[f] += pt_pw[f] * inv_pts;
+                                    area_pw[f] += pt_pw[f] * w_pt;
                                 }
                                 if n_pts > 1 {
                                     pt_curves[pi] = smooth_sixth_oct(&pt_pw);
                                 }
                             }
 
-                            let (bass_01, _, consistency_01, _) =
-                                score_from_powers(&area_pw, &pt_curves[..n_pts], eq, target_db_ref, has_sub, grid);
+                            let (bass_01, _, consistency_01, _) = score_from_powers(
+                                &area_pw,
+                                &pt_curves[..n_pts],
+                                &seat_w[..n_pts],
+                                eq,
+                                target_db_ref,
+                                has_sub,
+                                grid,
+                            );
                             let pos_of = |idx: usize| -> Point3 {
                                 if idx == index {
                                     p_new
@@ -5087,7 +4901,8 @@ fn heatmap_frequency(
     let freq = if hz.is_finite() { hz.clamp(10.0, 500.0) } else { 60.0 };
     let f_max = MODAL_MAX_HZ.max(freq * 1.35).min(600.0);
     let rt60 = safe_rt60(layout.rt60_s);
-    let model = ModalModel::new(room, f_max, rt60, SPEED_OF_SOUND);
+    let mut model = ModalModel::new(room, f_max, rt60, SPEED_OF_SOUND);
+    crate::treatment::apply_modal_damping(&mut model, &layout.objects);
     let seat = room.clamp(layout.seat, 0.05);
 
     if !model.is_separable_xy() {
@@ -5980,7 +5795,7 @@ pub fn optimize(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> Opt
 fn optimize_diagonal(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> Option<Layout> {
     let room = safe_room(layout.room);
     let grid = BassGrid::new();
-    let kernel = RoomKernel::new(room, layout.rt60_s, &grid);
+    let kernel = RoomKernel::for_layout(room, layout, &grid);
     let groups = classify_speakers(layout);
     let a = layout.mirror_axis();
     let lv = left_of(a);
@@ -6147,7 +5962,7 @@ fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> O
 
     let room = safe_room(layout.room);
     let grid = BassGrid::new();
-    let kernel = RoomKernel::new(room, layout.rt60_s, &grid);
+    let kernel = RoomKernel::for_layout(room, layout, &grid);
     let groups = classify_speakers(layout);
 
     let base_score = if movable_clear_of_objects(layout, room, what) {
@@ -6694,7 +6509,7 @@ mod tests {
     fn kernel_matches_modal_model_transfer() {
         let room = living_room();
         let grid = BassGrid::new();
-        let kernel = RoomKernel::new(room, 0.4, &grid);
+        let kernel = RoomKernel::new_with_objects(room, 0.4, &[], &grid);
         let sp = Point3::new(1.1, 0.8, 1.0);
         let rcv = Point3::new(2.25, 3.72, 1.1);
         let h_ref = kernel.model.transfer(&kernel.model.shapes(&sp), &kernel.model.shapes(&rcv), &grid.fine);

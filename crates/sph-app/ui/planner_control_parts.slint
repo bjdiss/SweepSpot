@@ -1,0 +1,298 @@
+// Reusable left-rail controls for the Room planner: numeric dimension fields (with Escape revert),
+// preset chips, and the interactive "Aim at" mini room orientation picker.
+
+import { Theme, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+
+export component DimField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> tip;
+    in property <string> value;
+    in property <string> unit-override;
+    in property <color> dot-color: transparent;
+    out property <string> text <=> edit.text;
+    out property <bool> editing <=> edit.has-focus;
+    out property <bool> hovered: lbl-tip.has-hover || box-tip.has-hover;
+    out property <bool> active: edit.has-focus || lbl-tip.has-hover || box-tip.has-hover;
+    private property <bool> dirty;
+    callback commit();
+    callback active-changed(bool);
+
+    changed active => { root.active-changed(self.active); }
+
+    spacing: 3px;
+
+    changed value => {
+        if (!edit.has-focus) {
+            edit.text = root.value;
+        }
+    }
+    init => { edit.text = root.value; }
+
+    Rectangle {
+        height: lbl-row.preferred-height;
+
+        lbl-row := HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+
+            if root.dot-color != transparent: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: root.dot-color;
+                }
+            }
+
+            Text {
+                text: root.label;
+                font-size: 9.5px;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: edit.has-focus
+                    ? (root.dot-color != transparent ? root.dot-color : Theme.accent)
+                    : Theme.muted;
+                animate color { duration: 120ms; }
+            }
+        }
+
+        lbl-tip := TipArea {
+            tip: root.tip;
+            enabled: root.tip != "";
+            mouse-cursor: help;
+        }
+    }
+
+    Rectangle {
+        height: 29px;
+        border-radius: 7px;
+        background: edit.has-focus ? Theme.card : Theme.sunken;
+        border-width: 1px;
+        border-color: edit.has-focus
+            ? (root.dot-color != transparent ? root.dot-color : Theme.accent)
+            : box-tip.has-hover && root.dot-color != transparent ? root.dot-color.with-alpha(0.65) : Theme.line-strong;
+        animate background, border-color { duration: 120ms; }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 5px;
+            spacing: 2px;
+
+            FocusScope {
+                horizontal-stretch: 1;
+                min-width: 22px;
+                key-pressed(event) => {
+                    if (event.text == Key.Escape && edit.has-focus) {
+                        root.dirty = false;
+                        edit.text = root.value;
+                        edit.clear-focus();
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                edit := TextInput {
+                    width: parent.width;
+                    height: parent.height;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    single-line: true;
+                    selection-background-color: Theme.accent.with-alpha(0.35);
+                    vertical-alignment: center;
+                    edited => { root.dirty = true; }
+                    accepted => {
+                        root.dirty = false;
+                        self.clear-focus();
+                        root.commit();
+                        edit.text = root.value;
+                    }
+                }
+            }
+
+            Text {
+                text: root.unit-override != "" ? root.unit-override : Planner.length-unit;
+                font-size: 10px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+        }
+
+        box-tip := TipArea {
+            tip: root.tip;
+            enabled: !edit.has-focus;
+            mouse-cursor: MouseCursor.text;
+            clicked => {
+                edit.focus();
+                edit.select-all();
+            }
+        }
+    }
+
+    changed editing => {
+        if (!self.editing) {
+            if (root.dirty) {
+                root.dirty = false;
+                root.commit();
+            }
+            edit.text = root.value;
+        }
+    }
+}
+
+export component PresetChip inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> compact;
+    in property <string> icon-commands;
+    callback clicked();
+
+    height: root.compact ? 30px : 28px;
+    border-radius: 7px;
+    background: touch.pressed
+        ? Theme.accent-soft
+        : touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line;
+    animate background, border-color { duration: 110ms; }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 8px : 9px;
+        padding-right: 8px;
+        spacing: 7px;
+        alignment: root.compact ? center : start;
+
+        if root.icon-commands != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: touch.has-hover ? Theme.accent : Theme.faint;
+                stroke-width: 1.5px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.icon-commands;
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 11.5px;
+            font-weight: 550;
+            color: touch.has-hover ? Theme.text : Theme.text.with-alpha(0.88);
+            vertical-alignment: center;
+            horizontal-alignment: root.compact ? center : left;
+            overflow: elide;
+            horizontal-stretch: root.compact ? 0 : 1;
+        }
+    }
+
+    touch := TipArea {
+        tip: root.tip != "" ? root.tip : root.text;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component AnchorTarget inherits Rectangle {
+    in property <bool> active;
+    in property <bool> corner;
+    in property <string> tip;
+    callback clicked();
+
+    width: root.corner ? 18px : 26px;
+    height: root.corner ? 18px : 12px;
+    border-radius: root.corner ? 9px : 6px;
+    background: root.active
+        ? Theme.accent
+        : touch.pressed ? Theme.accent-soft : touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1.5px;
+    border-color: root.active || touch.has-hover ? Theme.accent : Theme.line-strong;
+    drop-shadow-blur: touch.has-hover ? 6px : 0px;
+    drop-shadow-color: Theme.dark ? #00000055 : #0f172a22;
+    animate background, border-color, drop-shadow-blur { duration: 110ms; }
+
+    Rectangle {
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.active ? Theme.card : touch.has-hover ? Theme.accent : Theme.faint;
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AnchorPicker inherits Rectangle {
+    in property <int> current;
+    in property <float> room-w;
+    in property <float> room-l;
+    callback picked(int);
+
+    property <float> aspect: Math.max(0.2, root.room-w) / Math.max(0.2, root.room-l);
+    property <length> box-w: Math.min(root.width - 30px, (root.height - 30px) * root.aspect);
+    property <length> box-h: root.box-w / root.aspect;
+    property <length> box-x: (root.width - root.box-w) / 2;
+    property <length> box-y: (root.height - root.box-h) / 2;
+    height: 118px;
+
+    Rectangle {
+        x: root.box-x;
+        y: root.box-y;
+        width: root.box-w;
+        height: root.box-h;
+        border-radius: 4px;
+        background: Theme.sunken;
+        border-width: 1.5px;
+        border-color: Theme.line-strong;
+
+        if Planner.has-cutout: Rectangle {
+            x: (Planner.cut-x0 / Math.max(0.5, root.room-w)) * parent.width;
+            y: (Planner.cut-y0 / Math.max(0.5, root.room-l)) * parent.height;
+            width: ((Planner.cut-x1 - Planner.cut-x0) / Math.max(0.5, root.room-w)) * parent.width;
+            height: ((Planner.cut-y1 - Planner.cut-y0) / Math.max(0.5, root.room-l)) * parent.height;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+        }
+
+        Text {
+            text: "front";
+            y: 5px;
+            font-size: 9px;
+            font-weight: 650;
+            letter-spacing: 0.4px;
+            color: Theme.faint;
+            horizontal-alignment: center;
+            width: parent.width;
+        }
+    }
+
+    for t[i] in [
+        { fx: 0.5, fy: 0.0, corner: false, tip: "Speakers along the front wall" },
+        { fx: 1.0, fy: 0.0, corner: true, tip: "Speakers across the front-right corner at 45°" },
+        { fx: 1.0, fy: 0.5, corner: false, tip: "Speakers along the right wall" },
+        { fx: 1.0, fy: 1.0, corner: true, tip: "Speakers across the back-right corner at 45°" },
+        { fx: 0.5, fy: 1.0, corner: false, tip: "Speakers along the back wall" },
+        { fx: 0.0, fy: 1.0, corner: true, tip: "Speakers across the back-left corner at 45°" },
+        { fx: 0.0, fy: 0.5, corner: false, tip: "Speakers along the left wall" },
+        { fx: 0.0, fy: 0.0, corner: true, tip: "Speakers across the front-left corner at 45°" },
+    ]: AnchorTarget {
+        property <bool> upright: !t.corner && t.fy == 0.5;
+        corner: t.corner;
+        width: t.corner ? 18px : self.upright ? 12px : 26px;
+        height: t.corner ? 18px : self.upright ? 26px : 12px;
+        x: root.box-x + t.fx * root.box-w - self.width / 2;
+        y: root.box-y + t.fy * root.box-h - self.height / 2;
+        active: root.current == i;
+        tip: t.tip;
+        clicked => { root.picked(i); }
+    }
+}

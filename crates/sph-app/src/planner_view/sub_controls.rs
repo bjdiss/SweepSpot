@@ -25,32 +25,51 @@ pub(super) struct SubPanelPatch {
     pub selected_hw: String,
 }
 
-pub(super) fn build_sub_panel(layout: &Layout, analysis: &Analysis, selected: Option<usize>) -> SubPanelPatch {
+pub(super) fn align_for_speaker(layout: &Layout, analysis: &Analysis, sp_idx: usize) -> PlannedSubAlignment {
+    let eff_fc = clamp_crossover_hz(analysis.effective_crossover_hz);
+    analysis.sub_alignments.iter().find(|a| a.speaker_index == sp_idx).copied().unwrap_or_else(|| {
+        let t = layout.speakers[sp_idx].sub_tune.clamped();
+        let d = layout.speakers[sp_idx].bass_pos().dist(&layout.seat);
+        let hw = SubHardwareReadout::compute(t.delay_ms, eff_fc, sph_core::SPEED_OF_SOUND, Some(d));
+        PlannedSubAlignment {
+            speaker_index: sp_idx,
+            delay_ms: t.delay_ms,
+            invert: t.invert,
+            gain_db: t.gain_db,
+            distance_m: d,
+            avr_distance_m: hw.avr_distance_m.unwrap_or(d),
+            phase_deg: hw.phase_deg,
+        }
+    })
+}
+
+pub(super) fn sub_card_fields(layout: &Layout, analysis: &Analysis, item_idx: usize) -> (bool, f32, f32, bool, String) {
+    let eff_fc = clamp_crossover_hz(analysis.effective_crossover_hz);
+    let sel_sp_idx = item_idx.checked_sub(1).filter(|&i| i < layout.speakers.len());
+    match sel_sp_idx {
+        Some(idx) if layout.speakers[idx].role.is_sub() => {
+            let al = align_for_speaker(layout, analysis, idx);
+            let hw = SubHardwareReadout::compute(al.delay_ms, eff_fc, sph_core::SPEED_OF_SOUND, Some(al.distance_m));
+            (true, al.delay_ms as f32, al.gain_db as f32, al.invert, hw.format_compact())
+        }
+        _ => (false, 0.0, 0.0, false, String::new()),
+    }
+}
+
+pub(super) fn build_sub_panel(
+    layout: &Layout,
+    analysis: &Analysis,
+    selected: Option<usize>,
+    is_selected: impl Fn(usize) -> bool,
+) -> SubPanelPatch {
     let eff_fc = clamp_crossover_hz(analysis.effective_crossover_hz);
     let sub_indices: Vec<usize> =
         layout.speakers.iter().enumerate().filter(|(_, s)| s.role.is_sub()).map(|(i, _)| i).collect();
     let has_subs = !sub_indices.is_empty();
 
-    let align_for = |sp_idx: usize| -> PlannedSubAlignment {
-        analysis.sub_alignments.iter().find(|a| a.speaker_index == sp_idx).copied().unwrap_or_else(|| {
-            let t = layout.speakers[sp_idx].sub_tune.clamped();
-            let d = layout.speakers[sp_idx].bass_pos().dist(&layout.seat);
-            let hw = SubHardwareReadout::compute(t.delay_ms, eff_fc, sph_core::SPEED_OF_SOUND, Some(d));
-            PlannedSubAlignment {
-                speaker_index: sp_idx,
-                delay_ms: t.delay_ms,
-                invert: t.invert,
-                gain_db: t.gain_db,
-                distance_m: d,
-                avr_distance_m: hw.avr_distance_m.unwrap_or(d),
-                phase_deg: hw.phase_deg,
-            }
-        })
-    };
-
     let mut items = Vec::with_capacity(sub_indices.len());
     for &sp_idx in &sub_indices {
-        let al = align_for(sp_idx);
+        let al = align_for_speaker(layout, analysis, sp_idx);
         let item_idx = 1 + sp_idx;
         let pol = if al.invert { " · 180°" } else { "" };
         let gain = if al.gain_db.abs() >= 0.05 { format!(" · {:+.1} dB", al.gain_db) } else { String::new() };
@@ -60,7 +79,7 @@ pub(super) fn build_sub_panel(layout: &Layout, analysis: &Analysis, selected: Op
             label: speaker_name(&layout.speakers, sp_idx).replace("Subwoofer", "Sub").into(),
             summary: summary.into(),
             color: speaker_color(&layout.speakers, sp_idx),
-            selected: selected == Some(item_idx),
+            selected: is_selected(item_idx),
         });
     }
 
@@ -80,15 +99,8 @@ pub(super) fn build_sub_panel(layout: &Layout, analysis: &Analysis, selected: Op
         "Manual".to_string()
     };
 
-    let sel_sp_idx = selected.and_then(|s| s.checked_sub(1)).filter(|&i| i < layout.speakers.len());
-    let (selected_is_sub, selected_delay_ms, selected_gain_db, selected_invert, selected_hw) = match sel_sp_idx {
-        Some(idx) if layout.speakers[idx].role.is_sub() => {
-            let al = align_for(idx);
-            let hw = SubHardwareReadout::compute(al.delay_ms, eff_fc, sph_core::SPEED_OF_SOUND, Some(al.distance_m));
-            (true, al.delay_ms as f32, al.gain_db as f32, al.invert, hw.format_compact())
-        }
-        _ => (false, 0.0, 0.0, false, String::new()),
-    };
+    let (selected_is_sub, selected_delay_ms, selected_gain_db, selected_invert, selected_hw) =
+        selected.map_or((false, 0.0, 0.0, false, String::new()), |idx| sub_card_fields(layout, analysis, idx));
 
     SubPanelPatch {
         has_subs,
@@ -139,9 +151,9 @@ pub(super) fn seed_manual_from_auto(c: &mut Controller) {
     c.layout.auto_align_subs = false;
 }
 
-fn edit_selected_sub(ctrl: &Rc<RefCell<Controller>>, mutate: impl FnOnce(&mut SubTune)) {
+pub(super) fn edit_sub_at_item(ctrl: &Rc<RefCell<Controller>>, item_idx: usize, mutate: impl FnOnce(&mut SubTune)) {
     commit_edit(ctrl, None, |c| {
-        let Some(sp_idx) = c.selected.and_then(|s| s.checked_sub(1)).filter(|&i| i < c.layout.speakers.len()) else {
+        let Some(sp_idx) = item_idx.checked_sub(1).filter(|&i| i < c.layout.speakers.len()) else {
             return false;
         };
         if !c.layout.speakers[sp_idx].role.is_sub() {
@@ -152,6 +164,13 @@ fn edit_selected_sub(ctrl: &Rc<RefCell<Controller>>, mutate: impl FnOnce(&mut Su
         c.layout.speakers[sp_idx].sub_tune = c.layout.speakers[sp_idx].sub_tune.clamped();
         true
     });
+}
+
+fn edit_selected_sub(ctrl: &Rc<RefCell<Controller>>, mutate: impl FnOnce(&mut SubTune)) {
+    let sel = ctrl.borrow().selection.primary();
+    if let Some(item_idx) = sel {
+        edit_sub_at_item(ctrl, item_idx, mutate);
+    }
 }
 
 pub(super) fn connect_sub_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {

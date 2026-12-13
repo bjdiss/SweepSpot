@@ -47,12 +47,14 @@ pub mod response;
 pub mod rng;
 pub mod room;
 pub mod score;
+pub mod seat_weights;
 pub mod sim;
 pub mod stereo_sub;
 pub mod sub_config;
 pub mod sum;
 pub mod sweep;
 pub mod timing;
+pub mod treatment;
 pub mod units;
 pub mod window;
 

@@ -15,7 +15,7 @@ Plan your room, measure with a USB microphone, and let the numbers say which pla
 [![Built with Slint](https://img.shields.io/badge/UI-Slint-2379f4?style=flat-square)](https://slint.dev)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-6b7280?style=flat-square)](LICENSE.md)
 
-[**Download**](#download) · [Features](#features) · [Quick start](#quick-start) · [Examples](#what-it-tells-you) · [Docs](#documentation) · [Build](#building-from-source)
+[**Download**](#download) · [Features](#features) · [Quick start](#quick-start) · [Examples](#what-it-tells-you) · [Docs](#documentation) · [Changelog](CHANGELOG.md) · [Build](#building-from-source)
 
 <br>
 
@@ -44,7 +44,7 @@ SweepSpot is a single portable executable: nothing to install, no DLLs to carry 
 | **Linux**<br><sub>x64</sub> | [sweepspot-linux-x64.tar.gz](https://github.com/edgesff/SweepSpot/releases/latest/download/sweepspot-linux-x64.tar.gz) | Talks to PulseAudio / PipeWire. Needs `libxkbcommon-x11-0`, `libfontconfig1` and OpenGL (every desktop install has them). |
 | **macOS**<br><sub>Apple Silicon</sub> | [sweepspot-macos-arm64.tar.gz](https://github.com/edgesff/SweepSpot/releases/latest/download/sweepspot-macos-arm64.tar.gz) | Not signed yet: run `xattr -d com.apple.quarantine sweepspot` once after unpacking. Asks for microphone access on the first measurement. |
 
-Checksums and earlier versions are on the [Releases page](https://github.com/edgesff/SweepSpot/releases). On an Intel Mac, [build from source](#building-from-source).
+Checksums, earlier versions, and release notes are on the [Releases page](https://github.com/edgesff/SweepSpot/releases) and in the [Changelog](CHANGELOG.md). On an Intel Mac, [build from source](#building-from-source).
 
 > [!TIP]
 > No measurement mic yet? Start it with `--demo` and try everything on a simulated room.

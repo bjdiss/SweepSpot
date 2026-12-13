@@ -10,8 +10,9 @@ export struct PlannerItem {
     // x, y (and every distance shown) are the item's reference point: the listener's ears for
     // the seat, the middle of the front baffle for a main speaker, the centre for a subwoofer.
     // 0 seat (listener + mic), 1 main speaker (L, R, C, surrounds, full range), 2 subwoofer,
-    // 3 furniture (bed, desk, cabinet, sofa), 4 rug, 5 door. Objects (3..5) are drawn under
-    // everything else; their x, y is their centre.
+    // 3 furniture (bed, desk, cabinet, sofa), 4 rug, 5 door, 6 soffit bass trap,
+    // 7 acoustic wall panel (5/10/15 cm). Objects (3..7) are drawn under everything else;
+    // their x, y is their centre.
     kind: int,
     // Short label drawn on the icon: "L", "R", "C", "Sub", "SL"… (seat: "").
     label: string,
@@ -153,6 +154,70 @@ export struct PlannerSubItem {
     selected: bool,
 }
 
+// One active bass component's live curve for per-component inspection inside the Room planner.
+export struct PlannerBassComp {
+    speaker-index: int,
+    label: string,
+    short-label: string,
+    color: color,
+    commands: string,
+    rough-text: string,
+    is-sub: bool,
+}
+
+// One listening seat's editable weight (in spatial left-to-right sofa order).
+export struct PlannerSeatWeight {
+    seat-index: int,
+    label: string,
+    percent-text: string,
+    percent: int,
+    is-center: bool,
+}
+
+// One selected item's editable properties card in the docked Properties side panel.
+export struct PlannerSelectedCard {
+    item-index: int,
+    kind: int,
+    title: string,
+    subtitle: string,
+    detail: string,
+    reference: string,
+    color: color,
+    collapsed: bool,
+    is-primary: bool,
+    removable: bool,
+    pinnable: bool,
+    pinned: bool,
+    disableable: bool,
+    disabled: bool,
+    rotatable: bool,
+    lock-x: bool,
+    lock-y: bool,
+    can-center-x: bool,
+    can-center-y: bool,
+    x-text: string,
+    y-text: string,
+    z-text: string,
+    depth-text: string,
+    label-0: string,
+    label-1: string,
+    label-2: string,
+    label-3: string,
+    tip-0: string,
+    tip-1: string,
+    tip-2: string,
+    tip-3: string,
+    kind-editable: bool,
+    kind-index: int,
+    woofer-text: string,
+    height-text: string,
+    is-sub: bool,
+    sub-delay-ms: float,
+    sub-gain-db: float,
+    sub-invert: bool,
+    sub-hw: string,
+}
+
 export global Planner {
     // ---- Room ----
     in-out property <float> room-w: 4.5;
@@ -215,7 +280,10 @@ export global Planner {
 
     // ---- Things on the plan ----
     in property <[PlannerItem]> items;
-    in property <int> selected: -1; // index into items, -1 none
+    in property <int> selected: -1; // primary selected index into items, -1 none
+    in property <[PlannerSelectedCard]> selected-cards: [];
+    in property <int> selected-count: 0;
+    in-out property <bool> properties-open: true;
     in property <[PlannerGuide]> guides;
     in property <[PlannerMarker]> markers;
     in property <[PlannerPanel]> panels;
@@ -305,6 +373,10 @@ export global Planner {
     in-out property <bool> show-reflections: true;
     in-out property <bool> show-ceiling: true; // ceiling slope contours, arrows & height tags on the plan
     in-out property <int> area-index: 1; // listening area: 0 seat, 1 three seats, 2 five
+    // Multi-seat bass weight preset: 0 Equal, 1 Center-weighted (50/25/25 or 40/20/10), 2 Sweet-spot (60/20/20 or 50/15/10), 3 Custom.
+    in-out property <int> seat-weight-preset: 0;
+    // Spatial left-to-right seat weights for active area (> 1 seat).
+    in property <[PlannerSeatWeight]> seat-weights: [];
     in-out property <int> seat-style-index: 0; // listening location icon: 0 chair/sofa, 1 head position
     in-out property <int> eq-index: 0; // 0 no EQ, 1 EQ cuts only, 2 full room EQ
     in-out property <int> bass-shelf-index: 4; // preference curve bass shelf: 0..=10 dB (synced with Settings)
@@ -319,13 +391,25 @@ export global Planner {
     // Predicted bass response at the seat, 20–250 Hz: Path commands in a 1000 × 300 view box,
     // x = 1000 · log(f/20) / log(250/20), y = 150 − 10 · dB (so ±15 dB fills the box).
     in property <string> curve-commands;
+    // Active primary curve color (Theme accent for Sum/All, or the soloed speaker's color).
+    in property <color> curve-color: #3b82f6;
     // Same frame: the response before the current drag / last change, drawn faded (or "").
     in property <string> curve-ghost-commands;
+    // Same frame: dashed combined Sum drawn behind a soloed single component for comparison.
+    in property <string> curve-sum-ref-commands;
+    // Same frame: subtle min–max envelope across weighted seats when 2+ seats are active.
+    in property <string> curve-spread-commands;
     // Same frame: user preference target curve and its ±3 dB band.
     in property <string> target-curve-commands;
     in property <string> target-band-commands;
     in property <string> target-curve-label; // "Harman +4 dB"
     in property <string> curve-caption; // "±3.1 dB vs +4 dB curve"
+    // Short badge clarifying single seat vs weighted multi-seat average ("3 seats · C 50% / L 25% / R 25%").
+    in property <string> bass-area-badge;
+    // Per-component curves for inspecting individual speakers/subs live inside the Room planner.
+    in property <[PlannerBassComp]> bass-components: [];
+    // 0 = Combined Sum, 1 = Sum + All components overlaid, >= 2 = solo component (index = mode - 2).
+    in-out property <int> bass-view-mode: 0;
 
     // ---- Room acoustics (3D simulation of everything above the bass) ----
     // Recomputed in the background after every change.
@@ -362,12 +446,33 @@ export global Planner {
     in-out property <bool> show-intro: true;
 
     // ---- Callbacks (view → Rust) ----
-    callback item-pressed(int); // selects it (and starts a drag)
+    callback item-pressed(int); // selects it (or keeps multi-selection if already selected) and starts a drag
+    callback item-toggle-select(int); // Ctrl/Shift+click or Properties chip: toggle item in multi-selection
+    callback item-focus(int); // promote item to primary focus (guides & Speaker-spot map)
+    callback select-all-items(); // select every item in the room
+    callback clear-selection(); // clear selection list
+    callback card-collapse-toggled(int); // manually collapse / expand one card in Properties panel
+    callback cards-collapse-all(bool); // manually collapse (true) or expand (false) all selected cards
     callback item-moved(int, float, float); // while dragging, item index and new x, y (metres)
     callback item-released(int, float, float); // drag finished (record undo step)
     callback background-clicked(); // deselect
     callback marker-clicked(int); // index into markers (kind 2: move the selected item there)
     callback remove-selected();
+    callback item-remove(int); // remove specific item from the room
+    // Exact position typed for a specific item in the Properties panel.
+    callback item-position-entered(int, string, string, string, string);
+    callback item-toggle-pin(int); // pin / unpin specific item (a mirrored pair together)
+    callback item-kind-chosen(int, bool); // true: main speaker is a tower
+    callback item-woofer-entered(int, string); // tower woofer height (current units)
+    callback item-height-entered(int, string); // furniture/treatment height (current units)
+    callback item-center(int, int); // (item_idx, axis: 0 X, 1 Y)
+    callback item-rotate(int); // swap width & depth of specific object around its centre
+    callback item-toggle-disable(int); // disable / re-enable specific object (never auto-collapses card)
+    callback item-toggle-axis-lock(int, int); // (item_idx, axis: 0 X, 1 Y)
+    callback item-sub-delay-changed(int, float);
+    callback item-sub-gain-changed(int, float);
+    callback item-sub-invert-toggled(int, bool);
+    callback item-sub-reset(int);
     // Exact position typed in the selection card: from left wall, from front wall, height,
     // cabinet depth (current units; "" depth for the seat).
     callback selected-position-entered(string, string, string, string);
@@ -382,7 +487,10 @@ export global Planner {
     callback nudge-selected(float, float); // nudge selected item by (dx_m, dy_m)
     callback bass-shelf-changed(int); // preference curve bass shelf changed (0..=10 dB)
     callback add-item(int); // 0 main speaker (Rust picks the role: L, R, C, …), 1 subwoofer
-    callback add-object(int); // 0 bed, 1 desk, 2 cabinet, 3 door, 4 rug, 5 sofa
+    callback add-object(int); // 0 bed, 1 desk, 2 cabinet, 3 door, 4 rug, 5 sofa, 6 soffit, 7 5cm, 8 10cm, 9 15cm
+    callback bass-view-changed(int); // 0 Sum, 1 All overlay, >= 2 solo component (mode - 2)
+    callback seat-weight-preset-picked(int); // 0 Equal, 1 Center 50%/40%, 2 Center 60%/50%
+    callback seat-weight-entered(int, string); // (canonical seat_index, typed percent)
     callback panel-clicked(int); // index into panels: take that panel away
     callback room-resized(float, float); // dragging the right / back wall, live (width, length)
     callback room-resize-done();

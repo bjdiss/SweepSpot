@@ -1,0 +1,172 @@
+// Multi-seat bass weight selector (presets + editable per-seat % in spatial left-to-right order).
+
+import { Theme, Segmented, InfoTip, TipArea } from "widgets.slint";
+import { Planner, PlannerSeatWeight } from "planner_api.slint";
+
+component SeatPctBox inherits VerticalLayout {
+    in property <PlannerSeatWeight> seat;
+    private property <bool> dirty;
+    callback commit(string);
+
+    spacing: 2px;
+    horizontal-stretch: 1;
+
+    changed seat => {
+        if (!edit.has-focus) {
+            edit.text = root.seat.percent-text;
+        }
+    }
+    init => { edit.text = root.seat.percent-text; }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 3px;
+        if root.seat.is-center: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: Theme.accent;
+            }
+        }
+        Text {
+            text: root.seat.label;
+            font-size: 9px;
+            font-weight: root.seat.is-center ? 750 : 600;
+            color: root.seat.is-center ? Theme.text : Theme.muted;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    Rectangle {
+        height: 25px;
+        border-radius: 6px;
+        background: edit.has-focus ? Theme.card : Theme.sunken;
+        border-width: 1px;
+        border-color: edit.has-focus
+            ? Theme.accent
+            : root.seat.is-center ? Theme.accent.with-alpha(0.40) : Theme.line-strong;
+        animate background, border-color { duration: 110ms; }
+
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 1px;
+
+            edit := TextInput {
+                horizontal-stretch: 1;
+                min-width: 16px;
+                font-size: 10.5px;
+                font-weight: 650;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                edited => { root.dirty = true; }
+                accepted => {
+                    root.dirty = false;
+                    self.clear-focus();
+                    root.commit(self.text);
+                    edit.text = root.seat.percent-text;
+                }
+            }
+
+            Text {
+                text: "%";
+                font-size: 9px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+        }
+
+        TipArea {
+            tip: "Weight for " + root.seat.label + " seat (0–100%). Other seats rescale proportionally so the total stays 100%.";
+            enabled: !edit.has-focus;
+            mouse-cursor: MouseCursor.text;
+            clicked => {
+                edit.focus();
+                edit.select-all();
+            }
+        }
+    }
+
+    property <bool> editing <=> edit.has-focus;
+    changed editing => {
+        if (!self.editing) {
+            if (root.dirty) {
+                root.dirty = false;
+                root.commit(edit.text);
+            }
+            edit.text = root.seat.percent-text;
+        }
+    }
+}
+
+export component SeatWeightsCard inherits Rectangle {
+    border-radius: 8px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 5px;
+            Text {
+                text: "SEAT WEIGHTS";
+                font-size: 9px;
+                font-weight: 800;
+                letter-spacing: 0.5px;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "How strongly each seat counts in the averaged bass curve, Bass score, Seat consistency, heatmaps, Auto-place, and Bass Graphs.\n\nExample: 50/25/25 gives the main center seat 50% weight and each side seat 25%. Type any custom % (0–100) to prioritize one seat or match asymmetric seating.";
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if Planner.seat-weight-preset == 3: Text {
+                text: "Custom";
+                font-size: 9px;
+                font-weight: 700;
+                color: Theme.accent;
+                vertical-alignment: center;
+            }
+        }
+
+        Segmented {
+            small: true;
+            items: Planner.area-index == 1
+                ? ["Equal", "50/25/25", "60/20/20"]
+                : ["Equal", "40/20/10", "50/15/10"];
+            tips: Planner.area-index == 1
+                ? [
+                    "Equal average across all 3 seats (33% each)",
+                    "Center seat 50%, Left 25%, Right 25%",
+                    "Center seat 60%, Left 20%, Right 20%"
+                ]
+                : [
+                    "Equal average across all 5 seats (20% each)",
+                    "Center 40%, inner sides 20% each, outer sides 10% each",
+                    "Center 50%, inner sides 15% each, outer sides 10% each"
+                ];
+            current: Planner.seat-weight-preset < 3 ? Planner.seat-weight-preset : -1;
+            changed(i) => { Planner.seat-weight-preset-picked(i); }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            for sw in Planner.seat-weights: SeatPctBox {
+                seat: sw;
+                commit(text) => { Planner.seat-weight-entered(sw.seat-index, text); }
+            }
+        }
+    }
+}

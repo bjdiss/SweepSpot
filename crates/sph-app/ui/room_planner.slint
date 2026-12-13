@@ -4,13 +4,14 @@
 import { Theme } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 import { PlannerControls } from "planner_controls.slint";
+import { PlannerPropertiesPanel } from "planner_properties.slint";
 import { PlannerCanvas } from "planner_canvas.slint";
 import { PlannerInspector } from "planner_inspector.slint";
 
 export component RoomPlanner inherits Rectangle {
     background: Theme.window;
-    // Narrower side panels on small windows, so the plan keeps a usable size.
-    property <bool> compact: root.width < 1180px;
+    // Narrower side panels on smaller windows so the floor plan keeps generous breathing room.
+    property <bool> compact: root.width < 1380px;
 
     HorizontalLayout {
         // ---- Left controls rail ----
@@ -25,28 +26,45 @@ export component RoomPlanner inherits Rectangle {
             horizontal-stretch: 0;
         }
 
+        // ---- Docked Selection Properties panel (to the right of left controls rail) ----
+        PlannerPropertiesPanel {
+            horizontal-stretch: 0;
+            compact: root.compact;
+        }
+
+        Rectangle {
+            width: 1px;
+            background: Theme.line;
+            horizontal-stretch: 0;
+        }
+
         // ---- Interactive canvas + keyboard shortcuts ----
         canvas-focus := FocusScope {
             horizontal-stretch: 1;
-            min-width: 300px;
+            min-width: 280px;
 
             focus-changed-event => {
                 if (!self.has-focus) {
                     canvas.shift-held = false;
                     canvas.alt-held = false;
+                    canvas.ctrl-held = false;
                 }
             }
 
             key-pressed(event) => {
                 canvas.shift-held = event.modifiers.shift || event.text == Key.Shift;
                 canvas.alt-held = event.modifiers.alt || event.text == Key.Alt;
+                canvas.ctrl-held = event.modifiers.control || event.text == Key.Control;
 
-                if (event.text == Key.Shift || event.text == Key.Alt) {
+                if (event.text == Key.Shift || event.text == Key.Alt || event.text == Key.Control) {
                     return reject;
                 }
 
-                if (event.text == Key.Delete || event.text == Key.Backspace) {
-                    if (Planner.selected >= 0 && Planner.selected-removable) {
+                if (event.modifiers.control && (event.text == "a" || event.text == "A")) {
+                    Planner.select-all-items();
+                    return accept;
+                } else if (event.text == Key.Delete || event.text == Key.Backspace) {
+                    if (Planner.selected-count > 0) {
                         Planner.remove-selected();
                         return accept;
                     }
@@ -60,7 +78,7 @@ export component RoomPlanner inherits Rectangle {
                         canvas.drag-axis-override = 0;
                         return accept;
                     }
-                    if (Planner.selected >= 0) {
+                    if (Planner.selected-count > 0 || Planner.selected >= 0) {
                         Planner.background-clicked();
                         return accept;
                     }
@@ -84,7 +102,7 @@ export component RoomPlanner inherits Rectangle {
                     if (canvas.is-dragging) {
                         canvas.drag-axis-override = canvas.drag-axis-override == 1 ? 0 : 1;
                         return accept;
-                    } else if (Planner.selected >= 0) {
+                    } else if (Planner.selected-count > 0) {
                         Planner.toggle-axis-lock(0);
                         return accept;
                     }
@@ -92,21 +110,21 @@ export component RoomPlanner inherits Rectangle {
                     if (canvas.is-dragging) {
                         canvas.drag-axis-override = canvas.drag-axis-override == 2 ? 0 : 2;
                         return accept;
-                    } else if (Planner.selected >= 0) {
+                    } else if (Planner.selected-count > 0) {
                         Planner.toggle-axis-lock(1);
                         return accept;
                     }
                 } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "r" || event.text == "R")) {
-                    if (Planner.selected >= 0 && Planner.selected-rotatable) {
+                    if (Planner.selected-count > 0) {
                         Planner.rotate-selected();
                         return accept;
                     }
                 } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "d" || event.text == "D")) {
-                    if (Planner.selected >= 0 && Planner.selected-disableable) {
+                    if (Planner.selected-count > 0) {
                         Planner.toggle-disable-selected();
                         return accept;
                     }
-                } else if (!event.modifiers.control && Planner.selected >= 0
+                } else if (!event.modifiers.control && Planner.selected-count > 0
                     && (event.text == Key.LeftArrow || event.text == Key.RightArrow
                         || event.text == Key.UpArrow || event.text == Key.DownArrow))
                 {
@@ -130,6 +148,7 @@ export component RoomPlanner inherits Rectangle {
             key-released(event) => {
                 canvas.shift-held = event.modifiers.shift && event.text != Key.Shift;
                 canvas.alt-held = event.modifiers.alt && event.text != Key.Alt;
+                canvas.ctrl-held = event.modifiers.control && event.text != Key.Control;
                 return reject;
             }
 

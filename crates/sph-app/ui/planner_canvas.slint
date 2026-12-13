@@ -9,7 +9,6 @@ import { Slider } from "std-widgets.slint";
 import { Theme, Icons, Tip, TipArea, Segmented } from "widgets.slint";
 import { Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerCeilingContour } from "planner_api.slint";
 import { PlannerFmt, PlannerSpinner, PlannerToggle } from "planner_utils.slint";
-import { SelectionCard } from "planner_selection_card.slint";
 
 // ---------------------------------------------------------------------------------------
 // Floor-plan item icons (unrotated local orientation: front faces DOWN, +y)
@@ -627,7 +626,9 @@ component FloatingMapBar inherits Rectangle {
 
             Segmented {
                 small: true;
-                items: ["Best seat", "Speaker spot", "Standing waves", "Clarity", "Off"];
+                items: root.max-w < 460px
+                    ? ["Seat", "Speaker", "Waves", "Clarity", "Off"]
+                    : ["Best seat", "Speaker spot", "Standing waves", "Clarity", "Off"];
                 tips: [
                     "Best seat: the placement score if the seat were at each point, speakers fixed. Green is better.",
                     "Speaker spot: the score if the selected speaker stood at each point (its mirrored partner follows). Select a speaker first.",
@@ -949,8 +950,8 @@ component IntroCoach inherits Rectangle {
         IntroStep {
             tint: Theme.accent;
             icon-commands: "M 9 2 L 9 16 M 2 9 L 16 9 M 6.5 4.5 L 9 2 L 11.5 4.5 M 6.5 13.5 L 9 16 L 11.5 13.5 M 4.5 6.5 L 2 9 L 4.5 11.5 M 13.5 6.5 L 16 9 L 13.5 11.5";
-            title: "Drag the seat, speakers, furniture and walls";
-            subtitle: "Items snap to room centre (hold Alt for free move). Hold Shift to drag along one line, or click an item to type values & math like 1.2/2 or 90cm.";
+            title: "Drag items & edit in the Properties panel";
+            subtitle: "Click items (or Ctrl+click for multiple) to edit values, sub alignment & toggles side-by-side in Properties without blocking the room. Hold Shift to lock a line, Alt for free move.";
         }
 
         IntroStep {
@@ -1003,6 +1004,7 @@ export component PlannerCanvas inherits Rectangle {
     callback request-focus();
     in-out property <bool> shift-held: false;
     in-out property <bool> alt-held: false;
+    in-out property <bool> ctrl-held: false;
     // Mid-drag axis override toggled by X/Y hotkeys: 0 none, 1 horizontal (X only), 2 vertical (Y only).
     in-out property <int> drag-axis-override: 0;
     out property <bool> is-dragging: root.drag-pressed;
@@ -2020,27 +2022,43 @@ export component PlannerCanvas inherits Rectangle {
                     property <float> cy: self.is-dragging && !Planner.has-cutout ? root.drag-y : it.y;
                     property <bool> rug: it.kind == 4;
                     property <bool> door: it.kind == 5;
+                    property <bool> soffit: it.kind == 6;
+                    property <bool> treat-panel: it.kind == 7;
+                    property <bool> treatment: self.soffit || self.treat-panel;
                     // Door hinge corner (angle): 0 top-left, 90 top-right, 180 bottom-right, 270 bottom-left.
                     property <bool> hinge-right: it.angle > 45 && it.angle < 225;
                     property <bool> hinge-bottom: it.angle > 135;
+                    // Guarantee thin 5/10/15 cm wall panels stay visible and easy to grab on the plan.
+                    property <length> raw-w: it.width * root.ppm;
+                    property <length> raw-h: it.depth * root.ppm;
+                    property <length> draw-w: self.treat-panel ? Math.max(8px, self.raw-w) : self.raw-w;
+                    property <length> draw-h: self.treat-panel ? Math.max(8px, self.raw-h) : self.raw-h;
                     property <float> pw: Math.max(1, self.width / 1px);
                     property <float> ph: Math.max(1, self.height / 1px);
                     property <float> hx: self.hinge-right ? self.pw : 0;
                     property <float> hy: self.hinge-bottom ? self.ph : 0;
 
-                    x: (self.cx - it.width / 2) * root.ppm;
-                    y: (self.cy - it.depth / 2) * root.ppm;
-                    width: it.width * root.ppm;
-                    height: it.depth * root.ppm;
+                    x: self.cx * root.ppm - self.draw-w / 2;
+                    y: self.cy * root.ppm - self.draw-h / 2;
+                    width: self.draw-w;
+                    height: self.draw-h;
                     opacity: it.disabled ? 0.46 : 1.0;
-                    border-radius: self.rug ? 7px : 4px;
+                    border-radius: self.rug ? 7px : self.treat-panel ? 2.5px : 4px;
                     background: it.disabled
                         ? Theme.sunken.with-alpha(Theme.dark ? 0.36 : 0.48)
                         : self.rug
                             ? Theme.gold.with-alpha(Theme.dark ? 0.16 : 0.20)
-                            : self.door ? Theme.card.with-alpha(0.45) : Theme.card.with-alpha(0.74);
-                    border-width: self.is-selected ? 2px : (it.disabled || self.rug || self.door) ? 0px : 1px;
-                    border-color: self.is-selected ? Theme.accent : obj-touch.has-hover ? Theme.accent.with-alpha(0.6) : Theme.line-strong;
+                            : self.soffit
+                                ? Theme.green.with-alpha(Theme.dark ? 0.26 : 0.22)
+                                : self.treat-panel
+                                    ? Theme.green.with-alpha(Theme.dark ? 0.46 : 0.38)
+                                    : self.door ? Theme.card.with-alpha(0.45) : Theme.card.with-alpha(0.74);
+                    border-width: self.is-selected ? 2px : (it.disabled || self.rug || self.door) ? 0px : self.treatment ? 1.4px : 1px;
+                    border-color: self.is-selected
+                        ? Theme.accent
+                        : obj-touch.has-hover
+                            ? Theme.accent.with-alpha(0.75)
+                            : self.treatment ? Theme.green.with-alpha(0.85) : Theme.line-strong;
                     drop-shadow-blur: (it.disabled || self.rug || self.door) ? 0px : 6px;
                     drop-shadow-color: Theme.dark ? #00000055 : #0f172a1f;
 
@@ -2094,11 +2112,28 @@ export component PlannerCanvas inherits Rectangle {
                         }
                     }
 
-                    Text {
+                    // Soffit bass trap: acoustic cross-hatching inside the square column.
+                    if obj.soffit && !it.disabled: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: Theme.green.with-alpha(0.55);
+                        stroke-width: 1.1px;
+                        MoveTo { x: 3; y: obj.ph - 3; }
+                        LineTo { x: obj.pw - 3; y: 3; }
+                        MoveTo { x: 3; y: 3; }
+                        LineTo { x: obj.pw - 3; y: obj.ph - 3; }
+                    }
+
+                    // Show text label when the box is large enough to read cleanly (always for furniture/soffit,
+                    // and for panels when wide enough).
+                    if !obj.treat-panel || obj.pw >= 26: Text {
                         text: it.disabled ? (it.label + " (off)") : it.label;
-                        font-size: 10px;
+                        font-size: obj.treatment ? 9px : 10px;
                         font-weight: 650;
-                        color: obj.is-selected ? Theme.accent : it.disabled ? Theme.faint : Theme.muted;
+                        color: obj.is-selected
+                            ? Theme.accent
+                            : it.disabled ? Theme.faint : obj.treatment ? Theme.green : Theme.muted;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         overflow: elide;
@@ -2118,6 +2153,10 @@ export component PlannerCanvas inherits Rectangle {
                         pointer-event(e) => {
                             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                                 root.request-focus();
+                                if (root.ctrl-held || root.shift-held) {
+                                    Planner.item-toggle-select(i);
+                                    return;
+                                }
                                 root.drag-index = i;
                                 root.drag-pressed = true;
                                 root.drag-moved = false;
@@ -2804,6 +2843,10 @@ export component PlannerCanvas inherits Rectangle {
                 pointer-event(e) => {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                         root.request-focus();
+                        if (root.ctrl-held || root.shift-held) {
+                            Planner.item-toggle-select(i);
+                            return;
+                        }
                         root.drag-index = i;
                         root.drag-pressed = true;
                         root.drag-moved = false;
@@ -2874,8 +2917,11 @@ export component PlannerCanvas inherits Rectangle {
             property <length> half-h: self.hit.kind == 0
                 ? (Planner.seat-style-index == 1 ? Math.max(16px, 0.16 * root.ppm) : Math.max(24px, 0.30 * root.ppm))
                 : Math.max(19px, 0.20 * root.ppm);
-            x: self.hit.x * root.ppm - self.width / 2;
-            y: self.hit.y * root.ppm - self.half-h - self.height - 7px;
+            property <length> raw-y: self.hit.y * root.ppm - self.half-h - self.height - 7px;
+            x: Math.max(4px, Math.min(floor.width - self.width - 4px, self.hit.x * root.ppm - self.width / 2));
+            y: self.raw-y < 4px
+                ? Math.min(floor.height - self.height - 4px, self.hit.y * root.ppm + self.half-h + 7px)
+                : self.raw-y;
             width: htip-lbl.preferred-width + 14px;
             height: htip-lbl.preferred-height + 6px;
             border-radius: 6px;
@@ -3465,6 +3511,7 @@ export component PlannerCanvas inherits Rectangle {
 
     // ---- Architectural scale bar ("1 m") in bottom-left ----
     scale-bar := Rectangle {
+        visible: Planner.map-mode == 4 || root.width >= 560px;
         property <float> meters: Planner.imperial
             ? (root.ppm > 200px ? 0.3048 : 0.9144)
             : (root.ppm > 200px ? 0.5 : 1.0);
@@ -3511,47 +3558,11 @@ export component PlannerCanvas inherits Rectangle {
         }
     }
 
-    // ---- Floating Selection Card (clamped inside canvas, clearing large furniture widths) ----
-    if Planner.selected >= 0
-        && Planner.selected < Planner.items.length
-        && Planner.selected-title != ""
-        && !root.drag-moved
-        && root.resize-mode == 0: SelectionCard {
-        property <PlannerItem> sel: Planner.items[Planner.selected];
-        property <length> anchor-x: root.floor-x + self.sel.x * root.ppm;
-        property <length> anchor-y: root.floor-y + self.sel.y * root.ppm;
-        property <length> clear-x: Math.max(36px, self.sel.width * 0.5 * root.ppm + 16px);
-        property <length> right-x: self.anchor-x + self.clear-x;
-        property <length> left-x: self.anchor-x - self.width - self.clear-x;
-
-        item-color: self.sel.color;
-        x: self.right-x + self.width <= root.width - 12px
-            ? self.right-x
-            : Math.max(12px, Math.min(root.width - self.width - 12px, self.left-x));
-        y: Math.max(
-            root.pad-top - 12px,
-            Math.min(
-                root.height - root.pad-bottom - self.height,
-                self.anchor-y - self.height / 2
-            )
-        );
-
-        close => {
-            root.request-focus();
-            Planner.background-clicked();
-        }
-        remove => {
-            root.hovered-index = -1;
-            root.request-focus();
-            Planner.remove-selected();
-        }
-    }
-
     // ---- Floating drag constraint / snap HUD pill ----
     if root.drag-moved: drag-hud := Rectangle {
         property <bool> constrained: root.active-drag-axis > 0 || root.snapped-center-x || root.snapped-center-y;
         property <string> hud-text: root.active-drag-axis == 3
-            ? "X & Y locked (unlock in card or press X / Y)"
+            ? "X & Y locked (unlock in Properties or press X / Y)"
             : (root.active-drag-axis == 1 ? "Horizontal line" : root.active-drag-axis == 2 ? "Vertical line" : "")
                 + (root.active-drag-axis > 0 && (root.snapped-center-x || root.snapped-center-y) ? " · " : "")
                 + (root.snapped-center-x && root.snapped-center-y

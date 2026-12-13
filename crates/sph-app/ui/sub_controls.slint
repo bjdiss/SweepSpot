@@ -204,28 +204,39 @@ export component SubCrossoverControl inherits VerticalLayout {
         }
     }
 
-    // Manual crossover frequency controls: stepper + custom Hz box + quick preset chips.
-    if !root.in-chain && !root.auto-enabled: VerticalLayout {
+    // Crossover frequency controls stay in place (never auto-collapse on Auto / In chain) so rows below never jump.
+    VerticalLayout {
         spacing: 5px;
+        opacity: root.in-chain ? 0.42 : root.auto-enabled ? 0.72 : 1.0;
 
         HorizontalLayout {
             spacing: 5px;
             StepBtn {
                 text: "−";
-                enabled: !root.disabled && root.freq-hz > 30;
-                tip: "Lower crossover by 5 Hz";
-                clicked => { root.set-freq-hz(Math.max(30, root.freq-hz - 5)); }
+                enabled: !root.disabled && !root.in-chain && (root.auto-enabled ? root.effective-hz : root.freq-hz) > 30;
+                tip: root.in-chain
+                    ? "Hardware crossover is active (In chain)"
+                    : "Lower crossover by 5 Hz" + (root.auto-enabled ? " (switches from Auto to Manual)" : "");
+                clicked => {
+                    let cur = root.auto-enabled ? root.effective-hz : root.freq-hz;
+                    root.set-freq-hz(Math.max(30, cur - 5));
+                }
             }
             HzInputBox {
-                freq-hz: root.freq-hz;
-                disabled: root.disabled;
+                freq-hz: root.auto-enabled ? root.effective-hz : root.freq-hz;
+                disabled: root.disabled || root.in-chain;
                 entered(t) => { root.freq-text-entered(t); }
             }
             StepBtn {
                 text: "+";
-                enabled: !root.disabled && root.freq-hz < 200;
-                tip: "Raise crossover by 5 Hz";
-                clicked => { root.set-freq-hz(Math.min(200, root.freq-hz + 5)); }
+                enabled: !root.disabled && !root.in-chain && (root.auto-enabled ? root.effective-hz : root.freq-hz) < 200;
+                tip: root.in-chain
+                    ? "Hardware crossover is active (In chain)"
+                    : "Raise crossover by 5 Hz" + (root.auto-enabled ? " (switches from Auto to Manual)" : "");
+                clicked => {
+                    let cur = root.auto-enabled ? root.effective-hz : root.freq-hz;
+                    root.set-freq-hz(Math.min(200, cur + 5));
+                }
             }
         }
 
@@ -235,10 +246,11 @@ export component SubCrossoverControl inherits VerticalLayout {
                 horizontal-stretch: 1;
                 height: 21px;
                 border-radius: 5px;
-                property <bool> is-cur: root.freq-hz == f;
+                property <int> shown-hz: root.auto-enabled ? root.effective-hz : root.freq-hz;
+                property <bool> is-cur: !root.in-chain && self.shown-hz == f;
                 background: self.is-cur
                     ? Theme.accent.with-alpha(Theme.dark ? 0.24 : 0.14)
-                    : (chip-t.has-hover && !root.disabled ? Theme.card-hover : Theme.sunken);
+                    : (chip-t.has-hover && !root.disabled && !root.in-chain ? Theme.card-hover : Theme.sunken);
                 border-width: 1px;
                 border-color: self.is-cur ? Theme.accent.with-alpha(0.65) : Theme.line;
                 Text {
@@ -250,28 +262,35 @@ export component SubCrossoverControl inherits VerticalLayout {
                     vertical-alignment: center;
                 }
                 chip-t := TipArea {
-                    tip: "Set crossover to " + f + " Hz";
-                    enabled: !root.disabled;
-                    mouse-cursor: root.disabled ? default : pointer;
+                    tip: root.in-chain
+                        ? "Hardware crossover is active (In chain)"
+                        : "Set crossover to " + f + " Hz" + (root.auto-enabled ? " (switches to Manual)" : "");
+                    enabled: !root.disabled && !root.in-chain;
+                    mouse-cursor: (root.disabled || root.in-chain) ? default : pointer;
                     clicked => { root.set-freq-hz(f); }
                 }
             }
         }
     }
 
-    // Filter topology: LR24 HP+LP vs Mains full-range (sub LPF only).
-    if !root.in-chain: Segmented {
-        small: true;
+    // Filter topology stays in place (dimmed when hardware In-chain is active).
+    Rectangle {
         height: 24px;
-        items: ["LR24 HP+LP", "Mains full-range"];
-        tips: [
-            "4th-order Linkwitz–Riley (24 dB/oct) high-pass on mains and low-pass on subwoofer (standard AVR / DSP bass management).",
-            "Main speakers play full-range (no high-pass filter) while the subwoofer uses a 24 dB/oct low-pass (typical stereo hi-fi amp + sub)."
-        ];
-        current: root.filter-mode;
-        changed(i) => {
-            if (!root.disabled) {
-                root.set-filter-mode(i);
+        opacity: root.in-chain ? 0.42 : 1.0;
+        Segmented {
+            width: parent.width;
+            height: 24px;
+            small: true;
+            items: ["LR24 HP+LP", "Mains full-range"];
+            tips: [
+                "4th-order Linkwitz–Riley (24 dB/oct) high-pass on mains and low-pass on subwoofer (standard AVR / DSP bass management).",
+                "Main speakers play full-range (no high-pass filter) while the subwoofer uses a 24 dB/oct low-pass (typical stereo hi-fi amp + sub)."
+            ];
+            current: root.filter-mode;
+            changed(i) => {
+                if (!root.disabled && !root.in-chain) {
+                    root.set-filter-mode(i);
+                }
             }
         }
     }

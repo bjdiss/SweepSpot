@@ -1,12 +1,12 @@
-<!-- ctxmap:v1 repo=SweepSpot files=79 over_loc=12 mode=single hash=c96f3facf05d updated=2026-12-13T08:43:04.215759Z -->
+<!-- ctxmap:v1 repo=SweepSpot files=86 over_loc=12 mode=single hash=f0745b1a93dc updated=2026-12-13T12:54:05.415699Z -->
 # Context Map
 
 > Managed by `ctxmap`. Update via `ctxmap set <path> "<summary>"`, `ctxmap rm <path>`, or `ctxmap touch <path>`.
 
 ## Module Graph
-- `crates/sph-app/` (25 files, 4 >600L)
+- `crates/sph-app/` (28 files, 4 >600L)
 - `crates/sph-audio/` (7 files)
-- `crates/sph-core/` (44 files, 8 >600L)
+- `crates/sph-core/` (48 files, 8 >600L)
 - `scripts/` (3 files)
 
 ## File Map
@@ -26,16 +26,19 @@
 - `measure_sub.rs` [351L] — Measure setup/results subwoofer UI synchronization, fast single-position re-assessment, and two-way Bass graphs sync helpers. `-> app.rs, model.rs, view.rs`
 - `model.rs` [550L] — Session domain model, position evaluation with per-position sub settings, linking, and statistical ranking. `-> session.rs`
 - `model_tests.rs` [287L] — Unit tests for session flow, linking, ranking, stereo-sub modes, and per-position sub override round-trips. `-> session.rs`
-- `planner_view.rs` [5767L!] — Room planner UI controller, canvas rendering, heatmap worker orchestration, and unit tests. `-> render.rs, planner_view/storage.rs, sub_controls.rs`
+- `planner_view.rs` [5601L!] — Room planner UI controller, multi-selection wiring, canvas items, live bass view, and background workers. `-> bass_panel.rs, render.rs, selection.rs, selection_actions.rs, planner_view/storage.rs, sub_controls.rs`
 - `session.rs` [296L] — Session file schema (.sphs) including per-position manual subwoofer alignment mode and per-sub delay/polarity/gain overrides. `<- app.rs, model.rs, model_tests.rs`
 - `settings.rs` [404L] — Persistent Measure settings including exact/custom crossover Hz, auto-crossover, crossover filter mode, and unit preferences. `<- app.rs, view.rs`
 - `storage.rs` [217L] — [auto] fn file, folder, is_portable, open_folder `<- build_info.rs`
 - `view.rs` [2083L!] — Measure UI view projections for positions, plots, receiver settings, insights, and subwoofer summaries. `-> app.rs, model.rs, session.rs, settings.rs`
 
 ### `crates/sph-app/src/planner_view/`
+- `bass_panel.rs` [363L] — Room planner inspector bass-view projection (Sum/All/solo component curves, seat spread), seat-weight UI helpers, and treatment descriptions. `<- planner_view.rs`
 - `render.rs` [545L] — [auto] defines RampInfo, WaveField, RenderedHeatmap; fn color_rgb, empty_buffer, empty_image, image_size `<- planner_view.rs`
-- `storage.rs` [150L] — Room planner layout persistence, history, and JSON export/import helpers. `<- planner_view.rs`
-- `sub_controls.rs` [306L] — Room planner subwoofer rail/card sync, callback handlers, and two-way Bass graphs sync helpers. `<- planner_view.rs`
+- `selection.rs` [350L] — Multi-selection state, manual card collapse tracking, and docked Properties panel card projection. `-> sub_controls.rs`
+- `selection_actions.rs` [485L] — Per-item and multi-selection editing helpers and Slint callbacks for the Room planner Properties panel. `-> selection.rs, sub_controls.rs`
+- `storage.rs` [158L] — Room planner layout persistence (including seat weights and treatment), history, and JSON export/import helpers. `<- planner_view.rs`
+- `sub_controls.rs` [325L] — Room planner subwoofer rail/card sync, per-item sub tuning callbacks, and Bass graphs two-way sync. `<- planner_view.rs, selection.rs, selection_actions.rs`
 
 ### `crates/sph-app/src/plot/`
 - `bass_impact.rs` [368L] — Bass Graphs lower plot builders for leave-one-out impact, coherent interference, and relative phase. `-> bass_overlay.rs`
@@ -58,7 +61,8 @@
 - `meter.rs` [298L] — [auto] defines MeterReading, InputMeter, Monitor; fn new, set_weighting, feed, set_error `-> devices.rs`
 
 ### `crates/sph-core/src/`
-- `acoustics.rs` [2177L!] — [auto] defines Material, Surface, Scene; fn object_material, object_absorption, obstacle_box, box_detour_m `-> channels.rs, planner.rs, rng.rs, room.rs, sim.rs, units.rs`
+- `acoustics.rs` [1708L!] — 3D room acoustics above the bass: ray tracing, early reflections, diffraction, and furniture/treatment absorption. `-> planner.rs, rng.rs, room.rs, sim.rs, units.rs`
+- `acoustics_tests.rs` [427L] — Unit tests for 3D ray-tracing acoustics, early reflections, diffraction, ceilings, and non-convex rooms. `-> channels.rs, planner.rs, room.rs`
 - `analysis.rs` [554L] — [auto] defines AnalysisSettings, AnalysisError, SpeakerCapture; fn capture, with_reference_last, analyze `-> deconv.rs, fft.rs, plan.rs, resample.rs, response.rs, timing.rs`
 - `assess.rs` [433L] — Measurement assessment options, per-speaker diagnostics, and full-band/bass scoring entry points. `-> analysis.rs, calibration.rs, channels.rs, groupdelay.rs, insights.rs, preference.rs`
 - `assess_system.rs` [285L] — Bass system combination supporting auto-crossover, LR24 HP+LP vs mains full-range topology, and manual per-sub overrides. `-> groupdelay.rs, insights.rs, response.rs, score.rs, sub_config.rs, sum.rs`
@@ -67,7 +71,7 @@
 - `bass_breakdown_tests.rs` [115L] — Unit tests for measured and planner bass breakdown summation, alignment, and overrides. `-> analysis.rs, assess.rs, channels.rs, insights.rs, resample.rs`
 - `calibration.rs` [190L] — [auto] defines CalibrationError, Calibration; fn load, parse, gain_db, fingerprint `<- assess.rs, bass_breakdown_measured.rs, chain.rs`
 - `chain.rs` [215L] — [auto] defines ProbeResult, ChainReport; fn evaluate, device_warnings `-> analysis.rs, calibration.rs, response.rs`
-- `channels.rs` [207L] — [auto] defines Role; fn index, from_index, name, short `<- acoustics.rs, assess.rs, bass_breakdown_measured.rs`
+- `channels.rs` [207L] — [auto] defines Role; fn index, from_index, name, short `<- acoustics_tests.rs, assess.rs, bass_breakdown_measured.rs`
 - `codec.rs` [142L] — [auto] fn base64_encode, base64_decode, serialize, deserialize
 - `crossover.rs` [461L] — Virtual crossover evaluator and recommender across candidate frequencies with LR24 HP+LP and mains full-range support. `-> assess.rs, insights.rs, response.rs, sub_config.rs, sum.rs`
 - `crossover_tests.rs` [315L] — Unit tests for crossover evaluation, auto-crossover, and mains full-range behavior. `-> analysis.rs, channels.rs, fft.rs, insights.rs, sum.rs`
@@ -78,28 +82,31 @@
 - `groupdelay.rs` [417L] — [auto] defines GroupDelay, TimeFrequencyMap, Ringing; fn group_delay, audibility_threshold_ms, at, time_frequency_map `-> fft.rs, filters.rs, resample.rs, response.rs`
 - `insights.rs` [775L!] — [auto] defines ReportOptions, Feature, HintKind; fn bass_grid, role, speaker, front_pair `-> analysis.rs, calibration.rs, channels.rs, groupdelay.rs, preference.rs, response.rs`
 - `level.rs` [429L] — [auto] defines LevelVerdict, LevelReading, Weighting; fn noise_program, noise_program_channels, message, from_levels `-> filters.rs, plan.rs, rng.rs, window.rs`
-- `lib.rs` [72L] — Root library exports for sph-core DSP, assessment, planner, and shared subwoofer configuration modules. `-> acoustics.rs, analysis.rs, assess.rs, bass_breakdown.rs, calibration.rs, chain.rs`
+- `lib.rs` [74L] — Root library exports for sph-core DSP, assessment, planner, seat weights, acoustic treatment, and subwoofer config modules. `-> acoustics.rs, analysis.rs, assess.rs, bass_breakdown.rs, calibration.rs, chain.rs`
 - `linking.rs` [339L] — [auto] defines SpeakerChange, Link, SplicedMeasurement; fn compare_channel_band, compare_channel, link, link_with_min_hz `-> analysis.rs, calibration.rs, resample.rs, response.rs`
 - `modal2d.rs` [912L!] — [auto] defines Mode2D, CrossSection2D; fn solve_cached, eval_into, eval, legendre_values `<- modal_fem.rs, room.rs`
 - `modal_fem.rs` [2122L!] — [auto] defines FloorMode2D, FloorModes2D, Mode3D; fn solve_cached, solve, eval_into, eval_one `-> modal2d.rs, room.rs`
 - `plan.rs` [394L] — [auto] defines PlanError, PlanSettings, Route; fn len, is_empty, duration_s, max_channel `-> sweep.rs`
-- `planner.rs` [8316L!] — Room acoustics planner model, modal analysis, heatmaps, and two-stage layout optimizer with subwoofer integration. `-> channels.rs, planner_bass.rs, planner_sub.rs, preference.rs, room.rs, score.rs`
-- `planner_bass.rs` [387L] — Room planner bass breakdown context sharing the exact planner subwoofer alignment and crossover engine. `-> bass_breakdown.rs, planner_sub.rs, score.rs, sub_config.rs, units.rs`
-- `planner_sub.rs` [526L] — Room planner per-sub coordinate-descent auto-alignment (delay/polarity/gain), auto-crossover search, and filter mode source factors. `-> room.rs, score.rs, sub_config.rs, sum.rs`
+- `planner.rs` [8131L!] — Room acoustics planner model, modal analysis with treatment damping, weighted multi-seat heatmaps, and layout optimizer. `-> channels.rs, planner_bass.rs, planner_objects.rs, planner_sub.rs, preference.rs, room.rs`
+- `planner_bass.rs` [538L] — Room planner per-component bass curves and breakdown context sharing weighted multi-seat modal alignment and crossover. `-> bass_breakdown.rs, planner_sub.rs, room.rs, score.rs, seat_weights.rs, sub_config.rs`
+- `planner_objects.rs` [312L] — Room planner furniture, acoustic treatment kinds (Soffit, 5/10/15 cm panels), wall panels, and seat style types. `-> room.rs`
+- `planner_sub.rs` [551L] — Room planner per-sub coordinate-descent auto-alignment, auto-crossover search, and weighted multi-seat bass evaluation. `-> room.rs, score.rs, sub_config.rs, sum.rs`
 - `preference.rs` [334L] — [auto] defines TargetCurve, PreferenceScore; fn harman, db_at, range_at, alignment_db `-> response.rs, window.rs`
 - `ranking.rs` [229L] — [auto] defines NoiseSample, Candidate, Verdict; fn pooled_sigma, from_pair, from_repeats, rank `-> rng.rs`
 - `resample.rs` [146L] — [auto] fn resample, fractional_impulse `<- analysis.rs, bass_breakdown_tests.rs, groupdelay.rs`
 - `response.rs` [150L] — [auto] defines Spectrum; fn log_grid, window_ir, from_ir, from_power `-> calibration.rs, fft.rs, window.rs`
 - `rng.rs` [37L] — [auto] defines Rng; fn new, next_u64, uniform, range `<- acoustics.rs, level.rs, ranking.rs`
 - `room.rs` [2868L!] — [auto] defines Point3, SlopeWall, CutoutCorner; fn dist, len, is_constant_x, coord `-> modal2d.rs, modal_fem.rs, response.rs, score.rs, sum.rs`
-- `score.rs` [373L] — [auto] defines EqPlan, EarlyReflections, TonalFit; fn bass_low_edge_hz, ringing_quality, roughness_quality, ramp `<- assess_system.rs, planner.rs, planner_bass.rs`
+- `score.rs` [373L] — [auto] defines EqPlan, EarlyReflections, TonalFit; fn bass_low_edge_hz, ringing_quality, roughness_quality, ramp `<- assess_system.rs, planner_bass.rs, planner_sub.rs`
+- `seat_weights.rs` [297L] — Multi-seat bass averaging weights, presets (50/25/25%, etc.), proportional percentage editing, and weighted spread metrics. `-> planner.rs, room.rs`
 - `sim.rs` [840L!] — [auto] defines SimSpeaker, SharedSubSim, SimRoom; fn ir_seconds_for, typical, with_roles, stereo_shared_sub `-> channels.rs, fft.rs, filters.rs, plan.rs, resample.rs, rng.rs`
 - `stereo_sub.rs` [677L!] — [auto] defines StereoSubKind, SharedSubDetection, SeparateSubError; fn index, from_index, is_active, detect_shared_sub `-> analysis.rs, fft.rs, insights.rs, response.rs, sum.rs, timing.rs`
 - `sub_config.rs` [215L] — Shared subwoofer crossover topology, per-sub tune clamping/transfer factor, custom Hz parsing, and AVR/phase hardware readouts. `<- assess_system.rs, crossover.rs, planner_bass.rs`
 - `sum.rs` [509L] — Linkwitz-Riley crossover filtering, coherent channel summation, and +/-15 ms subwoofer delay/polarity/gain alignment. `-> analysis.rs, fft.rs, preference.rs, resample.rs, response.rs`
 - `sweep.rs` [114L] — [auto] defines SweepSpec, Sweep; fn timing_chirp, synchronized, len, is_empty `-> window.rs`
 - `timing.rs` [163L] — [auto] defines PeakEstimate; fn abs_argmax, analytic_envelope, parabolic_offset, refine_peak `-> fft.rs, resample.rs, window.rs`
-- `units.rs` [548L] — [auto] fn set_imperial, imperial, len, short `<- acoustics.rs, planner_bass.rs`
+- `treatment.rs` [496L] — Acoustic treatment physics (soffit bass traps and 5/10/15 cm porous panels), Morse-Ingard modal damping, 3D exposure, and smart wall/corner placement. `-> acoustics.rs, planner.rs, room.rs`
+- `units.rs` [548L] — [auto] fn set_imperial, imperial, len, short `<- acoustics.rs`
 - `window.rs` [48L] — [auto] fn fade_in, fade_out, tukey `<- level.rs, preference.rs, response.rs`
 
 ### `crates/sph-core/tests/`

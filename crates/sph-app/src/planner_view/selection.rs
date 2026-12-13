@@ -1,0 +1,350 @@
+//! Multi-selection state and docked Properties-panel card projection for the Room planner.
+
+use super::{build_selection_card_with_locks, item_count, object_index, seat_color, speaker_color, sub_controls};
+use crate::PlannerSelectedCard;
+use slint::Color;
+use sph_core::planner::{Analysis, Layout, ObjectKind};
+use sph_core::units;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct SelectionState {
+    items: Vec<usize>,
+    primary: Option<usize>,
+    collapsed: HashSet<usize>,
+}
+
+impl SelectionState {
+    #[cfg(test)]
+    pub fn single(idx: usize) -> Self {
+        Self { items: vec![idx], primary: Some(idx), collapsed: HashSet::new() }
+    }
+
+    pub fn primary(&self) -> Option<usize> {
+        self.primary
+    }
+
+    pub fn items(&self) -> &[usize] {
+        &self.items
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn contains(&self, idx: usize) -> bool {
+        self.items.contains(&idx)
+    }
+
+    pub fn is_collapsed(&self, idx: usize) -> bool {
+        self.collapsed.contains(&idx)
+    }
+
+    pub fn select_single(&mut self, idx: usize) {
+        self.items.clear();
+        self.items.push(idx);
+        self.primary = Some(idx);
+    }
+
+    /// Plain press on canvas: preserve multi-selection when pressing an already-selected item.
+    pub fn press_item(&mut self, idx: usize) {
+        if self.items.contains(&idx) {
+            self.primary = Some(idx);
+        } else {
+            self.select_single(idx);
+        }
+    }
+
+    pub fn toggle_item(&mut self, idx: usize) {
+        if let Some(pos) = self.items.iter().position(|&x| x == idx) {
+            self.items.remove(pos);
+            if self.primary == Some(idx) {
+                self.primary = self.items.last().copied();
+            }
+        } else {
+            self.items.push(idx);
+            self.primary = Some(idx);
+        }
+    }
+
+    pub fn focus_item(&mut self, idx: usize) {
+        if !self.items.contains(&idx) {
+            self.items.push(idx);
+        }
+        self.primary = Some(idx);
+    }
+
+    pub fn select_all(&mut self, count: usize) {
+        self.items = (0..count).collect();
+        if !self.primary.is_some_and(|p| p < count) {
+            self.primary = self.items.first().copied();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.items.clear();
+        self.primary = None;
+    }
+
+    pub fn toggle_collapsed(&mut self, idx: usize) {
+        if !self.collapsed.remove(&idx) {
+            self.collapsed.insert(idx);
+        }
+    }
+
+    pub fn set_all_collapsed(&mut self, collapsed: bool) {
+        if collapsed {
+            for &idx in &self.items {
+                self.collapsed.insert(idx);
+            }
+        } else {
+            for &idx in &self.items {
+                self.collapsed.remove(&idx);
+            }
+        }
+    }
+
+    pub fn clamp_to_count(&mut self, count: usize) {
+        self.items.retain(|&i| i < count);
+        self.collapsed.retain(|&i| i < count);
+        if self.primary.is_some_and(|p| p >= count || !self.items.contains(&p)) {
+            self.primary = self.items.last().copied();
+        }
+    }
+
+    pub fn on_item_inserted(&mut self, at: usize) {
+        for i in &mut self.items {
+            if *i >= at {
+                *i += 1;
+            }
+        }
+        if let Some(p) = &mut self.primary {
+            if *p >= at {
+                *p += 1;
+            }
+        }
+        let old = std::mem::take(&mut self.collapsed);
+        for i in old {
+            self.collapsed.insert(if i >= at { i + 1 } else { i });
+        }
+    }
+
+    pub fn on_item_removed(&mut self, removed: usize) {
+        self.items.retain(|&i| i != removed);
+        for i in &mut self.items {
+            if *i > removed {
+                *i -= 1;
+            }
+        }
+        self.primary = match self.primary {
+            Some(p) if p == removed => self.items.last().copied(),
+            Some(p) if p > removed => Some(p - 1),
+            other => other,
+        };
+        let old = std::mem::take(&mut self.collapsed);
+        for i in old {
+            if i < removed {
+                self.collapsed.insert(i);
+            } else if i > removed {
+                self.collapsed.insert(i - 1);
+            }
+        }
+    }
+}
+
+fn item_kind_and_color(layout: &Layout, idx: usize) -> (i32, Color) {
+    if idx == 0 {
+        return (0, seat_color());
+    }
+    if let Some(k) = object_index(layout, idx) {
+        let o = layout.objects[k];
+        let kind = match o.kind {
+            ObjectKind::Rug => 4,
+            ObjectKind::Door => 5,
+            ObjectKind::Soffit => 6,
+            ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 7,
+            _ => 3,
+        };
+        let color = if o.kind.is_treatment() {
+            Color::from_rgb_u8(16, 185, 129)
+        } else if o.kind == ObjectKind::Rug {
+            Color::from_rgb_u8(217, 119, 6)
+        } else {
+            Color::from_rgb_u8(100, 116, 139)
+        };
+        return (kind, color);
+    }
+    let sp_idx = idx - 1;
+    let kind = layout.speakers.get(sp_idx).map_or(1, |sp| if sp.role.is_sub() { 2 } else { 1 });
+    (kind, speaker_color(&layout.speakers, sp_idx))
+}
+
+fn item_subtitle(layout: &Layout, idx: usize) -> String {
+    let room = layout.room;
+    if idx == 0 {
+        let s = layout.seat;
+        let pct = (s.y / room.length.max(1e-6) * 100.0).round();
+        return format!("{} front · {} left · {pct:.0}% depth", units::len(s.y), units::len(s.x));
+    }
+    if let Some(k) = object_index(layout, idx) {
+        let o = layout.objects[k];
+        let dims = if o.kind.has_height() {
+            format!("{} × {} × {}", units::len(o.w), units::len(o.d), units::len(o.height()))
+        } else {
+            format!("{} × {}", units::len(o.w), units::len(o.d))
+        };
+        return format!("{dims} · {} left, {} front", units::len(o.x), units::len(o.y));
+    }
+    let Some(sp) = layout.speakers.get(idx - 1) else { return String::new() };
+    let dist_seat = sp.pos.dist(&layout.seat);
+    format!("{} front · {} left · {} to ears", units::len(sp.pos.y), units::len(sp.pos.x), units::len(dist_seat))
+}
+
+fn stable_title(layout: &Layout, idx: usize, fallback: &str) -> String {
+    if let Some(k) = object_index(layout, idx) {
+        layout.objects[k].kind.name().to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
+pub(super) fn build_selected_cards(
+    layout: &Layout,
+    analysis: &Analysis,
+    selection: &SelectionState,
+    mirror_lock: bool,
+    axis_locks: &HashMap<usize, (bool, bool)>,
+) -> Vec<PlannerSelectedCard> {
+    let count = item_count(layout);
+    let mut out = Vec::with_capacity(selection.len());
+    for &idx in selection.items() {
+        if idx >= count {
+            continue;
+        }
+        let card = build_selection_card_with_locks(layout, analysis, Some(idx), mirror_lock, axis_locks);
+        let (kind, color) = item_kind_and_color(layout, idx);
+        let (is_sub, sub_delay_ms, sub_gain_db, sub_invert, sub_hw) =
+            sub_controls::sub_card_fields(layout, analysis, idx);
+        let full_detail = if card.reference.is_empty() {
+            card.detail.clone()
+        } else if card.detail.is_empty() {
+            card.reference.clone()
+        } else {
+            format!("{}\n\n{}", card.detail, card.reference)
+        };
+        out.push(PlannerSelectedCard {
+            item_index: idx as i32,
+            kind,
+            title: stable_title(layout, idx, &card.title).into(),
+            subtitle: item_subtitle(layout, idx).into(),
+            detail: full_detail.into(),
+            reference: card.reference.into(),
+            color,
+            collapsed: selection.is_collapsed(idx),
+            is_primary: selection.primary() == Some(idx),
+            removable: card.removable,
+            pinnable: card.pinnable,
+            pinned: card.pinned,
+            disableable: card.disableable,
+            disabled: card.disabled,
+            rotatable: card.rotatable,
+            lock_x: card.lock_x,
+            lock_y: card.lock_y,
+            can_center_x: card.can_center_x,
+            can_center_y: card.can_center_y,
+            x_text: card.x.into(),
+            y_text: card.y.into(),
+            z_text: card.z.into(),
+            depth_text: card.depth.into(),
+            label_0: card.labels[0].clone().into(),
+            label_1: card.labels[1].clone().into(),
+            label_2: card.labels[2].clone().into(),
+            label_3: card.labels[3].clone().into(),
+            tip_0: card.tips[0].clone().into(),
+            tip_1: card.tips[1].clone().into(),
+            tip_2: card.tips[2].clone().into(),
+            tip_3: card.tips[3].clone().into(),
+            kind_editable: card.kind_editable,
+            kind_index: i32::from(card.tower),
+            woofer_text: card.woofer.into(),
+            height_text: card.height.into(),
+            is_sub,
+            sub_delay_ms,
+            sub_gain_db,
+            sub_invert,
+            sub_hw: sub_hw.into(),
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sph_core::planner::{analyze, LayoutPreset};
+    use sph_core::room::RoomDims;
+
+    #[test]
+    fn multi_selection_toggle_press_and_index_shifts() {
+        let mut sel = SelectionState::default();
+        sel.select_single(1);
+        assert_eq!(sel.items(), &[1]);
+        assert_eq!(sel.primary(), Some(1));
+
+        sel.toggle_item(2);
+        sel.toggle_item(4);
+        assert_eq!(sel.items(), &[1, 2, 4]);
+        assert_eq!(sel.primary(), Some(4));
+
+        sel.press_item(2);
+        assert_eq!(sel.items(), &[1, 2, 4]);
+        assert_eq!(sel.primary(), Some(2));
+
+        sel.toggle_collapsed(4);
+        assert!(sel.is_collapsed(4));
+        sel.on_item_inserted(2);
+        assert_eq!(sel.items(), &[1, 3, 5]);
+        assert_eq!(sel.primary(), Some(3));
+        assert!(sel.is_collapsed(5));
+
+        sel.on_item_removed(3);
+        assert_eq!(sel.items(), &[1, 4]);
+        assert_eq!(sel.primary(), Some(4));
+        assert!(sel.is_collapsed(4));
+    }
+
+    #[test]
+    fn disabling_object_keeps_card_expanded_and_title_stable() {
+        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
+        let desk = lay.new_object(ObjectKind::Desk);
+        lay.objects.push(desk);
+        let desk_idx = 1 + lay.speakers.len();
+
+        let mut sel = SelectionState::default();
+        sel.select_single(1);
+        sel.toggle_item(desk_idx);
+        let a = analyze(&lay);
+        let cards_on = build_selected_cards(&lay, &a, &sel, true, &HashMap::new());
+        assert_eq!(cards_on.len(), 2);
+        assert!(!cards_on[1].collapsed);
+        assert!(!cards_on[1].disabled);
+        assert_eq!(cards_on[1].title.as_str(), "Desk");
+
+        lay.objects[0].disabled = true;
+        let a2 = analyze(&lay);
+        let cards_off = build_selected_cards(&lay, &a2, &sel, true, &HashMap::new());
+        assert_eq!(cards_off.len(), 2);
+        assert!(!cards_off[1].collapsed);
+        assert!(cards_off[1].disabled);
+        assert_eq!(cards_off[1].title.as_str(), "Desk");
+
+        sel.toggle_collapsed(desk_idx);
+        let cards_manual = build_selected_cards(&lay, &a2, &sel, true, &HashMap::new());
+        assert!(cards_manual[1].collapsed);
+        assert!(!cards_manual[0].collapsed);
+    }
+}
