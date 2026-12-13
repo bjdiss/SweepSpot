@@ -1,75 +1,85 @@
 # Changelog
 
-All notable changes to **SweepSpot** are listed below in plain language, newest first.
+All notable changes to this project are documented here.
 
----
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v0.1.7 — 2026-12-13
+## [Unreleased]
 
-*Acoustic treatment, multi-seat bass weighting, and a docked Properties panel in the Room Planner.*
+## [0.1.7] - 2026-12-13
 
-- **Acoustic treatment in the Room Planner**: Add corner bass traps (soffits) and 5 cm, 10 cm, or 15 cm acoustic wall panels directly to your room layout, and see how they smooth out booming bass, shorten room echo, and soften harsh wall reflections.
-- **Live Bass plot in the Room Planner**: Inspect the combined bass curve at your seat alongside multi-seat spread, view all speakers and subwoofers layered together, or solo any individual speaker or sub right while planning.
-- **Multi-seat bass weighting**: When planning for 3 or 5 listening seats, pick a preset or enter custom percentages for each seat so the placement score puts as much emphasis on the main seat as you want.
-- **Docked Properties panel with multi-selection**: The floating popup over the floor plan is replaced by a dedicated scrollable Properties side panel. Select and edit several speakers, subwoofers, furniture pieces, or panels at once without blocking your view of the room, and toggle items on or off without losing your place.
-- **Collapsible Room Planner sections**: Collapse control groups you aren't currently using to keep the workspace tidy.
+### Added
 
----
+- Acoustic treatment in the Room Planner: place corner soffit bass traps and 5 cm, 10 cm, or 15 cm porous wall panels directly on the floor plan, with modal bass damping and 3D room acoustics integration.
+- Live Bass-at-seat plot in the Room Planner showing the combined seat response, multi-seat spread, overlaid per-speaker and per-subwoofer curves, and individual component soloing.
+- Multi-seat bass weighting presets and custom per-seat percentage controls for 3-seat and 5-seat listening areas.
+- Collapsible control sections in the Room Planner to fold unused groups out of the way.
 
-## v0.1.6 — 2026-12-13
+### Changed
 
-*Unified subwoofer tuning across the app and window button fixes.*
+- Replaced the floating selection popup over the Room Planner floor plan with a docked, scrollable Properties side panel supporting multi-selection across speakers, subwoofers, furniture, and acoustic treatment without obstructing the room view.
 
-- **Consistent subwoofer controls everywhere**: Room Planner, Measure, and Bass Graphs now share the same subwoofer tuning panel — delay, level, polarity, and receiver distance/phase readouts work identically and stay in sync across the app.
-- **Flexible crossover controls**: Enter any custom crossover frequency (30–200 Hz), turn on automatic crossover selection per position, or choose whether main speakers play full-range or are filtered at the crossover.
-- **Measure-mode subwoofer cards & crossover suggestions**: Compare recommended crossover points at a glance and adjust each subwoofer's delay, polarity, and level interactively after measuring.
-- **Fixed title-bar minimize and maximize buttons**: Minimizing and maximizing/restoring the window from the custom title bar now responds reliably on the first click.
+## [0.1.6] - 2026-12-13
 
----
+### Added
 
-## v0.1.5 — 2026-12-12
+- Flexible crossover controls supporting custom frequencies (30–200 Hz), automatic per-position crossover selection, and choosing between full-range or high-passed main speakers.
+- Measure-mode subwoofer cards with crossover recommendations and interactive per-subwoofer delay, polarity, and level tuning after measuring.
 
-*New Bass Graphs breakdown, expanded Room Planner tools, and smoother Linux audio.*
+### Changed
 
-- **New Bass Graphs view**: See how every speaker and subwoofer reinforces or cancels out in the bass for both measured rooms and planned layouts. Mute, solo, or tweak level, delay, and polarity live to see the effect right away.
-- **Before-and-after difference plots**: Compare two placements directly to see where bass and overall response improved.
-- **Expanded Room Planner & stereo tuning**: Improved room acoustics feedback, stereo setup tuning, and smoother linking between measurements and room layouts.
-- **Simple math in measurement boxes**: Type quick calculations like `3.5 + 0.4` or `12 / 2` directly into room dimension and position fields.
-- **Smoother Linux audio**: Improved audio responsiveness on Linux so test sweeps and live level meters run smoothly without long delays.
+- Unified subwoofer tuning across Room Planner, Measure, and Bass Graphs so delay, level, polarity, and receiver distance and phase readouts work identically and stay in sync.
 
----
+### Fixed
 
-## v0.1.4 — 2026-12-12
+- Fixed the custom title bar's minimize and maximize/restore buttons so they respond reliably on the first click.
 
-*Release build reliability.*
+## [0.1.5] - 2026-12-12
 
-- Behind-the-scenes packaging improvements to keep macOS release downloads building reliably. *(Version `v0.1.3` was skipped.)*
+### Added
 
----
+- Bass Graphs view breaking down per-speaker and per-subwoofer bass summation, interference, and phase for both measured takes and Room Planner layouts, with live mute, solo, gain, delay, and polarity controls.
+- Before-and-after difference (delta) plots comparing two placements directly.
+- Inline arithmetic expression support (such as `3.5 + 0.4` or `12 / 2`) in room dimension and position fields.
 
-## v0.1.2 — 2026-12-11
+### Changed
 
-*Public release and licensing.*
+- Expanded Room Planner acoustics feedback, stereo tuning, and linking between measurements and room layouts.
 
-- Prepared SweepSpot for public release under the PolyForm Noncommercial 1.0.0 license.
-- Added license details to the About dialog and bundled the license files inside Linux and macOS downloads.
+### Fixed
 
----
+- Requested lower-latency (~21 ms) audio buffers on Linux with fallback to the default buffer size so test sweeps and live level meters stay responsive on PulseAudio and PipeWire.
 
-## v0.1.1 — 2026-12-11
+## [0.1.4] - 2026-12-12
 
-*Release packaging improvements.*
+### Changed
 
-- Behind-the-scenes build and release automation updates (no changes to app features).
+- Hardened CI and release workflows against macOS runner provisioning flakes so release downloads build reliably. (Version `0.1.3` was skipped.)
 
----
+## [0.1.2] - 2026-12-11
 
-## v0.1.0 — 2026-12-11
+### Added
 
-*Initial release of SweepSpot.*
+- PolyForm Noncommercial 1.0.0 license (`LICENSE.md` and `NOTICE`), displayed in the About dialog and bundled in Linux and macOS release archives.
 
-- **Interactive Room Planner**: Draw your room and drag speakers, subwoofers, furniture, rugs, and your seat — or start from stereo, 2.1, dual-sub, and 5.1 presets — with no microphone required.
-- **Live acoustic heatmaps**: Explore where you will sit best, where a speaker sounds best, animated bass standing waves, and 3D room clarity including furniture shadows.
-- **Guided USB microphone measurements**: Measure every speaker and subwoofer in a single sweep (from stereo up to 7.1+ surround), with automatic timing sync for USB mics like the miniDSP UMIK-1 and automatic music pause/resume while measuring.
-- **Honest placement scores & receiver settings**: Compare positions with clear uncertainty ranges, catch hidden audio processing (like Dynamic EQ or automatic volume leveling) before it skews results, and get ready-to-enter receiver distances, delays, levels, and subwoofer polarity.
-- **Built-in Demo Mode**: Try the full measurement and comparison workflow on a simulated room without needing a microphone.
+### Changed
+
+- Prepared the repository for public release, updated the documented MSRV to Rust 1.96, and clarified README badges and roadmap wording.
+
+## [0.1.1] - 2026-12-11
+
+### Changed
+
+- Streamlined CI caching and added the automated release workflow and `scripts/release.ps1` helper (no changes to application features).
+
+## [0.1.0] - 2026-12-11
+
+Initial release.
+
+### Added
+
+- Interactive Room Planner for drawing rooms and positioning speakers, subwoofers, furniture, rugs, and the listening seat, with stereo, 2.1, dual-sub, and 5.1 presets and no microphone required.
+- Live acoustic heatmaps for best seat, best speaker spot, animated bass standing waves, and 3D room clarity (C50) including furniture shadows.
+- Synchronized log-sweep USB microphone measurements across stereo through 7.1+ surround systems with acoustic timing sync, clock-drift correction for USB mics such as the miniDSP UMIK-1, and automatic media-player pause/resume.
+- Placement scoring with uncertainty ranges, tie detection, signal-chain checks for hidden processing (such as Dynamic EQ or automatic volume leveling), and receiver-ready distance, delay, level, and subwoofer polarity settings.
+- Built-in Demo Mode (`--demo`) simulating a room so the measurement and comparison workflow can be used without hardware.
