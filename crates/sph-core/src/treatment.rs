@@ -24,7 +24,7 @@ pub const PANEL_15_MAT: Material =
     Material { name: "15 cm acoustic panel", alpha: [0.72, 0.95, 0.99, 0.99, 0.97, 0.95], scattering: 0.10 };
 
 /// Wall-flush tolerance (m): a treatment face within this distance of a wall counts as mounted on it.
-const WALL_FLUSH_M: f64 = 0.035;
+pub(crate) const WALL_FLUSH_M: f64 = 0.035;
 /// Nominal ear-height centre for wall-hung acoustic panels, m.
 const PANEL_CENTER_Z_M: f64 = 1.10;
 
@@ -175,20 +175,33 @@ pub fn lf_alpha(o: &RoomObject, f_hz: f64) -> f64 {
 /// `Δδ_m = (c / (8 V)) · S_t · α_t(f_m) · <ψ_m(p_t)²> / Λ_m`, so corner soffit traps sit in
 /// every mode's pressure antinode and strongly damp bass ringing, whereas thin 5 cm panels
 /// barely affect deep modes and act primarily in the upper bass / midrange.
+///
+/// Doors on a wall count the same way, with the doorway's absorption above the wall it replaces
+/// ([`crate::openings::doorway_lf_alpha`]): little for a closed door, a lot for an open one.
 pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
-    let active: Vec<&RoomObject> = objects.iter().filter(|o| !o.disabled && o.kind.is_treatment()).collect();
+    let room = model.room;
+    let active: Vec<(&RoomObject, [f64; 3], [f64; 3])> = objects
+        .iter()
+        .filter(|o| !o.disabled)
+        .filter_map(|o| {
+            if o.kind.is_treatment() {
+                let (lo, hi) = treatment_box(room, o);
+                Some((o, lo, hi))
+            } else {
+                crate::openings::doorway_box(room, o).map(|(lo, hi)| (o, lo, hi))
+            }
+        })
+        .collect();
     if active.is_empty() || model.modes.is_empty() {
         return;
     }
-    let room = model.room;
     let vol = room.volume().max(1.0);
     let coeff = model.c / (8.0 * vol);
     let n_modes = model.modes.len();
     let mut shapes = vec![0.0; n_modes];
     let mut delta_add = vec![0.0; n_modes];
 
-    for o in active {
-        let (lo, hi) = treatment_box(room, o);
+    for (o, lo, hi) in active {
         let (s_eff, _) = exposed_and_covered_areas(room, lo, hi);
         if s_eff <= 1e-4 {
             continue;
@@ -216,7 +229,8 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
                 continue;
             }
             let f_m = m.omega / (2.0 * PI);
-            let alpha = lf_alpha(o, f_m);
+            let alpha =
+                if o.kind.is_treatment() { lf_alpha(o, f_m) } else { crate::openings::doorway_lf_alpha(o, f_m) };
             if alpha <= 0.0 {
                 continue;
             }
@@ -336,7 +350,7 @@ pub fn new_treatment_object(
             (0.0, 0.5 * (room.length - d)),
             (room.width - w, 0.5 * (room.length - d)),
         ] {
-            candidates.push(RoomObject { kind, x, y, w, d, h: 0.0, disabled: false }.clamped(room));
+            candidates.push(RoomObject::sized(kind, x, y, w, d).clamped(room));
         }
     } else {
         let span = def_w.max(def_d);
@@ -349,40 +363,16 @@ pub fn new_treatment_object(
                 Wall::Front => (r.x - 0.5 * span, r.y, span, thick),
                 Wall::Back => (r.x - 0.5 * span, r.y - thick, span, thick),
             };
-            candidates.push(RoomObject { kind, x, y, w, d, h: 0.0, disabled: false }.clamped(room));
+            candidates.push(RoomObject::sized(kind, x, y, w, d).clamped(room));
         }
         // 2. Fallback: evenly distributed wall-flush slots on side, back, and front walls.
         for frac in [0.35, 0.65, 0.50, 0.20, 0.80] {
             let y_side = (frac * room.length - 0.5 * span).clamp(0.0, (room.length - span).max(0.0));
             let x_end = (frac * room.width - 0.5 * span).clamp(0.0, (room.width - span).max(0.0));
-            candidates
-                .push(RoomObject { kind, x: 0.0, y: y_side, w: thick, d: span, h: 0.0, disabled: false }.clamped(room));
-            candidates.push(
-                RoomObject {
-                    kind,
-                    x: (room.width - thick).max(0.0),
-                    y: y_side,
-                    w: thick,
-                    d: span,
-                    h: 0.0,
-                    disabled: false,
-                }
-                .clamped(room),
-            );
-            candidates.push(
-                RoomObject {
-                    kind,
-                    x: x_end,
-                    y: (room.length - thick).max(0.0),
-                    w: span,
-                    d: thick,
-                    h: 0.0,
-                    disabled: false,
-                }
-                .clamped(room),
-            );
-            candidates
-                .push(RoomObject { kind, x: x_end, y: 0.0, w: span, d: thick, h: 0.0, disabled: false }.clamped(room));
+            candidates.push(RoomObject::sized(kind, 0.0, y_side, thick, span).clamped(room));
+            candidates.push(RoomObject::sized(kind, (room.width - thick).max(0.0), y_side, thick, span).clamped(room));
+            candidates.push(RoomObject::sized(kind, x_end, (room.length - thick).max(0.0), span, thick).clamped(room));
+            candidates.push(RoomObject::sized(kind, x_end, 0.0, span, thick).clamped(room));
         }
     }
 

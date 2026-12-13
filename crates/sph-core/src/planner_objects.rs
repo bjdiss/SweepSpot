@@ -161,6 +161,22 @@ pub struct RoomObject {
     /// but ignored by Auto-place, heatmaps, line-of-sight, reflections and 3D acoustics.
     #[serde(default)]
     pub disabled: bool,
+    /// A door stands open: its doorway is an opening into the next room instead of the leaf
+    /// ([`crate::openings`]). Ignored for every other kind.
+    #[serde(default)]
+    pub open: bool,
+    /// A door in a corner is in the side wall rather than the front or back wall
+    /// ([`crate::openings::door_wall`]). Ignored for every other kind.
+    #[serde(default)]
+    pub side_wall: bool,
+    /// A pair of doors meeting in the middle of the doorway; open, both fold flat against the
+    /// wall ([`crate::openings`]). Ignored for every other kind.
+    #[serde(default)]
+    pub double_door: bool,
+    /// A single door is hinged at the far end of its doorway instead of the end nearer a corner of
+    /// the room ([`crate::openings::door_hinge`]). Ignored for every other kind.
+    #[serde(default)]
+    pub hinge_flip: bool,
 }
 
 /// Lowest and highest height an object can be given, m.
@@ -170,7 +186,25 @@ impl RoomObject {
     /// A `kind` of its typical size with its centre at `(cx, cy)`.
     pub fn new(kind: ObjectKind, cx: f64, cy: f64) -> Self {
         let (w, d) = kind.default_size();
-        Self { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }
+        Self::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d)
+    }
+
+    /// A `kind` with its left-front corner at `(x, y)` and size `w` × `d`, everything else as
+    /// a new object has it (its kind's height, active, a closed single door).
+    pub const fn sized(kind: ObjectKind, x: f64, y: f64, w: f64, d: f64) -> Self {
+        Self {
+            kind,
+            x,
+            y,
+            w,
+            d,
+            h: 0.0,
+            disabled: false,
+            open: false,
+            side_wall: false,
+            double_door: false,
+            hinge_flip: false,
+        }
     }
 
     /// Whether this object is active (not disabled).
@@ -233,7 +267,7 @@ impl RoomObject {
         let (x, y, w, d) = room.clamp_rect(self.x, self.y, self.w, self.d);
         let max_h = room.min_ceiling_over_rect(x, y, x + w, y + d);
         let h = if self.h.is_finite() { self.h.clamp(0.0, max_h) } else { 0.0 };
-        Self { kind: self.kind, x, y, w, d, h, disabled: self.disabled }
+        Self { x, y, w, d, h, ..*self }
     }
 }
 

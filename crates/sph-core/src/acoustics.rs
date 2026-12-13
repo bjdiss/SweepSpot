@@ -92,6 +92,13 @@ pub const CEILING: Material =
     Material { name: "Ceiling", alpha: [0.12, 0.08, 0.05, 0.04, 0.05, 0.06], scattering: 0.05 };
 /// A pile rug on a hard floor (the floor's own low-frequency absorption included).
 pub const RUG: Material = Material { name: "Rug", alpha: [0.10, 0.15, 0.30, 0.45, 0.60, 0.65], scattering: 0.10 };
+/// A closed door: "Solid wooden door" (`wooden_door`) in the pyroomacoustics materials database,
+/// pyroomacoustics.readthedocs.io (stable), Materials Database, Wood.
+pub const DOOR: Material = Material { name: "Door", alpha: [0.14, 0.10, 0.06, 0.08, 0.10, 0.10], scattering: 0.05 };
+/// An open doorway: what goes through does not come back (α = 1, the open-window definition of
+/// the sabin).
+pub const OPEN_DOORWAY: Material =
+    Material { name: "Open doorway", alpha: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0], scattering: 0.0 };
 /// 5 cm mineral-wool / foam panels.
 pub const PANELS: Material =
     Material { name: "Absorbing panels", alpha: [0.20, 0.60, 0.95, 0.98, 0.95, 0.92], scattering: 0.10 };
@@ -289,9 +296,12 @@ fn clip_2d(a: V3, b: V3, lo: V3, hi: V3) -> Option<(f64, f64)> {
 }
 
 /// 3D bounding box `(lo, hi)` of a furniture or treatment object that interacts with sound
-/// (`None` for rugs and doors).
+/// (`None` for rugs and doors, but for the leaf of an open single door).
 pub(crate) fn obstacle_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3])> {
-    if o.disabled || matches!(o.kind, ObjectKind::Rug | ObjectKind::Door) {
+    if o.kind == ObjectKind::Door {
+        return crate::openings::door_leaf_box(room, o);
+    }
+    if o.disabled || o.kind == ObjectKind::Rug {
         return None;
     }
     if o.kind.is_treatment() {
@@ -503,6 +513,15 @@ impl Scene {
                 continue;
             }
             let o = o.clamped(room);
+            // A door on a wall: its doorway, the leaf or an opening (`crate::openings`).
+            if let Some((lo, hi)) = crate::openings::doorway_box(room, &o) {
+                obstacles.push(Obstacle { lo, hi, mat: crate::openings::door_material(&o), object: k });
+                // An open single door's leaf stands in the room.
+                if let Some((lo, hi)) = crate::openings::door_leaf_box(room, &o) {
+                    obstacles.push(Obstacle { lo, hi, mat: &DOOR, object: k });
+                }
+                continue;
+            }
             let Some(mat) = object_material(o.kind) else { continue };
             if o.kind == ObjectKind::Rug {
                 rugs.push([o.x, o.y, o.x + o.w, o.y + o.d]);
@@ -1135,6 +1154,10 @@ fn first_reflections(
     }
     // Every outer face of every piece of furniture.
     for ob in &scene.obstacles {
+        // An open doorway reflects nothing.
+        if ob.mat.name == OPEN_DOORWAY.name {
+            continue;
+        }
         for ax in 0..3 {
             for high in [false, true] {
                 if ax == 2 && !high && ob.lo[2] < 0.01 {
@@ -1577,7 +1600,7 @@ fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
     for s in &a.speakers {
         for r in &s.reflections {
             let is_treatment = matches!(r.surface, Surface::Object { index, .. }
-                if layout.objects.get(index).is_some_and(|o| o.kind.is_treatment()));
+                if layout.objects.get(index).is_some_and(|o| o.kind.is_treatment() || o.kind == ObjectKind::Door));
             if matches!(r.surface, Surface::Object { .. })
                 && !is_treatment
                 && r.delay_ms < 15.0

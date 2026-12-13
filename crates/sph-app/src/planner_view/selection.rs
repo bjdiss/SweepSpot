@@ -278,6 +278,7 @@ pub(super) fn build_selected_cards(
         }
         let card = build_selection_card_with_locks(layout, analysis, Some(idx), mirror_lock, axis_locks);
         let (kind, color) = item_kind_and_color(layout, idx);
+        let door = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.kind == ObjectKind::Door);
         let (is_sub, sub_delay_ms, sub_gain_db, sub_invert, sub_phase_deg, sub_hw) =
             sub_controls::sub_card_fields(layout, analysis, idx);
         let full_detail = if card.reference.is_empty() {
@@ -303,6 +304,9 @@ pub(super) fn build_selected_cards(
             pinned: card.pinned,
             disableable: card.disableable,
             disabled: card.disabled,
+            openable: door.is_some(),
+            open: door.is_some_and(|o| o.open),
+            double_door: door.is_some_and(|o| o.double_door),
             rotatable: card.rotatable,
             lock_x: card.lock_x,
             lock_y: card.lock_y,

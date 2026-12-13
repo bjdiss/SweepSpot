@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
-use sph_core::planner::{RoomObject, SpeakerKind};
+use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind};
 use sph_core::sub_config::parse_phase_deg;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -121,6 +121,13 @@ pub(super) fn toggle_disable_selected(c: &mut Controller) -> bool {
 pub(super) fn apply_rotate_for_item(c: &mut Controller, idx: usize) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
     let o = c.layout.objects[k];
+    if o.kind == ObjectKind::Door {
+        // Rotating moves a door in a corner to the other wall of the corner, with the same
+        // doorway width. Elsewhere it does nothing.
+        let Some(next) = sph_core::openings::turned_in_corner(c.layout.room, &o) else { return false };
+        c.layout.objects[k] = next;
+        return true;
+    }
     let (cx, cy) = o.centre();
     let next = RoomObject { x: cx - 0.5 * o.d, y: cy - 0.5 * o.w, w: o.d, d: o.w, ..o }.clamped(c.layout.room);
     c.layout.objects[k] = next;
@@ -315,6 +322,25 @@ pub(super) fn refresh_selection_only(
     }
 }
 
+/// A callback that names an item by index, running `edit` on it as one undo step.
+fn on_item(ctrl: &Rc<RefCell<Controller>>, edit: impl Fn(&mut Controller, usize) -> bool + 'static) -> impl Fn(i32) {
+    let weak = Rc::downgrade(ctrl);
+    move |index| {
+        let (Some(ctrl), Ok(idx)) = (weak.upgrade(), usize::try_from(index)) else { return };
+        commit_edit(&ctrl, None, |c| edit(c, idx));
+    }
+}
+
+/// Apply `f` to item `idx` if it is an object of `kind`; whether that changed it.
+fn edit_object(c: &mut Controller, idx: usize, kind: ObjectKind, f: impl FnOnce(&mut RoomObject)) -> bool {
+    let Some(o) = object_index(&c.layout, idx).map(|k| &mut c.layout.objects[k]).filter(|o| o.kind == kind) else {
+        return false;
+    };
+    let before = *o;
+    f(o);
+    *o != before
+}
+
 pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
 
@@ -469,6 +495,13 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             });
         });
     }
+    p.on_item_toggle_open(on_item(ctrl, |c, idx| edit_object(c, idx, ObjectKind::Door, |o| o.open = !o.open)));
+    p.on_item_toggle_double_door(on_item(ctrl, |c, idx| {
+        edit_object(c, idx, ObjectKind::Door, |o| o.double_door = !o.double_door)
+    }));
+    p.on_item_flip_hinge(on_item(ctrl, |c, idx| {
+        edit_object(c, idx, ObjectKind::Door, |o| o.hinge_flip = !o.hinge_flip)
+    }));
     {
         let weak = Rc::downgrade(ctrl);
         p.on_item_toggle_pin(move |index| {

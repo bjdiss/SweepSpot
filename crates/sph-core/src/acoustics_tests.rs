@@ -87,7 +87,7 @@ fn direct_to_reverberant_matches_diffuse_field_theory() {
 fn a_rug_shortens_the_treble_reverb_not_the_bass() {
     let bare = stereo(Liveliness::Bare);
     let mut rug = bare.clone();
-    rug.objects.push(RoomObject { kind: ObjectKind::Rug, x: 0.5, y: 0.5, w: 3.5, d: 4.0, h: 0.0, disabled: false });
+    rug.objects.push(RoomObject::sized(ObjectKind::Rug, 0.5, 0.5, 3.5, 4.0));
     let (a0, a1) = (run(&bare), run(&rug));
     assert!(a1.rt60[B4K] < 0.8 * a0.rt60[B4K], "4 kHz {:.2} → {:.2}", a0.rt60[B4K], a1.rt60[B4K]);
     let bass = (a1.eyring[0] - a0.eyring[0]).abs() / a0.eyring[0];
@@ -99,7 +99,7 @@ fn a_rug_shortens_the_treble_reverb_not_the_bass() {
 fn floor_bounce_landing_on_a_rug_is_softened_in_the_treble() {
     let bare = stereo(Liveliness::Furnished);
     let mut rug = bare.clone();
-    rug.objects.push(RoomObject { kind: ObjectKind::Rug, x: 0.25, y: 0.5, w: 4.0, d: 3.5, h: 0.0, disabled: false });
+    rug.objects.push(RoomObject::sized(ObjectKind::Rug, 0.25, 0.5, 4.0, 3.5));
     let floor = |a: &Acoustics| {
         a.speakers[0].reflections.iter().find(|r| r.surface == Surface::Floor).cloned().expect("floor bounce")
     };
@@ -387,8 +387,8 @@ fn continuous_furnishings_smooth_maekawa_rug_overlap_and_clarity_barron_lee() {
     assert!(barrier_loss_db(1e-4, 125.0) < 0.5, "grazing loss too high: {}", barrier_loss_db(1e-4, 125.0));
 
     let mut lay = stereo(Liveliness::Bare);
-    lay.objects.push(RoomObject { kind: ObjectKind::Rug, x: 1.0, y: 2.0, w: 2.5, d: 2.0, h: 0.0, disabled: false });
-    lay.objects.push(RoomObject { kind: ObjectKind::Sofa, x: 1.2, y: 2.5, w: 2.0, d: 0.9, h: 0.85, disabled: false });
+    lay.objects.push(RoomObject::sized(ObjectKind::Rug, 1.0, 2.0, 2.5, 2.0));
+    lay.objects.push(RoomObject { h: 0.85, ..RoomObject::sized(ObjectKind::Sofa, 1.2, 2.5, 2.0, 0.9) });
     let scene = Scene::new(&lay);
     let (parts, surface) = scene.absorption();
     let rug_a = parts.iter().find(|(n, _)| n == RUG.name).unwrap().1[3];
@@ -411,15 +411,7 @@ fn continuous_furnishings_smooth_maekawa_rug_overlap_and_clarity_barron_lee() {
     let seat = shad.seat;
     let mx = 0.5 * (sp.x + seat.x);
     let my = 0.5 * (sp.y + seat.y);
-    shad.objects.push(RoomObject {
-        kind: ObjectKind::Cabinet,
-        x: mx - 0.35,
-        y: my - 0.15,
-        w: 0.7,
-        d: 0.3,
-        h: 2.2,
-        disabled: false,
-    });
+    shad.objects.push(RoomObject { h: 2.2, ..RoomObject::sized(ObjectKind::Cabinet, mx - 0.35, my - 0.15, 0.7, 0.3) });
     let a_shad = run(&shad);
     for tip in &a_shad.tips {
         assert!(!tip.text.contains(" -") || !tip.text.contains("dB below"), "sign flip in tip: {}", tip.text);

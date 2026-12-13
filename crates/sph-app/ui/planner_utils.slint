@@ -1,6 +1,6 @@
 // Shared formatting helpers and small visual primitives for the Room planner.
 
-import { Theme, Overline, InfoTip, TipArea } from "widgets.slint";
+import { Theme, Overline, InfoTip, TipArea, ElideText } from "widgets.slint";
 
 export global PlannerFmt {
     // Clamp `v` into `[lo, hi]`.
@@ -39,6 +39,8 @@ export component PlannerToggle inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
     in property <string> tip;
+    // False: a click only calls toggled(), and the caller's model sets `checked`.
+    in property <bool> self-toggle: true;
     callback toggled();
 
     width: 34px;
@@ -71,8 +73,50 @@ export component PlannerToggle inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
-            root.checked = !root.checked;
+            if root.self-toggle {
+                root.checked = !root.checked;
+            }
             root.toggled();
+        }
+    }
+}
+
+// A labelled on/off row in a card: the label, a short note beside it and the switch at the right.
+// The switch shows `checked` as the caller's model gives it; a click only calls toggled().
+export component ToggleRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> note;
+    in property <string> note-tip;
+    in property <color> note-color: Theme.faint;
+    in property <string> tip;
+    in property <bool> checked;
+    callback toggled();
+    spacing: 6px;
+    Text {
+        text: root.label;
+        font-size: 11px;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        ElideText {
+            text: root.note;
+            tip: root.note-tip;
+            font-size: 9.5px;
+            text-color: root.note-color;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        PlannerToggle {
+            checked: root.checked;
+            self-toggle: false;
+            tip: root.tip;
+            toggled => { root.toggled(); }
         }
     }
 }

@@ -38,6 +38,18 @@ export struct PlannerItem {
     width: float,
     // Objects only: temporarily disabled (greyed out; ignored by Auto-place, maps & acoustics).
     disabled: bool,
+    // Doors only: standing open (drawn swung into the room) instead of closed.
+    open: bool,
+    // Doors only: the leaf is on a side wall (left/right) instead of the front or back wall.
+    side-wall: bool,
+    // Doors only: the wall its doorway is in (0 left, 1 right, 2 front, 3 back), -1 for none.
+    door-wall: int,
+    // Doors only: a pair of doors meeting in the middle.
+    double-door: bool,
+    // Doors only: metres of wall beyond the low (left or front) and high end of the doorway,
+    // where an open double door's leaves fold.
+    fold-low: float,
+    fold-high: float,
     // Editing constraint: lock left-right (X) or front-back (Y) position when dragging/nudging.
     lock-x: bool,
     lock-y: bool,
@@ -191,6 +203,10 @@ export struct PlannerSelectedCard {
     pinned: bool,
     disableable: bool,
     disabled: bool,
+    // Doors: can be opened or closed; a single or a double door.
+    openable: bool,
+    open: bool,
+    double-door: bool,
     rotatable: bool,
     lock-x: bool,
     lock-y: bool,
@@ -490,6 +506,9 @@ export global Planner {
     callback item-center(int, int); // (item_idx, axis: 0 X, 1 Y)
     callback item-rotate(int); // swap width & depth of specific object around its centre
     callback item-toggle-disable(int); // disable / re-enable specific object (never auto-collapses card)
+    callback item-toggle-open(int); // open / close a door
+    callback item-toggle-double-door(int); // a single door / a pair of doors
+    callback item-flip-hinge(int); // hinge a single door at the other end of its doorway
     callback item-toggle-axis-lock(int, int); // (item_idx, axis: 0 X, 1 Y)
     callback item-sub-delay-live(int, float);
     callback item-sub-delay-changed(int, float);
