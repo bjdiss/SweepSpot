@@ -358,9 +358,12 @@ impl State {
                 target,
                 eq_plan,
                 crossover_hz: s.crossover_hz(),
+                crossover_mode: s.crossover_mode,
+                auto_crossover: s.crossover_auto,
                 align_crossover_hz: None,
                 shared_sub: false,
                 align_subs: s.align_subs,
+                manual_subs: BTreeMap::new(),
                 stereo_angle_deg: None,
                 include_image: s.include_image,
                 display_smoothing: smoothing,
@@ -647,8 +650,7 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         ui.set_tf_gd_line(s.tf_gd_line);
         ui.set_meter_weighting(s.meter_weighting.clamp(0, 2));
         ui.set_eq_plan_index(s.eq_plan.clamp(0, 2));
-        ui.set_crossover_index(s.crossover_ui_index());
-        ui.set_align_subs(s.align_subs);
+        crate::measure_sub::sync_setup_props(ui, &st);
         ui.set_include_image(s.include_image);
         ui.set_mic_points_index(s.mic_points_index.clamp(0, 2));
         ui.set_mic_spacing_index(s.mic_spacing_index.clamp(0, 2));
@@ -668,6 +670,7 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         }
     }
     connect(ui, &shared);
+    crate::measure_sub::wire_callbacks(ui, &shared);
 
     let meter_timer = slint::Timer::default();
     {
@@ -786,6 +789,7 @@ fn connect(ui: &AppWindow, shared: &Shared) {
         ui.global::<crate::Planner>().set_imperial(imperial);
         crate::planner_view::refresh_units(&ui);
         let st = sh.lock().unwrap();
+        view::push_results(&ui, &st);
         view::push_room(&ui, &st);
         crate::bass_view::refresh_with_state(&ui, &st);
     });
@@ -1225,7 +1229,6 @@ fn connect(ui: &AppWindow, shared: &Shared) {
             let mut st = shared.lock().unwrap();
             let s = &mut st.settings;
             s.eq_plan = ui.get_eq_plan_index().clamp(0, 2);
-            s.set_crossover_ui_index(ui.get_crossover_index());
             s.align_subs = ui.get_align_subs();
             s.include_image = ui.get_include_image();
             s.mic_points_index = ui.get_mic_points_index().clamp(0, 2);
@@ -1238,20 +1241,10 @@ fn connect(ui: &AppWindow, shared: &Shared) {
     });
 
     on_shared!(on_select_crossover, |ui, shared, index: i32| {
-        let changed = {
-            let mut st = shared.lock().unwrap();
-            if st.busy {
-                return;
-            }
-            let prev = st.settings.crossover_ui_index();
-            st.settings.set_crossover_ui_index(index);
-            let next = st.settings.crossover_ui_index();
-            st.settings.save();
-            ui.set_crossover_index(next);
-            prev != next
-        };
-        if changed {
-            options_changed(&ui, shared);
+        if let Some(hz) = crate::settings::CROSSOVERS.get(index as usize).copied().flatten() {
+            crate::measure_sub::set_measure_xover_hz(&ui, shared, hz);
+        } else if index == 0 {
+            crate::measure_sub::set_measure_xover_in_chain(&ui, shared, true);
         }
     });
 
@@ -2407,7 +2400,7 @@ pub fn reevaluate(st: &mut State) {
 }
 
 /// Options or calibration changed: rebuild every take's report on a worker, then re-rank.
-fn options_changed(ui: &AppWindow, shared: &Shared) {
+pub(crate) fn options_changed(ui: &AppWindow, shared: &Shared) {
     let mut st = shared.lock().unwrap();
     st.version += 1;
     st.room.cache_key = None;

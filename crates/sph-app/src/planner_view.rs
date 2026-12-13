@@ -4,6 +4,13 @@
 //! placement transitions, manages undo/redo, and persists `planner.json`.
 
 mod render;
+mod storage;
+pub mod sub_controls;
+
+pub use storage::SavedPlanner;
+pub use sub_controls::{
+    set_sub_auto_align, set_sub_auto_crossover, set_sub_crossover_hz, set_sub_filter_mode, set_sub_tune,
+};
 
 use crate::{
     AppWindow, Planner, PlannerBand, PlannerCeilingContour, PlannerGuide, PlannerItem, PlannerMarker, PlannerMode,
@@ -30,7 +37,6 @@ use sph_core::units;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::rc::{Rc, Weak as RcWeak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -98,153 +104,9 @@ impl Drop for PlannerHandle {
     }
 }
 
-// ------------------------------------------------------------------------------------------
-// Persistence
-// ------------------------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SavedPlanner {
-    pub layout: Layout,
-    pub map_mode: i32,
-    pub map_freq: f64,
-    pub mirror_lock: bool,
-    pub show_reflections: bool,
-    pub show_ceiling: bool,
-    pub area_index: i32,
-    pub eq_index: i32,
-    pub show_intro: bool,
-    /// 1 since the Clarity map took mode 3 (Off moved to 4); 0 (missing) in older files.
-    #[serde(default)]
-    pub map_modes_version: u32,
-}
-
 /// Map modes: 0 best seat, 1 best spot for a speaker, 2 standing waves, 3 clarity, 4 off.
 const MAP_OFF: i32 = 4;
 const MAP_CLARITY: i32 = 3;
-
-impl Default for SavedPlanner {
-    fn default() -> Self {
-        let layout = default_layout();
-        Self {
-            area_index: layout.area as i32,
-            eq_index: layout.eq.index(),
-            layout,
-            map_mode: 0,
-            map_freq: 45.0,
-            mirror_lock: true,
-            show_reflections: true,
-            show_ceiling: true,
-            show_intro: true,
-            map_modes_version: 1,
-        }
-    }
-}
-
-impl SavedPlanner {
-    fn path() -> Option<PathBuf> {
-        crate::storage::file("planner.json")
-    }
-
-    pub fn load() -> Self {
-        let mut s: Self = Self::path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        s.sanitize();
-        s
-    }
-
-    /// Ensure loaded values are finite and inside valid bounds.
-    fn sanitize(&mut self) {
-        if !self.layout.room.is_valid() {
-            self.layout.room = living_room_dims();
-        }
-        self.layout.room.width = self.layout.room.width.clamp(1.5, 15.0);
-        self.layout.room.length = self.layout.room.length.clamp(1.5, 15.0);
-        let fp = self.layout.room.footprint;
-        match self.layout.room.ceiling {
-            Ceiling::Flat => {
-                self.layout.room.height = self.layout.room.height.clamp(1.5, 40.0);
-                self.layout.room = self.layout.room.normalized();
-            }
-            Ceiling::Slanted { high_wall, high_height } => {
-                self.layout.room = RoomDims::slanted(
-                    self.layout.room.width,
-                    self.layout.room.length,
-                    self.layout.room.height.clamp(0.5, 40.0),
-                    high_height.clamp(1.5, 40.0),
-                    high_wall,
-                )
-                .with_footprint(fp)
-                .normalized();
-            }
-            Ceiling::Gable { ridge, peak_height } => {
-                self.layout.room = RoomDims::gable(
-                    self.layout.room.width,
-                    self.layout.room.length,
-                    self.layout.room.height.clamp(0.5, 40.0),
-                    peak_height.clamp(1.5, 40.0),
-                    ridge,
-                )
-                .with_footprint(fp)
-                .normalized();
-            }
-            Ceiling::DoubleGable { flat_height, slope_run } => {
-                let max_run = 0.5 * self.layout.room.width.min(self.layout.room.length);
-                self.layout.room = RoomDims::double_gable(
-                    self.layout.room.width,
-                    self.layout.room.length,
-                    self.layout.room.height.clamp(0.5, 40.0),
-                    flat_height.clamp(1.5, 40.0),
-                    slope_run.clamp(0.05, max_run),
-                )
-                .with_footprint(fp)
-                .normalized();
-            }
-        }
-        if !self.layout.seat.x.is_finite() || !self.layout.seat.y.is_finite() || !self.layout.seat.z.is_finite() {
-            self.layout.seat = Point3::new(self.layout.room.width * 0.5, self.layout.room.length * 0.62, 1.1);
-        }
-        self.layout.speakers.retain(|sp| sp.pos.x.is_finite() && sp.pos.y.is_finite() && sp.pos.z.is_finite());
-        self.layout.clamp_into_room();
-        if self.map_modes_version < 1 && self.map_mode == 3 {
-            self.map_mode = MAP_OFF; // Off was 3 before the Clarity map
-        }
-        self.map_modes_version = 1;
-        self.map_mode = self.map_mode.clamp(0, MAP_OFF);
-        self.map_freq = if self.map_freq.is_finite() { self.map_freq.clamp(20.0, 200.0) } else { 45.0 };
-        self.area_index = self.area_index.clamp(0, 2);
-        self.eq_index = self.eq_index.clamp(0, 2);
-        self.layout.area = self.area_index as u8;
-        self.layout.eq = EqPlan::from_index(self.eq_index);
-        self.layout.bass_shelf_db = if self.layout.bass_shelf_db.is_finite() {
-            self.layout.bass_shelf_db.clamp(0.0, 10.0)
-        } else {
-            sph_core::planner::DEFAULT_BASS_SHELF_DB
-        };
-    }
-
-    pub fn save(&self) {
-        let Some(path) = Self::path() else { return };
-        let _ = self.save_to(&path);
-    }
-
-    fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, &json)?;
-        if std::fs::rename(&tmp, path).is_err() {
-            // Fallback if Windows briefly locks the destination file.
-            std::fs::write(path, &json)?;
-            let _ = std::fs::remove_file(&tmp);
-        }
-        Ok(())
-    }
-}
 
 /// Extension of exported room layouts.
 const LAYOUT_FILE_EXT: &str = "sphroom";
@@ -2244,6 +2106,7 @@ struct UiPatch {
     markers: Option<Vec<PlannerMarker>>,
     panels: Option<Vec<PlannerPanel>>,
     analysis: Option<AnalysisPatch>,
+    sub_panel: Option<sub_controls::SubPanelPatch>,
     ghost_curve: Option<String>,
     history: Option<(bool, bool)>,
     optimizing: Option<bool>,
@@ -2274,6 +2137,7 @@ struct AnalysisPatch {
     target_band_commands: String,
     target_curve_label: String,
     curve_caption: String,
+    sub_panel: sub_controls::SubPanelPatch,
 }
 
 struct LegendPatch {
@@ -2297,6 +2161,7 @@ impl UiPatch {
             markers: None,
             panels: None,
             analysis: None,
+            sub_panel: None,
             ghost_curve: None,
             history: None,
             optimizing: None,
@@ -2446,6 +2311,10 @@ impl UiPatch {
             p.set_target_band_commands(a.target_band_commands.into());
             p.set_target_curve_label(a.target_curve_label.into());
             p.set_curve_caption(a.curve_caption.into());
+            sub_controls::apply_sub_panel(&p, a.sub_panel);
+        }
+        if let Some(sp) = self.sub_panel {
+            sub_controls::apply_sub_panel(&p, sp);
         }
         if let Some(g) = self.ghost_curve {
             p.set_curve_ghost_commands(g.into());
@@ -2551,6 +2420,7 @@ fn prepare_analysis_patch(c: &Controller) -> AnalysisPatch {
             c.analysis.scores.rough_db,
             transition_hz(c)
         ),
+        sub_panel: sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selected),
     }
 }
 
@@ -3361,6 +3231,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     }
 
     connect_callbacks(ui, &ctrl);
+    sub_controls::connect_sub_callbacks(ui, &ctrl);
 
     // Kick off the initial background heatmap and acoustics without blocking startup.
     if ctrl.borrow().map_mode != MAP_OFF {
@@ -3597,6 +3468,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     c.mirror_lock,
                     &c.axis_locks,
                 ));
+                patch.sub_panel = Some(sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selected));
                 let (guides, markers) = prepare_guides_and_markers(&mut c);
                 patch.guides = Some(guides);
                 patch.markers = Some(markers);
@@ -3656,6 +3528,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     c.mirror_lock,
                     &c.axis_locks,
                 ));
+                patch.sub_panel = Some(sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selected));
                 let (guides, markers) = prepare_guides_and_markers(&mut c);
                 patch.guides = Some(guides);
                 patch.markers = Some(markers);
@@ -3744,6 +3617,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 patch.orientation = Some(orientation_of(&c.layout));
                 patch.selected = Some(-1);
                 patch.selection_card = Some(SelectionCard::default());
+                patch.sub_panel = Some(sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selected));
                 let (guides, markers) = prepare_guides_and_markers(&mut c);
                 patch.guides = Some(guides);
                 patch.markers = Some(markers);
@@ -4557,6 +4431,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     c.mirror_lock,
                     &c.axis_locks,
                 ));
+                patch.sub_panel = Some(sub_controls::build_sub_panel(&c.layout, &c.analysis, c.selected));
                 (c.ui.upgrade(), patch)
             };
             if let Some(ui) = ui {
@@ -5152,10 +5027,6 @@ fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) {
     schedule_save(ctrl);
 }
 
-// ------------------------------------------------------------------------------------------
-// Unit tests
-// ------------------------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::render::*;
@@ -5179,6 +5050,7 @@ mod tests {
             rt60_s: 0.4,
             objects: Vec::new(),
             panels: Vec::new(),
+            ..Layout::default()
         }
     }
 

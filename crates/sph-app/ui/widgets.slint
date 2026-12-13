@@ -33,6 +33,17 @@ export global Theme {
     }
 }
 
+// Crisp 16 × 16 stroked vector icons (font-independent, never show missing-glyph boxes).
+export global Icons {
+    out property <string> chevron-down: "M 4 6 L 8 10 L 12 6";
+    out property <string> chevron-up: "M 4 10 L 8 6 L 12 10";
+    out property <string> chevron-right: "M 6 4 L 10 8 L 6 12";
+    out property <string> check: "M 3 8.2 L 6.4 11.4 L 13 4.6";
+    out property <string> swap: "M 2.5 5.5 L 13.5 5.5 M 10.5 2.5 L 13.5 5.5 L 10.5 8.5 M 13.5 10.5 L 2.5 10.5 M 5.5 7.5 L 2.5 10.5 L 5.5 13.5";
+    out property <string> arrows-h: "M 2.5 8 L 13.5 8 M 5.5 5 L 2.5 8 L 5.5 11 M 10.5 5 L 13.5 8 L 10.5 11";
+    out property <string> arrows-v: "M 8 2.5 L 8 13.5 M 5 5.5 L 8 2.5 L 11 5.5 M 5 10.5 L 8 13.5 L 11 10.5";
+}
+
 // ---------------------------------------------------------------------------------------
 // Tooltips: one bubble drawn by the window (on top of everything), fed by hover areas.
 // ---------------------------------------------------------------------------------------
@@ -59,6 +70,52 @@ export component TipArea inherits TouchArea {
         } else if (Tip.text == root.tip) {
             Tip.shown = false;
         }
+    }
+    changed tip => {
+        if (self.has-hover) {
+            Tip.text = root.tip;
+            Tip.x = root.absolute-position.x;
+            Tip.y = root.absolute-position.y;
+            Tip.w = root.width;
+            Tip.h = root.height;
+            Tip.shown = root.tip != "";
+        }
+    }
+}
+
+// Single-line eliding text that automatically shows the full text (or `tip`) on hover when cropped.
+export component ElideText inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <length> font-size: 12px;
+    in property <int> font-weight: 400;
+    in property <bool> font-italic: false;
+    in property <color> text-color: Theme.text;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    in property <bool> always-tip: false;
+    property <bool> cropped: lbl.preferred-width > root.width + 0.5px;
+    min-width: 0px;
+    preferred-width: lbl.preferred-width;
+    height: lbl.preferred-height;
+    HorizontalLayout {
+        lbl := Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.text;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            font-italic: root.font-italic;
+            color: root.text-color;
+            horizontal-alignment: root.horizontal-alignment;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if root.cropped || (root.always-tip && (root.tip != "" || root.text != "")): TipArea {
+        width: 100%;
+        height: 100%;
+        tip: root.tip != "" ? root.tip : root.text;
+        mouse-cursor: help;
     }
 }
 
@@ -94,7 +151,7 @@ export component TipBubble inherits Rectangle {
     width: self.bw;
     height: self.bh;
     x: Math.max(8px, Math.min(Tip.x + Tip.w / 2 - self.bw / 2, root.win-width - self.bw - 8px));
-    y: Tip.y + Tip.h + 8px + self.bh > root.win-height - 8px ? Tip.y - self.bh - 8px : Tip.y + Tip.h + 8px;
+    y: Math.max(8px, Tip.y + Tip.h + 8px + self.bh > root.win-height - 8px ? Tip.y - self.bh - 8px : Tip.y + Tip.h + 8px);
     // Follows the theme like the rest of the window: a light card in light mode, a raised dark
     // card in dark mode.
     border-radius: 8px;
@@ -250,9 +307,10 @@ export component Segmented inherits Rectangle {
                 color: i == root.current ? Theme.text : Theme.muted;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                overflow: elide;
             }
             seg-touch := TipArea {
-                tip: i < root.tips.length ? root.tips[i] : "";
+                tip: i < root.tips.length && root.tips[i] != "" ? root.tips[i] : (seg-label.preferred-width > parent.width - 4px ? it : "");
                 clicked => {
                     if (root.current != i) {
                         root.current = i;
@@ -329,13 +387,12 @@ export component ScoreBar inherits VerticalLayout {
     spacing: 4px;
     HorizontalLayout {
         spacing: 6px;
-        Text {
+        ElideText {
             text: root.label;
+            tip: root.tip != "" ? root.label + ": " + root.tip : root.label;
             font-size: root.compact ? 11px : 12px;
             font-weight: 600;
-            color: Theme.text;
-            vertical-alignment: center;
-            overflow: elide;
+            text-color: Theme.text;
         }
         if root.tip != "": VerticalLayout {
             alignment: center;
@@ -369,11 +426,10 @@ export component ScoreBar inherits VerticalLayout {
             background: root.available ? Theme.score-color(root.value * 100) : transparent;
         }
     }
-    if root.detail != "": Text {
+    if root.detail != "": ElideText {
         text: root.detail;
         font-size: 11px;
-        color: Theme.muted;
-        overflow: elide;
+        text-color: Theme.muted;
     }
 }
 
@@ -427,55 +483,61 @@ export component LevelMeter inherits VerticalLayout {
     spacing: 3px;
     HorizontalLayout {
         spacing: 10px;
-        track := Rectangle {
-            height: 12px;
+        VerticalLayout {
             horizontal-stretch: 1;
-            border-radius: 6px;
-            background: Theme.sunken;
-            border-width: 1px;
-            border-color: Theme.line;
-            clip: true;
-            Rectangle {
-                width: 100%;
-                height: 100%;
-                opacity: root.active ? 1.0 : 0.35;
-                background: @linear-gradient(90deg, #22c55e 0%, #22c55e 80%, #f59e0b 86%, #f59e0b 93%, #ef4444 97%, #ef4444 100%);
-            }
-            Rectangle {
-                x: root.frac(root.level-db) * parent.width;
-                width: parent.width - self.x;
+            alignment: center;
+            track := Rectangle {
+                height: 12px;
+                border-radius: 6px;
                 background: Theme.sunken;
-                animate x { duration: 60ms; }
-            }
-            if root.show-zone: Rectangle {
-                x: root.frac(root.zone-lo) * parent.width;
-                width: (root.frac(root.zone-hi) - root.frac(root.zone-lo)) * parent.width;
                 border-width: 1px;
-                border-color: Theme.green.with-alpha(0.7);
-                background: Theme.green.with-alpha(0.08);
-            }
-            if root.hold-db > root.min-db: Rectangle {
-                x: root.frac(root.hold-db) * parent.width - 1px;
-                width: 2px;
-                background: root.hold-db > -3 ? #ef4444 : root.hold-db > -12 ? #f59e0b : Theme.text.with-alpha(0.7);
+                border-color: Theme.line;
+                clip: true;
+                Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    opacity: root.active ? 1.0 : 0.35;
+                    background: @linear-gradient(90deg, #22c55e 0%, #22c55e 80%, #f59e0b 86%, #f59e0b 93%, #ef4444 97%, #ef4444 100%);
+                }
+                Rectangle {
+                    x: root.frac(root.level-db) * parent.width;
+                    width: parent.width - self.x;
+                    background: Theme.sunken;
+                    animate x { duration: 60ms; }
+                }
+                if root.show-zone: Rectangle {
+                    x: root.frac(root.zone-lo) * parent.width;
+                    width: (root.frac(root.zone-hi) - root.frac(root.zone-lo)) * parent.width;
+                    border-width: 1px;
+                    border-color: Theme.green.with-alpha(0.7);
+                    background: Theme.green.with-alpha(0.08);
+                }
+                if root.hold-db > root.min-db: Rectangle {
+                    x: root.frac(root.hold-db) * parent.width - 1px;
+                    width: 2px;
+                    background: root.hold-db > -3 ? #ef4444 : root.hold-db > -12 ? #f59e0b : Theme.text.with-alpha(0.7);
+                }
             }
         }
-        led := Rectangle {
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
-            background: root.clipped ? #ef4444 : Theme.line-strong;
-            border-width: 1px;
-            border-color: root.clipped ? #ff8a8a : Theme.line;
-            drop-shadow-blur: root.clipped ? 10px : 0px;
-            drop-shadow-color: #ef4444cc;
-            animate background { duration: 80ms; }
-            TipArea {
-                tip: root.clipped
-                    ? "CLIPPED: the microphone signal hit full scale, so a measurement now would be distorted. Turn the volume down, then click the dot to reset it."
-                    : "Clip indicator. It lights up red (and stays red) if the microphone signal ever reaches full scale. Click to reset.";
-                mouse-cursor: pointer;
-                clicked => { root.reset-clip(); }
+        VerticalLayout {
+            alignment: center;
+            led := Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: root.clipped ? #ef4444 : Theme.line-strong;
+                border-width: 1px;
+                border-color: root.clipped ? #ff8a8a : Theme.line;
+                drop-shadow-blur: root.clipped ? 10px : 0px;
+                drop-shadow-color: #ef4444cc;
+                animate background { duration: 80ms; }
+                TipArea {
+                    tip: root.clipped
+                        ? "CLIPPED: the microphone signal hit full scale, so a measurement now would be distorted. Turn the volume down, then click the dot to reset it."
+                        : "Clip indicator. It lights up red (and stays red) if the microphone signal ever reaches full scale. Click to reset.";
+                    mouse-cursor: pointer;
+                    clicked => { root.reset-clip(); }
+                }
             }
         }
     }
@@ -603,24 +665,65 @@ export component StepHeader inherits HorizontalLayout {
     Rectangle { horizontal-stretch: 1; }
 }
 
-// Flat icon-ish text button.
+// Flat icon-ish text button with optional 16 × 16 vector leading/trailing icons and tooltip.
 export component GhostButton inherits Rectangle {
     in property <string> text;
+    in property <string> tip;
+    in property <string> leading-icon;
+    in property <string> trailing-icon;
     in property <bool> enabled: true;
     in property <color> tint: Theme.muted;
     callback clicked();
+    property <color> fg: touch.has-hover && root.enabled ? Theme.text : root.tint;
     height: 26px;
-    width: lbl.preferred-width + 16px;
+    width: row.preferred-width;
     border-radius: 6px;
     background: touch.has-hover && root.enabled ? Theme.line : transparent;
     opacity: root.enabled ? 1 : 0.45;
-    lbl := Text {
-        text: root.text;
-        font-size: 12px;
-        font-weight: 600;
-        color: touch.has-hover ? Theme.text : root.tint;
+    animate background { duration: 100ms; }
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+        if root.leading-icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.fg;
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.leading-icon;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.fg;
+            vertical-alignment: center;
+        }
+        if root.trailing-icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.fg;
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.trailing-icon;
+            }
+        }
     }
-    touch := TouchArea {
+    touch := TipArea {
+        tip: root.tip;
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }

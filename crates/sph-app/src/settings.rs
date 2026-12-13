@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sph_core::channels::Role;
 use sph_core::stereo_sub::StereoSubKind;
+use sph_core::sub_config::{clamp_crossover_hz, CrossoverFilterMode};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -53,10 +54,16 @@ pub struct Settings {
     /// Legacy mains/sub crossover index (0..=4 → in-chain / 60 / 80 / 100 / 120 Hz).
     /// Kept for backward compatibility with older `settings.json` files.
     pub crossover_index: i32,
-    /// Mains/sub crossover frequency in Hz (`Some(0)` = already in the chain, `Some(50..=120)` =
+    /// Mains/sub crossover frequency in Hz (`Some(0)` = already in the chain, `Some(30..=200)` =
     /// virtual LR24 crossover). `None` falls back to legacy `crossover_index`.
     #[serde(default)]
     pub crossover_hz: Option<i32>,
+    /// Automatically choose the best crossover frequency per measured position.
+    #[serde(default)]
+    pub crossover_auto: bool,
+    /// Virtual crossover topology (`Lr24Both` vs `MainsFullRange`).
+    #[serde(default)]
+    pub crossover_mode: CrossoverFilterMode,
     pub align_subs: bool,
     /// Include stereo image (L/R symmetry + angle) in the placement score.
     #[serde(default = "default_true")]
@@ -111,6 +118,8 @@ impl Default for Settings {
             eq_plan: 0,
             crossover_index: 2,
             crossover_hz: Some(80),
+            crossover_auto: false,
+            crossover_mode: CrossoverFilterMode::Lr24Both,
             align_subs: true,
             include_image: true,
             mic_points_index: 0,
@@ -169,8 +178,10 @@ impl Settings {
         }
     }
 
+    #[cfg(test)]
     pub fn set_crossover_ui_index(&mut self, index: i32) {
         let idx = index.clamp(0, (CROSSOVERS.len() - 1) as i32) as usize;
+        self.crossover_auto = false;
         match CROSSOVERS[idx] {
             None => {
                 self.crossover_hz = Some(0);
@@ -188,12 +199,48 @@ impl Settings {
         }
     }
 
+    /// Set exact crossover frequency (`None` = In the chain, `Some(hz)` = 30–200 Hz) and disable Auto.
+    pub fn set_crossover_hz(&mut self, hz: Option<f64>) {
+        self.crossover_auto = false;
+        match hz {
+            None => {
+                self.crossover_hz = Some(0);
+                self.crossover_index = 0;
+            }
+            Some(f) => {
+                let v = clamp_crossover_hz(f) as i32;
+                self.crossover_hz = Some(v);
+                self.crossover_index = match v {
+                    ..=65 => 1,
+                    66..=89 => 2,
+                    90..=110 => 3,
+                    _ => 4,
+                };
+            }
+        }
+    }
+
+    /// Enable or disable automatic crossover selection per position.
+    pub fn set_crossover_auto(&mut self, auto: bool) {
+        self.crossover_auto = auto;
+        if auto && self.crossover_hz().is_none() {
+            self.crossover_hz = Some(80);
+            self.crossover_index = 2;
+        }
+    }
+
     /// UI index for a virtual crossover frequency in Hz (1..=7), if it matches a step in [`CROSSOVERS`].
     pub fn index_for_crossover_hz(hz: f64) -> Option<i32> {
         CROSSOVERS.iter().position(|f| f.is_some_and(|v| (v - hz).abs() < 0.5)).map(|i| i as i32)
     }
 
     pub fn crossover_hz(&self) -> Option<f64> {
+        if let Some(hz) = self.crossover_hz {
+            if hz <= 0 {
+                return None;
+            }
+            return Some(clamp_crossover_hz(hz as f64));
+        }
         CROSSOVERS[self.crossover_ui_index() as usize]
     }
 
@@ -336,5 +383,22 @@ mod tests {
         assert_eq!(back.countdown_s(), 5);
         assert!(back.setup_collapsed);
         assert!(back.show_advanced_results);
+    }
+
+    #[test]
+    fn round_trips_custom_crossover_auto_and_filter_mode() {
+        let mut s = Settings::default();
+        s.set_crossover_hz(Some(75.0));
+        s.crossover_mode = CrossoverFilterMode::MainsFullRange;
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.crossover_hz(), Some(75.0));
+        assert!(!back.crossover_auto);
+        assert_eq!(back.crossover_mode, CrossoverFilterMode::MainsFullRange);
+
+        s.set_crossover_hz(None);
+        assert_eq!(s.crossover_hz(), None);
+        s.set_crossover_auto(true);
+        assert!(s.crossover_auto);
+        assert_eq!(s.crossover_hz(), Some(80.0));
     }
 }

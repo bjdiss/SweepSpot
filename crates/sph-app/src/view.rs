@@ -19,12 +19,11 @@ use sph_core::insights::{bass_grid, HintKind, SpeakerReport};
 use sph_core::ranking::Verdict;
 use sph_core::room::{bass_map, fit, BassMap, Ceiling, Geometry, MapRequest, Point3, PredictMember};
 use sph_core::score::{EqPlan, RINGING_BAD_MS, RINGING_GOOD_MS, SW_BASS, SW_REFLECTIONS, SW_RINGING, SW_TONAL};
-use sph_core::stereo_sub::{phase_deg_at_hz, StereoSubKind};
+use sph_core::stereo_sub::StereoSubKind;
 use sph_core::sum::{MemberCfg, Xover};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// Change in ringing (ms) worth pointing out between positions.
 const RINGING_CHANGE_MS: f64 = 15.0;
 
 /// Time–frequency map settings for `view`: start and end (ms) and bandwidth q.
@@ -368,6 +367,7 @@ fn clear_results(ui: &AppWindow) {
     ui.set_xover_options(model(Vec::new()));
     ui.set_alignment_title("Subwoofer settings for this placement".into());
     ui.set_alignment_lines(model(Vec::new()));
+    ui.set_measure_sub_rows(model(Vec::new()));
     ui.set_receiver_rows(model(Vec::new()));
     ui.set_next_move_title("".into());
     ui.set_next_move_detail("".into());
@@ -1343,6 +1343,7 @@ fn push_system(ui: &AppWindow, st: &State, pos: &Position, eval: Option<&Eval>) 
         ui.set_xover_has_rec(false);
         ui.set_xover_in_chain(false);
         ui.set_xover_options(model(Vec::new()));
+        ui.set_measure_sub_rows(model(Vec::new()));
         return;
     };
     ui.set_has_system(true);
@@ -1415,68 +1416,7 @@ fn push_system(ui: &AppWindow, st: &State, pos: &Position, eval: Option<&Eval>) 
         ui.set_xover_options(model(Vec::new()));
     }
 
-    // Subwoofer settings: receiver distance for discrete subs, phase/move/gain for stereo 2.1.
-    let label = |ch: usize| pos.speaker(ch).map_or_else(|| format!("Ch {}", ch + 1), |s| s.label.clone());
-    let align_title = if is_separated_21 {
-        format!("Subwoofer settings for this placement (stereo 2.1, ~{hw_fc:.0} Hz hardware crossover)")
-    } else {
-        match active_fc {
-            Some(fc) if has_mains_and_sub => format!("Subwoofer settings for this placement (at {fc:.0} Hz crossover)"),
-            _ => "Subwoofer settings for this placement".to_string(),
-        }
-    };
-    ui.set_alignment_title(align_title.into());
-    let mut align = Vec::new();
-    if let Some(a) = &sv.alignment {
-        for s in &a.subs {
-            let mut parts = Vec::new();
-            if s.delay_ms.abs() >= 0.25 {
-                let m = s.delay_ms.abs() * c / 1000.0;
-                if is_separated_21 {
-                    let deg = phase_deg_at_hz(s.delay_ms, hw_fc);
-                    parts.push(format!(
-                        "timing {:+.2} ms (phase dial ~{:+.0}° at {:.0} Hz, or move sub {:.2} m {})",
-                        s.delay_ms,
-                        deg,
-                        hw_fc,
-                        m,
-                        if s.delay_ms > 0.0 { "farther" } else { "closer" }
-                    ));
-                } else {
-                    parts.push(format!(
-                        "delay {:+.2} ms (on a receiver: set its distance {:.2} m {})",
-                        s.delay_ms,
-                        m,
-                        if s.delay_ms > 0.0 { "shorter" } else { "longer" }
-                    ));
-                }
-            }
-            if s.invert {
-                parts.push(if is_separated_21 {
-                    "flip phase switch (180°)".to_string()
-                } else {
-                    "polarity inverted (180°)".to_string()
-                });
-            }
-            if s.gain_db.abs() >= 0.5 {
-                parts.push(if is_separated_21 {
-                    format!("sub volume {:+.1} dB", s.gain_db)
-                } else {
-                    format!("level {:+.1} dB", s.gain_db)
-                });
-            }
-            if parts.is_empty() {
-                align.push(format!("{}: already right as it is.", label(s.channel)));
-            } else {
-                align.push(format!("{}: {}.", label(s.channel), parts.join(", ")));
-            }
-        }
-        align.push(format!(
-            "Crossover region ±{:.1} → ±{:.1} dB · summation {:+.1} → {:+.1} dB (0 = adding like independent sources).",
-            a.rms_before_db, a.rms_after_db, a.efficiency_before_db, a.efficiency_after_db
-        ));
-    }
-    ui.set_alignment_lines(model(align.into_iter().map(SharedString::from).collect()));
+    crate::measure_sub::push_results_card(ui, st, pos, eval);
 }
 
 fn push_crossover_rec(ui: &AppWindow, pos: &Position, rec: &CrossoverRecommendation, c: f64) {

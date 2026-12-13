@@ -13,12 +13,14 @@ import { Button, ComboBox, LineEdit, Slider, ScrollView, Palette, AboutSlint } f
 import { ResponsePlot, Curve, AxisTick, LegendItem } from "plot.slint";
 import { TitleBar } from "titlebar.slint";
 import { RoomPlanner } from "room_planner.slint";
-import { Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour } from "planner_api.slint";
+import { Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem } from "planner_api.slint";
 import { BassAnalysis } from "bass_analysis.slint";
 import { BassStudio, BassComponentItem } from "bass_api.slint";
-import { Theme, Tip, TipArea, InfoTip, TipBubble, AppMark, Card, Overline, Badge, Crown, Delta, Segmented, ScoreRing, ScoreBar, HintLine, LevelMeter, SpeakerToggle, StepHeader, GhostButton, IconButton, BigButton } from "widgets.slint";
+import { SubCrossoverControl } from "sub_controls.slint";
+import { CrossoverOption, CrossoverTile, MeasureSubRow, MeasureSubCard } from "measure_sub_ui.slint";
+import { Theme, Icons, Tip, TipArea, InfoTip, TipBubble, ElideText, AppMark, Card, Overline, Badge, Crown, Delta, Segmented, ScoreRing, ScoreBar, HintLine, LevelMeter, SpeakerToggle, StepHeader, GhostButton, IconButton, BigButton } from "widgets.slint";
 
-export { Curve, AxisTick, LegendItem, Tip, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, BassStudio, BassComponentItem }
+export { Curve, AxisTick, LegendItem, Tip, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, BassStudio, BassComponentItem, CrossoverOption, MeasureSubRow }
 
 export struct SpeakerItem {
     name: string,
@@ -126,89 +128,6 @@ export struct BestPick {
     position: string,
     index: int,
     score: float,
-}
-
-export struct CrossoverOption {
-    freq-label: string,
-    rough-label: string,
-    score: float,
-    tag: string,
-    // 0 none, 1 best (green), 2 active (accent), 3 caution (amber)
-    tag-kind: int,
-    is-active: bool,
-    is-recommended: bool,
-    has-caution: bool,
-    settings-index: int,
-    tip: string,
-}
-
-// One clickable frequency option in the crossover recommendation strip.
-component CrossoverTile inherits Rectangle {
-    in property <CrossoverOption> opt;
-    in property <bool> enabled: true;
-    callback clicked();
-
-    horizontal-stretch: 1;
-    min-width: 0px;
-    border-radius: 7px;
-    background: root.opt.is-active
-        ? Theme.accent-soft
-        : (touch.has-hover && root.enabled ? Theme.card-hover : Theme.card);
-    border-width: root.opt.is-active ? 1.5px : (root.opt.is-recommended ? 1.2px : 1px);
-    border-color: root.opt.is-active
-        ? Theme.accent
-        : (root.opt.is-recommended ? Theme.green : (touch.has-hover && root.enabled ? Theme.line-strong : Theme.line));
-    opacity: !root.enabled ? 0.6 : (root.opt.has-caution && !root.opt.is-active ? 0.78 : 1.0);
-    animate background, border-color { duration: 120ms; }
-
-    VerticalLayout {
-        padding-top: 6px;
-        padding-bottom: 5px;
-        padding-left: 3px;
-        padding-right: 3px;
-        spacing: 1px;
-        alignment: center;
-
-        Text {
-            text: root.opt.freq-label;
-            font-size: 11.5px;
-            font-weight: (root.opt.is-active || root.opt.is-recommended) ? 750 : 600;
-            color: root.opt.is-active ? Theme.accent : Theme.text;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: root.opt.rough-label;
-            font-size: 10px;
-            color: Theme.muted;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: root.opt.tag != "" ? root.opt.tag : (Math.round(root.opt.score) + " pts");
-            font-size: 9.5px;
-            font-weight: root.opt.tag != "" ? 700 : 500;
-            color: root.opt.tag-kind == 1
-                ? Theme.green
-                : root.opt.tag-kind == 2
-                    ? Theme.accent
-                    : root.opt.tag-kind == 3
-                        ? Theme.amber
-                        : Theme.faint;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-    }
-
-    touch := TipArea {
-        tip: root.opt.tip;
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            if (root.enabled) {
-                root.clicked();
-            }
-        }
-    }
 }
 
 component SecondaryButton inherits Rectangle {
@@ -348,7 +267,11 @@ component PositionRow inherits Rectangle {
     drop-shadow-color: Theme.gold.with-alpha(0.25);
     animate background { duration: 120ms; }
 
-    touch := TouchArea {
+    touch := TipArea {
+        property <bool> cropped: note-lbl.preferred-width > note-lbl.width + 0.5px || meta-lbl.preferred-width > meta-lbl.width + 0.5px;
+        tip: self.cropped
+            ? (root.item.note != "" ? root.item.note : "Initial placement") + (root.item.meta != "" ? "\n" + root.item.meta : "")
+            : "";
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -393,14 +316,14 @@ component PositionRow inherits Rectangle {
                     }
                     Rectangle { horizontal-stretch: 1; }
                 }
-                Text {
+                note-lbl := Text {
                     text: root.item.note != "" ? root.item.note : "Initial placement";
                     font-size: 11.5px;
                     font-italic: root.item.note-auto || root.item.note == "";
                     color: root.item.note-auto || root.item.note == "" ? Theme.faint : Theme.muted;
                     overflow: elide;
                 }
-                Text {
+                meta-lbl := Text {
                     text: root.item.meta;
                     font-size: 10.5px;
                     color: root.item.meta-warn ? Theme.amber : Theme.faint;
@@ -604,14 +527,15 @@ component SpeakerPanel inherits Card {
                         value: root.card.delta;
                         large: true;
                     }
-                    Text {
-                        text: root.card.delta-ref;
-                        font-size: 11.5px;
-                        color: Theme.muted;
-                        vertical-alignment: center;
-                        overflow: elide;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        ElideText {
+                            text: root.card.delta-ref;
+                            font-size: 11.5px;
+                            text-color: Theme.muted;
+                        }
                     }
-                    Rectangle { horizontal-stretch: 1; }
                 }
                 if !root.card.is-best && root.card.best-text != "": HorizontalLayout {
                     spacing: 5px;
@@ -620,17 +544,19 @@ component SpeakerPanel inherits Card {
                         Crown { width: 12px; height: 12px; }
                     }
                     best-link := Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
                         text: root.card.best-text;
                         font-size: 11.5px;
                         color: best-touch.has-hover ? Theme.accent : Theme.muted;
                         vertical-alignment: center;
                         overflow: elide;
-                        best-touch := TouchArea {
+                        best-touch := TipArea {
+                            tip: root.card.best-text + " — click to view";
                             mouse-cursor: pointer;
                             clicked => { root.select-position(root.card.best-index); }
                         }
                     }
-                    Rectangle { horizontal-stretch: 1; }
                 }
             }
             ScoreRing {
@@ -822,21 +748,25 @@ component GraphOptions inherits HorizontalLayout {
         selected => { root.view-changed(); }
     }
     if root.graph-tab <= 1 && root.compare-options.length > 1: ComboBox {
-        width: 152px;
+        width: 192px;
         model: root.compare-options;
         current-index <=> root.compare-index;
         selected => { root.compare-selected(self.current-index); }
     }
-    if root.graph-tab <= 1 && root.compare-active: Segmented {
-        small: true;
-        items: ["Overlay", "Δ Diff", "Split"];
-        tips: [
-            "Overlay both responses (selected solid, compared dashed)",
-            "Show only the dB difference (Selected − Compared) around 0 dB",
-            "Show overlaid responses on top and Δ difference plot underneath",
-        ];
-        current <=> root.compare-mode;
-        changed => { root.view-changed(); }
+    if root.graph-tab <= 1 && root.compare-active: VerticalLayout {
+        alignment: center;
+        Segmented {
+            small: true;
+            height: 30px;
+            items: ["Overlay", "Δ Diff", "Split"];
+            tips: [
+                "Overlay both responses (selected solid, compared dashed)",
+                "Show only the dB difference (Selected − Compared) around 0 dB",
+                "Show overlaid responses on top and Δ difference plot underneath",
+            ];
+            current <=> root.compare-mode;
+            changed => { root.view-changed(); }
+        }
     }
     if root.graph-tab == 0 && root.compare-active && root.compare-channels.length > 2: ComboBox {
         width: 98px;
@@ -856,15 +786,21 @@ component GraphOptions inherits HorizontalLayout {
         current-index <=> root.tf-speaker;
         selected => { root.view-changed(); }
     }
-    if root.graph-tab == 2: CheckToggle {
-        text: "Normalize each frequency";
-        checked <=> root.tf-normalize;
-        toggled => { root.view-changed(); }
+    if root.graph-tab == 2: VerticalLayout {
+        alignment: center;
+        CheckToggle {
+            text: "Normalize each frequency";
+            checked <=> root.tf-normalize;
+            toggled => { root.view-changed(); }
+        }
     }
-    if root.graph-tab == 2: CheckToggle {
-        text: "Arrival line";
-        checked <=> root.tf-gd-line;
-        toggled => { root.view-changed(); }
+    if root.graph-tab == 2: VerticalLayout {
+        alignment: center;
+        CheckToggle {
+            text: "Arrival line";
+            checked <=> root.tf-gd-line;
+            toggled => { root.view-changed(); }
+        }
     }
     if root.graph-tab == 2: VerticalLayout {
         alignment: center;
@@ -1105,9 +1041,13 @@ component RoomView inherits HorizontalLayout {
                                 clicked => { root.import-planner-room(); }
                             }
                         }
-                        GhostButton {
-                            text: "Edit…";
-                            clicked => { root.open-room-planner(); }
+                        VerticalLayout {
+                            alignment: center;
+                            GhostButton {
+                                text: "Edit…";
+                                tip: "Open Room Planner to edit room shape, ceiling, or furniture";
+                                clicked => { root.open-room-planner(); }
+                            }
                         }
                     }
                 }
@@ -1126,9 +1066,12 @@ component RoomView inherits HorizontalLayout {
                         vertical-alignment: center;
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    if root.room-fit-label != "": Badge {
-                        text: root.room-fit-label;
-                        tint: root.room-fit-kind == 1 ? Theme.green : root.room-fit-kind == 2 ? Theme.amber : Theme.red;
+                    if root.room-fit-label != "": VerticalLayout {
+                        alignment: center;
+                        Badge {
+                            text: root.room-fit-label;
+                            tint: root.room-fit-kind == 1 ? Theme.green : root.room-fit-kind == 2 ? Theme.amber : Theme.red;
+                        }
                     }
                 }
                 ComboBox {
@@ -1238,10 +1181,16 @@ component RoomView inherits HorizontalLayout {
                         background: l.color;
                     }
                 }
-                Text {
-                    text: l.label;
-                    font-size: 11px;
-                    color: Theme.muted;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    ElideText {
+                        text: l.label;
+                        tip: l.tip != "" ? l.tip : l.label;
+                        always-tip: l.tip != "";
+                        font-size: 11px;
+                        text-color: Theme.muted;
+                    }
                 }
             }
         }
@@ -1338,17 +1287,20 @@ component GraphCard inherits Card {
         spacing: 8px;
         HorizontalLayout {
             spacing: 10px;
-            Segmented {
-                horizontal-stretch: 0;
-                items: ["Response", "System", "Ringing", "Room"];
-                tips: [
-                    "Frequency response of each speaker at the listening position",
-                    "Bass of all speakers added together as you hear it, with the crossover",
-                    "Time–frequency view (spectrogram): which frequencies keep ringing",
-                    "Measurement-calibrated room bass map: copy your room from Room Planner and see where to move a speaker next",
-                ];
-                current <=> root.graph-tab;
-                changed => { root.view-changed(); }
+            VerticalLayout {
+                alignment: center;
+                Segmented {
+                    horizontal-stretch: 0;
+                    items: ["Response", "System", "Ringing", "Room"];
+                    tips: [
+                        "Frequency response of each speaker at the listening position",
+                        "Bass of all speakers added together as you hear it, with the crossover",
+                        "Time–frequency view (spectrogram): which frequencies keep ringing",
+                        "Measurement-calibrated room bass map: copy your room from Room Planner and see where to move a speaker next",
+                    ];
+                    current <=> root.graph-tab;
+                    changed => { root.view-changed(); }
+                }
             }
             VerticalLayout {
                 alignment: center;
@@ -1416,7 +1368,7 @@ component GraphCard inherits Card {
         }
         // Comparison summary strip: A vs B score delta + component deltas + Swap / Clear.
         if root.graph-tab <= 1 && root.compare-active: Rectangle {
-            height: 28px;
+            height: 32px;
             border-radius: 7px;
             background: Theme.violet.with-alpha(Theme.dark ? 0.14 : 0.08);
             border-width: 1px;
@@ -1424,13 +1376,17 @@ component GraphCard inherits Card {
             HorizontalLayout {
                 padding-left: 10px;
                 padding-right: 6px;
-                spacing: 8px;
-                Text {
-                    text: root.compare-a-title;
-                    font-size: 11.5px;
-                    font-weight: 700;
-                    color: Theme.accent;
-                    vertical-alignment: center;
+                spacing: 7px;
+                VerticalLayout {
+                    alignment: center;
+                    max-width: 140px;
+                    ElideText {
+                        text: root.compare-a-title;
+                        tip: "Selected (A): " + root.compare-a-title;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        text-color: Theme.accent;
+                    }
                 }
                 Text {
                     text: "vs";
@@ -1438,45 +1394,64 @@ component GraphCard inherits Card {
                     color: Theme.muted;
                     vertical-alignment: center;
                 }
-                Text {
-                    text: root.compare-b-title;
-                    font-size: 11.5px;
-                    font-weight: 700;
-                    color: Theme.violet;
-                    vertical-alignment: center;
-                }
-                Delta {
-                    value: root.compare-score-delta;
-                    suffix: " pts";
-                }
-                for d in root.compare-deltas: Rectangle {
-                    height: 20px;
-                    width: d-row.preferred-width;
-                    border-radius: 5px;
-                    background: Theme.card.with-alpha(0.75);
-                    d-row := HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        spacing: 4px;
-                        Text {
-                            text: d.label;
-                            font-size: 10.5px;
-                            color: Theme.muted;
-                            vertical-alignment: center;
-                        }
-                        Delta { value: d.delta; }
+                VerticalLayout {
+                    alignment: center;
+                    max-width: 140px;
+                    ElideText {
+                        text: root.compare-b-title;
+                        tip: "Compared baseline (B): " + root.compare-b-title;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        text-color: Theme.violet;
                     }
-                    TipArea { tip: d.tip; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Delta {
+                        value: root.compare-score-delta;
+                        suffix: " pts";
+                    }
+                }
+                for d in root.compare-deltas: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 22px;
+                        width: d-row.preferred-width;
+                        border-radius: 5px;
+                        background: Theme.card.with-alpha(0.75);
+                        d-row := HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 4px;
+                            Text {
+                                text: d.label;
+                                font-size: 10.5px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            Delta { value: d.delta; }
+                        }
+                        TipArea { tip: d.tip; }
+                    }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                GhostButton {
-                    text: "Swap ⇄";
-                    tint: Theme.violet;
-                    clicked => { root.swap-compare(); }
+                VerticalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Swap";
+                        trailing-icon: Icons.swap;
+                        tip: "Swap selected (A) and compared (B) positions (key C)";
+                        tint: Theme.violet;
+                        clicked => { root.swap-compare(); }
+                    }
                 }
-                GhostButton {
-                    text: "Off";
-                    clicked => { root.clear-compare(); }
+                VerticalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Off";
+                        tip: "Exit comparison mode (Esc)";
+                        clicked => { root.clear-compare(); }
+                    }
                 }
             }
         }
@@ -1569,9 +1544,11 @@ export component AppWindow inherits Window {
     min-height: 560px;
     background: Theme.window;
     no-frame: true;
-    resize-border-width: root.maximized ? 0px : 6px;
+    resize-border-width: root.maximized ? 0px : 4px;
 
     // ---- Window chrome & theme ----
+    callback request-minimize();
+    callback request-toggle-maximize();
     // 0 room planner, 1 measure, 2 bass graphs.
     in-out property <int> app-mode;
     callback app-mode-changed(int);
@@ -1645,6 +1622,11 @@ export component AppWindow inherits Window {
     // ---- Analysis options ----
     in-out property <int> eq-plan-index;
     in-out property <int> crossover-index: 4;
+    in property <bool> xover-is-in-chain: false;
+    in property <bool> xover-auto: false;
+    in property <int> xover-freq-hz: 80;
+    in property <int> xover-effective-hz: 80;
+    in property <int> xover-filter-mode: 0;
     in-out property <bool> align-subs: true;
     in-out property <bool> include-image: true;
     in-out property <int> mic-points-index;
@@ -1720,6 +1702,8 @@ export component AppWindow inherits Window {
     in property <[HintItem]> system-hints;
     in property <string> alignment-title: "Subwoofer settings for this placement";
     in property <[string]> alignment-lines;
+    in property <bool> measure-sub-is-auto: true;
+    in property <[MeasureSubRow]> measure-sub-rows;
     in property <bool> xover-has-rec;
     in property <bool> xover-in-chain;
     in property <string> xover-in-chain-text: "Crossover recommendation is paused while “In the chain” is selected. Measure full-range and pick a crossover frequency under Setup → Crossover to compare 50–120 Hz.";
@@ -1827,6 +1811,16 @@ export component AppWindow inherits Window {
     callback check-chain();
     callback analysis-changed();
     callback select-crossover(int);
+    callback set-xover-in-chain(bool);
+    callback set-xover-auto(bool);
+    callback set-xover-hz(int);
+    callback set-xover-text(string);
+    callback set-xover-filter-mode(int);
+    callback set-measure-sub-delay(int, float);
+    callback set-measure-sub-gain(int, float);
+    callback set-measure-sub-invert(int, bool);
+    callback set-measure-sub-auto();
+    callback reset-measure-sub(int);
     callback temperature-edited(string);
     callback temperature-accepted(string);
     callback pending-note-edited(string);
@@ -1872,7 +1866,7 @@ export component AppWindow inherits Window {
     // The graph card's inner width (results minus 38px padding and the card's 28px) decides how
     // many rows its controls need.
     property <length> graph-inner-w: root.results-w - 66px;
-    property <int> graph-rows: root.graph-inner-w >= 970px ? 1 : root.graph-inner-w >= 640px ? 2 : 3;
+    property <int> graph-rows: root.graph-inner-w >= (root.compare-active ? 1280px : 990px) ? 1 : root.graph-inner-w >= 640px ? 2 : 3;
     // Share of the results height for the scores (top); the graph gets the rest. Draggable.
     in-out property <float> results-split: 0.5;
     callback results-split-changed();
@@ -1937,8 +1931,8 @@ export component AppWindow inherits Window {
                 root.imperial = !root.imperial;
                 root.units-changed(root.imperial);
             }
-            minimize => { root.minimized = true; }
-            toggle-maximize => { root.maximized = !root.maximized; }
+            minimize => { root.request-minimize(); }
+            toggle-maximize => { root.request-toggle-maximize(); }
             close => { root.close(); }
         }
 
@@ -2125,14 +2119,15 @@ export component AppWindow inherits Window {
                                             background: root.meter-clip ? Theme.red : root.mic-ok ? Theme.green : Theme.amber;
                                         }
                                     }
-                                    Text {
+                                    VerticalLayout {
+                                        alignment: center;
                                         horizontal-stretch: 1;
-                                        text: root.setup-summary;
-                                        font-size: 11.5px;
-                                        font-weight: 600;
-                                        color: Theme.text;
-                                        overflow: elide;
-                                        vertical-alignment: center;
+                                        ElideText {
+                                            text: root.setup-summary;
+                                            font-size: 11.5px;
+                                            font-weight: 600;
+                                            text-color: Theme.text;
+                                        }
                                     }
                                     Text {
                                         text: root.meter-readout + (root.meter-has-spl ? " dB" : "");
@@ -2163,14 +2158,15 @@ export component AppWindow inherits Window {
                                 }
                                 if root.has-discrete-sub && root.xover-has-rec && !root.xover-is-active && !root.xover-current-is-good: HorizontalLayout {
                                     spacing: 6px;
-                                    Text {
+                                    VerticalLayout {
+                                        alignment: center;
                                         horizontal-stretch: 1;
-                                        text: "Recommended crossover: " + root.xover-rec-label;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        color: Theme.green;
-                                        vertical-alignment: center;
-                                        overflow: elide;
+                                        ElideText {
+                                            text: "Recommended crossover: " + root.xover-rec-label;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            text-color: Theme.green;
+                                        }
                                     }
                                     GhostButton {
                                         text: "Apply";
@@ -2255,11 +2251,10 @@ export component AppWindow inherits Window {
                                                 clicked => { root.clear-calibration(); }
                                             }
                                         }
-                                        Text {
+                                        ElideText {
                                             text: root.calibration-label;
                                             font-size: 11px;
-                                            color: Theme.muted;
-                                            overflow: elide;
+                                            text-color: Theme.muted;
                                         }
                                     }
                                 }
@@ -2300,7 +2295,8 @@ export component AppWindow inherits Window {
                                             }
                                             Rectangle { horizontal-stretch: 1; }
                                             GhostButton {
-                                                text: root.show-spl-options || root.spl-editing ? "SPL ▴" : "SPL ▾";
+                                                text: "SPL";
+                                                trailing-icon: root.show-spl-options || root.spl-editing ? Icons.chevron-up : Icons.chevron-down;
                                                 clicked => { root.show-spl-options = !root.show-spl-options; }
                                             }
                                         }
@@ -2413,16 +2409,22 @@ export component AppWindow inherits Window {
                                                     vertical-alignment: center;
                                                 }
                                                 Rectangle { horizontal-stretch: 1; }
-                                                GhostButton {
-                                                    text: "Cancel";
-                                                    clicked => { root.spl-editing = false; }
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    GhostButton {
+                                                        text: "Cancel";
+                                                        clicked => { root.spl-editing = false; }
+                                                    }
                                                 }
-                                                GhostButton {
-                                                    text: "Set";
-                                                    tint: Theme.accent;
-                                                    clicked => {
-                                                        root.calibrate-spl(spl-ref.text);
-                                                        root.spl-editing = false;
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    GhostButton {
+                                                        text: "Set";
+                                                        tint: Theme.accent;
+                                                        clicked => {
+                                                            root.calibrate-spl(spl-ref.text);
+                                                            root.spl-editing = false;
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2475,7 +2477,8 @@ export component AppWindow inherits Window {
                                         vertical-alignment: center;
                                     }
                                     GhostButton {
-                                        text: "Sub / channels ▾";
+                                        text: "Sub / channels";
+                                        trailing-icon: Icons.chevron-down;
                                         enabled: !root.busy;
                                         clicked => { root.show-channel-details = true; }
                                     }
@@ -2502,9 +2505,10 @@ export component AppWindow inherits Window {
                                             selected => { root.role-changed(i, self.current-index); }
                                         }
                                         Rectangle {
-                                            width: 38px;
+                                            width: 44px;
                                             if !sp.is-ref && sp.role-index != 3: GhostButton {
                                                 text: "REF";
+                                                tip: "Make " + sp.name + " the timing reference speaker";
                                                 enabled: !root.busy;
                                                 clicked => { root.set-reference(i); }
                                             }
@@ -2554,7 +2558,8 @@ export component AppWindow inherits Window {
                                     if root.simple-stereo: HorizontalLayout {
                                         Rectangle { horizontal-stretch: 1; }
                                         GhostButton {
-                                            text: "Hide channel details ▴";
+                                            text: "Hide channel details";
+                                            trailing-icon: Icons.chevron-up;
                                             clicked => { root.show-channel-details = false; }
                                         }
                                     }
@@ -2610,7 +2615,8 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     Rectangle { horizontal-stretch: 1; }
                                     GhostButton {
-                                        text: (root.show-level-options || root.chain-hints.length > 0) ? "Hide level & chain tools ▴" : "Level & chain tools ▾";
+                                        text: (root.show-level-options || root.chain-hints.length > 0) ? "Hide level & chain tools" : "Level & chain tools";
+                                        trailing-icon: (root.show-level-options || root.chain-hints.length > 0) ? Icons.chevron-up : Icons.chevron-down;
                                         clicked => { root.show-level-options = !root.show-level-options; }
                                     }
                                 }
@@ -2697,16 +2703,19 @@ export component AppWindow inherits Window {
                                         changed => { root.analysis-changed(); }
                                     }
                                 }
-                                if root.has-discrete-sub: OptionRow {
-                                    label: "Crossover";
-                                    tip: "Where the subwoofer takes over from the main speakers. Choose a frequency (usually 80 Hz) to apply a 4th-order (LR24) crossover to the full-range measurements before summing them — after measuring, SweepSpot also recommends the best crossover point in Results. Only choose 'In the chain' if a separate DSP or active crossover already filters each output independently without mixing channels. On an AV receiver, set mains to 'Large' while measuring (so bass is not redirected to the sub during L/R sweeps and counted multiple times) and select your planned crossover frequency here.";
-                                    ComboBox {
-                                        width: 112px;
-                                        model: ["In the chain", "50 Hz", "60 Hz", "70 Hz", "80 Hz", "90 Hz", "100 Hz", "120 Hz"];
-                                        current-index <=> root.crossover-index;
-                                        enabled: !root.busy;
-                                        selected => { root.analysis-changed(); }
-                                    }
+                                if root.has-discrete-sub: SubCrossoverControl {
+                                    show-in-chain: true;
+                                    in-chain: root.xover-is-in-chain;
+                                    auto-enabled: root.xover-auto;
+                                    freq-hz: root.xover-freq-hz;
+                                    effective-hz: root.xover-effective-hz;
+                                    filter-mode: root.xover-filter-mode;
+                                    disabled: root.busy;
+                                    set-in-chain(v) => { root.set-xover-in-chain(v); }
+                                    set-auto(v) => { root.set-xover-auto(v); }
+                                    set-freq-hz(hz) => { root.set-xover-hz(hz); }
+                                    freq-text-entered(t) => { root.set-xover-text(t); }
+                                    set-filter-mode(m) => { root.set-xover-filter-mode(m); }
                                 }
                                 if root.has-discrete-sub && root.xover-has-rec && !root.xover-is-active && !root.xover-current-is-good: HorizontalLayout {
                                     spacing: 6px;
@@ -2761,7 +2770,8 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     Rectangle { horizontal-stretch: 1; }
                                     GhostButton {
-                                        text: (root.show-judge-options || root.mic-points-index > 0 || !root.include-image) ? "Hide options ▴" : "More options ▾";
+                                        text: (root.show-judge-options || root.mic-points-index > 0 || !root.include-image) ? "Hide options" : "More options";
+                                        trailing-icon: (root.show-judge-options || root.mic-points-index > 0 || !root.include-image) ? Icons.chevron-up : Icons.chevron-down;
                                         clicked => { root.show-judge-options = !root.show-judge-options; }
                                     }
                                 }
@@ -2910,13 +2920,16 @@ export component AppWindow inherits Window {
                                         color: Theme.text;
                                         vertical-alignment: center;
                                     }
-                                    GhostButton {
-                                        text: "Done → Both";
-                                        tint: Theme.accent;
-                                        enabled: !root.busy;
-                                        clicked => {
-                                            root.finish-stereo-tune();
-                                            measure-focus.focus();
+                                    VerticalLayout {
+                                        alignment: center;
+                                        GhostButton {
+                                            text: "Done → Both";
+                                            tint: Theme.accent;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                root.finish-stereo-tune();
+                                                measure-focus.focus();
+                                            }
                                         }
                                     }
                                 }
@@ -2941,26 +2954,50 @@ export component AppWindow inherits Window {
                                 }
                                 Rectangle { horizontal-stretch: 1; }
                                 // Quick "All [0]" toggle pill.
-                                Rectangle {
-                                    height: 20px;
-                                    width: all-lbl.preferred-width + 14px;
-                                    border-radius: 10px;
-                                    background: root.moved-all-checked ? Theme.accent-soft : (all-touch.has-hover ? Theme.card-hover : Theme.card);
-                                    border-width: 1px;
-                                    border-color: root.moved-all-checked ? Theme.accent : Theme.line-strong;
-                                    all-lbl := Text {
-                                        text: (root.moved-all-checked ? "✓ " : "") + "All · 0";
-                                        font-size: 10px;
-                                        font-weight: root.moved-all-checked ? 700 : 500;
-                                        color: root.moved-all-checked ? Theme.accent : Theme.muted;
-                                    }
-                                    all-touch := TipArea {
-                                        tip: "Mark all speakers as moved (shortcut: 0)";
-                                        mouse-cursor: pointer;
-                                        enabled: !root.busy;
-                                        clicked => {
-                                            root.moved-shortcut(0, false);
-                                            measure-focus.focus();
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 20px;
+                                        width: all-row.preferred-width;
+                                        border-radius: 10px;
+                                        background: root.moved-all-checked ? Theme.accent-soft : (all-touch.has-hover ? Theme.card-hover : Theme.card);
+                                        border-width: 1px;
+                                        border-color: root.moved-all-checked ? Theme.accent : Theme.line-strong;
+                                        all-row := HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            spacing: 3px;
+                                            alignment: center;
+                                            if root.moved-all-checked: VerticalLayout {
+                                                alignment: center;
+                                                Path {
+                                                    width: 10px;
+                                                    height: 10px;
+                                                    viewbox-width: 16;
+                                                    viewbox-height: 16;
+                                                    stroke: Theme.accent;
+                                                    stroke-width: 2px;
+                                                    stroke-line-cap: round;
+                                                    stroke-line-join: round;
+                                                    commands: Icons.check;
+                                                }
+                                            }
+                                            Text {
+                                                text: "All · 0";
+                                                font-size: 10px;
+                                                font-weight: root.moved-all-checked ? 700 : 500;
+                                                color: root.moved-all-checked ? Theme.accent : Theme.muted;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        all-touch := TipArea {
+                                            tip: "Mark all speakers as moved (shortcut: 0)";
+                                            mouse-cursor: pointer;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                root.moved-shortcut(0, false);
+                                                measure-focus.focus();
+                                            }
                                         }
                                     }
                                 }
@@ -2981,8 +3018,22 @@ export component AppWindow inherits Window {
                                         spacing: 3px;
                                         padding-left: 5px;
                                         padding-right: 5px;
+                                        if m.checked: VerticalLayout {
+                                            alignment: center;
+                                            Path {
+                                                width: 10px;
+                                                height: 10px;
+                                                viewbox-width: 16;
+                                                viewbox-height: 16;
+                                                stroke: m.color;
+                                                stroke-width: 2px;
+                                                stroke-line-cap: round;
+                                                stroke-line-join: round;
+                                                commands: Icons.check;
+                                            }
+                                        }
                                         Text {
-                                            text: (m.checked ? "✓ " : "") + m.name;
+                                            text: m.name;
                                             font-size: 11px;
                                             font-weight: m.checked ? 700 : 500;
                                             color: Theme.text;
@@ -3200,13 +3251,14 @@ export component AppWindow inherits Window {
                     }
                     if root.session-label != "": HorizontalLayout {
                         spacing: 6px;
-                        Text {
+                        VerticalLayout {
+                            alignment: center;
                             horizontal-stretch: 1;
-                            text: root.session-label;
-                            font-size: 11px;
-                            color: Theme.faint;
-                            overflow: elide;
-                            vertical-alignment: center;
+                            ElideText {
+                                text: root.session-label;
+                                font-size: 11px;
+                                text-color: Theme.faint;
+                            }
                         }
                         GhostButton {
                             text: "Export CSV…";
@@ -3346,30 +3398,50 @@ export component AppWindow inherits Window {
                             spacing: 6px;
                             HorizontalLayout {
                                 spacing: 6px;
-                                Rectangle {
+                                VerticalLayout {
+                                    alignment: center;
                                     horizontal-stretch: 1;
-                                    height: 22px;
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        Text {
-                                            text: (root.stash-expanded ? "▾" : "▸") + "  Stash  ·  " + root.stashed-positions.length + " hidden";
-                                            font-size: 11.5px;
-                                            font-weight: 700;
-                                            color: Theme.muted;
-                                            vertical-alignment: center;
+                                    Rectangle {
+                                        height: 22px;
+                                        HorizontalLayout {
+                                            spacing: 5px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Path {
+                                                    width: 12px;
+                                                    height: 12px;
+                                                    viewbox-width: 16;
+                                                    viewbox-height: 16;
+                                                    stroke: Theme.muted;
+                                                    stroke-width: 1.8px;
+                                                    stroke-line-cap: round;
+                                                    stroke-line-join: round;
+                                                    commands: root.stash-expanded ? Icons.chevron-down : Icons.chevron-right;
+                                                }
+                                            }
+                                            Text {
+                                                text: "Stash  ·  " + root.stashed-positions.length + " hidden";
+                                                font-size: 11.5px;
+                                                font-weight: 700;
+                                                color: Theme.muted;
+                                                vertical-alignment: center;
+                                            }
+                                            Rectangle { horizontal-stretch: 1; }
                                         }
-                                        Rectangle { horizontal-stretch: 1; }
-                                    }
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.stash-expanded = !root.stash-expanded; }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.stash-expanded = !root.stash-expanded; }
+                                        }
                                     }
                                 }
-                                if root.stash-expanded && root.stashed-positions.length > 1: GhostButton {
-                                    text: "Restore all";
-                                    tint: Theme.accent;
-                                    enabled: !root.busy;
-                                    clicked => { root.unstash-all(); measure-focus.focus(); }
+                                if root.stash-expanded && root.stashed-positions.length > 1: VerticalLayout {
+                                    alignment: center;
+                                    GhostButton {
+                                        text: "Restore all";
+                                        tint: Theme.accent;
+                                        enabled: !root.busy;
+                                        clicked => { root.unstash-all(); measure-focus.focus(); }
+                                    }
                                 }
                             }
                             if root.stash-expanded: stash-scroll := ScrollView {
@@ -3411,39 +3483,43 @@ export component AppWindow inherits Window {
                                                     }
                                                     Rectangle { horizontal-stretch: 1; }
                                                 }
-                                                if s.note != "": Text {
+                                                if s.note != "": ElideText {
                                                     text: s.note;
                                                     font-size: 10px;
-                                                    color: Theme.muted;
-                                                    overflow: elide;
+                                                    text-color: Theme.muted;
                                                 }
                                             }
-                                            GhostButton {
-                                                text: "Restore";
-                                                tint: Theme.accent;
-                                                enabled: !root.busy;
-                                                clicked => { root.unstash-position(s.id); measure-focus.focus(); }
-                                            }
-                                            Rectangle {
-                                                width: 18px;
-                                                height: 18px;
-                                                y: (parent.height - self.height) / 2;
-                                                border-radius: 9px;
-                                                background: sd-touch.has-hover ? Theme.red : transparent;
-                                                Path {
-                                                    width: 8px;
-                                                    height: 8px;
-                                                    viewbox-width: 8;
-                                                    viewbox-height: 8;
-                                                    stroke: sd-touch.has-hover ? white : Theme.muted;
-                                                    stroke-width: 1.3px;
-                                                    commands: "M 1 1 L 7 7 M 7 1 L 1 7";
-                                                }
-                                                sd-touch := TipArea {
-                                                    tip: "Delete permanently";
-                                                    mouse-cursor: pointer;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                GhostButton {
+                                                    text: "Restore";
+                                                    tint: Theme.accent;
                                                     enabled: !root.busy;
-                                                    clicked => { root.delete-position(s.id); measure-focus.focus(); }
+                                                    clicked => { root.unstash-position(s.id); measure-focus.focus(); }
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 18px;
+                                                    height: 18px;
+                                                    border-radius: 9px;
+                                                    background: sd-touch.has-hover ? Theme.red : transparent;
+                                                    Path {
+                                                        width: 8px;
+                                                        height: 8px;
+                                                        viewbox-width: 8;
+                                                        viewbox-height: 8;
+                                                        stroke: sd-touch.has-hover ? white : Theme.muted;
+                                                        stroke-width: 1.3px;
+                                                        commands: "M 1 1 L 7 7 M 7 1 L 1 7";
+                                                    }
+                                                    sd-touch := TipArea {
+                                                        tip: "Delete permanently";
+                                                        mouse-cursor: pointer;
+                                                        enabled: !root.busy;
+                                                        clicked => { root.delete-position(s.id); measure-focus.focus(); }
+                                                    }
                                                 }
                                             }
                                         }
@@ -3603,13 +3679,14 @@ export component AppWindow inherits Window {
                                         alignment: center;
                                         Crown { width: 22px; height: 22px; }
                                     }
-                                    Text {
-                                        text: root.result-title;
-                                        font-size: 22px;
-                                        font-weight: 750;
-                                        color: Theme.text;
-                                        vertical-alignment: center;
-                                        overflow: elide;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ElideText {
+                                            text: root.result-title;
+                                            font-size: 22px;
+                                            font-weight: 750;
+                                            text-color: Theme.text;
+                                        }
                                     }
                                     if root.is-best: VerticalLayout {
                                         alignment: center;
@@ -3795,15 +3872,16 @@ export component AppWindow inherits Window {
                                         text: "Below about 300 Hz your ears hear the sum of every speaker that plays bass, not each one alone. Two speakers that each measure fine can cancel each other at the seat. These numbers come from adding the measured speakers with their real arrival times (and your crossover), exactly as they play together. The System graph shows the curve.";
                                     }
                                 }
-                                Text {
-                                    text: root.system-title;
-                                    font-size: 12px;
-                                    font-weight: 650;
-                                    color: Theme.muted;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    ElideText {
+                                        text: root.system-title;
+                                        font-size: 12px;
+                                        font-weight: 650;
+                                        text-color: Theme.muted;
+                                    }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
                             }
                             for l in root.system-lines: Text {
                                 text: l;
@@ -3835,34 +3913,40 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                         Rectangle { horizontal-stretch: 1; }
-                                        if root.xover-is-active: Badge {
-                                            text: "ACTIVE";
-                                            tint: Theme.green;
-                                        }
-                                        if !root.xover-is-active: Rectangle {
-                                            height: 24px;
-                                            width: xover-apply-lbl.preferred-width + 18px;
-                                            border-radius: 6px;
-                                            background: root.xover-current-is-good
-                                                ? (xover-apply-touch.has-hover && !root.busy ? Theme.card-hover : Theme.card)
-                                                : (xover-apply-touch.has-hover && !root.busy ? Theme.accent-fill.darker(0.08) : Theme.accent-fill);
-                                            border-width: root.xover-current-is-good ? 1px : 0px;
-                                            border-color: Theme.line-strong;
-                                            opacity: root.busy ? 0.5 : 1.0;
-                                            xover-apply-lbl := Text {
-                                                text: (root.xover-current-is-good ? "Use " : "Apply ") + root.xover-rec-label;
-                                                font-size: 11px;
-                                                font-weight: 700;
-                                                color: root.xover-current-is-good ? Theme.text : white;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
+                                        if root.xover-is-active: VerticalLayout {
+                                            alignment: center;
+                                            Badge {
+                                                text: "ACTIVE";
+                                                tint: Theme.green;
                                             }
-                                            xover-apply-touch := TipArea {
-                                                tip: "Set Crossover to " + root.xover-rec-label + " and update the subwoofer settings";
-                                                mouse-cursor: root.busy ? default : pointer;
-                                                clicked => {
-                                                    if (!root.busy) {
-                                                        root.select-crossover(root.xover-rec-index);
+                                        }
+                                        if !root.xover-is-active: VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                height: 24px;
+                                                width: xover-apply-lbl.preferred-width + 18px;
+                                                border-radius: 6px;
+                                                background: root.xover-current-is-good
+                                                    ? (xover-apply-touch.has-hover && !root.busy ? Theme.card-hover : Theme.card)
+                                                    : (xover-apply-touch.has-hover && !root.busy ? Theme.accent-fill.darker(0.08) : Theme.accent-fill);
+                                                border-width: root.xover-current-is-good ? 1px : 0px;
+                                                border-color: Theme.line-strong;
+                                                opacity: root.busy ? 0.5 : 1.0;
+                                                xover-apply-lbl := Text {
+                                                    text: (root.xover-current-is-good ? "Use " : "Apply ") + root.xover-rec-label;
+                                                    font-size: 11px;
+                                                    font-weight: 700;
+                                                    color: root.xover-current-is-good ? Theme.text : white;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                xover-apply-touch := TipArea {
+                                                    tip: "Set Crossover to " + root.xover-rec-label + " and update the subwoofer settings";
+                                                    mouse-cursor: root.busy ? default : pointer;
+                                                    clicked => {
+                                                        if (!root.busy) {
+                                                            root.select-crossover(root.xover-rec-index);
+                                                        }
                                                     }
                                                 }
                                             }
@@ -3909,25 +3993,16 @@ export component AppWindow inherits Window {
                                     }
                                 }
                             }
-                            if root.alignment-lines.length > 0: Rectangle {
-                                border-radius: 9px;
-                                background: Theme.accent-soft;
-                                VerticalLayout {
-                                    padding: 10px;
-                                    spacing: 5px;
-                                    Text {
-                                        text: root.alignment-title;
-                                        font-size: 12px;
-                                        font-weight: 700;
-                                        color: Theme.text;
-                                    }
-                                    for a in root.alignment-lines: Text {
-                                        text: a;
-                                        font-size: 12px;
-                                        wrap: word-wrap;
-                                        color: Theme.text;
-                                    }
-                                }
+                            if root.measure-sub-rows.length > 0: MeasureSubCard {
+                                title: root.alignment-title;
+                                is-auto: root.measure-sub-is-auto;
+                                summary-lines: root.alignment-lines;
+                                rows: root.measure-sub-rows;
+                                delay-changed(ch, v) => { root.set-measure-sub-delay(ch, v); }
+                                gain-changed(ch, v) => { root.set-measure-sub-gain(ch, v); }
+                                invert-toggled(ch, inv) => { root.set-measure-sub-invert(ch, inv); }
+                                auto-clicked => { root.set-measure-sub-auto(); }
+                                reset-clicked(ch) => { root.reset-measure-sub(ch); }
                             }
                             for h in root.system-hints: HintLine {
                                 kind: h.kind;
@@ -3941,8 +4016,9 @@ export component AppWindow inherits Window {
                         spacing: 8px;
                         GhostButton {
                             text: root.show-advanced-results
-                                ? "Hide speaker breakdown, receiver settings & quality ▴"
-                                : "Show speaker breakdown, receiver settings & quality ▾";
+                                ? "Hide speaker breakdown, receiver settings & quality"
+                                : "Show speaker breakdown, receiver settings & quality";
+                            trailing-icon: root.show-advanced-results ? Icons.chevron-up : Icons.chevron-down;
                             tint: Theme.accent;
                             clicked => {
                                 root.show-advanced-results = !root.show-advanced-results;
@@ -3993,11 +4069,14 @@ export component AppWindow inherits Window {
                                             background: row.color;
                                         }
                                     }
-                                    Text {
-                                        text: row.label;
-                                        font-size: 12.5px;
-                                        color: Theme.text;
-                                        overflow: elide;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        ElideText {
+                                            text: row.label;
+                                            font-size: 12.5px;
+                                            text-color: Theme.text;
+                                        }
                                     }
                                 }
                                 if root.receiver-has-distance: Text { text: row.distance; width: 80px; font-size: 12.5px; color: Theme.text; horizontal-alignment: right; }

@@ -46,8 +46,13 @@ export global BassStudio {
     in property <bool> has-subs: false;
     in property <bool> can-align: false;
     in-out property <bool> use-aligned: true;
-    in property <[string]> crossover-options: [];
-    in-out property <int> crossover-index: 0;
+    in property <bool> xover-show-in-chain: false;
+    in property <bool> xover-in-chain: false;
+    in property <bool> xover-auto: false;
+    in property <int> xover-freq-hz: 80;
+    in property <int> xover-effective-hz: 80;
+    in property <int> xover-filter-mode: 0;
+    in property <bool> xover-disabled: false;
     in property <bool> can-zoom-500: false;
     // 0 = 20–250 Hz, 1 = 20–500 Hz
     in-out property <int> range-index: 0;
@@ -76,10 +81,12 @@ export global BassStudio {
     in property <string> focused-label: "";
     in property <color> focused-color: #3b82f6;
     in property <bool> focused-enabled: true;
+    in property <bool> focused-is-sub: false;
     in-out property <float> focused-gain-db: 0;
     in-out property <float> focused-delay-ms: 0;
     in-out property <bool> focused-invert: false;
     in property <string> focused-base-info: "";
+    in property <string> focused-hw-readout: "";
 
     // ---- Plot 1: Component Overlay + Final Coherent Sum ----
     in property <[Curve]> overlay-curves: [];
@@ -123,7 +130,11 @@ export global BassStudio {
     // ---- Callbacks ----
     callback source-changed(int);
     callback measured-position-changed(int);
-    callback crossover-changed(int);
+    callback set-xover-in-chain(bool);
+    callback set-xover-auto(bool);
+    callback set-xover-hz(int);
+    callback set-xover-text(string);
+    callback set-xover-filter-mode(int);
     callback align-toggled(bool);
     callback range-changed(int);
     callback display-changed();

@@ -553,76 +553,85 @@ component EchoPlot inherits Rectangle {
 }
 
 // One first reflection at the seat: where it bounces, from which speaker, when and how loud.
-component ReflectionRow inherits HorizontalLayout {
+component ReflectionRow inherits Rectangle {
     in property <PlannerReflection> item;
-    spacing: 7px;
+    height: row.preferred-height;
 
-    VerticalLayout {
-        alignment: center;
-        Rectangle {
-            width: 18px;
-            height: 18px;
-            border-radius: 9px;
-            background: root.item.color.with-alpha(0.20);
-            Text {
-                text: root.item.speaker;
-                font-size: 8.5px;
-                font-weight: 800;
-                color: root.item.color;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-    }
+    row := HorizontalLayout {
+        spacing: 7px;
 
-    VerticalLayout {
-        horizontal-stretch: 1;
-        spacing: 2px;
-
-        HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: root.item.text;
-                font-size: 11px;
-                font-weight: root.item.furniture ? 680 : 500;
-                color: Theme.text;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-            Text {
-                text: root.item.level;
-                font-size: 10.5px;
-                font-weight: 650;
-                color: root.item.strength > 0.6 ? Theme.amber : Theme.muted;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: root.item.color.with-alpha(0.20);
+                Text {
+                    text: root.item.speaker;
+                    font-size: 8.5px;
+                    font-weight: 800;
+                    color: root.item.color;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
             }
         }
 
-        HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: root.item.delay;
-                font-size: 9.5px;
-                color: Theme.faint;
-                horizontal-stretch: 1;
-                overflow: elide;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.item.text;
+                    font-size: 11px;
+                    font-weight: root.item.furniture ? 680 : 500;
+                    color: Theme.text;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.item.level;
+                    font-size: 10.5px;
+                    font-weight: 650;
+                    color: root.item.strength > 0.6 ? Theme.amber : Theme.muted;
+                }
             }
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 56px;
-                    height: 4px;
-                    border-radius: 2px;
-                    background: Theme.line;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.item.delay;
+                    font-size: 9.5px;
+                    color: Theme.faint;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
                     Rectangle {
-                        x: 0;
-                        width: parent.width * PlannerFmt.clamp(root.item.strength, 0, 1);
-                        height: parent.height;
+                        width: 56px;
+                        height: 4px;
                         border-radius: 2px;
-                        background: root.item.strength > 0.6 ? Theme.amber : Theme.accent;
+                        background: Theme.line;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * PlannerFmt.clamp(root.item.strength, 0, 1);
+                            height: parent.height;
+                            border-radius: 2px;
+                            background: root.item.strength > 0.6 ? Theme.amber : Theme.accent;
+                        }
                     }
                 }
             }
         }
+    }
+
+    TipArea {
+        tip: root.item.speaker + " · " + root.item.text + " (" + root.item.level + ")\n" + root.item.delay;
+        mouse-cursor: help;
     }
 }
 
@@ -822,20 +831,23 @@ export component PlannerInspector inherits Rectangle {
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
-                        if Planner.target-curve-label != "": Rectangle {
-                            height: 17px;
-                            width: tc-lbl.preferred-width + 10px;
-                            border-radius: 5px;
-                            background: Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11);
-                            border-width: 1px;
-                            border-color: Theme.green.with-alpha(0.35);
-                            tc-lbl := Text {
-                                text: Planner.target-curve-label;
-                                font-size: 9.5px;
-                                font-weight: 700;
-                                color: Theme.green;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                        if Planner.target-curve-label != "": VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 17px;
+                                width: tc-lbl.preferred-width + 10px;
+                                border-radius: 5px;
+                                background: Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11);
+                                border-width: 1px;
+                                border-color: Theme.green.with-alpha(0.35);
+                                tc-lbl := Text {
+                                    text: Planner.target-curve-label;
+                                    font-size: 9.5px;
+                                    font-weight: 700;
+                                    color: Theme.green;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }

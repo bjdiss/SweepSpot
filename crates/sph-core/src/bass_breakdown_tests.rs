@@ -1,0 +1,115 @@
+use super::*;
+use crate::analysis::{Measurement, SpeakerCapture};
+use crate::assess::{AssessOptions, TakeInput};
+use crate::channels::Role;
+use crate::insights::{build_report, ReportOptions};
+use crate::resample::fractional_impulse;
+
+fn make_capture(channel: usize, delay_samples: f64, gain: f64) -> SpeakerCapture {
+    let mut ir = vec![0.0; 4800];
+    fractional_impulse(&mut ir, 480.0 + delay_samples, 1.0, gain);
+    SpeakerCapture {
+        channel,
+        ir,
+        peak_in_ir: 480.0 + delay_samples,
+        delay_s: delay_samples / 48_000.0,
+        start_s: 0.0,
+        peak_amplitude: gain.abs(),
+        snr_db: 70.0,
+    }
+}
+
+fn make_take(caps: Vec<SpeakerCapture>, roles: Vec<Role>) -> (Measurement, crate::insights::MeasurementReport) {
+    let m = Measurement {
+        fs: 48_000.0,
+        input_rate: 48_000.0,
+        reference_channel: caps[0].channel,
+        speakers: caps,
+        reference_last: None,
+        probes: Vec::new(),
+        thd: Vec::new(),
+        clock_drift_ppm: 0.0,
+        latency_s: 0.0,
+        repeatability_db: None,
+        input_peak_dbfs: -18.0,
+    };
+    let ro = ReportOptions { channel_count: roles.len(), roles, ..Default::default() };
+    let rep = build_report(&m, None, &ro);
+    (m, rep)
+}
+
+#[test]
+fn in_phase_two_speakers_add_3db_above_power_sum() {
+    let (m, rep) = make_take(vec![make_capture(0, 0.0, 0.5), make_capture(1, 0.0, 0.5)], vec![Role::Left, Role::Right]);
+    let ti = TakeInput { measurement: &m, report: &rep, calibration: None, point: 0 };
+    let opts = AssessOptions { crossover_hz: None, align_subs: false, ..Default::default() };
+    let ctx = MeasuredBassContext::new("Test", &[ti], &opts, None).unwrap();
+    let bd = ctx.evaluate(&[], false, None);
+    assert_eq!(bd.components.len(), 2);
+    assert_eq!(bd.active_count, 2);
+    for (&f, &interf) in bd.grid.iter().zip(&bd.interference_db) {
+        if (30.0..=200.0).contains(&f) {
+            assert!((interf - 3.01).abs() < 0.2, "at {f} Hz interference={interf}");
+        }
+    }
+    for (&f, &imp) in bd.grid.iter().zip(&bd.components[0].impact_db) {
+        if (30.0..=200.0).contains(&f) {
+            assert!((imp - 6.02).abs() < 0.25, "at {f} Hz impact={imp}");
+        }
+    }
+    for (&f, &ph) in bd.grid.iter().zip(&bd.components[0].phase_vs_rest_deg) {
+        if (30.0..=200.0).contains(&f) {
+            assert!(ph.abs() < 2.0, "at {f} Hz phase={ph}");
+        }
+    }
+}
+
+#[test]
+fn inverted_sub_shows_cancellation_and_180_phase() {
+    let (m, rep) = make_take(
+        vec![
+            make_capture(0, 0.0, 0.5),
+            make_capture(1, 0.0, 0.5),
+            make_capture(2, 0.0, 0.5),
+            make_capture(3, 0.0, -0.5),
+        ],
+        vec![Role::Left, Role::Right, Role::Sub, Role::Sub],
+    );
+    let ti = TakeInput { measurement: &m, report: &rep, calibration: None, point: 0 };
+    let opts = AssessOptions { crossover_hz: Some(80.0), align_subs: false, ..Default::default() };
+    let ctx = MeasuredBassContext::new("2.2 Test", &[ti], &opts, None).unwrap();
+    let bd = ctx.evaluate(&[], false, None);
+    assert_eq!(bd.components.len(), 4);
+    assert_eq!(bd.components[2].label, "Sub 1");
+    assert_eq!(bd.components[3].label, "Sub 2");
+    let idx40 = bd.grid.iter().position(|&f| f >= 40.0).unwrap();
+    assert!(bd.interference_db[idx40] < -15.0, "expected deep cancellation, got {}", bd.interference_db[idx40]);
+    assert!(bd.components[3].phase_vs_rest_deg[idx40].abs() > 165.0);
+
+    let ovs = vec![
+        ComponentOverride::default(),
+        ComponentOverride::default(),
+        ComponentOverride::default(),
+        ComponentOverride { invert: true, ..Default::default() },
+    ];
+    let fixed = ctx.evaluate(&ovs, false, None);
+    assert!(fixed.has_overrides);
+    assert!(fixed.interference_db[idx40] > 2.5, "after invert expected boost, got {}", fixed.interference_db[idx40]);
+    assert!(fixed.components[3].phase_vs_rest_deg[idx40].abs() < 5.0);
+}
+
+#[test]
+fn muting_all_components_is_safe() {
+    let (m, rep) = make_take(vec![make_capture(0, 0.0, 0.5), make_capture(1, 0.0, 0.5)], vec![Role::Left, Role::Right]);
+    let ti = TakeInput { measurement: &m, report: &rep, calibration: None, point: 0 };
+    let opts = AssessOptions::default();
+    let ctx = MeasuredBassContext::new("Mute test", &[ti], &opts, None).unwrap();
+    let ovs = vec![
+        ComponentOverride { enabled: false, ..Default::default() },
+        ComponentOverride { enabled: false, ..Default::default() },
+    ];
+    let bd = ctx.evaluate(&ovs, false, None);
+    assert_eq!(bd.active_count, 0);
+    assert!(bd.coherent_sum_db.iter().all(|v| v.is_nan()));
+    assert_eq!(bd.components[0].verdict, ImpactVerdict::Muted);
+}

@@ -14,6 +14,7 @@ use sph_core::calibration::Calibration;
 use sph_core::channels::Role;
 use sph_core::room::Geometry;
 use sph_core::stereo_sub::StereoSubKind;
+use sph_core::sub_config::SubTune;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -94,6 +95,12 @@ pub struct PositionData {
     /// Stashed (hidden from the active list and ranking, recoverable).
     #[serde(default)]
     pub hidden: bool,
+    /// When `true`, this position uses its own manual subwoofer settings instead of Auto-align.
+    #[serde(default)]
+    pub sub_align_manual: bool,
+    /// Per-subwoofer manual delay, polarity, and gain trim keyed by channel index.
+    #[serde(default)]
+    pub manual_subs: BTreeMap<usize, SubTune>,
     pub takes: Vec<TakeData>,
 }
 

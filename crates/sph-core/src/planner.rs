@@ -10,12 +10,20 @@
 //! behind the main speakers), z from the floor, metres; "left" as seen from the seat facing the
 //! front wall.
 
+#[path = "planner_bass.rs"]
+mod planner_bass;
+#[path = "planner_sub.rs"]
+mod planner_sub;
+
+pub use planner_bass::PlannerBassContext;
+pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
+
 use crate::channels::Role;
 use crate::lin_to_db;
 use crate::preference::TargetCurve;
 use crate::room::{Ceiling, CutoutCorner, Footprint, ModalModel, Point3, RoomDims, SlopeWall};
 use crate::score::{angle_quality, bass_target_roughness, ramp, weighted, EqPlan};
-use crate::sum::Xover;
+use crate::sub_config::{CrossoverFilterMode, SubTune};
 use crate::units::{len, short};
 use rustfft::num_complex::Complex64;
 use serde::{Deserialize, Serialize};
@@ -37,6 +45,10 @@ pub const DEFAULT_BASS_SHELF_DB: f64 = 4.0;
 
 fn default_bass_shelf_db() -> f64 {
     DEFAULT_BASS_SHELF_DB
+}
+
+fn default_true() -> bool {
+    true
 }
 const NORM_LO_HZ: f64 = 40.0;
 const NORM_HI_HZ: f64 = 160.0;
@@ -74,6 +86,10 @@ pub struct PlannedSpeaker {
     /// ([`TOWER_WOOFER_Z_M`]). The bass is radiated from there, not from the tweeter.
     #[serde(default)]
     pub woofer_z: f64,
+    /// Subwoofers: manual delay (ms relative to geometric time-of-flight), polarity, and gain trim
+    /// used when `Layout::auto_align_subs` is `false`.
+    #[serde(default)]
+    pub sub_tune: SubTune,
 }
 
 /// What kind of box a main speaker is.
@@ -97,7 +113,15 @@ pub const SUB_SIZE_M: f64 = 0.40;
 
 impl PlannedSpeaker {
     pub const fn new(role: Role, pos: Point3) -> Self {
-        Self { role, pos, pinned: false, cabinet_m: 0.0, kind: SpeakerKind::StandMount, woofer_z: 0.0 }
+        Self {
+            role,
+            pos,
+            pinned: false,
+            cabinet_m: 0.0,
+            kind: SpeakerKind::StandMount,
+            woofer_z: 0.0,
+            sub_tune: SubTune { delay_ms: 0.0, invert: false, gain_db: 0.0 },
+        }
     }
 
     /// A floor-standing tower (main speakers only; subwoofers stay subwoofers).
@@ -414,6 +438,16 @@ pub struct Layout {
     pub area: u8,
     /// Mains/sub crossover when a sub is present (LR24), Hz.
     pub crossover_hz: f64,
+    /// Automatically pick the optimal crossover frequency (50–120 Hz) for the current layout.
+    #[serde(default)]
+    pub auto_crossover: bool,
+    /// Crossover filter topology (`Lr24Both` vs `MainsFullRange`).
+    #[serde(default)]
+    pub crossover_mode: CrossoverFilterMode,
+    /// Live per-subwoofer auto-alignment (delay ±15 ms, polarity, gain). When `false`, each sub
+    /// uses its own [`PlannedSpeaker::sub_tune`].
+    #[serde(default = "default_true")]
+    pub auto_align_subs: bool,
     /// Room EQ the user will apply afterwards (changes how dips vs peaks count).
     pub eq: EqPlan,
     /// User preference curve bass shelf (Harman in-room target, 0–10 dB; default +4 dB).
@@ -544,6 +578,9 @@ impl Layout {
             speakers,
             area: 1,
             crossover_hz: 80.0,
+            auto_crossover: false,
+            crossover_mode: CrossoverFilterMode::Lr24Both,
+            auto_align_subs: true,
             eq: EqPlan::None,
             bass_shelf_db: DEFAULT_BASS_SHELF_DB,
             rt60_s: 0.4,
@@ -1606,6 +1643,15 @@ pub struct Analysis {
     /// model predicts); above it the room behaves statistically and the speaker's directivity and
     /// the reflections matter more ([`crate::acoustics`]).
     pub schroeder_hz: f64,
+    /// Effective crossover frequency used (either `layout.crossover_hz` or chosen by `auto_crossover`).
+    pub effective_crossover_hz: f64,
+    /// Active per-subwoofer alignment and hardware translations (empty when no subs exist).
+    pub sub_alignments: Vec<PlannedSubAlignment>,
+    /// Bass roughness before auto-alignment (at geometric time-of-flight), dB, when auto-aligned.
+    pub sub_align_rms_before_db: Option<f64>,
+    /// Crossover summation efficiency before / after alignment, dB.
+    pub sub_align_eff_before_db: Option<f64>,
+    pub sub_align_eff_after_db: Option<f64>,
     /// Most important first, at most 6.
     pub tips: Vec<Tip>,
 }
@@ -1786,12 +1832,7 @@ fn sub_align_dt_by(seat: Point3, speakers: &[PlannedSpeaker], pos_of: impl Fn(us
 fn sub_align_dt(seat: Point3, speakers: &[PlannedSpeaker]) -> f64 {
     sub_align_dt_by(seat, speakers, |i| speakers[i].bass_pos())
 }
-
-/// Complex source filters `(g_main, g_sub)` at a single frequency `f` (with optional group
-/// time-of-flight alignment `align_dt` in seconds: positive delays subs, negative delays mains).
-/// When both mains and subs exist, each group is scaled by `1 / count` so coherent low-frequency
-/// pressure summation is level-matched across the Linkwitz–Riley crossover regardless of speaker
-/// count (e.g. 2.1, 2.2, or 5.1).
+#[cfg(test)]
 fn source_factors_at(
     f: f64,
     n_mains: usize,
@@ -1799,20 +1840,8 @@ fn source_factors_at(
     crossover_hz: f64,
     align_dt: f64,
 ) -> (Complex64, Complex64) {
-    let fc = safe_xover(crossover_hz);
-    let has_sub = n_subs > 0;
-    let main_scale = if has_sub && n_mains > 0 { 1.0 / n_mains as f64 } else { 1.0 };
-    let sub_scale = if has_sub && n_mains > 0 { 1.0 / n_subs as f64 } else { 1.0 };
-    let (main_delay, sub_delay) = if align_dt >= 0.0 {
-        (Complex64::new(1.0, 0.0), Complex64::from_polar(1.0, -2.0 * PI * f * align_dt))
-    } else {
-        (Complex64::from_polar(1.0, -2.0 * PI * f * (-align_dt)), Complex64::new(1.0, 0.0))
-    };
-    let g_main = if has_sub { Xover::HighPass(fc).response(f) * main_delay } else { bookshelf_hp(f) } * main_scale;
-    let g_sub = Xover::LowPass(fc).response(f) * sub_hp(f) * sub_delay * sub_scale;
-    (g_main, g_sub)
+    planner_sub::source_factors_for_mode(f, n_mains, n_subs, crossover_hz, CrossoverFilterMode::Lr24Both, align_dt)
 }
-
 struct BassGrid {
     fine: [f64; FINE_POINTS],
     out: [f64; OUT_POINTS],
@@ -2010,110 +2039,6 @@ impl RoomKernel {
         for (dst, m) in out.iter_mut().zip(&self.model.modes) {
             *dst = tx[m.n[0] as usize] * ty[m.n[1] as usize] * tz[m.n[2] as usize];
         }
-    }
-
-    /// Evaluate complex pressure at `pts[0..n_pts]` for `speakers` (with source filters applied),
-    /// returning `(bass_01, rough_db, consistency_01, area_curve_db)`.
-    fn eval_bass(
-        &self,
-        speakers: &[PlannedSpeaker],
-        pts: &[Point3],
-        crossover_hz: f64,
-        eq: EqPlan,
-        target_db: &[f64; OUT_POINTS],
-        grid: &BassGrid,
-    ) -> (f64, f64, Option<f64>, [f64; OUT_POINTS]) {
-        if speakers.is_empty() {
-            return (0.0, 0.0, None, [0.0; OUT_POINTS]);
-        }
-        let n_modes = self.model.modes.len();
-        let (b_roles, n_mains, n_subs) = bass_roles(speakers);
-
-        let mut tx = vec![0.0; self.nx_count];
-        let mut ty = vec![0.0; self.ny_count];
-        let mut tz = vec![0.0; self.nz_count];
-        let mut shp = vec![0.0; n_modes];
-
-        let mut w_main = vec![0.0; n_modes];
-        let mut w_sub = vec![0.0; n_modes];
-        for (sp, &br) in speakers.iter().zip(&b_roles) {
-            let dst = match br {
-                BassRole::Main => &mut w_main,
-                BassRole::Sub => &mut w_sub,
-                BassRole::None => continue,
-            };
-            self.shapes_into(sp.bass_pos(), &mut shp, &mut tx, &mut ty, &mut tz);
-            for (d, &s) in dst.iter_mut().zip(&shp) {
-                *d += s;
-            }
-        }
-
-        let align_dt = if pts.is_empty() { 0.0 } else { sub_align_dt(pts[0], speakers) };
-        let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
-        let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
-        for (fi, &f) in grid.fine.iter().enumerate() {
-            let (gm, gs) = source_factors_at(f, n_mains, n_subs, crossover_hz, align_dt);
-            g_main[fi] = gm;
-            g_sub[fi] = gs;
-        }
-
-        let mut cm = vec![0.0; n_modes];
-        let mut cs = vec![0.0; n_modes];
-        let mut area_power = [0.0; FINE_POINTS];
-        let mut point_curves = [[0.0; OUT_POINTS]; 5];
-        let inv_pts = 1.0 / pts.len() as f64;
-
-        for (pi, &pt) in pts.iter().enumerate() {
-            self.shapes_into(pt, &mut shp, &mut tx, &mut ty, &mut tz);
-            if n_mains > 0 {
-                for ((d, &r), &w) in cm.iter_mut().zip(&shp).zip(&w_main) {
-                    *d = r * w;
-                }
-            }
-            if n_subs > 0 {
-                for ((d, &r), &w) in cs.iter_mut().zip(&shp).zip(&w_sub) {
-                    *d = r * w;
-                }
-            }
-
-            let mut pt_power = [0.0; FINE_POINTS];
-            for fi in 0..FINE_POINTS {
-                let kr = &self.k_re[fi * n_modes..(fi + 1) * n_modes];
-                let ki = &self.k_im[fi * n_modes..(fi + 1) * n_modes];
-                let mut p_re = 0.0;
-                let mut p_im = 0.0;
-                if n_mains > 0 {
-                    let (mut hm_re, mut hm_im) = (0.0, 0.0);
-                    for m in 0..n_modes {
-                        let c = cm[m];
-                        hm_re += c * kr[m];
-                        hm_im += c * ki[m];
-                    }
-                    let gm = g_main[fi];
-                    p_re += hm_re * gm.re - hm_im * gm.im;
-                    p_im += hm_re * gm.im + hm_im * gm.re;
-                }
-                if n_subs > 0 {
-                    let (mut hs_re, mut hs_im) = (0.0, 0.0);
-                    for m in 0..n_modes {
-                        let c = cs[m];
-                        hs_re += c * kr[m];
-                        hs_im += c * ki[m];
-                    }
-                    let gs = g_sub[fi];
-                    p_re += hs_re * gs.re - hs_im * gs.im;
-                    p_im += hs_re * gs.im + hs_im * gs.re;
-                }
-                let pw = p_re * p_re + p_im * p_im;
-                pt_power[fi] = pw;
-                area_power[fi] += pw * inv_pts;
-            }
-            if pts.len() > 1 {
-                point_curves[pi] = smooth_sixth_oct(&pt_power);
-            }
-        }
-
-        score_from_powers(&area_power, &point_curves[..pts.len()], eq, target_db, n_subs > 0, grid)
     }
 }
 
@@ -3312,8 +3237,10 @@ pub fn analyze(layout: &Layout) -> Analysis {
     let pts = &pts_arr[..n_pts];
     let target_db = grid.target_curve(layout.bass_shelf_db);
 
+    let sub_res = planner_sub::eval_bass_for_layout(&kernel, layout, pts, &target_db, &grid, true);
     let (bass_01, rough_db, consistency_01, area_db) =
-        kernel.eval_bass(&layout.speakers, pts, layout.crossover_hz, layout.eq, &target_db, &grid);
+        (sub_res.bass_01, sub_res.rough_db, sub_res.consistency_01, sub_res.area_db);
+    let eff_xo = sub_res.effective_crossover_hz;
 
     // Normalise curve so its mean over 40–160 Hz is 0 dB.
     let nr = grid.norm_range.clone();
@@ -3352,7 +3279,11 @@ pub fn analyze(layout: &Layout) -> Analysis {
     let reflections = compute_reflections(room, seat, &layout.speakers, &layout.panels, &obstacles);
     let floor_reflections = compute_floor_reflections(room, seat, &layout.speakers, &layout.objects);
 
-    let b_lo = boundary_lo_hz_for(&layout.speakers, layout.crossover_hz);
+    let b_lo = if layout.crossover_mode == CrossoverFilterMode::MainsFullRange {
+        BOUNDARY_LO_HZ
+    } else {
+        boundary_lo_hz_for(&layout.speakers, eff_xo)
+    };
     let mut boundaries = Vec::new();
     let mut bq_sum = 0.0;
     for (idx, sp) in layout.speakers.iter().enumerate() {
@@ -3435,367 +3366,12 @@ pub fn analyze(layout: &Layout) -> Analysis {
         boundaries,
         modes,
         schroeder_hz,
+        effective_crossover_hz: eff_xo,
+        sub_alignments: sub_res.alignments,
+        sub_align_rms_before_db: sub_res.rms_before_db,
+        sub_align_eff_before_db: sub_res.efficiency_before_db,
+        sub_align_eff_after_db: sub_res.efficiency_after_db,
         tips,
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Public API: per-component bass breakdown (fast re-evaluation for live tweaking)
-// ---------------------------------------------------------------------------
-
-/// Precomputed per-speaker modal transfer functions for a [`Layout`], enabling sub-millisecond
-/// per-component bass overlay, leave-one-out impact, interference, and phase analysis as the
-/// user mutes/solos or tweaks gain/delay/polarity/crossover.
-#[derive(Clone, Debug)]
-pub struct PlannerBassContext {
-    source_label: String,
-    grid_fine: [f64; FINE_POINTS],
-    grid_out: [f64; OUT_POINTS],
-    score_range: Range<usize>,
-    norm_range: Range<usize>,
-    target_db: [f64; OUT_POINTS],
-    eq: EqPlan,
-    default_crossover_hz: f64,
-    align_dt: f64,
-    n_mains: usize,
-    n_subs: usize,
-    /// Speaker index in `layout.speakers`.
-    ids: Vec<usize>,
-    labels: Vec<(String, String)>,
-    is_sub: Vec<bool>,
-    /// Raw complex modal transfer function `raw[point][component][fine_bin]` (before source
-    /// crossover/delay/override factors).
-    raw: Vec<Vec<[Complex64; FINE_POINTS]>>,
-}
-
-impl PlannerBassContext {
-    /// Precompute per-component modal responses for `layout`. Returns `None` when the layout has
-    /// no bass-playing speakers.
-    pub fn new(layout: &Layout) -> Option<Self> {
-        let room = safe_room(layout.room);
-        let grid = BassGrid::new();
-        let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
-        let active_indices: Vec<usize> =
-            b_roles.iter().enumerate().filter(|(_, r)| !matches!(r, BassRole::None)).map(|(i, _)| i).collect();
-        if active_indices.is_empty() {
-            return None;
-        }
-
-        let kernel = RoomKernel::new(room, layout.rt60_s, &grid);
-        let (pts_arr, n_pts) = layout_points(room, layout);
-        let pts = &pts_arr[..n_pts];
-        let align_dt = if pts.is_empty() { 0.0 } else { sub_align_dt(pts[0], &layout.speakers) };
-        let n_modes = kernel.model.modes.len();
-
-        let mut tx = vec![0.0; kernel.nx_count];
-        let mut ty = vec![0.0; kernel.ny_count];
-        let mut tz = vec![0.0; kernel.nz_count];
-        let mut sp_shapes: Vec<Vec<f64>> = Vec::with_capacity(active_indices.len());
-        for &idx in &active_indices {
-            let mut s = vec![0.0; n_modes];
-            kernel.shapes_into(layout.speakers[idx].bass_pos(), &mut s, &mut tx, &mut ty, &mut tz);
-            sp_shapes.push(s);
-        }
-
-        let mut r_shp = vec![0.0; n_modes];
-        let mut raw = Vec::with_capacity(pts.len());
-        for &pt in pts {
-            kernel.shapes_into(pt, &mut r_shp, &mut tx, &mut ty, &mut tz);
-            let mut pt_comp = Vec::with_capacity(active_indices.len());
-            for s in &sp_shapes {
-                let mut arr = [Complex64::new(0.0, 0.0); FINE_POINTS];
-                for fi in 0..FINE_POINTS {
-                    let kr = &kernel.k_re[fi * n_modes..(fi + 1) * n_modes];
-                    let ki = &kernel.k_im[fi * n_modes..(fi + 1) * n_modes];
-                    let (mut re, mut im) = (0.0, 0.0);
-                    for m in 0..n_modes {
-                        let c = r_shp[m] * s[m];
-                        re += c * kr[m];
-                        im += c * ki[m];
-                    }
-                    arr[fi] = Complex64::new(re, im);
-                }
-                pt_comp.push(arr);
-            }
-            raw.push(pt_comp);
-        }
-
-        let raw_labels: Vec<(String, String, bool)> = active_indices
-            .iter()
-            .map(|&idx| {
-                let sp = &layout.speakers[idx];
-                if sp.role.is_sub() {
-                    ("Subwoofer".to_string(), "Sub".to_string(), true)
-                } else if sp.is_tower() {
-                    (format!("{} tower", sp.role.name()), format!("{} tower", sp.role.short()), false)
-                } else {
-                    (sp.role.name().to_string(), sp.role.short().to_string(), false)
-                }
-            })
-            .collect();
-        let labels = crate::bass_breakdown::disambiguate_labels(&raw_labels);
-        let is_sub: Vec<bool> = active_indices.iter().map(|&idx| layout.speakers[idx].role.is_sub()).collect();
-
-        let score_range = if n_subs > 0 { grid.score_range.clone() } else { grid.bookshelf_score_range.clone() };
-        let target_db = grid.target_curve(layout.bass_shelf_db);
-        let area_note = match n_pts {
-            0 | 1 => "seat".to_string(),
-            n => format!("{n} seats"),
-        };
-        let source_label = format!("Room planner · {} × {} ({area_note})", len(room.width), len(room.length));
-
-        Some(Self {
-            source_label,
-            grid_fine: grid.fine,
-            grid_out: grid.out,
-            score_range,
-            norm_range: grid.norm_range,
-            target_db,
-            eq: layout.eq,
-            default_crossover_hz: safe_xover(layout.crossover_hz),
-            align_dt,
-            n_mains,
-            n_subs,
-            ids: active_indices,
-            labels,
-            is_sub,
-            raw,
-        })
-    }
-
-    pub fn component_count(&self) -> usize {
-        self.ids.len()
-    }
-
-    pub fn has_subs(&self) -> bool {
-        self.n_subs > 0
-    }
-
-    pub fn default_crossover_hz(&self) -> f64 {
-        self.default_crossover_hz
-    }
-
-    /// Evaluate the bass breakdown with optional per-component overrides and crossover frequency.
-    pub fn evaluate(
-        &self,
-        overrides: &[crate::bass_breakdown::ComponentOverride],
-        crossover_override: Option<f64>,
-    ) -> crate::bass_breakdown::BassBreakdown {
-        use crate::bass_breakdown::{
-            summarize_impact, summarize_interference, BassBreakdown, BassComponent, ComponentOverride,
-        };
-
-        let n_comp = self.ids.len();
-        let n_pts = self.raw.len().max(1);
-        let inv_pts = 1.0 / n_pts as f64;
-        let fc = safe_xover(crossover_override.unwrap_or(self.default_crossover_hz));
-
-        let ovs: Vec<ComponentOverride> = (0..n_comp).map(|k| overrides.get(k).copied().unwrap_or_default()).collect();
-        let active_count = ovs.iter().filter(|o| o.enabled).count();
-        let has_overrides = ovs.iter().any(|o| !o.is_default());
-
-        let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
-        let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
-        for fi in 0..FINE_POINTS {
-            let (gm, gs) = source_factors_at(self.grid_fine[fi], self.n_mains, self.n_subs, fc, self.align_dt);
-            g_main[fi] = gm;
-            g_sub[fi] = gs;
-        }
-
-        let mut ov_factors: Vec<[Complex64; FINE_POINTS]> = Vec::with_capacity(n_comp);
-        for ov in &ovs {
-            let mut arr = [Complex64::new(1.0, 0.0); FINE_POINTS];
-            if !ov.is_default() {
-                for fi in 0..FINE_POINTS {
-                    arr[fi] = ov.factor(self.grid_fine[fi]);
-                }
-            }
-            ov_factors.push(arr);
-        }
-
-        let mut base_area_pow = [0.0; FINE_POINTS];
-        let mut act_area_pow = [0.0; FINE_POINTS];
-        let mut inc_area_pow = [0.0; FINE_POINTS];
-        let mut act_pt_curves: Vec<[f64; OUT_POINTS]> = Vec::with_capacity(n_pts);
-        let mut comp_area_pow = vec![[0.0; FINE_POINTS]; n_comp];
-        let mut cmp_sum_area_pow = vec![[0.0; FINE_POINTS]; n_comp];
-        let mut phase_vs_rest: Vec<Vec<f64>> = vec![vec![f64::NAN; OUT_POINTS]; n_comp];
-
-        for (pi, pt_raw) in self.raw.iter().enumerate() {
-            let mut base_p = [Complex64::new(0.0, 0.0); FINE_POINTS];
-            let mut act_p = [Complex64::new(0.0, 0.0); FINE_POINTS];
-            let mut eff_comp: Vec<[Complex64; FINE_POINTS]> = Vec::with_capacity(n_comp);
-
-            for k in 0..n_comp {
-                let g_base = if self.is_sub[k] { &g_sub } else { &g_main };
-                let mut ec = [Complex64::new(0.0, 0.0); FINE_POINTS];
-                for fi in 0..FINE_POINTS {
-                    let b = pt_raw[k][fi] * g_base[fi];
-                    base_p[fi] += b;
-                    let e = b * ov_factors[k][fi];
-                    ec[fi] = e;
-                    comp_area_pow[k][fi] += e.norm_sqr() * inv_pts;
-                    if ovs[k].enabled {
-                        act_p[fi] += e;
-                        inc_area_pow[fi] += e.norm_sqr() * inv_pts;
-                    }
-                }
-                eff_comp.push(ec);
-            }
-
-            let mut pt_act_pow = [0.0; FINE_POINTS];
-            for fi in 0..FINE_POINTS {
-                base_area_pow[fi] += base_p[fi].norm_sqr() * inv_pts;
-                let pw = act_p[fi].norm_sqr();
-                pt_act_pow[fi] = pw;
-                act_area_pow[fi] += pw * inv_pts;
-            }
-            if active_count > 0 && n_pts >= 2 {
-                act_pt_curves.push(smooth_sixth_oct(&pt_act_pow));
-            }
-
-            for k in 0..n_comp {
-                let has_cmp = (ovs[k].enabled && active_count >= 2) || (!ovs[k].enabled && active_count >= 1);
-                if !has_cmp {
-                    continue;
-                }
-                let mut rest_or_with = [Complex64::new(0.0, 0.0); FINE_POINTS];
-                for fi in 0..FINE_POINTS {
-                    let v = if ovs[k].enabled { act_p[fi] - eff_comp[k][fi] } else { act_p[fi] + eff_comp[k][fi] };
-                    rest_or_with[fi] = v;
-                    cmp_sum_area_pow[k][fi] += v.norm_sqr() * inv_pts;
-                }
-                if pi == 0 {
-                    // Seat-centre relative phase smoothed over the same 5-bin 1/6-octave window.
-                    let rest: &[Complex64; FINE_POINTS] = if ovs[k].enabled { &rest_or_with } else { &act_p };
-                    let mut ph = vec![f64::NAN; OUT_POINTS];
-                    for i in 0..OUT_POINTS {
-                        let (mut sr, mut si, mut pa, mut pb) = (0.0, 0.0, 0.0, 0.0);
-                        for j in 0..5 {
-                            let a = eff_comp[k][i + j];
-                            let b = rest[i + j];
-                            let x = a * b.conj();
-                            sr += x.re;
-                            si += x.im;
-                            pa += a.norm_sqr();
-                            pb += b.norm_sqr();
-                        }
-                        let max_p = pa.max(pb);
-                        if max_p > 1e-28 && pa >= max_p * 1e-3 && pb >= max_p * 1e-3 && sr * sr + si * si > 1e-36 {
-                            ph[i] = si.atan2(sr).to_degrees();
-                        }
-                    }
-                    phase_vs_rest[k] = ph;
-                }
-            }
-        }
-
-        let base_db_raw = smooth_sixth_oct(&base_area_pow);
-        let nr = self.norm_range.clone();
-        let norm_mean =
-            if nr.is_empty() { 0.0 } else { base_db_raw[nr.clone()].iter().sum::<f64>() / (nr.end - nr.start) as f64 };
-        let shift = |arr: &[f64; OUT_POINTS]| -> Vec<f64> { arr.iter().map(|&v| v - norm_mean).collect() };
-
-        let baseline_sum_db = shift(&base_db_raw);
-        let sr = self.score_range.clone();
-        let baseline_roughness_db =
-            bass_target_roughness(&baseline_sum_db[sr.clone()], &self.target_db[sr.clone()], self.eq);
-
-        let (coherent_sum_db, power_sum_db, interference_db, spread_db, roughness_db) = if active_count > 0 {
-            let act_db = shift(&smooth_sixth_oct(&act_area_pow));
-            let pwr_db = shift(&smooth_sixth_oct(&inc_area_pow));
-            let interf: Vec<f64> = act_db.iter().zip(&pwr_db).map(|(c, p)| c - p).collect();
-            let spread = (act_pt_curves.len() >= 2).then(|| {
-                let lo = (0..OUT_POINTS)
-                    .map(|i| act_pt_curves.iter().map(|c| c[i] - norm_mean).fold(f64::INFINITY, f64::min))
-                    .collect();
-                let hi = (0..OUT_POINTS)
-                    .map(|i| act_pt_curves.iter().map(|c| c[i] - norm_mean).fold(f64::NEG_INFINITY, f64::max))
-                    .collect();
-                (lo, hi)
-            });
-            let rough = bass_target_roughness(&act_db[sr.clone()], &self.target_db[sr.clone()], self.eq);
-            (act_db, pwr_db, interf, spread, rough)
-        } else {
-            let nans = vec![f64::NAN; OUT_POINTS];
-            (nans.clone(), nans.clone(), nans, None, 0.0)
-        };
-
-        let band = (self.grid_out[sr.start], self.grid_out[sr.end.saturating_sub(1)]);
-        let grid_vec = self.grid_out.to_vec();
-        let (mean_interference_db, worst_cancellation) = summarize_interference(&grid_vec, &interference_db, band);
-
-        let mut components = Vec::with_capacity(n_comp);
-        for k in 0..n_comp {
-            let curve_db = shift(&smooth_sixth_oct(&comp_area_pow[k]));
-            let has_cmp = (ovs[k].enabled && active_count >= 2) || (!ovs[k].enabled && active_count >= 1);
-            let (compare_sum_db, impact_db, roughness_delta_db) = if has_cmp {
-                let cmp_db = shift(&smooth_sixth_oct(&cmp_sum_area_pow[k]));
-                let cmp_rough = bass_target_roughness(&cmp_db[sr.clone()], &self.target_db[sr.clone()], self.eq);
-                let impact: Vec<f64> = if ovs[k].enabled {
-                    coherent_sum_db.iter().zip(&cmp_db).map(|(a, b)| a - b).collect()
-                } else {
-                    cmp_db.iter().zip(&coherent_sum_db).map(|(a, b)| a - b).collect()
-                };
-                let r_delta = if ovs[k].enabled { roughness_db - cmp_rough } else { cmp_rough - roughness_db };
-                (cmp_db, impact, Some(r_delta))
-            } else {
-                let nans = vec![f64::NAN; OUT_POINTS];
-                (nans.clone(), nans, None)
-            };
-
-            let (worst_cancel, best_boost, verdict) =
-                summarize_impact(&grid_vec, &impact_db, band, ovs[k].enabled, active_count, roughness_delta_db);
-
-            let base_delay_ms = if self.is_sub[k] && self.align_dt > 0.0 {
-                self.align_dt * 1e3
-            } else if !self.is_sub[k] && self.align_dt < 0.0 {
-                -self.align_dt * 1e3
-            } else {
-                0.0
-            };
-
-            components.push(BassComponent {
-                id: self.ids[k],
-                label: self.labels[k].0.clone(),
-                short_label: self.labels[k].1.clone(),
-                is_sub: self.is_sub[k],
-                enabled: ovs[k].enabled,
-                overrides: ovs[k],
-                base_delay_ms,
-                base_gain_db: 0.0,
-                base_invert: false,
-                curve_db,
-                compare_sum_db,
-                impact_db,
-                phase_vs_rest_deg: phase_vs_rest[k].clone(),
-                roughness_delta_db,
-                worst_cancel,
-                best_boost,
-                verdict,
-            });
-        }
-
-        BassBreakdown {
-            source_label: self.source_label.clone(),
-            grid: grid_vec,
-            band,
-            crossover_hz: (self.n_subs > 0).then_some(fc),
-            active_count,
-            has_overrides,
-            coherent_sum_db,
-            power_sum_db,
-            interference_db,
-            baseline_sum_db,
-            spread_db,
-            target_db: Some(self.target_db.to_vec()),
-            roughness_db,
-            baseline_roughness_db,
-            mean_interference_db,
-            worst_cancellation,
-            components,
-            note: None,
-        }
     }
 }
 
@@ -4102,7 +3678,14 @@ fn heatmap_seat(layout: &Layout, room: RoomDims, xs: &[f64], ys: &[f64], cancel:
         let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
         let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
         for (fi, &f) in grid.fine.iter().enumerate() {
-            let (gm, gs) = source_factors_at(f, n_mains, n_subs, layout.crossover_hz, 0.0);
+            let (gm, gs) = planner_sub::source_factors_for_mode(
+                f,
+                n_mains,
+                n_subs,
+                layout.crossover_hz,
+                layout.crossover_mode,
+                0.0,
+            );
             g_main[fi] = gm;
             g_sub[fi] = gs;
         }
@@ -4284,7 +3867,7 @@ fn heatmap_seat(layout: &Layout, room: RoomDims, xs: &[f64], ys: &[f64], cancel:
 
     let mask = MapMask::new(layout, MapKind::Seat);
     let best = find_best_cell(&values, xs, ys, None, |x, y| mask.as_ref().is_none_or(|m| m.margin(x, y) >= 0.0));
-    let current = Some(eval_overall_with_kernel(layout, &kernel, &grid) / 100.0);
+    let current = Some(eval_overall_with_kernel_full(layout, &kernel, &grid) / 100.0);
     Some(Heatmap { kind: MapKind::Seat, nx, ny, values, phase: None, best, current })
 }
 
@@ -4336,7 +3919,14 @@ fn heatmap_seat_general(
         let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
         let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
         for (fi, &f) in grid.fine.iter().enumerate() {
-            let (gm, gs) = source_factors_at(f, n_mains, n_subs, layout.crossover_hz, 0.0);
+            let (gm, gs) = planner_sub::source_factors_for_mode(
+                f,
+                n_mains,
+                n_subs,
+                layout.crossover_hz,
+                layout.crossover_mode,
+                0.0,
+            );
             g_main[fi] = gm;
             g_sub[fi] = gs;
         }
@@ -4478,7 +4068,7 @@ fn heatmap_seat_general(
     }
     let mask = MapMask::new(layout, MapKind::Seat);
     let best = find_best_cell(&values, xs, ys, None, |x, y| mask.as_ref().is_none_or(|m| m.margin(x, y) >= 0.0));
-    let current = Some(eval_overall_with_kernel(layout, kernel, grid) / 100.0);
+    let current = Some(eval_overall_with_kernel_full(layout, kernel, grid) / 100.0);
     Some(Heatmap { kind: MapKind::Seat, nx, ny, values, phase: None, best, current })
 }
 
@@ -4588,7 +4178,8 @@ fn heatmap_speaker(
     let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let g_zero = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) = source_factors_at(f, n_mains, n_subs, layout.crossover_hz, 0.0);
+        let (gm, gs) =
+            planner_sub::source_factors_for_mode(f, n_mains, n_subs, layout.crossover_hz, layout.crossover_mode, 0.0);
         g_main[fi] = gm;
         g_sub[fi] = gs;
     }
@@ -5049,7 +4640,7 @@ fn heatmap_speaker(
     let prefer = (partner.is_some() && is_right_side(sp.role)).then_some((-mlv.0, -mlv.1));
     let mask = MapMask::new(layout, kind);
     let best = find_best_cell(&values, xs, ys, prefer, |x, y| mask.as_ref().is_none_or(|m| m.margin(x, y) >= 0.0));
-    let current = Some(eval_overall_with_kernel(layout, &kernel, &grid) / 100.0);
+    let current = Some(eval_overall_with_kernel_full(layout, &kernel, &grid) / 100.0);
     Some(Heatmap { kind, nx, ny, values, phase: None, best, current })
 }
 
@@ -5092,7 +4683,8 @@ fn heatmap_speaker_general(
     let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let g_zero = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) = source_factors_at(f, n_mains, n_subs, layout.crossover_hz, 0.0);
+        let (gm, gs) =
+            planner_sub::source_factors_for_mode(f, n_mains, n_subs, layout.crossover_hz, layout.crossover_mode, 0.0);
         g_main[fi] = gm;
         g_sub[fi] = gs;
     }
@@ -5465,7 +5057,7 @@ fn heatmap_speaker_general(
     let prefer = (partner.is_some() && is_right_side(sp.role)).then_some((-mlv.0, -mlv.1));
     let mask = MapMask::new(layout, kind);
     let best = find_best_cell(&values, xs, ys, prefer, |x, y| mask.as_ref().is_none_or(|m| m.margin(x, y) >= 0.0));
-    let current = Some(eval_overall_with_kernel(layout, kernel, grid) / 100.0);
+    let current = Some(eval_overall_with_kernel_full(layout, kernel, grid) / 100.0);
     Some(Heatmap { kind, nx, ny, values, phase: None, best, current })
 }
 
@@ -5508,7 +5100,14 @@ fn heatmap_frequency(
 
     let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
     let align_dt = sub_align_dt(seat, &layout.speakers);
-    let (g_main, g_sub) = source_factors_at(freq, n_mains, n_subs, layout.crossover_hz, align_dt);
+    let (g_main, g_sub) = planner_sub::source_factors_for_mode(
+        freq,
+        n_mains,
+        n_subs,
+        layout.crossover_hz,
+        layout.crossover_mode,
+        align_dt,
+    );
 
     let mut tx = vec![0.0; nx_count];
     let mut ty = vec![0.0; ny_count];
@@ -5645,7 +5244,14 @@ fn heatmap_frequency_general(
 
     let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
     let align_dt = sub_align_dt(seat, &layout.speakers);
-    let (g_main, g_sub) = source_factors_at(freq, n_mains, n_subs, layout.crossover_hz, align_dt);
+    let (g_main, g_sub) = planner_sub::source_factors_for_mode(
+        freq,
+        n_mains,
+        n_subs,
+        layout.crossover_hz,
+        layout.crossover_mode,
+        align_dt,
+    );
 
     let mut shp = vec![0.0; n_modes];
     let mut w_main = vec![0.0; n_modes];
@@ -5781,6 +5387,14 @@ fn find_best_cell(
 }
 
 fn eval_overall_with_kernel(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid) -> f64 {
+    eval_overall_impl(layout, kernel, grid, false)
+}
+
+fn eval_overall_with_kernel_full(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid) -> f64 {
+    eval_overall_impl(layout, kernel, grid, true)
+}
+
+fn eval_overall_impl(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid, full_auto: bool) -> f64 {
     if layout.speakers.is_empty() {
         return 0.0;
     }
@@ -5788,15 +5402,18 @@ fn eval_overall_with_kernel(layout: &Layout, kernel: &RoomKernel, grid: &BassGri
     let seat = room.clamp(layout.seat, 0.05);
     let (pts_arr, n_pts) = layout_points(room, layout);
     let target_db = grid.target_curve(layout.bass_shelf_db);
-    let (bass_01, _, consistency_01, _) =
-        kernel.eval_bass(&layout.speakers, &pts_arr[..n_pts], layout.crossover_hz, layout.eq, &target_db, grid);
+    let sub_res = planner_sub::eval_bass_for_layout(kernel, layout, &pts_arr[..n_pts], &target_db, grid, full_auto);
     let obstacles = direct_obstacles(room, &layout.objects);
     let image_01 = find_lr(&layout.speakers)
         .map(|(li, ri)| image_from_lr(room, seat, layout.speakers[li].pos, layout.speakers[ri].pos, &obstacles).0);
     let los_01 = direct_los_factor(room, seat, &layout.speakers, |i| layout.speakers[i].pos, &obstacles);
-    let b_lo = boundary_lo_hz_for(&layout.speakers, layout.crossover_hz);
+    let b_lo = if layout.crossover_mode == CrossoverFilterMode::MainsFullRange {
+        BOUNDARY_LO_HZ
+    } else {
+        boundary_lo_hz_for(&layout.speakers, sub_res.effective_crossover_hz)
+    };
     let boundary_01 = eval_boundary_all(room, &layout.speakers, seat, b_lo);
-    combine_overall(bass_01, consistency_01, image_01, boundary_01, los_01)
+    combine_overall(sub_res.bass_01, sub_res.consistency_01, image_01, boundary_01, los_01)
 }
 
 // ---------------------------------------------------------------------------
@@ -6863,12 +6480,20 @@ fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> O
         return None;
     }
 
+    // Stage 2B: Re-rank top refined layouts under full per-sub auto-align & auto-crossover.
+    let use_full_stage2 =
+        (layout.auto_align_subs || layout.auto_crossover) && layout.speakers.iter().any(|s| s.role.is_sub());
     let mut best_layout = layout.clone();
-    let mut best_score = base_score;
-    for item in refined.into_iter().flatten() {
-        if item.1 > best_score + 1e-9 {
-            best_score = item.1;
-            best_layout = item.0;
+    let mut best_score = if use_full_stage2 && movable_clear_of_objects(layout, room, what) {
+        eval_overall_with_kernel_full(layout, &kernel, &grid)
+    } else {
+        base_score
+    };
+    for (cand, coarse_sc) in refined.into_iter().flatten() {
+        let sc = if use_full_stage2 { eval_overall_with_kernel_full(&cand, &kernel, &grid) } else { coarse_sc };
+        if sc > best_score + 1e-9 {
+            best_score = sc;
+            best_layout = cand;
         }
     }
     Some(best_layout)
@@ -7079,8 +6704,9 @@ mod tests {
         }
         let ref_db = smooth_sixth_oct(&ref_pw);
         let target_db = grid.target_curve(DEFAULT_BASS_SHELF_DB);
-        let (_, _, _, k_db) =
-            kernel.eval_bass(&[PlannedSpeaker::new(Role::Left, sp)], &[rcv], 80.0, EqPlan::None, &target_db, &grid);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        lay.speakers = vec![PlannedSpeaker::new(Role::Left, sp)];
+        let k_db = planner_sub::eval_bass_for_layout(&kernel, &lay, &[rcv], &target_db, &grid, false).area_db;
         let max_err = ref_db.iter().zip(&k_db).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
         assert!(max_err < 1e-11, "max err = {max_err}");
     }
@@ -7093,6 +6719,7 @@ mod tests {
         // Check fast-vs-direct agreement for area = 0, 1, 2 on both Seat and Speaker maps.
         for area in [0u8, 1, 2] {
             let mut lay = Layout::preset(room, LayoutPreset::StereoSub);
+            lay.auto_align_subs = false;
             lay.area = area;
             let smap = heatmap(&lay, MapKind::Seat, 3.0, &cancel).unwrap();
             let (bx, by) = smap.best.unwrap();
@@ -7119,8 +6746,8 @@ mod tests {
             assert!((fast_s - direct_s).abs() < 1e-6, "Sub area={area}: fast={fast_s} direct={direct_s}");
         }
 
-        // Surround speaker in 5.1 is allowed behind the seat and matches direct analyze.
-        let lay51 = Layout::preset(room, LayoutPreset::Surround51);
+        let mut lay51 = Layout::preset(room, LayoutPreset::Surround51);
+        lay51.auto_align_subs = false;
         let sur_map = heatmap(&lay51, MapKind::Speaker { index: 4, mirror: true }, 3.0, &cancel).unwrap();
         let (sx, sy) = sur_map.best.unwrap();
         let mut at_sur = lay51.clone();
@@ -7253,7 +6880,8 @@ mod tests {
 
     #[test]
     fn heatmaps_sizes_nan_rules_consistency_and_cancel() {
-        let lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
+        let mut lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
+        lay.auto_align_subs = false;
         let cancel = AtomicBool::new(false);
 
         // Seat heatmap.
@@ -7612,6 +7240,9 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let room = living_room();
         let check_seat = |lay: &Layout, ctx: &str| {
+            let mut lay = lay.clone();
+            lay.auto_align_subs = false;
+            let lay = &lay;
             let map = heatmap(lay, MapKind::Seat, 4.0, &cancel).unwrap();
             let fast = value_at_best(&map, room);
             let (bx, by) = map.best.unwrap();
@@ -7622,6 +7253,9 @@ mod tests {
             assert!((fast - direct).abs() < 1e-6, "{ctx} seat: fast={fast} direct={direct}");
         };
         let check_speaker = |lay: &Layout, index: usize, mirror: bool, ctx: &str| {
+            let mut lay = lay.clone();
+            lay.auto_align_subs = false;
+            let lay = &lay;
             let map = heatmap(lay, MapKind::Speaker { index, mirror }, 4.0, &cancel).unwrap();
             let nx = map.nx;
             let xs: Vec<f64> = (0..nx).map(|i| (i as f64 + 0.5) * room.width / nx as f64).collect();
@@ -8064,7 +7698,8 @@ mod tests {
             RoomDims::slanted(4.5, 6.0, 1.8, 3.4, SlopeWall::Right),
             RoomDims::gable(4.5, 6.0, 1.6, 3.4, RidgeAxis::FrontToBack),
         ] {
-            let lay = Layout::preset(r, LayoutPreset::StereoSub);
+            let mut lay = Layout::preset(r, LayoutPreset::StereoSub);
+            lay.auto_align_subs = false;
             let a = analyze(&lay);
             assert_eq!(a.modes.len(), 8);
             assert!(a.modes.iter().all(|m| (0.0..=1.0).contains(&m.at_seat) && m.t60_s > 0.1));
@@ -8159,7 +7794,8 @@ mod tests {
 
         // 2. Heatmaps agree with analyze() at best, mask cutouts to NaN, and optimize() stays inside room.
         for r in [l_room, u_room, attic, combo] {
-            let lay = Layout::preset(r, LayoutPreset::StereoSub);
+            let mut lay = Layout::preset(r, LayoutPreset::StereoSub);
+            lay.auto_align_subs = false;
             assert!(r.contains_xy(lay.seat.x, lay.seat.y));
             for sp in &lay.speakers {
                 assert!(r.contains_xy(sp.pos.x, sp.pos.y));
@@ -8320,6 +7956,7 @@ mod tests {
         });
         for (label, room) in [("rect", living_room()), ("l_shape", l_room)] {
             let mut lay = Layout::preset(room, LayoutPreset::StereoSub);
+            lay.auto_align_subs = false;
             // Place sub at the rear wall (opposite side of seat from front L/R) so align_dt != 0.
             let sub_idx = lay.speakers.iter().position(|s| s.role.is_sub()).unwrap();
             lay.speakers[sub_idx].pos = room.clamp(Point3::new(0.5, room.length - 0.4, 0.25), 0.2);
@@ -8396,7 +8033,8 @@ mod tests {
             cut_length: 2.0,
         });
         for (label, r) in [("rect", room), ("l_shape", l_room)] {
-            let l51 = Layout::preset(r, LayoutPreset::Surround51);
+            let mut l51 = Layout::preset(r, LayoutPreset::Surround51);
+            l51.auto_align_subs = false;
             let sm = heatmap(&l51, MapKind::Seat, 3.0, &cancel).unwrap();
             let (bx, by) = sm.best.unwrap();
             let mut at = l51.clone();

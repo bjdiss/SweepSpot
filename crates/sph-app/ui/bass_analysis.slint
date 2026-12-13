@@ -3,9 +3,10 @@
 // reinforce or cancel each other, and how muting or nudging gain/delay/polarity changes the
 // result live.
 
-import { ComboBox, Slider, ScrollView } from "std-widgets.slint";
+import { ComboBox, ScrollView } from "std-widgets.slint";
 import { ResponsePlot } from "plot.slint";
 import { BassStudio, BassComponentItem } from "bass_api.slint";
+import { SubCrossoverControl, SubTunePanel } from "sub_controls.slint";
 import { Theme, Card, Overline, Segmented, GhostButton, InfoTip, TipArea } from "widgets.slint";
 
 // Small pill toggle button for options (Target curve, No interference, Aligned, Invert Ø).
@@ -149,18 +150,21 @@ component ComponentCard inherits Rectangle {
                     overflow: elide;
                 }
                 // Verdict pill.
-                if root.item.verdict-text != "": Rectangle {
-                    horizontal-stretch: 0;
-                    height: 18px;
-                    width: v-lbl.preferred-width + 10px;
-                    border-radius: 5px;
-                    background: root.verdict-color.with-alpha(Theme.dark ? 0.20 : 0.13);
-                    v-lbl := Text {
-                        text: root.item.verdict-text;
-                        font-size: 10px;
-                        font-weight: 700;
-                        color: root.verdict-color;
-                        vertical-alignment: center;
+                if root.item.verdict-text != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        horizontal-stretch: 0;
+                        height: 18px;
+                        width: v-lbl.preferred-width + 10px;
+                        border-radius: 5px;
+                        background: root.verdict-color.with-alpha(Theme.dark ? 0.20 : 0.13);
+                        v-lbl := Text {
+                            text: root.item.verdict-text;
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: root.verdict-color;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }
@@ -176,18 +180,21 @@ component ComponentCard inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                if root.item.has-tweaks: Rectangle {
-                    horizontal-stretch: 0;
-                    height: 16px;
-                    width: tw-lbl.preferred-width + 8px;
-                    border-radius: 4px;
-                    background: Theme.accent-soft;
-                    tw-lbl := Text {
-                        text: root.item.tweak-summary;
-                        font-size: 9.5px;
-                        font-weight: 700;
-                        color: Theme.accent;
-                        vertical-alignment: center;
+                if root.item.has-tweaks: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        horizontal-stretch: 0;
+                        height: 16px;
+                        width: tw-lbl.preferred-width + 8px;
+                        border-radius: 4px;
+                        background: Theme.accent-soft;
+                        tw-lbl := Text {
+                            text: root.item.tweak-summary;
+                            font-size: 9.5px;
+                            font-weight: 700;
+                            color: Theme.accent;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }
@@ -308,39 +315,38 @@ export component BassAnalysis inherits Rectangle {
                             }
                         }
 
-                        // Crossover override selector when subwoofers are present.
-                        if BassStudio.has-data && BassStudio.has-subs: HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "Crossover";
-                                font-size: 11.5px;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            ComboBox {
-                                height: 28px;
-                                width: root.compact ? 152px : 172px;
-                                model: BassStudio.crossover-options;
-                                current-index <=> BassStudio.crossover-index;
-                                selected => { BassStudio.crossover-changed(self.current-index); }
-                            }
+                        // Live-synced crossover & filter mode control when subwoofers are present.
+                        if BassStudio.has-data && BassStudio.has-subs: SubCrossoverControl {
+                            show-in-chain: BassStudio.xover-show-in-chain;
+                            in-chain: BassStudio.xover-in-chain;
+                            auto-enabled: BassStudio.xover-auto;
+                            freq-hz: BassStudio.xover-freq-hz;
+                            effective-hz: BassStudio.xover-effective-hz;
+                            filter-mode: BassStudio.xover-filter-mode;
+                            disabled: BassStudio.xover-disabled;
+                            set-in-chain(v) => { BassStudio.set-xover-in-chain(v); }
+                            set-auto(v) => { BassStudio.set-xover-auto(v); }
+                            set-freq-hz(hz) => { BassStudio.set-xover-hz(hz); }
+                            freq-text-entered(t) => { BassStudio.set-xover-text(t); }
+                            set-filter-mode(m) => { BassStudio.set-xover-filter-mode(m); }
                         }
 
-                        // Sub alignment toggle (Measured mode with mains + subs).
+                        // Live-synced Auto-align toggle (works in BOTH Room planner and Measured mode).
                         if BassStudio.has-data && BassStudio.can-align: HorizontalLayout {
                             spacing: 8px;
                             Text {
-                                text: "Sub alignment";
+                                text: "Auto-align subs";
                                 font-size: 11.5px;
-                                color: Theme.muted;
+                                font-weight: 550;
+                                color: Theme.text;
                                 vertical-alignment: center;
                             }
                             Rectangle { horizontal-stretch: 1; }
                             TogglePill {
-                                text: "Aligned";
+                                text: BassStudio.use-aligned ? "Auto" : "Manual";
+                                active-color: BassStudio.use-aligned ? Theme.green : Theme.amber;
                                 checked <=> BassStudio.use-aligned;
-                                tip: "Apply automatic subwoofer delay, polarity and level alignment (off = raw as-measured).";
+                                tip: "Toggle live automatic subwoofer delay, polarity and level optimization (synced with Room planner / Measure). Editing any subwoofer slider switches smoothly to Manual.";
                                 toggled(v) => { BassStudio.align-toggled(v); }
                             }
                         }
@@ -461,126 +467,24 @@ export component BassAnalysis inherits Rectangle {
                             }
                         }
 
-                        // Inline live tweak card when a speaker/sub is focused.
-                        if BassStudio.focused-index >= 0: Card {
-                            border-radius: 9px;
-                            border-width: 1.5px;
-                            border-color: BassStudio.focused-color.with-alpha(0.60);
-
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 8px;
-
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Rectangle {
-                                            width: 9px;
-                                            height: 9px;
-                                            border-radius: 4.5px;
-                                            background: BassStudio.focused-color;
-                                        }
-                                    }
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        min-width: 0px;
-                                        text: "Tweak " + BassStudio.focused-label;
-                                        font-size: 12px;
-                                        font-weight: 700;
-                                        color: Theme.text;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                    }
-                                    GhostButton {
-                                        text: "Reset";
-                                        tint: Theme.muted;
-                                        clicked => { BassStudio.reset-focused(); }
-                                    }
-                                }
-
-                                if BassStudio.focused-base-info != "": Text {
-                                    text: "Baseline: " + BassStudio.focused-base-info;
-                                    font-size: 10.5px;
-                                    color: Theme.muted;
-                                    wrap: word-wrap;
-                                }
-
-                                // Live Gain trim (−12 .. +12 dB).
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    HorizontalLayout {
-                                        Text {
-                                            text: "Gain";
-                                            font-size: 11px;
-                                            color: Theme.muted;
-                                            vertical-alignment: center;
-                                        }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        Text {
-                                            text: (BassStudio.focused-gain-db > 0 ? "+" : "") + (Math.round(BassStudio.focused-gain-db * 10) / 10) + " dB";
-                                            font-size: 11.5px;
-                                            font-weight: 650;
-                                            color: Theme.text;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    Slider {
-                                        minimum: -12;
-                                        maximum: 12;
-                                        step: 0.5;
-                                        value <=> BassStudio.focused-gain-db;
-                                        changed(v) => { BassStudio.set-focused-gain(v); }
-                                    }
-                                }
-
-                                // Live Delay trim (−15 .. +15 ms).
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    HorizontalLayout {
-                                        Text {
-                                            text: "Delay";
-                                            font-size: 11px;
-                                            color: Theme.muted;
-                                            vertical-alignment: center;
-                                        }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        Text {
-                                            text: (BassStudio.focused-delay-ms > 0 ? "+" : "") + (Math.round(BassStudio.focused-delay-ms * 100) / 100) + " ms";
-                                            font-size: 11.5px;
-                                            font-weight: 650;
-                                            color: Theme.text;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    Slider {
-                                        minimum: -15;
-                                        maximum: 15;
-                                        step: 0.25;
-                                        value <=> BassStudio.focused-delay-ms;
-                                        changed(v) => { BassStudio.set-focused-delay(v); }
-                                    }
-                                }
-
-                                // Polarity flip.
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    Text {
-                                        text: "Polarity";
-                                        font-size: 11px;
-                                        color: Theme.muted;
-                                        vertical-alignment: center;
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    TogglePill {
-                                        text: "Invert Ø";
-                                        active-color: Theme.amber;
-                                        checked <=> BassStudio.focused-invert;
-                                        tip: "Flip this component's polarity by 180° to test if a cancellation dip turns into reinforcement.";
-                                        toggled => { BassStudio.toggle-focused-invert(); }
-                                    }
-                                }
-                            }
+                        // Inline live tuning panel when a speaker or subwoofer is focused.
+                        if BassStudio.focused-index >= 0: SubTunePanel {
+                            label: BassStudio.focused-label;
+                            dot-color: BassStudio.focused-color;
+                            is-auto: BassStudio.focused-is-sub && BassStudio.use-aligned;
+                            show-auto-btn: BassStudio.focused-is-sub && BassStudio.can-align;
+                            delay-ms <=> BassStudio.focused-delay-ms;
+                            gain-db <=> BassStudio.focused-gain-db;
+                            invert <=> BassStudio.focused-invert;
+                            hardware-readout: BassStudio.focused-hw-readout;
+                            extra-note: BassStudio.focused-is-sub
+                                ? "Synced live with " + (BassStudio.source-mode == 1 ? "Measure" : "Room planner") + "."
+                                : "Preview tweak (mains are not modified in Room planner / Measure).";
+                            delay-changed(v) => { BassStudio.set-focused-delay(v); }
+                            gain-changed(v) => { BassStudio.set-focused-gain(v); }
+                            invert-toggled => { BassStudio.toggle-focused-invert(); }
+                            auto-clicked => { BassStudio.align-toggled(true); }
+                            reset-clicked => { BassStudio.reset-focused(); }
                         }
 
                         // Optional note banner (e.g. 1-pass shared sub or all muted).

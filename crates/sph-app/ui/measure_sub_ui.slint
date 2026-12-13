@@ -1,0 +1,175 @@
+// Measure-mode subwoofer integration UI components (extracted from app.slint):
+// - CrossoverOption & CrossoverTile: clickable crossover recommendation strip
+// - MeasureSubRow & MeasureSubCard: interactive per-subwoofer Delay/Polarity/Gain editor + AVR/phase readouts
+
+import { Theme, Badge, GhostButton, TipArea } from "widgets.slint";
+import { SubTunePanel } from "sub_controls.slint";
+
+export struct CrossoverOption {
+    freq-label: string,
+    rough-label: string,
+    score: float,
+    tag: string,
+    // 0 none, 1 best (green), 2 active (accent), 3 caution (amber)
+    tag-kind: int,
+    is-active: bool,
+    is-recommended: bool,
+    has-caution: bool,
+    settings-index: int,
+    tip: string,
+}
+
+export struct MeasureSubRow {
+    channel: int,
+    label: string,
+    color: color,
+    delay-ms: float,
+    gain-db: float,
+    invert: bool,
+    hardware-readout: string,
+    extra-note: string,
+}
+
+export component CrossoverTile inherits Rectangle {
+    in property <CrossoverOption> opt;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    min-width: 0px;
+    border-radius: 7px;
+    background: root.opt.is-active
+        ? Theme.accent-soft
+        : (touch.has-hover && root.enabled ? Theme.card-hover : Theme.card);
+    border-width: root.opt.is-active ? 1.5px : (root.opt.is-recommended ? 1.2px : 1px);
+    border-color: root.opt.is-active
+        ? Theme.accent
+        : (root.opt.is-recommended ? Theme.green : (touch.has-hover && root.enabled ? Theme.line-strong : Theme.line));
+    opacity: !root.enabled ? 0.6 : (root.opt.has-caution && !root.opt.is-active ? 0.78 : 1.0);
+    animate background, border-color { duration: 120ms; }
+
+    VerticalLayout {
+        padding-top: 6px;
+        padding-bottom: 5px;
+        padding-left: 3px;
+        padding-right: 3px;
+        spacing: 1px;
+        alignment: center;
+
+        Text {
+            text: root.opt.freq-label;
+            font-size: 11.5px;
+            font-weight: (root.opt.is-active || root.opt.is-recommended) ? 750 : 600;
+            color: root.opt.is-active ? Theme.accent : Theme.text;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.opt.rough-label;
+            font-size: 10px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.opt.tag != "" ? root.opt.tag : (Math.round(root.opt.score) + " pts");
+            font-size: 9.5px;
+            font-weight: root.opt.tag != "" ? 700 : 500;
+            color: root.opt.tag-kind == 1
+                ? Theme.green
+                : root.opt.tag-kind == 2
+                    ? Theme.accent
+                    : root.opt.tag-kind == 3
+                        ? Theme.amber
+                        : Theme.faint;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TipArea {
+        tip: root.opt.tip;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component MeasureSubCard inherits Rectangle {
+    in property <string> title: "Subwoofer settings for this placement";
+    in property <bool> is-auto: true;
+    in property <[string]> summary-lines: [];
+    in property <[MeasureSubRow]> rows: [];
+
+    callback delay-changed(int, float);
+    callback gain-changed(int, float);
+    callback invert-toggled(int, bool);
+    callback auto-clicked();
+    callback reset-clicked(int);
+
+    border-radius: 9px;
+    background: Theme.accent-soft;
+    border-width: 1px;
+    border-color: root.is-auto ? Theme.accent.with-alpha(0.28) : Theme.amber.with-alpha(0.45);
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.title;
+                font-size: 12px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Badge {
+                    text: root.is-auto ? "AUTO-ALIGNED" : "MANUAL";
+                    tint: root.is-auto ? Theme.green : Theme.amber;
+                }
+            }
+            if !root.is-auto: VerticalLayout {
+                alignment: center;
+                GhostButton {
+                    text: "Re-auto-align";
+                    tip: "Re-run automatic subwoofer delay, polarity, and gain optimization";
+                    tint: Theme.green;
+                    clicked => { root.auto-clicked(); }
+                }
+            }
+        }
+
+        for line in root.summary-lines: Text {
+            text: line;
+            font-size: 11.5px;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+
+        for row in root.rows: SubTunePanel {
+            label: row.label;
+            dot-color: row.color;
+            is-auto: root.is-auto;
+            show-auto-btn: true;
+            delay-ms: row.delay-ms;
+            gain-db: row.gain-db;
+            invert: row.invert;
+            hardware-readout: row.hardware-readout;
+            extra-note: row.extra-note;
+            delay-changed(v) => { root.delay-changed(row.channel, v); }
+            gain-changed(v) => { root.gain-changed(row.channel, v); }
+            invert-toggled(v) => { root.invert-toggled(row.channel, v); }
+            auto-clicked => { root.auto-clicked(); }
+            reset-clicked => { root.reset-clicked(row.channel); }
+        }
+    }
+}

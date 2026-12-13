@@ -49,6 +49,7 @@ pub mod room;
 pub mod score;
 pub mod sim;
 pub mod stereo_sub;
+pub mod sub_config;
 pub mod sum;
 pub mod sweep;
 pub mod timing;

@@ -106,6 +106,16 @@ export component TitleBar inherits Rectangle {
     height: 36px;
     background: Theme.panel;
 
+    // Full-bar drag & double-click surface behind all interactive controls so both
+    // the left and right empty regions of the title bar move and maximize/restore.
+    WindowMoveArea {
+        width: 100%;
+        height: 100%;
+        TouchArea {
+            double-clicked => { root.toggle-maximize(); }
+        }
+    }
+
     // Bottom separator.
     Rectangle {
         y: parent.height - 1px;
@@ -115,41 +125,38 @@ export component TitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        WindowMoveArea {
+        // Non-interactive brand area stretches across the free bar; pointer events
+        // pass through to the full-bar WindowMoveArea / double-click TouchArea behind it.
+        HorizontalLayout {
             horizontal-stretch: 1;
-            // Double-click anywhere on the empty part of the bar to maximize / restore.
-            TouchArea {
-                double-clicked => { root.toggle-maximize(); }
+            alignment: start;
+            padding-left: 12px;
+            spacing: 9px;
+            // App mark: the exe icon (assets/icon-small.svg), drawn natively so it is
+            // crisp at any scale.
+            VerticalLayout {
+                alignment: center;
+                AppMark { size: 18px; }
             }
-            HorizontalLayout {
-                alignment: start;
-                padding-left: 12px;
-                spacing: 9px;
-                // App mark: the exe icon (assets/icon-small.svg), drawn natively so it is
-                // crisp at any scale.
-                VerticalLayout {
-                    alignment: center;
-                    AppMark { size: 18px; }
-                }
-                Text {
-                    text: root.title;
-                    font-size: 12px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    color: Palette.foreground;
-                    opacity: 0.9;
-                }
-                Text {
-                    text: root.version;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                    color: Palette.foreground;
-                    opacity: 0.5;
-                }
+            Text {
+                text: root.title;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                color: Palette.foreground;
+                opacity: 0.9;
+            }
+            Text {
+                text: root.version;
+                font-size: 11px;
+                vertical-alignment: center;
+                color: Palette.foreground;
+                opacity: 0.5;
             }
         }
 
         HorizontalLayout {
+            horizontal-stretch: 0;
             alignment: end;
             spacing: 2px;
             padding-right: 8px;
@@ -213,6 +220,9 @@ export component TitleBar inherits Rectangle {
         height: 26px;
         border-radius: 8px;
         background: Palette.foreground.with-alpha(0.06);
+        // Absorb clicks on the pill padding so missing a tab by a pixel does not
+        // start a window drag or double-click maximize.
+        TouchArea {}
         mode-row := HorizontalLayout {
             padding: 2px;
             spacing: 2px;

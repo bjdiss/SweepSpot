@@ -360,7 +360,7 @@ pub fn align_subs(
     for &s in &subs {
         cfg[s].gain_db += trim0;
     }
-    let delays: Vec<f64> = (-48..=48).map(|i| i as f64 * 0.25).collect();
+    let delays: Vec<f64> = (-60..=60).map(|i| i as f64 * 0.25).collect();
     let gains: Vec<f64> = if subs.len() > 1 { (-6..=3).map(|g| g as f64).collect() } else { vec![0.0] };
     let mut best_cost = ev.cost(&cfg) + subs.iter().map(|&s| 0.02 * cfg[s].delay_ms.abs()).sum::<f64>();
     for _round in 0..3 {

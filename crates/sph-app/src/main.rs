@@ -6,6 +6,7 @@ slint::include_modules!();
 mod app;
 mod bass_view;
 mod build_info;
+mod measure_sub;
 mod model;
 mod planner_view;
 mod plot;
@@ -23,6 +24,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let ui = AppWindow::new()?;
     center_on_screen(&ui);
+    setup_window_chrome(&ui);
     let _app = app::setup(&ui, demo_runs);
     let _planner = planner_view::setup(&ui);
     let _bass = bass_view::setup(&ui, _app.shared());
@@ -163,3 +165,67 @@ fn center_on_screen(ui: &AppWindow) {
 
 #[cfg(not(windows))]
 fn center_on_screen(_ui: &AppWindow) {}
+
+/// Wire the custom title bar's minimize and maximize/restore actions through `Window`'s
+/// synchronous Rust API.
+///
+/// Mutating `root.minimized` / `root.maximized` from `.slint` only schedules a deferred
+/// `single_shot(0)` property sync; in Slint's winit backend, `about_to_wait()` runs before
+/// that timer whenever an animation is active (such as a caption button's hover/press
+/// transition) and calls `is_minimized_on_screen()` -> `window_state_event()`, overwriting
+/// the pending state back to the OS's previous state. Calling `Window::set_minimized` /
+/// `Window::set_maximized` from Rust flushes `update_window_properties()` synchronously.
+fn setup_window_chrome(ui: &AppWindow) {
+    use slint::ComponentHandle;
+
+    let weak = ui.as_weak();
+    ui.on_request_minimize(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let w = ui.window();
+        // On Wayland winit's `is_minimized()` always returns `None`, leaving Slint's cached
+        // flag stuck at `true` after the first minimize; resetting it first (a no-op on
+        // Wayland) guarantees subsequent clicks still dispatch `set_minimized(true)`.
+        if w.is_minimized() {
+            w.set_minimized(false);
+        }
+        w.set_minimized(true);
+    });
+
+    let weak = ui.as_weak();
+    ui.on_request_toggle_maximize(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let w = ui.window();
+        if w.is_minimized() {
+            w.set_minimized(false);
+        }
+        let currently_maximized = is_window_maximized(w);
+        if w.is_maximized() != currently_maximized {
+            w.set_maximized(currently_maximized);
+        }
+        w.set_maximized(!currently_maximized);
+    });
+}
+
+#[cfg(windows)]
+fn is_window_maximized(window: &slint::Window) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn IsZoomed(hwnd: isize) -> i32;
+    }
+
+    let handle = window.window_handle();
+    if let Ok(handle) = handle.window_handle() {
+        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+            // SAFETY: plain Win32 query on our own live window handle.
+            return unsafe { IsZoomed(win32.hwnd.get()) != 0 };
+        }
+    }
+    window.is_maximized()
+}
+
+#[cfg(not(windows))]
+fn is_window_maximized(window: &slint::Window) -> bool {
+    window.is_maximized()
+}

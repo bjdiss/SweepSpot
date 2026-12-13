@@ -6,9 +6,10 @@
 // with their front facing DOWN (+y) and apply `transform-rotation: -angle * 1deg`.
 
 import { Slider } from "std-widgets.slint";
-import { Theme, Tip, TipArea, Segmented } from "widgets.slint";
+import { Theme, Icons, Tip, TipArea, Segmented } from "widgets.slint";
 import { Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerCeilingContour } from "planner_api.slint";
 import { PlannerFmt, PlannerSpinner, PlannerToggle } from "planner_utils.slint";
+import { SelectionCard } from "planner_selection_card.slint";
 
 // ---------------------------------------------------------------------------------------
 // Floor-plan item icons (unrotated local orientation: front faces DOWN, +y)
@@ -653,41 +654,44 @@ component FloatingMapBar inherits Rectangle {
             spacing: 8px;
 
             // Play / Pause standing-wave animation.
-            play-btn := Rectangle {
-                width: 26px;
-                height: 24px;
-                border-radius: 6px;
-                background: Planner.wave-playing
-                    ? Theme.accent-fill
-                    : play-touch.has-hover ? Theme.card-hover : Theme.sunken;
-                border-width: 1px;
-                border-color: Planner.wave-playing ? Theme.accent-fill : Theme.line-strong;
-                animate background, border-color { duration: 120ms; }
+            VerticalLayout {
+                alignment: center;
+                play-btn := Rectangle {
+                    width: 26px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: Planner.wave-playing
+                        ? Theme.accent-fill
+                        : play-touch.has-hover ? Theme.card-hover : Theme.sunken;
+                    border-width: 1px;
+                    border-color: Planner.wave-playing ? Theme.accent-fill : Theme.line-strong;
+                    animate background, border-color { duration: 120ms; }
 
-                if !Planner.wave-playing: Path {
-                    width: 9px;
-                    height: 9px;
-                    viewbox-width: 10;
-                    viewbox-height: 10;
-                    fill: Theme.text;
-                    commands: "M 2 1 L 9 5 L 2 9 Z";
-                }
+                    if !Planner.wave-playing: Path {
+                        width: 9px;
+                        height: 9px;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        fill: Theme.text;
+                        commands: "M 2 1 L 9 5 L 2 9 Z";
+                    }
 
-                if Planner.wave-playing: Path {
-                    width: 9px;
-                    height: 9px;
-                    viewbox-width: 10;
-                    viewbox-height: 10;
-                    fill: white;
-                    commands: "M 1.5 1 L 4 1 L 4 9 L 1.5 9 Z M 6 1 L 8.5 1 L 8.5 9 L 6 9 Z";
-                }
+                    if Planner.wave-playing: Path {
+                        width: 9px;
+                        height: 9px;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        fill: white;
+                        commands: "M 1.5 1 L 4 1 L 4 9 L 1.5 9 Z M 6 1 L 8.5 1 L 8.5 9 L 6 9 Z";
+                    }
 
-                play-touch := TipArea {
-                    tip: Planner.wave-playing ? "Pause standing-wave animation" : "Animate the standing wave";
-                    mouse-cursor: pointer;
-                    clicked => {
-                        Planner.wave-playing = !Planner.wave-playing;
-                        Planner.wave-toggled(Planner.wave-playing);
+                    play-touch := TipArea {
+                        tip: Planner.wave-playing ? "Pause standing-wave animation" : "Animate the standing wave";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Planner.wave-playing = !Planner.wave-playing;
+                            Planner.wave-toggled(Planner.wave-playing);
+                        }
                     }
                 }
             }
@@ -710,19 +714,22 @@ component FloatingMapBar inherits Rectangle {
                 changed(v) => { Planner.map-freq-changed(v); }
             }
 
-            Rectangle {
-                min-width: 52px;
-                height: 22px;
-                border-radius: 6px;
-                background: Theme.accent-soft;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    min-width: 52px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: Theme.accent-soft;
 
-                Text {
-                    text: Math.round(Planner.map-freq) + " Hz";
-                    font-size: 11px;
-                    font-weight: 700;
-                    color: Theme.accent;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                    Text {
+                        text: Math.round(Planner.map-freq) + " Hz";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
@@ -730,7 +737,8 @@ component FloatingMapBar inherits Rectangle {
 }
 
 component FloatingLegend inherits Rectangle {
-    width: row.preferred-width;
+    in property <length> max-w: 640px;
+    width: Math.min(root.max-w, row.preferred-width);
     height: row.preferred-height;
     border-radius: 10px;
     background: Theme.card.with-alpha(0.94);
@@ -757,12 +765,17 @@ component FloatingLegend inherits Rectangle {
             font-weight: 600;
             color: Theme.text;
             vertical-alignment: center;
+            overflow: elide;
+            min-width: 0px;
         }
 
-        if Planner.map-caption != "" && (Planner.map-lo-label != "" || Planner.map-hi-label != ""): Rectangle {
-            width: 1px;
-            height: 12px;
-            background: Theme.line-strong;
+        if Planner.map-caption != "" && (Planner.map-lo-label != "" || Planner.map-hi-label != ""): VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 1px;
+                height: 12px;
+                background: Theme.line-strong;
+            }
         }
 
         if Planner.map-lo-label != "" || Planner.map-hi-label != "": HorizontalLayout {
@@ -801,524 +814,13 @@ component FloatingLegend inherits Rectangle {
         }
       }
     }
-}
 
-// A small labelled length field in the selection card. Commits on Enter or when it loses
-// focus after an edit.
-component CardField inherits VerticalLayout {
-    in property <string> label;
-    in property <string> tip;
-    in property <string> value; // what Rust last sent
-    out property <string> text <=> edit.text;
-    out property <bool> editing <=> edit.has-focus;
-    private property <bool> dirty;
-    callback commit();
-
-    spacing: 2px;
-    horizontal-stretch: 1;
-
-    changed value => {
-        if (!edit.has-focus) {
-            edit.text = root.value;
-        }
-    }
-    init => { edit.text = root.value; }
-
-    Text {
-        text: root.label;
-        font-size: 9px;
-        font-weight: 700;
-        letter-spacing: 0.3px;
-        color: edit.has-focus ? Theme.accent : Theme.faint;
-        overflow: elide;
-    }
-
-    Rectangle {
-        height: 24px;
-        border-radius: 6px;
-        background: edit.has-focus ? Theme.card : Theme.sunken;
-        border-width: 1px;
-        border-color: edit.has-focus ? Theme.accent : Theme.line-strong;
-
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 5px;
-            spacing: 2px;
-            edit := TextInput {
-                horizontal-stretch: 1;
-                min-width: 20px;
-                font-size: 11px;
-                font-weight: 600;
-                color: Theme.text;
-                vertical-alignment: center;
-                single-line: true;
-                selection-background-color: Theme.accent.with-alpha(0.35);
-                edited => { root.dirty = true; }
-                accepted => {
-                    root.dirty = false;
-                    self.clear-focus();
-                    root.commit();
-                    edit.text = root.value;
-                }
-            }
-            if !Planner.imperial: Text {
-                text: "m";
-                font-size: 9.5px;
-                color: Theme.faint;
-                vertical-alignment: center;
-            }
-        }
-
-        TipArea {
-            tip: root.tip;
-            enabled: !edit.has-focus;
-            mouse-cursor: MouseCursor.text;
-            clicked => { edit.focus(); edit.select-all(); }
-        }
-    }
-
-    changed editing => {
-        if (!self.editing) {
-            if (root.dirty) {
-                root.dirty = false;
-                root.commit();
-            }
-            edit.text = root.value;
-        }
-    }
-}
-
-// Compact action/toggle pill used inside the SelectionCard (Center X/Y, Lock X/Y, Rotate).
-component CardActionChip inherits Rectangle {
-    in property <string> label;
-    in property <string> tip;
-    in property <bool> active: false;
-    callback clicked();
-
-    height: 23px;
-    border-radius: 6px;
-    background: root.active
-        ? Theme.accent-soft
-        : touch.pressed ? Theme.line-strong
-        : touch.has-hover ? Theme.card-hover : Theme.sunken;
-    border-width: 1px;
-    border-color: root.active
-        ? Theme.accent.with-alpha(0.75)
-        : touch.has-hover ? Theme.accent.with-alpha(0.50) : Theme.line-strong;
-    animate background, border-color { duration: 100ms; }
-
-    Text {
-        text: root.label;
-        font-size: 10px;
-        font-weight: root.active ? 700 : 600;
-        color: root.active ? Theme.accent : Theme.text;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-
-    touch := TipArea {
-        tip: root.tip;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component SelectionCard inherits Rectangle {
-    in property <color> item-color;
-    callback close();
-    callback remove();
-
-    function commit-position() {
-        Planner.selected-position-entered(fx.text, fy.text, fz.text, Planner.selected-depth != "" ? fd.text : "");
-    }
-
-    width: Planner.imperial ? 292px : 274px;
-    height: col.preferred-height;
-    border-radius: 11px;
-    background: Theme.card.with-alpha(0.97);
-    border-width: 1px;
-    border-color: Theme.line-strong;
-    drop-shadow-blur: 18px;
-    drop-shadow-offset-y: 5px;
-    drop-shadow-color: Theme.dark ? #00000075 : #0f172a24;
-
-    // Absorb pointer clicks so clicking inside the card does not trigger background-clicked.
-    TouchArea { }
-
-    col := VerticalLayout {
-        padding: 11px;
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 7px;
-
-        HorizontalLayout {
-            spacing: 7px;
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 9px;
-                    height: 9px;
-                    border-radius: 4.5px;
-                    background: root.item-color == transparent ? Theme.accent : root.item-color;
-                }
-            }
-
-            Text {
-                text: Planner.selected-title;
-                font-size: 12.5px;
-                font-weight: 700;
-                color: Theme.text;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-
-            // Subtle deselect button.
-            Rectangle {
-                width: 20px;
-                height: 20px;
-                border-radius: 6px;
-                background: close-touch.has-hover ? Theme.line : transparent;
-                animate background { duration: 100ms; }
-
-                Path {
-                    width: 8px;
-                    height: 8px;
-                    viewbox-width: 8;
-                    viewbox-height: 8;
-                    stroke: close-touch.has-hover ? Theme.text : Theme.muted;
-                    stroke-width: 1.4px;
-                    stroke-line-cap: round;
-                    commands: "M 1.2 1.2 L 6.8 6.8 M 6.8 1.2 L 1.2 6.8";
-                }
-
-                close-touch := TipArea {
-                    tip: "Deselect (Esc)";
-                    mouse-cursor: pointer;
-                    clicked => { root.close(); }
-                }
-            }
-        }
-
-        if Planner.selected-detail != "": Text {
-            text: Planner.selected-detail;
-            font-size: 11px;
-            color: Theme.muted;
-            wrap: word-wrap;
-        }
-
-        // What the distances are measured to, next to the dot drawn there on the plan.
-        if Planner.selected-reference != "": HorizontalLayout {
-            spacing: 6px;
-            VerticalLayout {
-                alignment: start;
-                padding-top: 2px;
-                Rectangle {
-                    width: 9px;
-                    height: 9px;
-                    border-radius: 4.5px;
-                    background: Theme.accent;
-                    border-width: 2px;
-                    border-color: Theme.card;
-                    drop-shadow-blur: 2px;
-                    drop-shadow-color: Theme.accent.with-alpha(0.5);
-                }
-            }
-            Text {
-                text: Planner.selected-reference;
-                font-size: 10.5px;
-                color: Theme.text.with-alpha(0.78);
-                wrap: word-wrap;
-                horizontal-stretch: 1;
-            }
-        }
-
-        Rectangle {
-            height: 1px;
-            background: Theme.line;
-        }
-
-        // Exact position, typed.
-        HorizontalLayout {
-            spacing: 5px;
-            fx := CardField {
-                label: Planner.selected-field-labels[0];
-                tip: Planner.selected-field-tips[0];
-                value: Planner.selected-x;
-                commit => { root.commit-position(); }
-            }
-            fy := CardField {
-                label: Planner.selected-field-labels[1];
-                tip: Planner.selected-field-tips[1];
-                value: Planner.selected-y;
-                commit => { root.commit-position(); }
-            }
-            fz := CardField {
-                label: Planner.selected-field-labels[2];
-                tip: Planner.selected-field-tips[2];
-                value: Planner.selected-z;
-                commit => { root.commit-position(); }
-            }
-            fd := CardField {
-                visible: Planner.selected-depth != "";
-                max-width: self.visible ? 1000px : 0px;
-                label: Planner.selected-field-labels[3];
-                tip: Planner.selected-field-tips[3];
-                value: Planner.selected-depth;
-                commit => { root.commit-position(); }
-            }
-        }
-
-        // Listening location style (when the seat / head is selected): Chair / Sofa vs Head position.
-        if Planner.selected == 0: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: "LISTENING LOCATION";
-                font-size: 9px;
-                font-weight: 700;
-                letter-spacing: 0.3px;
-                color: Theme.faint;
-            }
-            Segmented {
-                small: true;
-                height: 24px;
-                items: ["Chair / Sofa", "Head position"];
-                tips: [
-                    "Draw a chair (1 seat) or sofa (3 / 5 seats)",
-                    "Draw compact top-down head marker(s) centred on your ears (can sit over a desk)"
-                ];
-                current <=> Planner.seat-style-index;
-                changed => { Planner.options-changed(); }
-            }
-        }
-
-        // Stand-mount or tower (main speakers): a tower's bass comes from its low woofers.
-        if Planner.selected-kind-editable: HorizontalLayout {
-            spacing: 5px;
-            VerticalLayout {
-                spacing: 2px;
-                horizontal-stretch: 3;
-                Text {
-                    text: "TYPE";
-                    font-size: 9px;
-                    font-weight: 700;
-                    letter-spacing: 0.3px;
-                    color: Theme.faint;
-                }
-                Segmented {
-                    small: true;
-                    height: 24px;
-                    items: ["Stand-mount", "Tower"];
-                    current <=> Planner.selected-kind-index;
-                    changed(i) => { Planner.selected-kind-chosen(i == 1); }
-                }
-            }
-            if Planner.selected-kind-index == 1: CardField {
-                horizontal-stretch: 2;
-                label: "WOOFERS";
-                tip: "Height of the woofers above the floor (the middle of them if there are two): the bass comes from there, the height field is the tweeter";
-                value: Planner.selected-woofer;
-                commit => { Planner.selected-woofer-entered(self.text); }
-            }
-        }
-
-        // Furniture height: what decides whether it shadows a speaker or reflects at the ears.
-        if Planner.selected-height != "": HorizontalLayout {
-            spacing: 5px;
-            CardField {
-                horizontal-stretch: 1;
-                label: "HEIGHT";
-                tip: "Height of its top above the floor (Enter to apply; supports math like 90cm or 36in). Something taller than the line from a speaker to your ears shadows the treble; a desk or bed top reflects sound at you";
-                value: Planner.selected-height;
-                commit => { Planner.selected-height-entered(self.text); }
-            }
-            Rectangle { horizontal-stretch: 2; }
-        }
-
-        // Quick alignment & axis-lock actions (Center in room, Rotate 90°, Lock X / Y).
-        VerticalLayout {
-            spacing: 5px;
-
-            HorizontalLayout {
-                spacing: 5px;
-                if Planner.selected-can-center-x: CardActionChip {
-                    horizontal-stretch: 1;
-                    label: "Center ↔";
-                    tip: "Snap horizontally to the room's centre line (half the room width)";
-                    clicked => { Planner.center-selected(0); }
-                }
-                if Planner.selected-can-center-y: CardActionChip {
-                    horizontal-stretch: 1;
-                    label: "Center ↕";
-                    tip: "Snap front-to-back to the room's centre line (half the room length)";
-                    clicked => { Planner.center-selected(1); }
-                }
-                if Planner.selected-rotatable: CardActionChip {
-                    horizontal-stretch: 1;
-                    label: "Rotate 90°";
-                    tip: "Swap width and depth around this item's centre (Hotkey: R)";
-                    clicked => { Planner.rotate-selected(); }
-                }
-            }
-
-            HorizontalLayout {
-                spacing: 5px;
-                CardActionChip {
-                    horizontal-stretch: 1;
-                    label: Planner.selected-lock-x ? "X locked" : "Lock X";
-                    active: Planner.selected-lock-x;
-                    tip: Planner.selected-lock-x
-                        ? "Left–right (X) position is locked while dragging or nudging. Click or press X to unlock."
-                        : "Lock left–right (X) position so dragging only moves front–back (Hotkey: X). Tip: hold Shift while dragging to temporarily snap to one axis.";
-                    clicked => { Planner.toggle-axis-lock(0); }
-                }
-                CardActionChip {
-                    horizontal-stretch: 1;
-                    label: Planner.selected-lock-y ? "Y locked" : "Lock Y";
-                    active: Planner.selected-lock-y;
-                    tip: Planner.selected-lock-y
-                        ? "Front–back (Y) position is locked while dragging or nudging. Click or press Y to unlock."
-                        : "Lock front–back (Y) position so dragging only moves left–right (Hotkey: Y). Tip: hold Shift while dragging to temporarily snap to one axis.";
-                    clicked => { Planner.toggle-axis-lock(1); }
-                }
-            }
-        }
-
-        // Disable furniture: keep it on the plan (greyed out) while Auto-place & acoustics ignore it.
-        if Planner.selected-disableable: HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: "Disable";
-                font-size: 11.5px;
-                font-weight: 600;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-            Text {
-                text: "Auto-place & acoustics ignore it";
-                font-size: 10px;
-                color: Theme.faint;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            VerticalLayout {
-                alignment: center;
-                PlannerToggle {
-                    checked: Planner.selected-disabled;
-                    tip: "Grey out this item without deleting it so Auto-place can place over it and you can test the effect of removing it (Hotkey: D).";
-                    toggled => { Planner.toggle-disable-selected(); }
-                }
-            }
-        }
-
-        // Pin: Auto-place leaves it where it is.
-        if Planner.selected-pinnable: HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: "Pin in place";
-                font-size: 11.5px;
-                font-weight: 600;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-            Text {
-                text: "Auto-place won't move it";
-                font-size: 10px;
-                color: Theme.faint;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            VerticalLayout {
-                alignment: center;
-                PlannerToggle {
-                    checked: Planner.selected-pinned;
-                    tip: "Pin it so Auto-place moves only the other things (a mirrored pair is pinned together). You can still drag it yourself.";
-                    toggled => { Planner.pin-toggled(); }
-                }
-            }
-        }
-
-        if Planner.selected-removable: Rectangle {
-            height: 1px;
-            background: Theme.line;
-        }
-
-        if Planner.selected-removable: HorizontalLayout {
-            spacing: 6px;
-
-            rem-btn := Rectangle {
-                height: 26px;
-                width: rem-row.preferred-width;
-                border-radius: 6px;
-                background: rem-touch.pressed
-                    ? Theme.red.with-alpha(0.24)
-                    : rem-touch.has-hover ? Theme.red.with-alpha(0.15) : Theme.red.with-alpha(0.08);
-                border-width: 1px;
-                border-color: Theme.red.with-alpha(rem-touch.has-hover ? 0.55 : 0.28);
-                animate background, border-color { duration: 110ms; }
-
-                rem-row := HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 9px;
-                    spacing: 5px;
-
-                    VerticalLayout {
-                        alignment: center;
-                        Path {
-                            width: 11px;
-                            height: 11px;
-                            viewbox-width: 14;
-                            viewbox-height: 14;
-                            stroke: Theme.red;
-                            stroke-width: 1.4px;
-                            stroke-line-cap: round;
-                            stroke-line-join: round;
-                            commands: "M 2.5 4 L 11.5 4 M 5 4 L 5 2.5 L 9 2.5 L 9 4 M 3.8 4 L 4.3 11.5 L 9.7 11.5 L 10.2 4";
-                        }
-                    }
-
-                    Text {
-                        text: "Remove";
-                        font-size: 11px;
-                        font-weight: 650;
-                        color: Theme.red;
-                        vertical-alignment: center;
-                    }
-                }
-
-                rem-touch := TipArea {
-                    tip: "Remove this item from the room (Delete)";
-                    mouse-cursor: pointer;
-                    clicked => { root.remove(); }
-                }
-            }
-
-            Rectangle { horizontal-stretch: 1; }
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    height: 18px;
-                    width: 26px;
-                    border-radius: 4px;
-                    background: Theme.sunken;
-                    border-width: 1px;
-                    border-color: Theme.line;
-                    Text {
-                        text: "Del";
-                        font-size: 9.5px;
-                        font-weight: 600;
-                        color: Theme.faint;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-        }
+    TipArea {
+        tip: Planner.map-caption
+            + (Planner.map-lo-label != "" || Planner.map-hi-label != ""
+                ? (Planner.map-caption != "" ? " · " : "") + Planner.map-lo-label + " → " + Planner.map-hi-label
+                : "");
+        mouse-cursor: help;
     }
 }
 
@@ -4046,11 +3548,11 @@ export component PlannerCanvas inherits Rectangle {
     }
 
     // ---- Floating drag constraint / snap HUD pill ----
-    if root.drag-moved: Rectangle {
+    if root.drag-moved: drag-hud := Rectangle {
         property <bool> constrained: root.active-drag-axis > 0 || root.snapped-center-x || root.snapped-center-y;
         property <string> hud-text: root.active-drag-axis == 3
             ? "X & Y locked (unlock in card or press X / Y)"
-            : (root.active-drag-axis == 1 ? "↔ Horizontal line" : root.active-drag-axis == 2 ? "↕ Vertical line" : "")
+            : (root.active-drag-axis == 1 ? "Horizontal line" : root.active-drag-axis == 2 ? "Vertical line" : "")
                 + (root.active-drag-axis > 0 && (root.snapped-center-x || root.snapped-center-y) ? " · " : "")
                 + (root.snapped-center-x && root.snapped-center-y
                     ? "Room centre"
@@ -4063,7 +3565,7 @@ export component PlannerCanvas inherits Rectangle {
                                 : "");
         x: (root.width - self.width) / 2;
         y: root.pad-top - 30px;
-        width: hud-lbl.preferred-width + 18px;
+        width: hud-row.preferred-width;
         height: 22px;
         border-radius: 11px;
         background: self.constrained ? Theme.accent-fill : Theme.card.with-alpha(0.92);
@@ -4072,13 +3574,33 @@ export component PlannerCanvas inherits Rectangle {
         drop-shadow-blur: 10px;
         drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
 
-        hud-lbl := Text {
-            text: parent.hud-text;
-            font-size: 10.5px;
-            font-weight: parent.constrained ? 700 : 550;
-            color: parent.constrained ? white : Theme.muted;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        hud-row := HorizontalLayout {
+            padding-left: 9px;
+            padding-right: 9px;
+            spacing: 5px;
+            alignment: center;
+            if root.active-drag-axis == 1 || root.active-drag-axis == 2: VerticalLayout {
+                alignment: center;
+                Path {
+                    width: 11px;
+                    height: 11px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: white;
+                    stroke-width: 1.8px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: root.active-drag-axis == 1 ? Icons.arrows-h : Icons.arrows-v;
+                }
+            }
+            Text {
+                text: drag-hud.hud-text;
+                font-size: 10.5px;
+                font-weight: drag-hud.constrained ? 700 : 550;
+                color: drag-hud.constrained ? white : Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
         }
     }
 
@@ -4092,6 +3614,7 @@ export component PlannerCanvas inherits Rectangle {
     // ---- Floating Legend (bottom center) ----
     if Planner.map-mode != 4
         && (Planner.map-caption != "" || Planner.map-lo-label != "" || Planner.map-hi-label != ""): FloatingLegend {
+        max-w: Math.max(220px, root.width - 28px);
         x: (root.width - self.width) / 2;
         y: root.height - self.height - 12px;
     }

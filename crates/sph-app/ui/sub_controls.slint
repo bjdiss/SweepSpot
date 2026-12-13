@@ -1,0 +1,584 @@
+// Reusable subwoofer integration controls shared across Room planner, Measure, and Bass graphs:
+// - SubCrossoverControl: Auto / preset / custom Hz crossover + LR24 HP+LP vs Mains full-range filter
+// - SubTunePanel: per-subwoofer Delay (±15 ms), Polarity (0°/180°), Gain (±12 dB), Auto/Manual badge & AVR/phase readout
+// - SubSummaryRow: compact clickable subwoofer status row for lists/rails
+
+import { Slider } from "std-widgets.slint";
+import { Theme, Segmented, GhostButton, InfoTip, TipArea, ElideText } from "widgets.slint";
+
+component ModePill inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <color> active-color: Theme.accent;
+    callback clicked();
+
+    height: 24px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    background: root.checked
+        ? root.active-color.with-alpha(Theme.dark ? 0.22 : 0.14)
+        : (touch.has-hover && root.enabled ? Theme.card-hover : Theme.sunken);
+    border-width: 1px;
+    border-color: root.checked ? root.active-color.with-alpha(0.65) : Theme.line;
+    opacity: root.enabled ? 1.0 : 0.5;
+    animate background, border-color { duration: 110ms; }
+
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: root.checked ? root.active-color : Theme.faint;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 10.5px;
+            font-weight: root.checked ? 700 : 550;
+            color: root.checked ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component StepBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: !root.enabled
+        ? Theme.sunken.with-alpha(0.5)
+        : touch.pressed ? Theme.line-strong
+        : touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: root.enabled && touch.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line-strong;
+    opacity: root.enabled ? 1.0 : 0.45;
+    animate background, border-color { duration: 100ms; }
+
+    Text {
+        text: root.text;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component HzInputBox inherits Rectangle {
+    in property <int> freq-hz: 80;
+    in property <bool> disabled: false;
+    callback entered(string);
+
+    private property <bool> dirty: false;
+    horizontal-stretch: 1;
+    height: 24px;
+    border-radius: 6px;
+    background: edit.has-focus ? Theme.card : Theme.sunken;
+    border-width: 1px;
+    border-color: edit.has-focus ? Theme.accent : Theme.line-strong;
+    animate background, border-color { duration: 110ms; }
+
+    changed freq-hz => {
+        if (!edit.has-focus) {
+            edit.text = "" + root.freq-hz;
+        }
+    }
+    init => { edit.text = "" + root.freq-hz; }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 7px;
+        spacing: 3px;
+        edit := TextInput {
+            horizontal-stretch: 1;
+            font-size: 11.5px;
+            font-weight: 650;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            single-line: true;
+            read-only: root.disabled;
+            selection-background-color: Theme.accent.with-alpha(0.35);
+            edited => { root.dirty = true; }
+            accepted => {
+                root.dirty = false;
+                self.clear-focus();
+                root.entered(self.text);
+                self.text = "" + root.freq-hz;
+            }
+            changed has-focus => {
+                if (!self.has-focus) {
+                    if (root.dirty) {
+                        root.dirty = false;
+                        root.entered(self.text);
+                    }
+                    self.text = "" + root.freq-hz;
+                }
+            }
+        }
+        Text {
+            text: "Hz";
+            font-size: 10px;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component SubCrossoverControl inherits VerticalLayout {
+    in property <bool> show-in-chain: false;
+    in property <bool> in-chain: false;
+    in property <bool> auto-enabled: false;
+    in property <int> freq-hz: 80;
+    in property <int> effective-hz: 80;
+    in property <int> filter-mode: 0;
+    in property <bool> disabled: false;
+
+    callback set-in-chain(bool);
+    callback set-auto(bool);
+    callback set-freq-hz(int);
+    callback freq-text-entered(string);
+    callback set-filter-mode(int);
+
+    spacing: 6px;
+
+    // Header row: Crossover + InfoTip + In chain (optional) + Auto pill.
+    HorizontalLayout {
+        spacing: 5px;
+        Text {
+            text: "Crossover";
+            font-size: 11.5px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            InfoTip {
+                text: "Frequency where the subwoofer hands over to the main speakers (30–200 Hz).\n\n• Auto: tests 50–120 Hz and picks the smoothest integration.\n• Preset chips or custom Hz: type any frequency or step by 5 Hz.\n• Filter mode: LR24 HP+LP (AVR/DSP) high-passes the mains; Mains full-range leaves mains unfiltered and only low-passes the sub.";
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.show-in-chain: ModePill {
+            text: "In chain";
+            checked: root.in-chain;
+            enabled: !root.disabled;
+            active-color: Theme.amber;
+            tip: "Hardware crossover is already active in your measurement path (do not apply a virtual crossover).";
+            clicked => { root.set-in-chain(!root.in-chain); }
+        }
+        ModePill {
+            text: root.auto-enabled && !root.in-chain ? "Auto · " + root.effective-hz + " Hz" : "Auto";
+            checked: root.auto-enabled && !root.in-chain;
+            enabled: !root.disabled;
+            active-color: Theme.green;
+            tip: "Automatically pick the optimal crossover frequency (50–120 Hz) together with subwoofer alignment.";
+            clicked => { root.set-auto(!(root.auto-enabled && !root.in-chain)); }
+        }
+    }
+
+    // Manual crossover frequency controls: stepper + custom Hz box + quick preset chips.
+    if !root.in-chain && !root.auto-enabled: VerticalLayout {
+        spacing: 5px;
+
+        HorizontalLayout {
+            spacing: 5px;
+            StepBtn {
+                text: "−";
+                enabled: !root.disabled && root.freq-hz > 30;
+                tip: "Lower crossover by 5 Hz";
+                clicked => { root.set-freq-hz(Math.max(30, root.freq-hz - 5)); }
+            }
+            HzInputBox {
+                freq-hz: root.freq-hz;
+                disabled: root.disabled;
+                entered(t) => { root.freq-text-entered(t); }
+            }
+            StepBtn {
+                text: "+";
+                enabled: !root.disabled && root.freq-hz < 200;
+                tip: "Raise crossover by 5 Hz";
+                clicked => { root.set-freq-hz(Math.min(200, root.freq-hz + 5)); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            for f in [60, 80, 100, 120]: Rectangle {
+                horizontal-stretch: 1;
+                height: 21px;
+                border-radius: 5px;
+                property <bool> is-cur: root.freq-hz == f;
+                background: self.is-cur
+                    ? Theme.accent.with-alpha(Theme.dark ? 0.24 : 0.14)
+                    : (chip-t.has-hover && !root.disabled ? Theme.card-hover : Theme.sunken);
+                border-width: 1px;
+                border-color: self.is-cur ? Theme.accent.with-alpha(0.65) : Theme.line;
+                Text {
+                    text: f + " Hz";
+                    font-size: 10px;
+                    font-weight: parent.is-cur ? 750 : 550;
+                    color: parent.is-cur ? Theme.accent : Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                chip-t := TipArea {
+                    tip: "Set crossover to " + f + " Hz";
+                    enabled: !root.disabled;
+                    mouse-cursor: root.disabled ? default : pointer;
+                    clicked => { root.set-freq-hz(f); }
+                }
+            }
+        }
+    }
+
+    // Filter topology: LR24 HP+LP vs Mains full-range (sub LPF only).
+    if !root.in-chain: Segmented {
+        small: true;
+        height: 24px;
+        items: ["LR24 HP+LP", "Mains full-range"];
+        tips: [
+            "4th-order Linkwitz–Riley (24 dB/oct) high-pass on mains and low-pass on subwoofer (standard AVR / DSP bass management).",
+            "Main speakers play full-range (no high-pass filter) while the subwoofer uses a 24 dB/oct low-pass (typical stereo hi-fi amp + sub)."
+        ];
+        current: root.filter-mode;
+        changed(i) => {
+            if (!root.disabled) {
+                root.set-filter-mode(i);
+            }
+        }
+    }
+}
+
+export component SubTunePanel inherits Rectangle {
+    in property <string> label: "Subwoofer";
+    in property <color> dot-color: #8b5cf6;
+    in property <bool> is-auto: true;
+    in property <bool> show-auto-btn: true;
+    in-out property <float> delay-ms: 0;
+    in-out property <float> gain-db: 0;
+    in-out property <bool> invert: false;
+    in property <string> hardware-readout: "";
+    in property <string> extra-note: "";
+
+    callback delay-changed(float);
+    callback gain-changed(float);
+    callback invert-toggled(bool);
+    callback auto-clicked();
+    callback reset-clicked();
+
+    height: col.preferred-height;
+    border-radius: 8px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: root.is-auto ? Theme.line : Theme.amber.with-alpha(0.45);
+
+    col := VerticalLayout {
+        padding: 9px;
+        spacing: 7px;
+
+        // Header: dot + sub name + AUTO/MANUAL badge + Auto / Reset actions.
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.dot-color;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                ElideText {
+                    text: root.label;
+                    font-size: 11.5px;
+                    font-weight: 700;
+                    text-color: Theme.text;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 17px;
+                    width: mode-lbl.preferred-width + 10px;
+                    border-radius: 5px;
+                    background: (root.is-auto ? Theme.green : Theme.amber).with-alpha(Theme.dark ? 0.20 : 0.14);
+                    mode-lbl := Text {
+                        text: root.is-auto ? "AUTO" : "MANUAL";
+                        font-size: 9px;
+                        font-weight: 800;
+                        letter-spacing: 0.4px;
+                        color: root.is-auto ? Theme.green : Theme.amber;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if !root.is-auto && root.show-auto-btn: VerticalLayout {
+                alignment: center;
+                GhostButton {
+                    text: "Auto";
+                    tip: "Re-run automatic subwoofer delay, polarity, and gain optimization";
+                    tint: Theme.green;
+                    clicked => { root.auto-clicked(); }
+                }
+            }
+            if !root.is-auto: VerticalLayout {
+                alignment: center;
+                GhostButton {
+                    text: "Reset";
+                    tip: "Reset delay, polarity, and level to 0";
+                    tint: Theme.muted;
+                    clicked => { root.reset-clicked(); }
+                }
+            }
+        }
+
+        // Delay control (±15 ms, 0.25 ms step) + fine nudge buttons.
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 4px;
+                Text {
+                    text: "Delay";
+                    font-size: 10.5px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                StepBtn {
+                    text: "−";
+                    enabled: root.delay-ms > -15.0;
+                    tip: "Decrease subwoofer delay by 0.25 ms";
+                    clicked => {
+                        root.delay-ms = Math.max(-15.0, Math.round((root.delay-ms - 0.25) * 4) / 4);
+                        root.delay-changed(root.delay-ms);
+                    }
+                }
+                Text {
+                    min-width: 54px;
+                    text: (root.delay-ms > 0.005 ? "+" : "") + (Math.round(root.delay-ms * 100) / 100) + " ms";
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                StepBtn {
+                    text: "+";
+                    enabled: root.delay-ms < 15.0;
+                    tip: "Increase subwoofer delay by 0.25 ms";
+                    clicked => {
+                        root.delay-ms = Math.min(15.0, Math.round((root.delay-ms + 0.25) * 4) / 4);
+                        root.delay-changed(root.delay-ms);
+                    }
+                }
+            }
+            Slider {
+                minimum: -15;
+                maximum: 15;
+                step: 0.25;
+                value <=> root.delay-ms;
+                changed(v) => { root.delay-changed(Math.round(v * 4) / 4); }
+            }
+        }
+
+        // Hardware readout: equivalent AVR distance and phase shift at crossover.
+        if root.hardware-readout != "": Rectangle {
+            height: hw-row.preferred-height;
+            border-radius: 5px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.line;
+            hw-row := HorizontalLayout {
+                padding: 5px;
+                padding-left: 7px;
+                padding-right: 7px;
+                spacing: 5px;
+                Text {
+                    text: root.hardware-readout;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip {
+                        text: "Hardware translation for this delay:\n• AVR distance: positive delay (+ms) delays the sub, which on most AV receivers means entering a SHORTER subwoofer distance; negative delay (−ms) means entering a LONGER distance.\n• Phase @ crossover: equivalent phase dial shift at the active crossover frequency.";
+                    }
+                }
+            }
+        }
+
+        // Polarity: 0° Normal / 180° Invert.
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "Polarity";
+                font-size: 10.5px;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Segmented {
+                small: true;
+                height: 22px;
+                width: 136px;
+                items: ["0° Normal", "180° Invert"];
+                tips: [
+                    "Normal subwoofer polarity (0°)",
+                    "Inverted subwoofer polarity (180° phase flip)"
+                ];
+                current: root.invert ? 1 : 0;
+                changed(i) => {
+                    root.invert = (i == 1);
+                    root.invert-toggled(root.invert);
+                }
+            }
+        }
+
+        // Level trim (±12 dB, 0.5 dB step).
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 4px;
+                Text {
+                    text: "Level";
+                    font-size: 10.5px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                StepBtn {
+                    text: "−";
+                    enabled: root.gain-db > -12.0;
+                    tip: "Lower subwoofer level by 0.5 dB";
+                    clicked => {
+                        root.gain-db = Math.max(-12.0, Math.round((root.gain-db - 0.5) * 2) / 2);
+                        root.gain-changed(root.gain-db);
+                    }
+                }
+                Text {
+                    min-width: 54px;
+                    text: (root.gain-db > 0.05 ? "+" : "") + (Math.round(root.gain-db * 10) / 10) + " dB";
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                StepBtn {
+                    text: "+";
+                    enabled: root.gain-db < 12.0;
+                    tip: "Raise subwoofer level by 0.5 dB";
+                    clicked => {
+                        root.gain-db = Math.min(12.0, Math.round((root.gain-db + 0.5) * 2) / 2);
+                        root.gain-changed(root.gain-db);
+                    }
+                }
+            }
+            Slider {
+                minimum: -12;
+                maximum: 12;
+                step: 0.5;
+                value <=> root.gain-db;
+                changed(v) => { root.gain-changed(Math.round(v * 2) / 2); }
+            }
+        }
+
+        if root.extra-note != "": Text {
+            text: root.extra-note;
+            font-size: 10px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component SubSummaryRow inherits Rectangle {
+    in property <string> label;
+    in property <string> summary;
+    in property <color> dot-color: #8b5cf6;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 6px;
+    background: root.selected
+        ? root.dot-color.with-alpha(Theme.dark ? 0.20 : 0.12)
+        : (touch.has-hover ? Theme.card-hover : Theme.card);
+    border-width: 1px;
+    border-color: root.selected ? root.dot-color.with-alpha(0.65) : Theme.line;
+    animate background, border-color { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: root.dot-color;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: 11px;
+            font-weight: 650;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.summary;
+            font-size: 10.5px;
+            color: Theme.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TipArea {
+        tip: root.label
+            + (root.summary != "" ? " — " + root.summary : "")
+            + "\nClick to select on the plan and adjust delay, polarity, and level.";
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

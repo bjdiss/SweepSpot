@@ -140,10 +140,17 @@ export struct PlannerCeilingContour {
     y1: float,
     x2: float,
     y2: float,
-    // Formatted ceiling height along this line, e.g. "2.5 m" or "8′".
     label: string,
-    // True when this line marks the 2.0 m / 6′ 7″ standing-headroom boundary.
     low-headroom: bool,
+}
+
+// Compact subwoofer summary row for the Room planner left rail.
+export struct PlannerSubItem {
+    item-index: int,
+    label: string,
+    summary: string,
+    color: color,
+    selected: bool,
 }
 
 export global Planner {
@@ -247,6 +254,22 @@ export global Planner {
     in property <bool> selected-lock-y;
     in property <bool> selected-can-center-x;
     in property <bool> selected-can-center-y;
+    // Selected subwoofer tuning controls (shown inside SelectionCard when a subwoofer is selected).
+    in property <bool> selected-is-sub: false;
+    in-out property <float> selected-sub-delay-ms: 0;
+    in-out property <float> selected-sub-gain-db: 0;
+    in-out property <bool> selected-sub-invert: false;
+    in property <string> selected-sub-hw: "";
+
+    // ---- Subwoofer integration ----
+    in property <bool> has-subs: false;
+    in-out property <bool> sub-auto-align: true;
+    in-out property <bool> sub-auto-crossover: false;
+    in-out property <int> sub-crossover-hz: 80;
+    in property <int> sub-effective-crossover-hz: 80;
+    in-out property <int> sub-filter-mode: 0;
+    in property <string> sub-align-summary: "";
+    in property <[PlannerSubItem]> sub-items: [];
 
     // ---- Map (heatmap under the plan) ----
     // 0 best seat, 1 best spot for the selected speaker, 2 standing waves at map-freq,
@@ -379,6 +402,15 @@ export global Planner {
     callback wave-toggled(bool);
     callback mode-picked(float); // a room mode in the list was clicked: show it (Hz)
     callback options-changed(); // mirror-lock, show-reflections, area-index, seat-style-index, eq-index or liveliness-index changed
+    callback sub-auto-align-toggled(bool);
+    callback sub-auto-crossover-toggled(bool);
+    callback sub-crossover-hz-changed(int);
+    callback sub-crossover-text-entered(string);
+    callback sub-filter-mode-changed(int);
+    callback selected-sub-delay-changed(float);
+    callback selected-sub-gain-changed(float);
+    callback selected-sub-invert-toggled(bool);
+    callback selected-sub-reset();
     callback auto-place();
     callback undo();
     callback redo();

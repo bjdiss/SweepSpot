@@ -5,7 +5,7 @@
 // constant pixel width. An optional heatmap image is stretched underneath.
 
 import { Palette } from "std-widgets.slint";
-import { Theme, TipArea } from "widgets.slint";
+import { Theme, TipArea, ElideText } from "widgets.slint";
 
 export struct Curve {
     commands: string,
@@ -30,6 +30,58 @@ export struct LegendItem {
     tip: string,
 }
 
+component LegendChip inherits Rectangle {
+    in property <LegendItem> item;
+    horizontal-stretch: 1;
+    max-width: leg-row.preferred-width;
+    min-width: Math.min(leg-row.preferred-width, 32px);
+    clip: true;
+    leg-row := HorizontalLayout {
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            if root.item.kind != 2: Rectangle {
+                width: 12px;
+                height: root.item.kind == 1 ? 9px : 3px;
+                border-radius: root.item.kind == 1 ? 2px : 1.5px;
+                background: root.item.color;
+            }
+            if root.item.kind == 2: HorizontalLayout {
+                width: 14px;
+                height: 3px;
+                spacing: 2px;
+                Rectangle {
+                    width: 6px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: root.item.color;
+                }
+                Rectangle {
+                    width: 6px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: root.item.color;
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.item.label;
+            vertical-alignment: center;
+            font-size: 11.5px;
+            color: Palette.foreground;
+            overflow: elide;
+        }
+    }
+    TipArea {
+        width: 100%;
+        height: 100%;
+        tip: root.item.tip != "" ? root.item.tip : root.item.label;
+        mouse-cursor: help;
+    }
+}
+
 export component ResponsePlot inherits Rectangle {
     in property <[Curve]> curves;
     in property <string> grid-commands;
@@ -48,7 +100,13 @@ export component ResponsePlot inherits Rectangle {
 
     property <length> pad-left: 46px;
     property <length> pad-right: 14px;
-    property <length> pad-top: 30px;
+    property <length> header-w: Math.max(80px, root.width - root.pad-left - root.pad-right);
+    property <bool> two-row-header: root.caption != "" && root.legend.length > 0 && (
+        self.header-w < 540px
+        || (root.legend.length >= 4 && self.header-w < 760px)
+        || (root.legend.length >= 6 && self.header-w < 980px)
+    );
+    property <length> pad-top: self.two-row-header ? 48px : 30px;
     property <length> pad-bottom: 26px;
 
     background: Theme.sunken;
@@ -57,70 +115,51 @@ export component ResponsePlot inherits Rectangle {
     border-color: Theme.line;
     min-height: 240px;
 
-    // Caption + legend. When they do not fit, the caption and the long legend labels shorten
-    // (full text on hover); short labels such as "L" or "Sub" stay whole.
-    HorizontalLayout {
+    // Single-row caption + legend when there is ample width.
+    if !root.two-row-header: HorizontalLayout {
         x: root.pad-left;
-        y: 6px;
+        y: 5px;
         height: 20px;
-        width: root.width - root.pad-left - root.pad-right;
+        width: root.header-w;
         spacing: 8px;
-        cap := Rectangle {
+        VerticalLayout {
+            alignment: center;
             horizontal-stretch: 1;
-            min-width: Math.min(caption-text.preferred-width, 30px);
-            caption-text := Text {
-                width: 100%;
+            min-width: 48px;
+            ElideText {
                 text: root.caption;
-                vertical-alignment: center;
                 font-size: 12px;
-                color: Palette.foreground;
-                opacity: 0.7;
-                overflow: elide;
+                text-color: Palette.foreground.with-alpha(0.72);
             }
-            if caption-text.preferred-width > cap.width: TipArea { tip: root.caption; }
         }
-        for item in root.legend: Rectangle {
-            horizontal-stretch: 1;
-            max-width: leg-row.preferred-width;
-            min-width: Math.min(leg-row.preferred-width, 40px);
-            leg-row := HorizontalLayout {
-                spacing: 4px;
-                VerticalLayout {
-                    alignment: center;
-                    if item.kind != 2: Rectangle {
-                        width: 12px;
-                        height: item.kind == 1 ? 9px : 3px;
-                        border-radius: item.kind == 1 ? 2px : 1.5px;
-                        background: item.color;
-                    }
-                    if item.kind == 2: HorizontalLayout {
-                        width: 14px;
-                        height: 3px;
-                        spacing: 2px;
-                        Rectangle {
-                            width: 6px;
-                            height: 3px;
-                            border-radius: 1.5px;
-                            background: item.color;
-                        }
-                        Rectangle {
-                            width: 6px;
-                            height: 3px;
-                            border-radius: 1.5px;
-                            background: item.color;
-                        }
-                    }
-                }
-                Text {
-                    text: item.label;
-                    vertical-alignment: center;
-                    font-size: 12px;
-                    color: Palette.foreground;
-                    overflow: elide;
-                    min-width: 0px;
-                }
+        for item in root.legend: LegendChip {
+            item: item;
+        }
+    }
+
+    // Two-row header on narrower plots or dense legends so labels stay readable (full text on hover).
+    if root.two-row-header: VerticalLayout {
+        x: root.pad-left;
+        y: 4px;
+        width: root.header-w;
+        height: 40px;
+        spacing: 2px;
+        VerticalLayout {
+            alignment: center;
+            height: 19px;
+            ElideText {
+                text: root.caption;
+                font-size: 11.5px;
+                text-color: Palette.foreground.with-alpha(0.72);
             }
-            TipArea { tip: item.tip != "" ? item.tip : item.label; }
+        }
+        HorizontalLayout {
+            height: 19px;
+            spacing: 8px;
+            for item in root.legend: LegendChip {
+                item: item;
+            }
+            Rectangle { horizontal-stretch: 0; }
         }
     }
 
