@@ -33,7 +33,7 @@ use sph_core::channels::Role;
 use sph_core::planner::{
     analyze, blocked_by_objects, heatmap, optimize, Analysis, Anchor, Boundary, Heatmap, Layout, LayoutPreset,
     Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, Panel, PlannedSpeaker, RoomObject, SeatStyle, TipKind,
-    Wall, PANEL_WIDTH_M,
+    Wall, PANEL_WIDTH_M, SEAT_PITCH_M,
 };
 use sph_core::room::{
     Ceiling, CutoutCorner, Footprint, Point3, RidgeAxis, RoomDims, SlopeWall, MIN_CUTOUT_M, MIN_WING_M,
@@ -3153,6 +3153,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         let layout_presets: Vec<SharedString> = LAYOUT_PRESET_NAMES.iter().map(|s| (*s).into()).collect();
         p.set_layout_presets(ModelRc::new(VecModel::from(layout_presets)));
         p.set_length_unit(units::field_unit().into());
+        push_unit_texts(ui);
         p.set_items(ModelRc::from(items_model));
         p.set_heatmap(empty_image());
 
@@ -3286,9 +3287,35 @@ pub(crate) fn room_summary(r: RoomDims) -> String {
     format!("{shape_prefix}{dims}")
 }
 
+/// Typical size of a new `kind` object in the current units: furniture by its footprint
+/// ("1.60 m × 2.00 m"), treatment by width, depth and height ("60 cm × 5 cm × 120 cm").
+fn object_size_text(kind: ObjectKind) -> String {
+    let (w, d) = kind.default_size();
+    if kind.is_treatment() {
+        format!("{} × {} × {}", units::short(w), units::short(d), units::short(kind.default_height()))
+    } else {
+        format!("{} × {}", units::len(w), units::len(d))
+    }
+}
+
+/// Push the texts that carry a length but don't depend on the layout (object names and sizes on
+/// the Add buttons, seat spacing) in the current units.
+fn push_unit_texts(ui: &AppWindow) {
+    let p = ui.global::<Planner>();
+    let list = |f: &dyn Fn(ObjectKind) -> String| {
+        let texts: Vec<SharedString> = ObjectKind::ALL.iter().map(|&k| f(k).into()).collect();
+        ModelRc::new(VecModel::from(texts))
+    };
+    p.set_object_names(list(&|k| k.name().to_string()));
+    p.set_object_labels(list(&|k| k.short_label().to_string()));
+    p.set_object_sizes(list(&object_size_text));
+    p.set_seat_pitch_text(units::short(SEAT_PITCH_M).into());
+}
+
 /// Re-label everything after the length units changed (values are kept as they are, in m).
 pub fn refresh_units(ui: &AppWindow) {
     ui.global::<Planner>().set_length_unit(units::field_unit().into());
+    push_unit_texts(ui);
     with_active(|ctrl| {
         let (ui, patch) = {
             let mut c = ctrl.borrow_mut();

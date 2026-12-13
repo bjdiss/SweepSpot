@@ -614,7 +614,7 @@ export component PlannerControls inherits Rectangle {
                             horizontal-stretch: 1;
                             preferred-width: 10px;
                             text: "Bed";
-                            tip: "Add a bed (1.6 × 2.0 m)";
+                            tip: "Add a bed (" + Planner.object-sizes[0] + ")";
                             clicked => { Planner.add-object(0); }
                         }
                         PresetChip {
@@ -622,7 +622,7 @@ export component PlannerControls inherits Rectangle {
                             horizontal-stretch: 1;
                             preferred-width: 10px;
                             text: "Desk";
-                            tip: "Add a desk or table (1.2 × 0.6 m)";
+                            tip: "Add a desk or table (" + Planner.object-sizes[1] + ")";
                             clicked => { Planner.add-object(1); }
                         }
                         PresetChip {
@@ -630,7 +630,7 @@ export component PlannerControls inherits Rectangle {
                             horizontal-stretch: 1;
                             preferred-width: 10px;
                             text: "Cabinet";
-                            tip: "Add a cabinet, bookcase or TV stand (1.0 × 0.45 m)";
+                            tip: "Add a cabinet, bookcase or TV stand (" + Planner.object-sizes[2] + ")";
                             clicked => { Planner.add-object(2); }
                         }
                     }
@@ -641,7 +641,7 @@ export component PlannerControls inherits Rectangle {
                             horizontal-stretch: 1;
                             preferred-width: 10px;
                             text: "Door";
-                            tip: "Add a door and the floor its swing needs (0.9 × 0.9 m)";
+                            tip: "Add a door and the floor its swing needs (" + Planner.object-sizes[3] + ")";
                             clicked => { Planner.add-object(3); }
                         }
                         PresetChip {
@@ -649,7 +649,7 @@ export component PlannerControls inherits Rectangle {
                             horizontal-stretch: 1;
                             preferred-width: 10px;
                             text: "Rug";
-                            tip: "Add a rug (2.0 × 1.4 m): speakers and the seat can stand on it";
+                            tip: "Add a rug (" + Planner.object-sizes[4] + "): speakers and the seat can stand on it";
                             clicked => { Planner.add-object(4); }
                         }
                         PresetChip {
@@ -657,7 +657,7 @@ export component PlannerControls inherits Rectangle {
                             horizontal-stretch: 1;
                             preferred-width: 10px;
                             text: "Sofa";
-                            tip: "Add a sofa (2.0 × 0.9 m) under the seat: it soaks up sound and shortens the echo";
+                            tip: "Add a sofa (" + Planner.object-sizes[5] + ") under the seat: it soaks up sound and shortens the echo";
                             clicked => { Planner.add-object(5); }
                         }
                     }
@@ -779,7 +779,7 @@ export component PlannerControls inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 InfoTip {
-                                    text: "Number of listening positions, 55 cm apart. The predicted bass profile is the weighted power average across these seats (equal by default, or weighted below so your main seat counts more than side seats).";
+                                    text: "Number of listening positions, " + Planner.seat-pitch-text + " apart. The predicted bass profile is the weighted power average across these seats (equal by default, or weighted below so your main seat counts more than side seats).";
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }

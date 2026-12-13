@@ -41,29 +41,47 @@ impl ObjectKind {
         ObjectKind::Panel15,
     ];
 
-    pub const fn name(self) -> &'static str {
-        match self {
-            ObjectKind::Bed => "Bed",
-            ObjectKind::Desk => "Desk",
-            ObjectKind::Cabinet => "Cabinet",
-            ObjectKind::Door => "Door",
-            ObjectKind::Rug => "Rug",
-            ObjectKind::Sofa => "Sofa",
-            ObjectKind::Soffit => "Soffit trap",
-            ObjectKind::Panel5 => "5 cm panel",
-            ObjectKind::Panel10 => "10 cm panel",
-            ObjectKind::Panel15 => "15 cm panel",
+    /// Display name in the current [length units](crate::units): "5 cm panel" or "2″ panel".
+    pub fn name(self) -> &'static str {
+        self.name_in(crate::units::imperial())
+    }
+
+    /// Display name in metric (`false`) or imperial (`true`) units. Panels are named by their
+    /// nominal thickness, which is sold as 5/10/15 cm or 2/4/6 inches.
+    pub const fn name_in(self, imperial: bool) -> &'static str {
+        match (self, imperial) {
+            (ObjectKind::Bed, _) => "Bed",
+            (ObjectKind::Desk, _) => "Desk",
+            (ObjectKind::Cabinet, _) => "Cabinet",
+            (ObjectKind::Door, _) => "Door",
+            (ObjectKind::Rug, _) => "Rug",
+            (ObjectKind::Sofa, _) => "Sofa",
+            (ObjectKind::Soffit, _) => "Soffit trap",
+            (ObjectKind::Panel5, false) => "5 cm panel",
+            (ObjectKind::Panel10, false) => "10 cm panel",
+            (ObjectKind::Panel15, false) => "15 cm panel",
+            (ObjectKind::Panel5, true) => "2″ panel",
+            (ObjectKind::Panel10, true) => "4″ panel",
+            (ObjectKind::Panel15, true) => "6″ panel",
         }
     }
 
-    /// Compact label drawn on the floor plan icon.
-    pub const fn short_label(self) -> &'static str {
-        match self {
-            ObjectKind::Soffit => "Soffit",
-            ObjectKind::Panel5 => "5 cm",
-            ObjectKind::Panel10 => "10 cm",
-            ObjectKind::Panel15 => "15 cm",
-            _ => self.name(),
+    /// Compact label drawn on the floor plan icon, in the current length units.
+    pub fn short_label(self) -> &'static str {
+        self.short_label_in(crate::units::imperial())
+    }
+
+    /// Compact floor plan label in metric (`false`) or imperial (`true`) units.
+    pub const fn short_label_in(self, imperial: bool) -> &'static str {
+        match (self, imperial) {
+            (ObjectKind::Soffit, _) => "Soffit",
+            (ObjectKind::Panel5, false) => "5 cm",
+            (ObjectKind::Panel10, false) => "10 cm",
+            (ObjectKind::Panel15, false) => "15 cm",
+            (ObjectKind::Panel5, true) => "2″",
+            (ObjectKind::Panel10, true) => "4″",
+            (ObjectKind::Panel15, true) => "6″",
+            _ => self.name_in(imperial),
         }
     }
 
@@ -308,5 +326,23 @@ impl SeatStyle {
 
     pub const fn is_head(self) -> bool {
         matches!(self, SeatStyle::Head)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ObjectKind;
+
+    #[test]
+    fn panel_names_follow_length_units() {
+        assert_eq!(ObjectKind::Panel5.name_in(false), "5 cm panel");
+        assert_eq!(ObjectKind::Panel10.name_in(true), "4″ panel");
+        assert_eq!(ObjectKind::Panel15.short_label_in(false), "15 cm");
+        assert_eq!(ObjectKind::Panel5.short_label_in(true), "2″");
+        // Names without a length are the same in both systems.
+        for kind in [ObjectKind::Bed, ObjectKind::Door, ObjectKind::Soffit] {
+            assert_eq!(kind.name_in(false), kind.name_in(true));
+            assert_eq!(kind.short_label_in(false), kind.short_label_in(true));
+        }
     }
 }

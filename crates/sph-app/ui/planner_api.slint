@@ -277,6 +277,13 @@ export global Planner {
     in property <bool> imperial;
     in property <string> length-unit: "m"; // shown next to length fields: "m" or "ft"
     in property <[string]> layout-presets; // "Stereo", "Stereo + sub", "Stereo + 2 subs", "5.1"
+    // Per kind of object, indexed like `add-object` (0 bed … 9 15 cm panel), in the current units:
+    // its name ("5 cm panel" / "2″ panel"), floor-plan label ("5 cm" / "2″") and typical size
+    // ("1.60 m × 2.00 m"; treatment adds its height: "60 cm × 5 cm × 120 cm").
+    in property <[string]> object-names;
+    in property <[string]> object-labels;
+    in property <[string]> object-sizes;
+    in property <string> seat-pitch-text: "55 cm"; // distance between neighbouring seats
 
     // ---- Things on the plan ----
     in property <[PlannerItem]> items;
