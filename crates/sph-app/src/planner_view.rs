@@ -33,9 +33,9 @@ use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, 
 use sph_core::acoustics::{self, Acoustics, SimOptions, Surface, BAND_LABELS, NB};
 use sph_core::channels::Role;
 use sph_core::planner::{
-    analyze, blocked_by_objects, heatmap, optimize, Analysis, Anchor, Boundary, Heatmap, Layout, LayoutPreset,
-    Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, Panel, PlannedSpeaker, RoomObject, SeatStyle, TipKind,
-    Wall, PANEL_WIDTH_M, SEAT_PITCH_M,
+    analyze, analyze_ready, blocked_by_objects, heatmap, optimize, prepare_analyze, Analysis, Anchor, Boundary,
+    Heatmap, Layout, LayoutPreset, Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, Panel, PlannedSpeaker,
+    RoomObject, SeatStyle, TipKind, Wall, PANEL_WIDTH_M, SEAT_PITCH_M,
 };
 use sph_core::room::{
     ray_hit_walls_2d, Bay, Ceiling, CutoutCorner, Footprint, Point3, RidgeAxis, RoomDims, SlopeWall, WallSegment,
@@ -2234,6 +2234,11 @@ struct Controller {
     opt_gen: u64,
     opt_cancel: Arc<AtomicBool>,
 
+    // Room-mode worker: `analysis` is out of date while the modes of the layout's room are
+    // being solved (`modes_pending`); at most one worker runs (`modes_running`).
+    modes_pending: bool,
+    modes_running: bool,
+
     // Animations & timers (UI-thread owned).
     move_anim: Option<MoveAnimation>,
     move_timer: Timer,
@@ -2307,10 +2312,36 @@ impl Controller {
         self.wave_timer.stop();
     }
 
+    /// Analyse the layout, unless its room's modes still have to be solved (a new size of an L- or
+    /// U-shaped room, of a room with a bay or of a sloped ceiling: about a second for a large room).
+    /// Then keep the last analysis, solve them on a worker thread and let `on_modes_ready` analyse
+    /// once they are cached.
     fn run_analyze(&mut self) {
+        if !analyze_ready(&self.layout) {
+            self.modes_pending = true;
+            if !self.modes_running {
+                self.modes_running = true;
+                spawn_modes_thread(self.ui.clone(), self.layout.clone());
+            }
+            return;
+        }
+        self.analyze_now();
+    }
+
+    /// Analyse the layout on this thread, solving its room's modes first if need be.
+    fn analyze_now(&mut self) {
+        self.modes_pending = false;
         self.analysis = analyze(&self.layout);
         self.bass_view_mode = bass_panel::clamp_bass_view_mode(self.bass_view_mode, &self.analysis);
         self.current_curve = bass_panel::active_curve_path(&self.analysis, self.bass_view_mode);
+    }
+
+    /// Before an edit copies values out of `analysis` into the layout: bring it up to date,
+    /// waiting for the room's modes if they are still being solved.
+    fn ensure_analysis(&mut self) {
+        if self.modes_pending {
+            self.analyze_now();
+        }
     }
 
     fn push_undo_step(&mut self, previous: Layout) {
@@ -3301,6 +3332,39 @@ fn on_acoustics_finished(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>, layout:
     }
 }
 
+fn spawn_modes_thread(ui_weak: Weak<AppWindow>, layout: Layout) {
+    std::thread::spawn(move || {
+        // Report back even if the solve panics, so a later edit can start a new worker.
+        let solved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare_analyze(&layout))).is_ok();
+        let room = layout.room;
+        let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+            with_active(|ctrl| on_modes_ready(&ui, &ctrl, room, solved));
+        });
+    });
+}
+
+/// The worker is done with `room`, the room it was given. If it solved the modes (`solved`), show
+/// the analysis that was waiting for them, or start solving the next room if the room changed
+/// meanwhile. If the solve failed, a room that changed meanwhile is solved in the same way, and
+/// for the same room the analysis stays as it is until the next edit tries again. Every edit
+/// requests its map itself with its own copy of the layout, and the map does not read the
+/// analysis, so no new map request is needed here.
+fn on_modes_ready(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>, room: RoomDims, solved: bool) {
+    let patch = {
+        let mut c = ctrl.borrow_mut();
+        c.modes_running = false;
+        if !c.modes_pending || (!solved && c.layout.room == room) {
+            return;
+        }
+        c.run_analyze();
+        if c.modes_pending {
+            return;
+        }
+        prepare_full_patch(&mut c, false)
+    };
+    patch.apply(ui);
+}
+
 /// Animate seat and speakers smoothly from the current layout to `target` over `duration_ms`.
 fn start_move_animation(
     ctrl: &Rc<RefCell<Controller>>,
@@ -3454,6 +3518,8 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         optimizing: false,
         opt_gen: 0,
         opt_cancel: Arc::new(AtomicBool::new(false)),
+        modes_pending: false,
+        modes_running: false,
         move_anim: None,
         move_timer: Timer::default(),
         wave_start: Instant::now(),
@@ -3955,6 +4021,10 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 let mut c = ctrl.borrow_mut();
                 let action = index.try_into().ok().and_then(|i: usize| c.marker_actions.get(i).copied());
                 if let Some(MarkerAction::TogglePanel { wall, coord, x, y }) = action {
+                    // While the room's modes are being solved, the markers belong to an earlier room.
+                    if c.modes_pending {
+                        return;
+                    }
                     drop(c);
                     commit_edit(&ctrl, None, move |c| {
                         toggle_panel(&mut c.layout, wall, coord, x, y);
@@ -5001,7 +5071,9 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 c.opt_gen = c.opt_gen.wrapping_add(1);
                 let cancel = Arc::new(AtomicBool::new(false));
                 c.opt_cancel = cancel.clone();
-                (c.ui.clone(), c.layout.clone(), c.analysis.scores.overall, c.opt_gen, cancel)
+                // While the room's modes are being solved, `analysis` is for an earlier layout.
+                let old_score = (!c.modes_pending).then_some(c.analysis.scores.overall);
+                (c.ui.clone(), c.layout.clone(), old_score, c.opt_gen, cancel)
             };
             if let Some(ui) = ui_weak.upgrade() {
                 ui.global::<Planner>().set_optimizing(true);
@@ -5009,6 +5081,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
 
             std::thread::spawn(move || {
                 let what = OptimizeWhat { seat: true, mains: true, subs: true };
+                let old_score = old_score.unwrap_or_else(|| analyze(&start_layout).scores.overall);
                 let result = optimize(&start_layout, what, &cancel).map(|best| {
                     let score = analyze(&best).scores.overall;
                     (best, score)
@@ -6033,5 +6106,107 @@ mod tests {
         let mut back: SavedPlanner = serde_json::from_str(&saved_json).unwrap();
         back.sanitize();
         assert_eq!(back.layout.seat_style, SeatStyle::Head);
+    }
+
+    /// A controller with no window, for the parts that do not touch the UI.
+    fn test_controller(layout: Layout) -> Controller {
+        let analysis = analyze(&layout);
+        Controller {
+            ui: Weak::default(),
+            layout,
+            analysis,
+            selection: SelectionState::default(),
+            axis_locks: HashMap::new(),
+            map_mode: MAP_OFF,
+            map_freq: 50.0,
+            wave_playing: false,
+            mirror_lock: false,
+            show_reflections: false,
+            show_ceiling: false,
+            show_intro: false,
+            last_bay: None,
+            items_model: Rc::new(VecModel::default()),
+            cards_model: Rc::new(VecModel::default()),
+            properties_show_all: true,
+            marker_actions: Vec::new(),
+            bass_view_mode: 0,
+            current_curve: String::new(),
+            ghost_curve: String::new(),
+            banner_tip: None,
+            dragging: None,
+            drag_start_layout: None,
+            sub_drag_start_layout: None,
+            resize_start_layout: None,
+            undo: UndoStack::new(MAX_UNDO),
+            heatmap_gen: 0,
+            heatmap_running: false,
+            heatmap_cancel: Arc::new(AtomicBool::new(false)),
+            heatmap_pending: None,
+            cached_heatmap: None,
+            cached_ramp: None,
+            cached_wave: None,
+            cached_is_coarse: false,
+            last_drag_map_duration: Duration::ZERO,
+            acoustics: None,
+            acoustics_for: None,
+            ac_running: false,
+            ac_cancel: Arc::new(AtomicBool::new(false)),
+            ac_pending: None,
+            optimizing: false,
+            opt_gen: 0,
+            opt_cancel: Arc::new(AtomicBool::new(false)),
+            modes_pending: false,
+            modes_running: false,
+            move_anim: None,
+            move_timer: Timer::default(),
+            wave_start: Instant::now(),
+            wave_timer: Timer::default(),
+            save_timer: Timer::default(),
+            save_dirty: false,
+            ghost_timer: Timer::default(),
+            freq_timer: Timer::default(),
+        }
+    }
+
+    #[test]
+    fn run_analyze_leaves_solving_a_new_room_shape_to_a_worker_thread() {
+        // A box room with a flat ceiling is analysed at once.
+        let mut c = test_controller(sample_layout());
+        c.layout.seat.x += 0.2;
+        c.run_analyze();
+        assert!(!c.modes_pending && !c.modes_running);
+        assert_eq!(c.analysis, analyze(&c.layout));
+
+        // L-shaped rooms of sizes no other test uses, so their modes are not cached yet.
+        let l_room = |cut_width: f64| {
+            RoomDims::new(4.5, 6.0, 2.6).with_footprint(Footprint::LShape {
+                corner: CutoutCorner::BackLeft,
+                cut_width,
+                cut_length: 1.93,
+            })
+        };
+        let before = c.analysis.clone();
+        c.layout.room = l_room(1.41);
+        c.run_analyze();
+        assert!(c.modes_pending && c.modes_running);
+        assert_eq!(c.analysis, before, "the last analysis stays until the modes are solved");
+
+        // The worker caches the modes. With no event loop it cannot call back, so wait for the cache.
+        let start = Instant::now();
+        while !analyze_ready(&c.layout) {
+            assert!(start.elapsed() < Duration::from_secs(120), "the worker did not solve the modes");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        c.run_analyze();
+        assert!(!c.modes_pending);
+        assert_eq!(c.analysis, analyze(&c.layout));
+
+        // An edit that copies values out of the analysis brings it up to date first.
+        c.layout.room = l_room(1.53);
+        c.run_analyze();
+        assert!(c.modes_pending);
+        c.ensure_analysis();
+        assert!(!c.modes_pending);
+        assert_eq!(c.analysis, analyze(&c.layout));
     }
 }

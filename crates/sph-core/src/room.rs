@@ -2719,6 +2719,22 @@ impl ModalModel {
         Self { room, c, rt60_s, basis: ModalBasis::Box, modes }
     }
 
+    /// True if [`Self::new`] with these arguments returns without solving for the modes: the room
+    /// is a box with a flat ceiling and no bay (closed-form modes), or its solved modes are cached.
+    pub fn is_ready(room: RoomDims, f_max: f64, c: f64) -> bool {
+        let room = room.normalized();
+        if let Some((_, span, h0, h1, is_gable)) = room.sloped_section() {
+            return CrossSection2D::is_cached(span, h0, h1, is_gable, f_max, c);
+        }
+        if !room.is_rectangular() && room.is_flat() {
+            return FloorModes2D::is_cached(room, f_max, c);
+        }
+        if !room.is_flat() || !room.is_rectangular() {
+            return Modal3D::is_cached(room, f_max, c);
+        }
+        true
+    }
+
     /// True if mode shapes factor as `f_x(x, z) * f_y(y, z) * f_z(z)` (fast separable heatmap path).
     #[inline]
     pub(crate) fn is_separable_xy(&self) -> bool {
