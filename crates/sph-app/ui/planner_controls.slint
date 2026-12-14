@@ -4,7 +4,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Overline, Segmented, InfoTip, TipArea, CeilingDiagram, RoomShapeDiagram } from "widgets.slint";
 import { Planner } from "planner_api.slint";
-import { PlannerFmt, PlannerToggle, PlannerSpinner, CollapsibleHeader } from "planner_utils.slint";
+import { PlannerFmt, PlannerToggle, PlannerSpinner, CollapsibleHeader, GlazingDrapes } from "planner_utils.slint";
 import { DimField, PresetChip, AnchorPicker } from "planner_control_parts.slint";
 import { AddItemButton, HistoryButton } from "planner_widgets.slint";
 import { SubCrossoverControl, SubSummaryRow } from "sub_controls.slint";
@@ -251,6 +251,134 @@ export component PlannerControls inherits Rectangle {
 
                             if Planner.shape-hint != "": Text {
                                 text: Planner.shape-hint;
+                                font-size: 10px;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Bay window: a glazed bump-out through one wall (works with Rect, L and U).
+                    Rectangle {
+                        border-radius: 9px;
+                        background: Planner.has-bay ? Theme.card : transparent;
+                        border-width: Planner.has-bay ? 1px : 0px;
+                        border-color: Theme.line;
+
+                        VerticalLayout {
+                            padding: Planner.has-bay ? 8px : 0px;
+                            spacing: 7px;
+
+                            HorizontalLayout {
+                                spacing: 5px;
+                                Text {
+                                    text: "BAY WINDOW";
+                                    font-size: 9.5px;
+                                    font-weight: 800;
+                                    letter-spacing: 0.6px;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    InfoTip {
+                                        text: "A bay window: the room reaches out through part of one wall, closed by two angled side panes and a front pane, all glass from the sill to a gap under the ceiling.\n\nThe room's width and length above are the main room's; turning the bay on adds its depth outside them, so the main room keeps its size.\n\nOpening: width where it meets the room. Front: width of the front pane (as wide as the opening for a box bay). Depth: how far it reaches out. Offset: its centre along the wall from the wall's centre.\n\nThe bass is solved on a floor mesh that follows the angled panes in small steps; the glass soaks up some bass (single glazing more than double), and drapes soak up the mids and treble.";
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    PlannerToggle {
+                                        checked: Planner.has-bay;
+                                        // The bay's state drives the switch (it stays right after undo).
+                                        self-toggle: false;
+                                        tip: Planner.has-bay ? "Remove the bay window (the room shrinks by its depth)" : Planner.bay-add-tip;
+                                        toggled => { Planner.bay-toggled(!Planner.has-bay); }
+                                    }
+                                }
+                            }
+
+                            if Planner.has-bay: Segmented {
+                                small: true;
+                                items: ["Front", "Back", "Left", "Right"];
+                                tips: [
+                                    "Bay in the Front wall",
+                                    "Bay in the Back wall",
+                                    "Bay in the Left wall",
+                                    "Bay in the Right wall"
+                                ];
+                                current: Planner.bay-wall;
+                                changed(i) => { Planner.bay-wall-chosen(i); }
+                            }
+
+                            if Planner.has-bay: HorizontalLayout {
+                                spacing: 5px;
+                                DimField {
+                                    horizontal-stretch: 1;
+                                    label: "OPENING";
+                                    dot-color: Theme.amber;
+                                    tip: "Width where the bay meets the room (Enter to apply)";
+                                    value: Planner.bay-opening-text;
+                                    commit => { Planner.bay-field-entered(0, self.text); }
+                                }
+                                DimField {
+                                    horizontal-stretch: 1;
+                                    label: "FRONT";
+                                    dot-color: Theme.accent;
+                                    tip: "Width of the front pane; as wide as the opening for a box bay (Enter to apply)";
+                                    value: Planner.bay-front-text;
+                                    commit => { Planner.bay-field-entered(1, self.text); }
+                                }
+                            }
+                            if Planner.has-bay: HorizontalLayout {
+                                spacing: 5px;
+                                DimField {
+                                    horizontal-stretch: 1;
+                                    label: "DEPTH";
+                                    dot-color: Theme.green;
+                                    tip: "How far the bay reaches out from the wall; the room's overall size changes with it (Enter to apply)";
+                                    value: Planner.bay-depth-text;
+                                    commit => { Planner.bay-field-entered(2, self.text); }
+                                }
+                                DimField {
+                                    horizontal-stretch: 1;
+                                    label: "OFFSET";
+                                    dot-color: Theme.violet;
+                                    tip: "The bay's centre along its wall from the wall's centre: + toward the right (front/back wall) or the back (side wall); 0 centres it (Enter to apply)";
+                                    value: Planner.bay-offset-text;
+                                    commit => { Planner.bay-field-entered(3, self.text); }
+                                }
+                            }
+                            if Planner.has-bay: HorizontalLayout {
+                                spacing: 5px;
+                                DimField {
+                                    horizontal-stretch: 1;
+                                    label: "SILL";
+                                    dot-color: Theme.faint;
+                                    tip: "Height of the bottom of the glass; 0 for glass to the floor (Enter to apply)";
+                                    value: Planner.bay-sill-text;
+                                    commit => { Planner.bay-field-entered(4, self.text); }
+                                }
+                                DimField {
+                                    horizontal-stretch: 1;
+                                    label: "GAP ABOVE";
+                                    dot-color: Theme.faint;
+                                    tip: "Gap between the top of the glass and the ceiling (Enter to apply)";
+                                    value: Planner.bay-gap-text;
+                                    commit => { Planner.bay-field-entered(5, self.text); }
+                                }
+                            }
+                            if Planner.has-bay: GlazingDrapes {
+                                spacing: 7px;
+                                double-glazed: Planner.bay-double;
+                                drapes: Planner.bay-drapes;
+                                drapes-closed: Planner.bay-drapes-closed;
+                                double-glazed-toggled => { Planner.bay-double-toggled(); }
+                                drapes-chosen(i) => { Planner.bay-drapes-chosen(i); }
+                                drapes-closed-toggled => { Planner.bay-drapes-closed-toggled(); }
+                            }
+                            if Planner.has-bay && Planner.bay-info != "": Text {
+                                text: Planner.bay-info;
                                 font-size: 10px;
                                 color: Theme.muted;
                                 wrap: word-wrap;

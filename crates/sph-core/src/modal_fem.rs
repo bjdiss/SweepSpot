@@ -116,8 +116,16 @@ struct FloorCacheKey {
     p0: u64,
     p1: u64,
     p2: u64,
+    bay: [u64; 5],
     f_max: u64,
     c: u64,
+}
+
+/// A bay's shape for a cache key (zeros without one).
+fn bay_key(r: &RoomDims) -> [u64; 5] {
+    r.bay.map_or([0; 5], |b| {
+        [b.wall.index() as u64 + 1, b.offset.to_bits(), b.opening.to_bits(), b.front.to_bits(), b.depth.to_bits()]
+    })
 }
 
 fn footprint_key(fp: Footprint) -> (u8, u8, u64, u64, u64) {
@@ -204,6 +212,13 @@ fn build_conformal_mesh(
         crit_x.push(cx1);
         crit_y.push(cy0);
         crit_y.push(cy1);
+    }
+    // A bay: grid lines through its corners (its angled panes follow the cells' edges in steps).
+    if let Some(q) = r.bay_outline() {
+        for [x, y] in q {
+            crit_x.push(x);
+            crit_y.push(y);
+        }
     }
 
     // Iterate if needed to stay within MAX_FEM_NODES while preserving conformal corners.
@@ -636,6 +651,7 @@ impl FloorModes2D {
             p0,
             p1,
             p2,
+            bay: bay_key(&r),
             f_max: f_max.to_bits(),
             c: c.to_bits(),
         };
@@ -894,6 +910,7 @@ struct Modal3DCacheKey {
     fp_p0: u64,
     fp_p1: u64,
     fp_p2: u64,
+    bay: [u64; 5],
     f_max: u64,
     c: u64,
 }
@@ -1086,6 +1103,7 @@ impl Modal3D {
             fp_p0,
             fp_p1,
             fp_p2,
+            bay: bay_key(&r),
             f_max: f_max.to_bits(),
             c: c.to_bits(),
         };
@@ -1434,6 +1452,13 @@ impl Modal3D {
 
     /// Hybrid 3D solver for L/U-shaped rooms with any non-flat ceiling: couples cached 2D floor
     /// FEM modes `φ_a(x, y)` with mapped vertical Legendre polynomials `P_r(η)`.
+    ///
+    /// With a bay, the ceiling height `h(x, y)` it samples ([`RoomDims::ceiling_height_at`]) is the
+    /// main room's sloped ceiling over the main room and the bay's flat one past the opening. Where
+    /// the bay's ceiling is lower than the main room's along the opening, `h` steps down there: the
+    /// mapping `z = η h(x, y)` steps with it, the step's slope is not in the gradient terms and the
+    /// vertical face above the opening is not a wall of its own. The volume, floor and ceiling
+    /// terms follow `h` on each side (sampled at the quadrature points of each floor cell).
     fn solve_hybrid_fem(room: RoomDims, f_max: f64, c: f64) -> Self {
         let r = room.normalized();
         let full_vol = r.volume().max(1e-6);

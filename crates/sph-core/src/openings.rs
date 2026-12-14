@@ -34,7 +34,7 @@
 
 use crate::acoustics::{Bands, Material, BANDS_HZ, DOOR, NB, OPEN_DOORWAY, WALLS, WINDOWS};
 use crate::planner::{ObjectKind, RoomObject, Wall, WindowSpec};
-use crate::room::{RoomDims, SlopeWall};
+use crate::room::{RoomDims, SlopeWall, WallSegment};
 use crate::treatment::WALL_FLUSH_M;
 
 /// Height of a doorway, m (a typical interior door is about 2.0–2.1 m).
@@ -54,11 +54,12 @@ const ALONG_WALL_TOL_M: f64 = 0.01;
 /// For each side `[left, right, front, back]` of the clamped door or window `c`, the span
 /// `(lo, hi)` along the wall of the wall segment that edge lies on: flush with it, and with both
 /// ends of the edge on that one segment (to within [`ALONG_WALL_TOL_M`]). `None` where the edge is on no wall, or
-/// runs past the end of its wall (past an inner corner of an L or U room, for example).
+/// runs past the end of its wall (past an inner corner of an L or U room, or into a bay's
+/// opening, for example). A bay's angled panes take no door or window.
 fn wall_spans(room: RoomDims, c: &RoomObject) -> [Option<(f64, f64)>; 4] {
     let (x1, y1) = (c.x + c.w, c.y + c.d);
     let mut spans = [None; 4];
-    for seg in room.wall_segments() {
+    for seg in room.wall_segments().into_iter().filter(|s| s.is_axis()) {
         let (i, edge, lo, hi) = match seg.side {
             SlopeWall::Left => (0, c.x, c.y, y1),
             SlopeWall::Right => (1, x1, c.y, y1),
@@ -348,6 +349,31 @@ pub fn opening_material(o: &RoomObject) -> Option<&'static Material> {
     }
 }
 
+/// Bottom and top of a bay's glass at `(x, y)`, m: from its sill to [`crate::room::Bay::head_gap`]
+/// below the ceiling there; `None` without a bay or when that leaves no glass.
+pub fn bay_glass_z(room: RoomDims, x: f64, y: f64) -> Option<(f64, f64)> {
+    let b = room.bay?;
+    let top = room.ceiling_height_at(x, y) - b.head_gap;
+    let sill = b.glass.sill.max(0.0);
+    (top > sill + 0.05).then_some((sill, top))
+}
+
+/// The glass of a bay pane `seg` at the point `p` on it, if `p` is on the glass.
+pub fn bay_glass_at(room: RoomDims, seg: WallSegment, p: [f64; 3]) -> Option<&'static Material> {
+    if !seg.bay {
+        return None;
+    }
+    let b = room.bay?;
+    let (z0, z1) = bay_glass_z(room, p[0], p[1])?;
+    (p[2] >= z0 - 1e-6 && p[2] <= z1 + 1e-6).then(|| window_material(&b.glass))
+}
+
+/// Low-frequency absorption a bay's glass adds to the room at `f_hz`, above the wall it replaces.
+pub fn bay_glass_lf_alpha(room: RoomDims, f_hz: f64) -> f64 {
+    room.bay
+        .map_or(0.0, |b| (band_alpha(&window_material(&b.glass).alpha, f_hz) - band_alpha(&WALLS.alpha, f_hz)).max(0.0))
+}
+
 /// What a door or window on a wall adds to the room's absorption over the wall it replaces, per
 /// band, as m² of open window (negative where it reflects more than the wall); `None` for
 /// anything else or one that is not on a wall.
@@ -580,6 +606,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bays_opening_splits_the_wall_it_is_in() {
+        use crate::room::{Bay, SlopeWall};
+        // The main back wall (y = 7.4) runs from x = 0 to 1.8 and from 4.2 to 6, either side of
+        // the bay's opening.
+        let room = RoomDims::new(6.0, 8.0, 2.6).with_bay(Some(Bay::new(SlopeWall::Back))).normalized();
+        assert!((room.main_box()[3] - 7.4).abs() < 1e-9);
+        // x 1.2 to 2.1 runs 0.3 m into the opening: not in the wall.
+        let past = door_at(room, 1.65, 6.95, false);
+        assert_eq!(door_wall(room, &past), None);
+        assert!(wall_beyond_doorway(room, &past).is_none());
+        // x 0.9 to 1.8, up to the opening: in the wall, with no wall beyond its right end.
+        let beside = door_at(room, 1.35, 6.95, false);
+        assert_eq!(door_wall(room, &beside), Some(Wall::Back));
+        let (low, high) = wall_beyond_doorway(room, &beside).unwrap();
+        assert!((low - 0.9).abs() < 1e-9 && high.abs() < 1e-9);
+    }
+
+    #[test]
     fn corners_rotation_and_disabled_doors() {
         let room = RoomDims::new(4.5, 6.0, 2.6);
         assert!(door_in_corner(room, &door_at(room, 0.45, 0.45, false)));
@@ -730,6 +774,70 @@ mod tests {
     }
 
     #[test]
+    fn new_windows_stay_out_of_a_bay_in_the_back_wall() {
+        use crate::planner::{Layout, LayoutPreset};
+        use crate::room::{Bay, SlopeWall};
+        let room = RoomDims::new(6.0, 8.0, 2.6).with_bay(Some(Bay::new(SlopeWall::Back))).normalized();
+        let main_back = room.main_box()[3];
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        for _ in 0..2 {
+            let o = lay.new_object(ObjectKind::Window);
+            assert_eq!(window_wall(room, &o), Some(Wall::Back));
+            assert!((o.y + o.d - main_back).abs() < 1e-9, "{o:?}");
+            lay.objects.push(o);
+        }
+        assert!((lay.objects[0].x - lay.objects[1].x).abs() > 1.0);
+
+        // Three new windows in a row: each in a wall of the main room (not in a pane of the bay,
+        // nor across its opening), and no two in the same place.
+        let three = |room: RoomDims, last: Option<RoomObject>| {
+            let [mx0, my0, mx1, my1] = room.main_box();
+            let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+            lay.objects.extend(last);
+            let n = lay.objects.len();
+            for _ in 0..3 {
+                let o = lay.new_object(ObjectKind::Window);
+                assert!(window_wall(room, &o).is_some(), "{room:?} {o:?}");
+                assert!(
+                    o.x >= mx0 - 1e-9 && o.y >= my0 - 1e-9 && o.x + o.w <= mx1 + 1e-9 && o.y + o.d <= my1 + 1e-9,
+                    "{room:?} {o:?}"
+                );
+                assert!(lay.objects.iter().all(|e| (e.x - o.x).abs() > 0.5 || (e.y - o.y).abs() > 0.5), "{o:?}");
+                lay.objects.push(o);
+            }
+            lay.objects.split_off(n)
+        };
+        let bayed = |width: f64, bay: Bay| RoomDims::new(width, 6.0 + bay.depth, 2.6).with_bay(Some(bay)).normalized();
+        let back = Bay::new(SlopeWall::Back);
+        // 4.5 m wide: the back wall beside the bay is 1.05 m each side, shorter than the 1.2 m
+        // window, so the windows go in the left wall.
+        for o in three(bayed(4.5, back), None) {
+            assert_eq!(window_wall(bayed(4.5, back), &o), Some(Wall::Left), "{o:?}");
+            assert!((o.d - 1.2).abs() < 1e-9 && o.x.abs() < 1e-9);
+        }
+        // Wide bays with shallow side panes, which face the back of the room.
+        three(bayed(4.5, Bay { opening: 3.0, front: 0.6, ..back }), None);
+        three(bayed(5.0, Bay { opening: 3.4, front: 1.0, ..back }), None);
+        three(bayed(4.4, Bay { opening: 4.0, front: 0.6, ..back }), None);
+        // A bay on each wall, also in a room where the back wall has room for the windows.
+        for wall in SlopeWall::ALL {
+            for main in [3.0, 6.0] {
+                let [dw, dl] = crate::room::bay_xy(wall, 0.0, 0.6);
+                let room = RoomDims::new(main + dw, main + dl, 2.6).with_bay(Some(Bay::new(wall))).normalized();
+                three(room, None);
+            }
+        }
+        // The last window was made 7 m wide, longer than any wall: the new one is narrowed to
+        // the longest wall, the 6 m left wall.
+        let room = bayed(4.5, back);
+        let wide = RoomObject::sized(ObjectKind::Window, 0.0, 0.0, 7.0, 0.1);
+        let o =
+            Layout { objects: vec![wide], ..Layout::preset(room, LayoutPreset::Stereo) }.new_object(ObjectKind::Window);
+        assert_eq!(window_wall(room, &o), Some(Wall::Left));
+        assert!((o.d - 6.0).abs() < 1e-9 && o.y.abs() < 1e-9 && o.x.abs() < 1e-9, "{o:?}");
+    }
+
+    #[test]
     fn window_materials_follow_glazing_and_drapes() {
         let spec = |double, drapes, drapes_closed| WindowSpec { double, drapes, drapes_closed, sill: 0.9 };
         let single = window_material(&spec(false, Drapes::None, false));
@@ -858,6 +966,70 @@ mod tests {
         lay.objects.push(door);
         let win = lay.new_object(ObjectKind::Window);
         assert!((win.x + 0.5 * win.w - 1.7).abs() < 1e-9 && !overlap(&door, &win));
+    }
+
+    #[test]
+    fn bay_glass_damps_bass_and_its_drapes_shorten_the_echo() {
+        use crate::acoustics::{simulate, SimOptions};
+        use crate::planner::{Layout, LayoutPreset};
+        use crate::room::{Bay, ModalModel, SlopeWall};
+        use std::sync::atomic::AtomicBool;
+
+        let with =
+            |glass: WindowSpec| RoomDims::new(4.5, 6.6, 2.5).with_bay(Some(Bay { glass, ..Bay::new(SlopeWall::Back) }));
+        let single = with(Bay::new(SlopeWall::Back).glass);
+        let double = with(WindowSpec { double: true, ..single.bay.unwrap().glass });
+        // Glass from the floor to 30 cm under the ceiling, on the bay's panes only.
+        assert_eq!(bay_glass_z(single, 2.25, 6.6), Some((0.0, 2.2)));
+        let pane = single.wall_segments().into_iter().find(|s| s.bay).unwrap();
+        let (mx, my) = (0.5 * (pane.x0 + pane.x1), 0.5 * (pane.y0 + pane.y1));
+        assert!(bay_glass_at(single, pane, [mx, my, 1.0]).is_some());
+        assert!(bay_glass_at(single, pane, [mx, my, 2.4]).is_none());
+        let bass_rt = |room: RoomDims| {
+            let mut m = ModalModel::new(room, 200.0, 0.4, 343.2);
+            crate::treatment::apply_modal_damping(&mut m, &[]);
+            crate::treatment::effective_lf_rt60(&m)
+        };
+        let bare = bass_rt(single.with_bay(None));
+        assert!(bass_rt(single) < bass_rt(double) - 1e-6, "{} {}", bass_rt(single), bass_rt(double));
+        assert!(bass_rt(double) <= bare + 1e-9);
+
+        let opts = SimOptions { rays: 1500, seed: 1 };
+        let cancel = AtomicBool::new(false);
+        let echo = |room: RoomDims| simulate(&Layout::preset(room, LayoutPreset::Stereo), &opts, &cancel).unwrap();
+        let draped = with(WindowSpec { drapes: Drapes::Heavy, drapes_closed: true, ..single.bay.unwrap().glass });
+        let (a, b) = (echo(single), echo(draped));
+        assert!(b.rt60[3] < a.rt60[3], "{:?} vs {:?}", b.rt60, a.rt60);
+    }
+
+    #[test]
+    fn a_front_bay_moves_the_contents_with_the_main_room() {
+        use crate::planner::{Layout, LayoutPreset, Panel};
+        use crate::room::{Bay, SlopeWall};
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        lay.objects.push(door_at(room, 0.45, 2.0, false));
+        // On the front wall clear of the bay's opening (1.05 m to 3.45 m along it).
+        lay.panels.push(Panel { wall: Wall::Front, at: 0.5, width: 0.6, coord: None });
+        lay.panels.push(Panel { wall: Wall::Left, at: 3.0, width: 0.6, coord: None });
+        let before = lay.clone();
+        // A 0.8 m deep bay in the front wall: the room grows to 6.8 m and its main part moves
+        // 0.8 m back.
+        let bayed = RoomDims::new(4.5, 6.8, 2.6).with_bay(Some(Bay { depth: 0.8, ..Bay::new(SlopeWall::Front) }));
+        let [x0, y0, ..] = bayed.main_box();
+        assert!((x0, y0) == (0.0, 0.8));
+        lay.shift_contents(room, x0, y0);
+        lay.room = bayed;
+        lay.clamp_into_room();
+        assert!((lay.seat.y - before.seat.y - 0.8).abs() < 1e-9 && (lay.seat.x - before.seat.x).abs() < 1e-9);
+        for (a, b) in lay.speakers.iter().zip(&before.speakers) {
+            assert!((a.pos.y - b.pos.y - 0.8).abs() < 1e-9 && (a.pos.x - b.pos.x).abs() < 1e-9);
+        }
+        assert!((lay.objects[0].y - before.objects[0].y - 0.8).abs() < 1e-9);
+        // The door is still on the left wall and the panels still on their walls.
+        assert_eq!(door_wall(lay.room, &lay.objects[0]), Some(Wall::Left));
+        assert!((lay.panels[0].wall_coord(lay.room) - 0.8).abs() < 1e-9 && (lay.panels[0].at - 0.5).abs() < 1e-9);
+        assert!((lay.panels[1].at - 3.8).abs() < 1e-9 && lay.panels[1].wall_coord(lay.room).abs() < 1e-9);
     }
 
     #[test]

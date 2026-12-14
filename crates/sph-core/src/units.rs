@@ -63,20 +63,22 @@ pub fn ft_in(m: f64) -> String {
 }
 
 /// A length for an edit field (no unit word in metric, it sits next to the field): "2.35" or
-/// "7′ 8.5″" (half-inch steps, so typing back what is shown changes the value by < 7 mm).
+/// "7′ 8.5″" (half-inch steps, so typing back what is shown changes the value by < 7 mm). A
+/// negative length starts with "-" in both units ("-0.30", "-1′ 0″").
 pub fn field(m: f64) -> String {
     field_in(m, imperial())
 }
 
 fn field_in(m: f64, imperial: bool) -> String {
     if imperial {
-        let half_in = (m.max(0.0) / M_PER_IN * 2.0).round() as i64;
+        let half_in = (m.abs() / M_PER_IN * 2.0).round() as i64;
+        let sign = if m < 0.0 && half_in > 0 { "-" } else { "" };
         let ft = half_in / 24;
         let rem = (half_in % 24) as f64 / 2.0;
         if rem.fract() == 0.0 {
-            format!("{ft}′ {rem:.0}″")
+            format!("{sign}{ft}′ {rem:.0}″")
         } else {
-            format!("{ft}′ {rem:.1}″")
+            format!("{sign}{ft}′ {rem:.1}″")
         }
     } else {
         format!("{m:.2}")
@@ -490,6 +492,16 @@ mod tests {
         // An untouched field gives the exact stored value back, not the rounded one.
         assert_eq!(parse_field_in(&field_in(2.3456, i), 2.3456, i), Some(2.3456));
         assert_eq!(short_in(0.05, i), "2.0″");
+        // A negative length keeps its sign and reads back as typed.
+        assert_eq!(field_in(-0.3048, i), "-1′ 0″");
+        assert_eq!(field_in(-0.29, i), "-0′ 11.5″");
+        assert_eq!(field_in(-0.15, i), "-0′ 6″");
+        assert_eq!(field_in(-0.001, i), "0′ 0″");
+        for m in [-0.3048, -0.15, -2.35] {
+            assert!((parse_in(&field_in(m, i), i).unwrap() - m).abs() < 0.0064, "{m}");
+            assert_eq!(parse_field_range_in(&field_in(m, i), m, -3.0, 3.0, i), Some(m));
+        }
+        assert!((parse_in("-1′ 6″", i).unwrap() + 18.0 * M_PER_IN).abs() < 1e-9);
     }
 
     #[test]

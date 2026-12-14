@@ -417,3 +417,209 @@ fn continuous_furnishings_smooth_maekawa_rug_overlap_and_clarity_barron_lee() {
         assert!(!tip.text.contains(" -") || !tip.text.contains("dB below"), "sign flip in tip: {}", tip.text);
     }
 }
+
+#[test]
+fn rays_in_a_room_with_a_bay_always_meet_a_surface() {
+    use crate::room::{Bay, RidgeAxis, SlopeWall};
+    // A gable ridge over the middle of a back bay's opening: the bay's flat ceiling is lower than
+    // the main room's over the opening, and the face between them stops rays heading in high up.
+    let room = RoomDims::gable(4.5, 6.6, 2.4, 3.6, RidgeAxis::FrontToBack).with_bay(Some(Bay::new(SlopeWall::Back)));
+    let (_, h) = room.bay_header().expect("a face above the opening");
+    let l = Layout::preset(room, LayoutPreset::Stereo);
+    let scene = Scene::new(&l);
+    let o = [2.25, 5.8, 3.4];
+    assert!(o[2] > h && o[2] < room.ceiling_height_at(o[0], o[1]));
+    let n = 2000;
+    let mut header_hits = 0;
+    for k in 0..n {
+        // Directions spread evenly over the sphere.
+        let z = 1.0 - 2.0 * (k as f64 + 0.5) / n as f64;
+        let a = k as f64 * PI * (3.0 - 5f64.sqrt());
+        let s = (1.0 - z * z).sqrt();
+        let d = [s * a.cos(), s * a.sin(), z];
+        let (t, nrm, mat) = scene.hit(o, d);
+        assert!(t.is_finite() && t < 10.0, "ray {d:?} escaped");
+        let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+        let q = room.bay_outline().unwrap();
+        let over_opening = p[0] > q[0][0] && p[0] < q[3][0] && p[2] > h + 1e-6;
+        if nrm == [0.0, -1.0, 0.0] && (p[1] - 6.0).abs() < 1e-6 && over_opening {
+            assert_eq!(mat.name, CEILING.name);
+            header_hits += 1;
+        }
+    }
+    assert!(header_hits > 0);
+    let a = run(&l);
+    assert!(a.rt60.iter().all(|t| t.is_finite() && *t > 0.0));
+}
+
+/// A room 4.5 x 6.6 x 2.5 m with `bay` and the stereo preset's speakers and seat.
+fn bay_layout(bay: crate::room::Bay) -> Layout {
+    let room = RoomDims::new(4.5, 6.6, 2.5).with_bay(Some(bay));
+    Layout::preset(room, LayoutPreset::Stereo)
+}
+
+#[test]
+fn bay_glass_and_drapes_count_in_eyring_absorption_and_clarity() {
+    use crate::planner::{Drapes, WindowSpec};
+    use crate::room::{Bay, SlopeWall};
+    let bay = Bay { opening: 3.5, front: 2.5, depth: 1.0, ..Bay::new(SlopeWall::Back) };
+    let bare = bay_layout(bay);
+    let glass = WindowSpec { drapes: Drapes::Heavy, drapes_closed: true, ..bay.glass };
+    let draped = bay_layout(Bay { glass, ..bay });
+    let (s_bare, s_draped) = (Scene::new(&bare), Scene::new(&draped));
+    // Glass 2.2 m tall (floor to 0.3 m under the flat 2.5 m ceiling) on panes 2.5 m and twice
+    // hypot(0.5, 1.0) m long.
+    let expected = 2.2 * (2.5 + 2.0 * 0.5f64.hypot(1.0));
+    let (parts, surface) = s_bare.absorption();
+    let mat = crate::openings::window_material(&bay.glass);
+    let (_, a) = parts.iter().find(|(n, _)| n == "Bay window").expect("a bay glass entry");
+    assert!((a[0] / mat.alpha[0] - expected).abs() < 1e-9, "{}", a[0] / mat.alpha[0]);
+    // The glass takes the place of wall, so the total surface stays the same.
+    let (parts_d, surface_d) = s_draped.absorption();
+    assert!((surface - surface_d).abs() < 1e-9);
+    assert!(parts_d.iter().any(|(n, _)| n == "Bay window, heavy drapes closed"));
+    let walls = |p: &[(String, Bands)]| p.iter().find(|(n, _)| n == WALLS.name).unwrap().1[0] / WALLS.alpha[0];
+    assert!((walls(&parts) + expected - bare.room.wall_area_total()).abs() < 1e-9);
+    // Closing heavy drapes shortens the decay at 1 kHz and changes the clarity map.
+    let (e_bare, e_draped) = (s_bare.eyring()[3], s_draped.eyring()[3]);
+    assert!(e_draped < e_bare - 0.05, "Eyring {e_bare:.3} s bare, {e_draped:.3} s draped");
+    let (xs, ys) = ([2.25], [3.0]);
+    let (c_bare, _) = clarity_map(&bare, &xs, &ys, &AtomicBool::new(false)).unwrap();
+    let (c_draped, _) = clarity_map(&draped, &xs, &ys, &AtomicBool::new(false)).unwrap();
+    assert!(c_draped[0] > c_bare[0] + 0.1, "C50 {:.2} dB bare, {:.2} dB draped", c_bare[0], c_draped[0]);
+}
+
+#[test]
+fn a_panel_on_a_bay_pane_covers_its_glass_in_eyring_and_the_rays() {
+    use crate::room::{Bay, SlopeWall};
+    // A box bay: its front pane is at y = 6.6, where a back-wall panel with no wall line sits.
+    let bay = Bay { opening: 2.4, front: 2.4, ..Bay::new(SlopeWall::Back) };
+    let plain = bay_layout(bay);
+    let mut paneled = plain.clone();
+    paneled.panels.push(Panel { wall: Wall::Back, at: 2.25, width: 2.0, coord: None });
+    let (s0, s1) = (Scene::new(&plain), Scene::new(&paneled));
+    let glass = crate::openings::window_material(&bay.glass);
+    let area = |s: &Scene, name: &str, mat: &Material| {
+        s.absorption().0.iter().find(|(n, _)| n == name).map_or(0.0, |(_, a)| a[0] / mat.alpha[0])
+    };
+    // The panel, 2.0 m wide and 1.2 m tall, takes the place of that much glass, not wall.
+    let covered = 2.0 * (PANEL_Z_M.1 - PANEL_Z_M.0);
+    assert!((area(&s1, PANELS.name, &PANELS) - covered).abs() < 1e-9);
+    assert!((area(&s0, "Bay window", glass) - area(&s1, "Bay window", glass) - covered).abs() < 1e-9);
+    assert!((area(&s0, WALLS.name, &WALLS) - area(&s1, WALLS.name, &WALLS)).abs() < 1e-9);
+    // The rays meet the panel where it hangs and the glass above it.
+    let (_, _, mat) = s1.hit([2.25, 5.0, 1.0], [0.0, 1.0, 0.0]);
+    assert_eq!(mat.name, PANELS.name);
+    let (_, _, mat) = s1.hit([2.25, 5.0, 2.0], [0.0, 1.0, 0.0]);
+    assert_eq!(mat.name, glass.name);
+    let (_, _, mat) = s0.hit([2.25, 5.0, 1.0], [0.0, 1.0, 0.0]);
+    assert_eq!(mat.name, glass.name);
+}
+
+#[test]
+fn reflections_off_a_bay_are_labelled_as_the_bay() {
+    use crate::room::{Bay, SlopeWall};
+    let mut l = bay_layout(Bay::new(SlopeWall::Back));
+    l.seat = Point3::new(0.8, 5.5, 1.1);
+    let a = run(&l);
+    let panes: Vec<_> = l.room.wall_segments().into_iter().filter(|s| s.bay).collect();
+    let mut on_bay = 0;
+    for r in a.speakers.iter().flat_map(|s| &s.reflections) {
+        let p = r.point;
+        let on_pane = panes.iter().any(|s| s.signed_dist(p.x, p.y).abs() < 1e-6 && s.covers(p.x, p.y, 1e-6));
+        if r.surface == Surface::Bay {
+            assert!(on_pane, "{p:?}");
+            assert_eq!(describe_surface(&l, r), "bay window");
+            on_bay += 1;
+        } else if let Surface::Wall(w) = r.surface {
+            assert!(!on_pane, "{w:?} at {p:?}");
+        }
+    }
+    assert!(on_bay > 0);
+}
+
+/// Rooms whose 4.5 x 6 m main room has a ceiling sloping from 2.4 to 3.6 m up towards a wall
+/// next to a bay's wall, for a bay on each wall: the ceiling rises along the opening, so there is
+/// a face above it. Each comes with its scene (without furniture or panels).
+fn bays_under_a_slope_along_the_opening() -> Vec<(RoomDims, Scene)> {
+    use crate::room::{bay_xy, Bay, SlopeWall};
+    let mut out = Vec::new();
+    for wall in SlopeWall::ALL {
+        let sides = match wall {
+            SlopeWall::Front | SlopeWall::Back => [SlopeWall::Left, SlopeWall::Right],
+            SlopeWall::Left | SlopeWall::Right => [SlopeWall::Front, SlopeWall::Back],
+        };
+        for high in sides {
+            let bay = Bay { offset: 0.4, ..Bay::new(wall) };
+            let [dw, dl] = bay_xy(wall, 0.0, bay.depth);
+            let main = RoomDims::slanted(4.5, 6.0, 2.4, 3.6, high);
+            let room = RoomDims { width: 4.5 + dw, length: 6.0 + dl, bay: Some(bay), ..main };
+            let mut l = Layout::preset(room, LayoutPreset::Stereo);
+            l.objects.clear();
+            l.panels.clear();
+            out.push((room, Scene::new(&l)));
+        }
+    }
+    out
+}
+
+#[test]
+fn rays_at_the_wall_beside_a_bay_and_the_face_above_it_are_not_lost() {
+    use crate::room::bay_xy;
+    for (room, scene) in bays_under_a_slope_along_the_opening() {
+        let wall = room.bay.unwrap().wall;
+        let (header, h) = room.bay_header().expect("a face above the opening");
+        let [mx0, my0, mx1, my1] = room.main_box();
+        // The main room as a room of its own gives the heights to aim at.
+        let main = RoomDims { width: mx1 - mx0, length: my1 - my0, bay: None, ..room };
+        let main_h = |x: f64, y: f64| main.ceiling_height_at(x - mx0, y - my0);
+        let q = room.bay_outline().unwrap();
+        let [a0, m] = bay_xy(wall, q[0][0], q[0][1]);
+        let [a1, _] = bay_xy(wall, q[3][0], q[3][1]);
+        let [lo, _] = bay_xy(wall, mx0, my0);
+        let [hi, _] = bay_xy(wall, mx1, my1);
+        let origins = [[0.3, 0.4, 1.2], [0.5, 0.5, 2.2], [0.7, 0.3, 0.6]]
+            .map(|[u, v, z]| [mx0 + u * (mx1 - mx0), my0 + v * (my1 - my0), z]);
+        let mut aimed = [0, 0];
+        for o in origins {
+            for i in 0..=60 {
+                let a = lo + (hi - lo) * (0.005 + 0.99 * i as f64 / 60.0);
+                let on_opening = a > a0 + 1e-6 && a < a1 - 1e-6;
+                if !on_opening && a > a0 - 1e-6 && a < a1 + 1e-6 {
+                    continue;
+                }
+                let [x, y] = bay_xy(wall, a, m);
+                let top = main_h(x, y);
+                // Beside the opening, up the whole wall; on the opening, up the face above it.
+                let bottom = if on_opening { h } else { 0.0 };
+                for j in 1..30 {
+                    let z = bottom + (top - bottom) * j as f64 / 30.0;
+                    let d = sub([x, y, z], o);
+                    let dist = dot(d, d).sqrt();
+                    let d = [d[0] / dist, d[1] / dist, d[2] / dist];
+                    let (t, nrm, mat) = scene.hit(o, d);
+                    assert!((t - dist).abs() < 1e-6, "{wall:?} ray from {o:?} to ({x}, {y}, {z}) met {t} (not {dist})");
+                    if on_opening {
+                        assert_eq!(nrm, [header.normal[0], header.normal[1], 0.0]);
+                        assert_eq!(mat.name, CEILING.name);
+                    }
+                    aimed[on_opening as usize] += 1;
+                }
+            }
+        }
+        assert!(aimed[0] > 500 && aimed[1] > 500, "{aimed:?}");
+    }
+}
+
+#[test]
+fn trace_meets_a_surface_at_every_step_in_rooms_with_a_bay() {
+    for (room, scene) in bays_under_a_slope_along_the_opening() {
+        let [mx0, my0, mx1, my1] = room.main_box();
+        let src = [0.5 * (mx0 + mx1), 0.5 * (my0 + my1), 1.2];
+        let rcv = [mx0 + 0.3 * (mx1 - mx0), my0 + 0.6 * (my1 - my0), 1.1];
+        RAYS_LOST.with(|n| n.set(0));
+        let hist = trace(&scene, src, [0.0, 1.0, 0.0], rcv, 3000, 0.5, 7, &dir_mean(), &AtomicBool::new(false));
+        assert!(hist.is_some());
+        assert_eq!(RAYS_LOST.with(|n| n.get()), 0, "{:?}", room.bay);
+    }
+}

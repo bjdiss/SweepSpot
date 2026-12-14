@@ -24,7 +24,9 @@ use crate::filters::Biquad;
 use crate::plan::Program;
 use crate::resample::resample;
 use crate::rng::Rng;
-use crate::room::{Geometry, ModalModel, Point3, RoomDims, RoomPlane, RoomPlaneKind, WallSegment};
+use crate::room::{
+    FloorBlockers, Geometry, ModalModel, Point3, RoomDims, RoomPlane, RoomPlaneKind, RoomShape, WallSegment,
+};
 use crate::sum::Xover;
 use crate::{db_to_lin, SPEED_OF_SOUND};
 use rustfft::num_complex::Complex64;
@@ -266,30 +268,29 @@ enum SimFacet {
     Wall(WallSegment, RoomPlane),
     Floor(RoomPlane),
     Ceiling(RoomPlane),
+    /// The face above a bay's opening, from the bay's ceiling height up to the main room's
+    /// ceiling ([`RoomDims::bay_header`]).
+    Header(WallSegment, RoomPlane, f64),
 }
 
 impl SimFacet {
     #[inline]
     fn plane(&self) -> RoomPlane {
         match *self {
-            SimFacet::Wall(_, pl) | SimFacet::Floor(pl) | SimFacet::Ceiling(pl) => pl,
+            SimFacet::Wall(_, pl) | SimFacet::Floor(pl) | SimFacet::Ceiling(pl) | SimFacet::Header(_, pl, _) => pl,
         }
     }
 
-    /// True if `p` lies on this bounded facet of `dims`.
-    fn contains(&self, dims: &RoomDims, ceiling_planes: &[RoomPlane], p: [f64; 3]) -> bool {
+    /// True if `p` lies on this bounded facet of the room `dims`.
+    fn contains(&self, dims: &RoomShape, ceiling_planes: &[RoomPlane], p: [f64; 3]) -> bool {
         match *self {
             SimFacet::Wall(seg, _) => {
-                let (lo, hi) = seg.span();
-                let along = if seg.is_constant_x() { p[1] } else { p[0] };
-                along >= lo - 1e-5
-                    && along <= hi + 1e-5
-                    && p[2] >= -1e-5
-                    && p[2] <= dims.ceiling_height_at(p[0], p[1]) + 1e-5
+                seg.covers(p[0], p[1], 1e-5) && p[2] >= -1e-5 && p[2] <= dims.ceiling_height_at(p[0], p[1]) + 1e-5
             }
             SimFacet::Floor(_) => dims.contains_xy(p[0], p[1]),
-            SimFacet::Ceiling(_) => {
-                dims.contains_xy(p[0], p[1]) && ceiling_planes.iter().all(|other| other.signed_dist(p) >= -1e-5)
+            SimFacet::Ceiling(_) => dims.on_ceiling(ceiling_planes, p),
+            SimFacet::Header(seg, _, h) => {
+                seg.covers(p[0], p[1], 1e-5) && p[2] >= h - 1e-5 && p[2] <= dims.ceiling_height_at(p[0], p[1]) + 1e-5
             }
         }
     }
@@ -307,6 +308,9 @@ fn polyhedron_images(dims: &RoomDims, src: Point3, mic: Point3, max_order: u32) 
     for &cp in &ceiling_planes {
         facets.push(SimFacet::Ceiling(cp));
     }
+    if let Some((seg, h)) = dims.bay_header() {
+        facets.push(SimFacet::Header(seg, seg.to_plane(), h));
+    }
 
     let mut out = Vec::new();
     // Order 0: direct sound (when unoccluded by an inner corner).
@@ -318,7 +322,8 @@ fn polyhedron_images(dims: &RoomDims, src: Point3, mic: Point3, max_order: u32) 
 
     // Back-trace visibility from `r` through the reflection sequence `chain` (newest facet last).
     fn visible_and_dir(
-        dims: &RoomDims,
+        dims: &RoomShape,
+        blockers: &FloorBlockers,
         ceiling_planes: &[RoomPlane],
         s: [f64; 3],
         r: [f64; 3],
@@ -347,20 +352,21 @@ fn polyhedron_images(dims: &RoomDims, src: Point3, mic: Point3, max_order: u32) 
             if !facet.contains(dims, ceiling_planes, hit) {
                 return None;
             }
-            if dims.segment_blocked_2d(cur[0], cur[1], hit[0], hit[1]) {
+            if blockers.segment_blocked_2d(cur[0], cur[1], hit[0], hit[1]) {
                 return None;
             }
             u = pl.reflect_dir(u);
             cur = hit;
         }
-        if dims.segment_blocked_2d(s[0], s[1], cur[0], cur[1]) {
+        if blockers.segment_blocked_2d(s[0], s[1], cur[0], cur[1]) {
             return None;
         }
         Some(u)
     }
 
     struct BorishCtx<'a> {
-        dims: &'a RoomDims,
+        dims: &'a RoomShape,
+        blockers: &'a FloorBlockers,
         ceiling_planes: &'a [RoomPlane],
         s: [f64; 3],
         r: [f64; 3],
@@ -385,7 +391,9 @@ fn polyhedron_images(dims: &RoomDims, src: Point3, mic: Point3, max_order: u32) 
             }
             let next_img = pl.reflect_point(cur_img);
             ctx.chain.push((fi, next_img));
-            if let Some(u) = visible_and_dir(ctx.dims, ctx.ceiling_planes, ctx.s, ctx.r, ctx.facets, &ctx.chain) {
+            if let Some(u) =
+                visible_and_dir(ctx.dims, ctx.blockers, ctx.ceiling_planes, ctx.s, ctx.r, ctx.facets, &ctx.chain)
+            {
                 ctx.out.push((Point3::new(next_img[0], next_img[1], next_img[2]), u, order));
             }
             if order < ctx.max_order {
@@ -395,8 +403,10 @@ fn polyhedron_images(dims: &RoomDims, src: Point3, mic: Point3, max_order: u32) 
         }
     }
 
+    let (shape, blockers) = (RoomShape::new(*dims), dims.floor_blockers());
     let mut ctx = BorishCtx {
-        dims,
+        dims: &shape,
+        blockers: &blockers,
         ceiling_planes: &ceiling_planes,
         s,
         r,

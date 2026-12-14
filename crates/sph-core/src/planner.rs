@@ -27,7 +27,7 @@ pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 use crate::channels::Role;
 use crate::lin_to_db;
 use crate::preference::TargetCurve;
-use crate::room::{Ceiling, CutoutCorner, Footprint, ModalModel, Point3, RoomDims, SlopeWall};
+use crate::room::{Ceiling, CutoutCorner, Footprint, ModalModel, Point3, RoomDims, SlopeWall, WallSegment};
 use crate::score::{angle_quality, bass_target_roughness, ramp, weighted, EqPlan};
 use crate::sub_config::{CrossoverFilterMode, SubTune};
 use crate::units::{len, short};
@@ -645,6 +645,30 @@ impl Layout {
         self.pick_clear_spot(candidates, z_main)
     }
 
+    /// Move the seat, speakers, objects and wall panels by `(dx, dy)`, m, as when the main room
+    /// moves inside its bounding box (a bay added to its front or left wall). `old_room` is the
+    /// room they were placed in, which says which wall line each panel is on.
+    pub fn shift_contents(&mut self, old_room: RoomDims, dx: f64, dy: f64) {
+        self.seat.x += dx;
+        self.seat.y += dy;
+        for sp in &mut self.speakers {
+            sp.pos.x += dx;
+            sp.pos.y += dy;
+        }
+        for o in &mut self.objects {
+            o.x += dx;
+            o.y += dy;
+        }
+        for p in &mut self.panels {
+            let (along, across) = match p.wall {
+                Wall::Left | Wall::Right => (dy, dx),
+                Wall::Front | Wall::Back => (dx, dy),
+            };
+            p.coord = Some(p.wall_coord(old_room) + across);
+            p.at += along;
+        }
+    }
+
     /// Move everything inside the room (after a resize), at least 5 cm from the walls.
     pub fn clamp_into_room(&mut self) {
         self.room = self.room.normalized();
@@ -665,7 +689,7 @@ impl Layout {
                 Wall::Back => SlopeWall::Back,
             };
             let target_c = p.wall_coord(room);
-            let best_seg = segs.iter().filter(|s| s.side == side).min_by(|a, b| {
+            let best_seg = segs.iter().filter(|s| s.side == side && s.is_axis()).min_by(|a, b| {
                 let da = (a.coord() - target_c).abs() + {
                     let (lo, hi) = a.span();
                     (p.at - p.at.clamp(lo, hi)).abs()
@@ -728,8 +752,13 @@ impl Layout {
                 &seats[..n_seats],
             );
         }
-        let (w, d) = self.object_size(kind);
-        let (cx, cy) = self.spot_for_object(kind);
+        let (cx, cy, w, d) = if kind == ObjectKind::Window {
+            self.window_spot()
+        } else {
+            let (w, d) = self.object_size(kind);
+            let (cx, cy) = self.spot_for_object(kind);
+            (cx, cy, w, d)
+        };
         let mut o = RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d);
         // A new window: also the top, sill, glazing and drapes of the last one added.
         if let Some(last) = self.last_window().filter(|_| kind == ObjectKind::Window) {
@@ -739,11 +768,80 @@ impl Layout {
         o.clamped(self.room)
     }
 
+    /// Where a new window goes and the floor area it takes: `(centre x, centre y, width, depth)`,
+    /// m. In a wall facing the back of the room, where no other door or window is: the back wall
+    /// first, then any inner wall facing the same way (in an L or U room the back wall can be
+    /// short, and the rest of it an inner wall nearer the front). When none of those is as long
+    /// as the window, or they are all taken, in a left, right or front wall, turned to lie along
+    /// it. When no wall is as long as the window, it is narrowed to the longest one. Never in a
+    /// bay's panes, which have glass of their own, nor across a bay's opening.
+    fn window_spot(&self) -> (f64, f64, f64, f64) {
+        let room = self.room;
+        let (w, d) = self.object_size(ObjectKind::Window);
+        // Back-facing walls first, then left, right and front; of each, the outermost first.
+        let order = |s: &WallSegment| match s.side {
+            SlopeWall::Back => (0, -s.coord()),
+            SlopeWall::Left => (1, s.coord()),
+            SlopeWall::Right => (2, -s.coord()),
+            SlopeWall::Front => (3, s.coord()),
+        };
+        let mut walls: Vec<WallSegment> = room.wall_segments().into_iter().filter(|s| s.is_axis() && !s.bay).collect();
+        walls.sort_by(|a, b| {
+            let (ka, kb) = (order(a), order(b));
+            ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+        });
+        let length = |s: &WallSegment| s.span().1 - s.span().0;
+        // A window `w` wide in wall `s`, the fraction `t` of the way along the room left for it.
+        let place = |s: &WallSegment, w: f64, t: f64| {
+            let (a, b) = s.span();
+            let along = a + 0.5 * w + t * (b - a - w);
+            match s.side {
+                SlopeWall::Back => (along, s.coord() - 0.5 * d, w, d),
+                SlopeWall::Front => (along, s.coord() + 0.5 * d, w, d),
+                SlopeWall::Left => (s.coord() + 0.5 * d, along, d, w),
+                SlopeWall::Right => (s.coord() - 0.5 * d, along, d, w),
+            }
+        };
+        let free = |&(x, y, sw, sd): &(f64, f64, f64, f64)| {
+            !self.objects.iter().any(|e| {
+                let (ex, ey) = e.centre();
+                // Apart along the wall and across it; this window's and the other's size each way.
+                let ((along, across), (mine, theirs), (my_d, their_d)) = if sw >= sd {
+                    (((ex - x).abs(), (ey - y).abs()), (sw, e.w), (sd, e.d))
+                } else {
+                    (((ey - y).abs(), (ex - x).abs()), (sd, e.d), (sw, e.w))
+                };
+                // A door counts where its floor area reaches this wall.
+                let reach = if e.kind == ObjectKind::Door { 0.5 * (my_d + their_d) } else { 0.5 };
+                e.kind.is_opening() && along < 0.5 * (mine + theirs) && across < reach
+            })
+        };
+        let spots: Vec<(f64, f64, f64, f64)> = walls
+            .iter()
+            .filter(|s| length(s) >= w)
+            .flat_map(|s| [0.5, 0.25, 0.75, 0.1, 0.9].map(|t| place(s, w, t)))
+            .collect();
+        if let Some(spot) = spots.iter().find(|p| free(p)).or(spots.first()) {
+            return *spot;
+        }
+        // No wall is as long as the window: the longest one (of equals, the first in the order
+        // above), and the window as wide as that wall.
+        match walls.iter().rev().max_by(|a, b| length(a).total_cmp(&length(b))) {
+            Some(s) => place(s, length(s).min(w), 0.5),
+            None => (0.5 * room.width, room.length - 0.5 * d, w, d),
+        }
+    }
+
     /// Where a new `kind` object of its typical size fits: against a wall or in a corner, clear of
     /// the seat, the speakers and the other objects if possible (doors go in a corner of the back
-    /// wall, rugs under the seat area). Returns its centre.
+    /// wall, rugs under the seat area, windows where [`Self::window_spot`] says). Returns its
+    /// centre.
     pub fn spot_for_object(&self, kind: ObjectKind) -> (f64, f64) {
         let room = self.room;
+        if kind == ObjectKind::Window {
+            let (cx, cy, ..) = self.window_spot();
+            return (cx, cy);
+        }
         let (w, d) = self.object_size(kind);
         let (w, d) = (w.min(room.width), d.min(room.length));
         if kind == ObjectKind::Sofa {
@@ -760,38 +858,6 @@ impl Layout {
             return c;
         }
         let (hw, hd) = (0.5 * w, 0.5 * d);
-        if kind == ObjectKind::Window {
-            // In a wall facing the back of the room, where no other window is: the back wall
-            // first, then any inner wall facing the same way (in an L or U room the back wall can
-            // be short, and the rest of it an inner wall nearer the front).
-            let mut walls: Vec<_> = room
-                .wall_segments()
-                .into_iter()
-                .filter(|s| s.side == SlopeWall::Back && s.span().1 - s.span().0 >= w)
-                .collect();
-            walls.sort_by(|a, b| b.coord().total_cmp(&a.coord()));
-            let spots: Vec<(f64, f64)> = walls
-                .iter()
-                .flat_map(|s| {
-                    let (a, b) = s.span();
-                    [0.5, 0.25, 0.75, 0.1, 0.9].map(|t| (a + hw + t * (b - a - w), s.coord() - hd))
-                })
-                .collect();
-            let free = |&(x, y): &(f64, f64)| {
-                !self.objects.iter().any(|e| {
-                    let (ex, ey) = e.centre();
-                    // A door counts where its floor area reaches this wall.
-                    let reach = if e.kind == ObjectKind::Door { 0.5 * (d + e.d) } else { 0.5 };
-                    e.kind.is_opening() && (ex - x).abs() < 0.5 * (w + e.w) && (ey - y).abs() < reach
-                })
-            };
-            return spots
-                .iter()
-                .find(|p| free(p))
-                .or(spots.first())
-                .copied()
-                .unwrap_or((0.5 * room.width, room.length - hd));
-        }
         let mut spots = vec![
             (hw, room.length - hd),
             (room.width - hw, room.length - hd),
@@ -970,7 +1036,12 @@ fn wall_from_side(side: SlopeWall) -> Wall {
 
 /// First wall hit going from `p` along `u`: the wall, ray distance `t`, and perpendicular gap to it.
 fn ray_to_wall(room: RoomDims, p: Point3, u: Dir) -> (Wall, f64, f64) {
-    if let Some((t, seg)) = room.ray_hit_wall_2d(p.x, p.y, u.0, u.1) {
+    ray_to_wall_in(room, &room.wall_segments(), p, u)
+}
+
+/// [`ray_to_wall`] given `room.wall_segments()`.
+fn ray_to_wall_in(room: RoomDims, walls: &[WallSegment], p: Point3, u: Dir) -> (Wall, f64, f64) {
+    if let Some((t, seg)) = crate::room::ray_hit_walls_2d(walls, p.x, p.y, u.0, u.1) {
         return (wall_from_side(seg.side), t, seg.signed_dist(p.x, p.y).max(0.0));
     }
     let mut best = (Wall::Front, f64::INFINITY, p.y.max(0.0));
@@ -1114,6 +1185,9 @@ impl Frame {
     }
 
     fn room_to(self, room: RoomDims) -> RoomDims {
+        // A bay is first fitted to the stretch of wall it sits on, so the turned room puts it on
+        // the same stretch.
+        let room = if room.bay.is_some() { room.normalized() } else { room };
         let rot_side = |s: SlopeWall| match self {
             Frame::Front => s,
             Frame::Back => s.opposite(),
@@ -1184,10 +1258,22 @@ impl Frame {
                 Footprint::UShape { side: rot_side(side), notch_width, notch_depth, notch_offset: off }
             }
         };
+        // A bay turns with its wall; its offset along the wall flips where that axis does (as a
+        // U notch's).
+        let bay = room.bay.map(|b| {
+            let offset = match (self, b.wall) {
+                (Frame::Front, _) => b.offset,
+                (Frame::Back, _) => -b.offset,
+                (Frame::Left, SlopeWall::Left | SlopeWall::Right)
+                | (Frame::Right, SlopeWall::Front | SlopeWall::Back) => -b.offset,
+                _ => b.offset,
+            };
+            crate::room::Bay { wall: rot_side(b.wall), offset, ..b }
+        });
         match self {
-            Frame::Front | Frame::Back => RoomDims { ceiling, footprint, ..room },
+            Frame::Front | Frame::Back => RoomDims { ceiling, footprint, bay, ..room },
             Frame::Left | Frame::Right => {
-                RoomDims { width: room.length, length: room.width, height: room.height, ceiling, footprint }
+                RoomDims { width: room.length, length: room.width, height: room.height, ceiling, footprint, bay }
             }
         }
     }
@@ -1571,7 +1657,7 @@ fn safe_room(room: RoomDims) -> RoomDims {
             RoomDims::double_gable(width, length, clamp(room.height, 1.5), clamp(flat_height, 2.8), run).normalized()
         }
     };
-    base.with_footprint(room.footprint).normalized()
+    base.with_footprint(room.footprint).with_bay(room.bay).normalized()
 }
 
 fn safe_rt60(rt60: f64) -> f64 {
@@ -1930,11 +2016,12 @@ fn loading_surfaces(room: RoomDims, pos: Point3, bass_z: f64) -> ((Wall, f64), (
         let end = if pos.y <= room.length - pos.y { (Wall::Front, pos.y) } else { (Wall::Back, room.length - pos.y) };
         (side, end)
     } else {
-        let (wl, dl, _) = ray_to_wall(room, pos, (-1.0, 0.0));
-        let (wr, dr, _) = ray_to_wall(room, pos, (1.0, 0.0));
+        let walls = room.wall_segments();
+        let (wl, dl, _) = ray_to_wall_in(room, &walls, pos, (-1.0, 0.0));
+        let (wr, dr, _) = ray_to_wall_in(room, &walls, pos, (1.0, 0.0));
         let side = if dl <= dr { (wl, dl) } else { (wr, dr) };
-        let (wf, df, _) = ray_to_wall(room, pos, (0.0, -1.0));
-        let (wb, db, _) = ray_to_wall(room, pos, (0.0, 1.0));
+        let (wf, df, _) = ray_to_wall_in(room, &walls, pos, (0.0, -1.0));
+        let (wb, db, _) = ray_to_wall_in(room, &walls, pos, (0.0, 1.0));
         let end = if df <= db { (wf, df) } else { (wb, db) };
         (side, end)
     };
@@ -2284,8 +2371,9 @@ fn side_gaps(room: RoomDims, seat: Point3, left: Point3, right: Point3) -> ((Wal
     let lv = left_of(axis);
     let side = |p: Point3| (p.x - seat.x) * lv.0 + (p.y - seat.y) * lv.1;
     let (pl, pr) = if side(left) >= side(right) { (left, right) } else { (right, left) };
-    let (wl, _, gl) = ray_to_wall(room, pl, lv);
-    let (wr, _, gr) = ray_to_wall(room, pr, (-lv.0, -lv.1));
+    let walls = room.wall_segments();
+    let (wl, _, gl) = ray_to_wall_in(room, &walls, pl, lv);
+    let (wr, _, gr) = ray_to_wall_in(room, &walls, pr, (-lv.0, -lv.1));
     ((wl, gl), (wr, gr))
 }
 
@@ -2427,17 +2515,29 @@ fn compute_reflections(
                 continue;
             }
             let t = ds / (ds + dr);
-            let (mut x, mut y) = (s.x + t * (seat.x - s.x), s.y + t * (seat.y - s.y));
-            if seg.is_constant_x() {
-                x = seg.coord();
+            // Where the line from the speaker to the seat's mirror image crosses the wall (on a
+            // wall along an axis, exactly at the wall's coordinate across it).
+            let (x, y) = if seg.is_axis() {
+                let (mut x, mut y) = (s.x + t * (seat.x - s.x), s.y + t * (seat.y - s.y));
+                if seg.is_constant_x() {
+                    x = seg.coord();
+                } else {
+                    y = seg.coord();
+                }
+                let (lo, hi) = seg.span();
+                let along = if seg.is_constant_x() { y } else { x };
+                if along < lo - 1e-4 || along > hi + 1e-4 {
+                    continue;
+                }
+                (x, y)
             } else {
-                y = seg.coord();
-            }
-            let (lo, hi) = seg.span();
-            let along = if seg.is_constant_x() { y } else { x };
-            if along < lo - 1e-4 || along > hi + 1e-4 {
-                continue;
-            }
+                let (ix, iy) = seg.reflect_xy(seat.x, seat.y);
+                let (x, y) = (s.x + t * (ix - s.x), s.y + t * (iy - s.y));
+                if !seg.covers(x, y, 1e-4) {
+                    continue;
+                }
+                (x, y)
+            };
             // Non-convex check: bounce path must stay inside the room.
             if room.segment_blocked_2d(s.x, s.y, x, y) || room.segment_blocked_2d(x, y, seat.x, seat.y) {
                 continue;
@@ -2458,7 +2558,10 @@ fn compute_reflections(
             if crate::openings::in_open_doorway(room, objects, wall, x, y, bounce.z) {
                 continue;
             }
-            let treat_obj = crate::treatment::covers_wall_reflection(room, objects, wall, seg.coord(), x, y, bounce.z);
+            // Treatments and panels only sit on walls along the axes (not on a bay's angled panes).
+            let axis_coord = seg.is_axis().then(|| seg.coord());
+            let treat_obj = axis_coord
+                .and_then(|c| crate::treatment::covers_wall_reflection(room, objects, wall, c, x, y, bounce.z));
             // Furniture occlusion on either leg of the reflection path (ignoring a wall treatment covering this bounce).
             if segment_blocked_by_obstacles(s, bounce, obstacles, treat_obj)
                 || segment_blocked_by_obstacles(bounce, seat, obstacles, treat_obj)
@@ -2467,8 +2570,8 @@ fn compute_reflections(
             }
             let (ix, iy) = seg.reflect_xy(seat.x, seat.y);
             let image = Point3::new(ix, iy, seat.z);
-            let treated =
-                treat_obj.is_some() || panels.iter().any(|p| p.covers_on_coord(wall, Some(seg.coord()), room, x, y));
+            let treated = treat_obj.is_some()
+                || axis_coord.is_some_and(|c| panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y)));
             let path = s.dist(&image);
             let extra_m = (path - direct).max(0.0);
             out.push(Reflection {
@@ -2996,8 +3099,8 @@ fn build_tips(
                     format!(
                         "It lands {} from the front wall, {} from the left wall. A rug there softens that reflection in \
                          the mids and treble.",
-                        len(off.y),
-                        len(off.x)
+                        len(off.y - layout.room.main_box()[1]),
+                        len(off.x - layout.room.main_box()[0])
                     ),
                 ),
             ));
@@ -3284,6 +3387,8 @@ pub struct MapMask {
     /// Seat position, used to orient main speaker cabinets away from the listener for roof clearance.
     seat_pos: Point3,
     pub kind: MapKind,
+    /// `room.wall_segments()`, worked out once.
+    walls: Vec<WallSegment>,
 }
 
 impl MapMask {
@@ -3310,6 +3415,7 @@ impl MapMask {
                 is_sub: false,
                 seat_pos: layout.seat,
                 kind,
+                walls: room.wall_segments(),
             }),
             MapKind::Speaker { index, mirror } => {
                 let sp = layout.speakers.get(index)?;
@@ -3331,6 +3437,7 @@ impl MapMask {
                     is_sub: sp.role.is_sub(),
                     seat_pos: seat,
                     kind,
+                    walls: room.wall_segments(),
                 })
             }
             MapKind::Frequency { .. } | MapKind::Clarity => None,
@@ -3340,7 +3447,7 @@ impl MapMask {
     /// Signed distance, m, from `(x, y)` to the edge of the allowed region: ≥ 0 inside it.
     pub fn margin(&self, x: f64, y: f64) -> f64 {
         let g = self.wall_gap_m;
-        let walls = |x: f64, y: f64| self.room.signed_wall_distance_xy(x, y) - g;
+        let walls = |x: f64, y: f64| self.room.signed_wall_distance_xy_in(&self.walls, x, y) - g;
         let headroom = |x: f64, y: f64, z: f64, depth: f64| {
             if self.room.is_flat() {
                 return f64::INFINITY;
@@ -4612,6 +4719,8 @@ fn heatmap_speaker_general(
     let lr_idx = find_lr(&layout.speakers);
     let obstacles = direct_obstacles(room, &layout.objects);
     let obstacles_ref = &obstacles;
+    let room_walls = room.wall_segments();
+    let room_walls_ref = &room_walls;
     let has_sub = n_subs > 0;
     let eq = layout.eq;
     let target_db = grid.target_curve(layout.bass_shelf_db);
@@ -4929,7 +5038,7 @@ fn heatmap_speaker_general(
                                 None
                             };
                             let fits = p_mir.map_or(1.0, |pm| {
-                                let out = (-room.signed_wall_distance_xy(pm.x, pm.y)).max(0.0);
+                                let out = (-room.signed_wall_distance_xy_in(room_walls_ref, pm.x, pm.y)).max(0.0);
                                 ramp(out, 0.0, 0.5)
                             });
                             row[i] =
@@ -7705,12 +7814,29 @@ mod tests {
         });
         let attic = RoomDims::double_gable(5.0, 6.0, 1.3, 3.0, 1.2);
         let combo = attic.with_footprint(l_room.footprint);
+        // Bays: an angled one off the back of a plain room, one off the left of the U room (with
+        // an offset), and a box bay off the front of the L room.
+        let bay_room = RoomDims::new(5.0, 6.6, 2.6).with_bay(Some(crate::room::Bay::new(SlopeWall::Back)));
+        let u_bay = RoomDims::new(6.6, 5.0, 2.6)
+            .with_footprint(u_room.footprint)
+            .with_bay(Some(crate::room::Bay { offset: 0.8, ..crate::room::Bay::new(SlopeWall::Left) }));
+        let l_bay = RoomDims::new(5.0, 6.5, 2.6).with_footprint(l_room.footprint).with_bay(Some(crate::room::Bay {
+            front: 2.0,
+            opening: 2.0,
+            depth: 0.5,
+            ..crate::room::Bay::new(SlopeWall::Front)
+        }));
+        for r in [bay_room, u_bay, l_bay] {
+            assert!(r.is_valid(), "{r:?}");
+        }
 
-        // 1. Frame rotations preserve contains_xy and ceiling_height_at for L, U, and DoubleGable.
-        for r in [l_room, u_room, attic, combo] {
+        // 1. Frame rotations preserve contains_xy and ceiling_height_at for L, U, DoubleGable and bays.
+        for r in [l_room, u_room, attic, combo, bay_room, u_bay, l_bay] {
             for frame in [Frame::Front, Frame::Back, Frame::Left, Frame::Right] {
                 let r2 = frame.room_to(r);
-                for (x, y) in [(0.9, 1.1), (4.2, 1.2), (1.1, 4.3), (3.8, 4.4)] {
+                for (x, y) in
+                    [(0.9, 1.1), (4.2, 1.2), (1.1, 4.3), (3.8, 4.4), (2.5, 6.4), (0.4, 6.4), (0.3, 2.9), (2.5, 0.25)]
+                {
                     let p2 = frame.point_to(Point3::new(x, y, 1.0), r);
                     assert_eq!(r.contains_xy(x, y), r2.contains_xy(p2.x, p2.y), "{r:?} {frame:?}");
                     assert!(
@@ -7722,7 +7848,7 @@ mod tests {
         }
 
         // 2. Heatmaps agree with analyze() at best, mask cutouts to NaN, and optimize() stays inside room.
-        for r in [l_room, u_room, attic, combo] {
+        for r in [l_room, u_room, attic, combo, bay_room, u_bay, l_bay] {
             let mut lay = Layout::preset(r, LayoutPreset::StereoSub);
             lay.auto_align_subs = false;
             assert!(r.contains_xy(lay.seat.x, lay.seat.y));
@@ -7767,6 +7893,36 @@ mod tests {
             for sp in &opt.speakers {
                 assert!(r.contains_xy(sp.pos.x, sp.pos.y), "opt speaker outside {r:?}");
                 assert!(r.fits_under_ceiling(sp.pos.x, sp.pos.y, sp.pos.z, 0.05));
+            }
+        }
+    }
+
+    #[test]
+    fn turning_a_room_keeps_a_bay_beside_a_centred_notch_on_its_stretch() {
+        use crate::room::{Bay, Footprint, SlopeWall};
+        // The default back bay is centred on a centred notch, so it overlaps neither stretch of
+        // back wall beside it; the turned rooms must put it on the same one.
+        for wall in SlopeWall::ALL {
+            let notch = Footprint::UShape { side: wall, notch_width: 2.4, notch_depth: 1.5, notch_offset: 0.0 };
+            let [w, l] = crate::room::bay_xy(wall, 6.6, 7.2);
+            let r = RoomDims::new(w, l, 2.6).with_footprint(notch).with_bay(Some(Bay::new(wall)));
+            for frame in [Frame::Front, Frame::Back, Frame::Left, Frame::Right] {
+                let r2 = frame.room_to(r);
+                let mut mismatches = 0;
+                for i in 0..(w * 10.0).round() as usize {
+                    for j in 0..(l * 10.0).round() as usize {
+                        let (x, y) = (0.1 * i as f64 + 0.05, 0.1 * j as f64 + 0.05);
+                        let p2 = frame.point_to(Point3::new(x, y, 1.0), r);
+                        if r.contains_xy(x, y) != r2.contains_xy(p2.x, p2.y) {
+                            mismatches += 1;
+                        }
+                        assert!((r.ceiling_height_at(x, y) - r2.ceiling_height_at(p2.x, p2.y)).abs() < 1e-9);
+                    }
+                }
+                assert_eq!(mismatches, 0, "{wall:?} {frame:?}");
+                // The turned room's stored bay already fits, so normalizing it moves nothing.
+                let (b, b2) = (r2.bay.unwrap(), r2.normalized().bay.unwrap());
+                assert!((b.offset - b2.offset).abs() < 1e-9 && b.opening == b2.opening, "{wall:?} {frame:?}");
             }
         }
     }

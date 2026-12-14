@@ -60,6 +60,47 @@ export struct PlannerItem {
     lock-y: bool,
 }
 
+// A bay window on the plan, in metres: the parts of the bounding box beside it (blanked out),
+// the stretches of outer wall there to hide (padded outward by the wall's thickness on the
+// flagged sides), and the walls and glass panes to draw.
+export struct BayPoly {
+    ax: float,
+    ay: float,
+    bx: float,
+    by: float,
+    cx: float,
+    cy: float,
+    dx: float,
+    dy: float,
+}
+
+export struct BayRect {
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    pad-l: bool,
+    pad-r: bool,
+    pad-t: bool,
+    pad-b: bool,
+}
+
+export struct BayLine {
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    glass: bool,
+    // A wall (not glass), drawn as a band one wall thick outside the main room: how far past its
+    // low / high end (lower / higher x or y) the band's inner and outer faces run, in wall
+    // thicknesses. Where it meets another wall both run on 1 (into the corner); where it meets the
+    // bay, the inner face stops and the outer one runs on along the glass pane's slant.
+    lo-in: float,
+    lo-out: float,
+    hi-in: float,
+    hi-out: float,
+}
+
 // An absorbing panel on a wall: its two ends (on the wall line), m.
 export struct PlannerPanel {
     x1: float,
@@ -87,7 +128,8 @@ export struct PlannerMarker {
     y: float,
     // 0 first-reflection point on a wall (clickable: puts an absorbing panel there or takes it
     // away), 1 best spot on the current map, 2 suggested next spot for the selected item
-    // (clickable: moves it there), 3 floor reflection point (shown when there is a rug).
+    // (clickable: moves it there), 3 floor reflection point (shown when there is a rug), 4
+    // first-reflection point on a bay window's angled pane (not clickable: no panel goes there).
     kind: int,
     label: string,
     color: color,
@@ -265,6 +307,38 @@ export global Planner {
     in property <string> cut-l-text;
     in property <string> shape-area-label;
     in property <string> shape-hint;
+    // The main room without a bay, in metres (the whole room when there is none).
+    in property <float> main-x0: 0;
+    in property <float> main-y0: 0;
+    in property <float> main-x1: 4.5;
+    in property <float> main-y1: 6.0;
+    // Where the wall resize handles go, in metres: the middle of the main room's right and back
+    // walls (or of a bay's front pane where the bay's opening takes it) and its back-right corner.
+    in property <float> handle-right-x: 4.5;
+    in property <float> handle-right-y: 3.0;
+    in property <float> handle-back-x: 2.25;
+    in property <float> handle-back-y: 6.0;
+    in property <float> handle-corner-x: 4.5;
+    in property <float> handle-corner-y: 6.0;
+    // Bay window: wall 0 Front, 1 Back, 2 Left, 3 Right; sizes in the current units; glazing and
+    // drapes (0 none, 1 light, 2 heavy) as for a window; a line on its shape; and what to draw.
+    in property <bool> has-bay: false;
+    // Tip of the switch that adds a bay, naming the wall it will come on.
+    in property <string> bay-add-tip: "Add a bay window in the back wall (the room grows by its depth)";
+    in property <int> bay-wall: 1;
+    in property <string> bay-opening-text;
+    in property <string> bay-front-text;
+    in property <string> bay-depth-text;
+    in property <string> bay-offset-text;
+    in property <string> bay-sill-text;
+    in property <string> bay-gap-text;
+    in property <bool> bay-double: false;
+    in property <int> bay-drapes: 0;
+    in property <bool> bay-drapes-closed: false;
+    in property <string> bay-info;
+    in property <[BayPoly]> bay-wings;
+    in property <[BayRect]> bay-covers;
+    in property <[BayLine]> bay-lines;
     // Cutout rectangle in metres (for canvas masking and live cutout drag handles).
     in property <bool> has-cutout: false;
     in property <float> cut-x0: 0;
@@ -558,6 +632,13 @@ export global Planner {
     callback room-resize-done();
     callback room-dims-entered(string, string, string); // typed W, L, H (current units)
     callback shape-changed(int, int, string, string); // (kind, orient, cut_w_text, cut_l_text)
+    callback bay-toggled(bool); // add / remove a bay window
+    callback bay-wall-chosen(int); // 0 Front, 1 Back, 2 Left, 3 Right
+    // A bay size typed: 0 opening, 1 front pane, 2 depth, 3 offset, 4 sill, 5 gap to the ceiling.
+    callback bay-field-entered(int, string);
+    callback bay-double-toggled();
+    callback bay-drapes-chosen(int); // 0 none, 1 light, 2 heavy
+    callback bay-drapes-closed-toggled();
     callback cutout-resized(float, float, float); // live canvas cutout handle drag (cut_w, cut_l, offset)
     callback cutout-resize-done();
     callback ceiling-changed(int, int, string); // (kind, dir, high/peak/flat height text)

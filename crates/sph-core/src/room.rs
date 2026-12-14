@@ -33,6 +33,7 @@ use crate::sum::{MemberCfg, Xover};
 use crate::SPEED_OF_SOUND;
 use rustfft::num_complex::Complex64;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -194,6 +195,422 @@ pub enum Footprint {
     },
 }
 
+/// A bay window: the room reaches out through part of one outer wall, closed by three panes of
+/// glass: two side panes at an angle to the wall and a front pane parallel to it (a box bay when
+/// the front pane is as wide as the opening). Its floor is part of the room: [`RoomDims::width`]
+/// and [`RoomDims::length`] include it, and the main room (with any L or U cutout) is the rest,
+/// [`RoomDims::main_box`]. The main room keeps the ceiling it has without the bay, and the bay has
+/// a flat ceiling at the lowest height of that ceiling along the opening.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bay {
+    /// The wall it reaches out through.
+    pub wall: SlopeWall,
+    /// Its centre along that wall from the wall's centre, m (positive toward the right on the
+    /// front and back walls, toward the back on the side walls).
+    #[serde(default)]
+    pub offset: f64,
+    /// Width where it meets the room, m.
+    pub opening: f64,
+    /// Width of the front pane, m (as wide as `opening` for a box bay).
+    pub front: f64,
+    /// How far it reaches out from the wall, m.
+    pub depth: f64,
+    /// Gap between the top of the glass and the ceiling, m.
+    #[serde(default = "Bay::default_head_gap")]
+    pub head_gap: f64,
+    /// Glazing, drapes and the sill height of its panes.
+    #[serde(default = "Bay::default_glass")]
+    pub glass: crate::planner::WindowSpec,
+}
+
+/// Shallowest bay, m.
+pub const MIN_BAY_DEPTH_M: f64 = 0.15;
+/// Narrowest bay opening, m.
+pub const MIN_BAY_OPENING_M: f64 = 0.6;
+/// Narrowest front pane, m.
+pub const MIN_BAY_FRONT_M: f64 = 0.2;
+/// Deepest bay, m.
+pub const MAX_BAY_DEPTH_M: f64 = 3.0;
+/// How much shorter than the room's side along its wall a bay's opening must be, m.
+pub const BAY_OPENING_MARGIN_M: f64 = 0.2;
+/// Least distance from a bay's opening to each end of the stretch of wall it sits on, m.
+pub const BAY_END_GAP_M: f64 = 0.05;
+/// Largest gap between the top of a bay's glass and the ceiling, m.
+pub const MAX_BAY_HEAD_GAP_M: f64 = 1.5;
+/// Highest sill of a bay's glass, m.
+pub const MAX_BAY_SILL_M: f64 = 2.0;
+/// A bay sits only on a stretch of wall longer than this, m.
+const MIN_BAY_STRETCH_M: f64 = 0.3;
+/// Shortest the main room can be across the bay's wall, m.
+const MIN_MAIN_M: f64 = 1.0;
+
+impl Bay {
+    /// Glass up to this far below the ceiling unless set, m (about 1 ft).
+    pub const DEFAULT_HEAD_GAP_M: f64 = 0.30;
+
+    fn default_head_gap() -> f64 {
+        Self::DEFAULT_HEAD_GAP_M
+    }
+
+    fn default_glass() -> crate::planner::WindowSpec {
+        crate::planner::WindowSpec { sill: 0.0, ..crate::planner::WindowSpec::DEFAULT }
+    }
+
+    /// A typical angled bay in `wall`: 2.4 m opening, 1.4 m front pane, 0.6 m deep, glass from
+    /// the floor to 30 cm below the ceiling.
+    pub fn new(wall: SlopeWall) -> Self {
+        Self {
+            wall,
+            offset: 0.0,
+            opening: 2.4,
+            front: 1.4,
+            depth: 0.6,
+            head_gap: Self::DEFAULT_HEAD_GAP_M,
+            glass: Self::default_glass(),
+        }
+    }
+
+    /// Angle between each side pane and the wall it leaves, degrees (90 for a box bay).
+    pub fn side_angle_deg(&self) -> f64 {
+        self.depth.atan2(0.5 * (self.opening - self.front).max(0.0)).to_degrees()
+    }
+
+    /// Kept within legal ranges for a bounding box `along` the bay's wall and `perp` across it.
+    /// The offset is only made finite here: [`RoomDims::normalized`] then fits the opening and
+    /// offset to the stretch of wall the bay sits on ([`RoomDims::fit_bay`]).
+    fn normalized(self, along: f64, perp: f64) -> Self {
+        let fin = |v: f64, d: f64| if v.is_finite() { v } else { d };
+        let typical = Self::new(self.wall);
+        let max_depth = (perp - MIN_MAIN_M).clamp(MIN_BAY_DEPTH_M, MAX_BAY_DEPTH_M);
+        let depth = fin(self.depth, typical.depth).clamp(MIN_BAY_DEPTH_M, max_depth);
+        let max_open = (along - BAY_OPENING_MARGIN_M).max(MIN_BAY_OPENING_M);
+        let opening = fin(self.opening, typical.opening).clamp(MIN_BAY_OPENING_M.min(max_open), max_open);
+        let front = fin(self.front, 0.5 * opening).clamp(MIN_BAY_FRONT_M.min(opening), opening);
+        let offset = fin(self.offset, 0.0);
+        let head_gap = fin(self.head_gap, Self::DEFAULT_HEAD_GAP_M).clamp(0.0, MAX_BAY_HEAD_GAP_M);
+        let mut glass = self.glass;
+        glass.sill = fin(glass.sill, 0.0).clamp(0.0, MAX_BAY_SILL_M);
+        Self { wall: self.wall, offset, opening, front, depth, head_gap, glass }
+    }
+}
+
+/// How a room with a bay splits its ceiling ([`RoomDims::bay_split`]).
+#[derive(Clone, Copy, Debug)]
+struct BaySplit {
+    /// The main room as a room of its own.
+    main: RoomDims,
+    /// Where the main room's origin is in the room.
+    origin: [f64; 2],
+    /// The bay's wall.
+    wall: SlopeWall,
+    /// Where the opening's line is across that wall, m.
+    m: f64,
+    /// Where the opening starts and ends along that wall, m.
+    a0: f64,
+    a1: f64,
+    /// Height of the bay's flat ceiling, m.
+    height: f64,
+}
+
+impl BaySplit {
+    /// How far past the opening's line a point must be to count as in the bay, m. Points worked
+    /// out on that line (on the main wall beside the opening, or on the face above it) can land
+    /// a rounding error to either side of it, and belong to the main room.
+    const LINE_TOL_M: f64 = 1e-9;
+
+    /// How far `(x, y)` is past the opening's line towards the bay, m, and where it is along the
+    /// bay's wall.
+    #[inline]
+    fn past_and_along(&self, x: f64, y: f64) -> (f64, f64) {
+        let [a, p] = bay_xy(self.wall, x, y);
+        match self.wall {
+            SlopeWall::Back | SlopeWall::Right => (p - self.m, a),
+            SlopeWall::Front | SlopeWall::Left => (self.m - p, a),
+        }
+    }
+
+    /// Whether `(x, y)` is in the bay (under its flat ceiling): past the opening's line by more
+    /// than [`Self::LINE_TOL_M`] and within the opening's span along the wall.
+    #[inline]
+    fn in_bay(&self, x: f64, y: f64) -> bool {
+        let (past, a) = self.past_and_along(x, y);
+        past > Self::LINE_TOL_M && a >= self.a0 && a <= self.a1
+    }
+
+    /// Whether `(x, y)` is on the opening itself, within [`Self::LINE_TOL_M`] of its line.
+    #[inline]
+    fn on_opening(&self, x: f64, y: f64) -> bool {
+        let (past, a) = self.past_and_along(x, y);
+        past.abs() <= Self::LINE_TOL_M && a >= self.a0 && a <= self.a1
+    }
+
+    /// Whether the axis-aligned rectangle `[x0, x1] × [y0, y1]` reaches into the bay: past the
+    /// opening's line and overlapping the opening's span.
+    fn rect_reaches_bay(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+        let (p0, a0) = self.past_and_along(x0, y0);
+        let (p1, a1) = self.past_and_along(x1, y1);
+        p0.max(p1) > Self::LINE_TOL_M && a0.max(a1) >= self.a0 && a0.min(a1) <= self.a1
+    }
+
+    /// Height of the main room's ceiling at `(x, y)` in the room's coordinates, m.
+    fn main_height_at(&self, x: f64, y: f64) -> f64 {
+        self.main.ceiling_height_at(x - self.origin[0], y - self.origin[1])
+    }
+
+    /// Height of the ceiling at `(x, y)`, m ([`RoomDims::ceiling_height_at`]).
+    #[inline]
+    fn height_at(&self, x: f64, y: f64) -> f64 {
+        if self.in_bay(x, y) {
+            self.height
+        } else {
+            self.main_height_at(x, y)
+        }
+    }
+
+    /// Whether the point `p` over the floor is on the ceiling ([`RoomDims::on_ceiling`]). The
+    /// main room's planes run on over the bay and the bay's plane over the main room, so the
+    /// point must be at the ceiling height there (on the opening itself, either one).
+    fn on_ceiling(&self, p: [f64; 3]) -> bool {
+        (p[2] - self.height_at(p[0], p[1])).abs() <= 1e-5
+            || (self.on_opening(p[0], p[1]) && (p[2] - self.height).abs() <= 1e-5)
+    }
+}
+
+/// A room with a bay, worked out once ([`RoomDims::bay_parts`]).
+#[derive(Clone, Copy, Debug)]
+struct BayParts {
+    /// The room these are for, as given.
+    room: RoomDims,
+    /// That room normalized ([`RoomDims::normalized`]).
+    norm: RoomDims,
+    /// The bay's outline ([`RoomDims::bay_outline`]).
+    outline: Option<[[f64; 2]; 4]>,
+    /// The L or U cutout ([`RoomDims::cutout_rect`]).
+    cutout: Option<[f64; 4]>,
+    /// How the ceiling splits between the main room and the bay.
+    split: BaySplit,
+}
+
+impl BayParts {
+    /// [`RoomDims::contains_xy`] for a point already inside the bounding box.
+    #[inline]
+    fn contains_in_box(&self, x: f64, y: f64) -> bool {
+        let eps = 1e-9;
+        let [mx0, my0, mx1, my1] = self.norm.main_box_raw();
+        if x >= mx0 - eps && x <= mx1 + eps && y >= my0 - eps && y <= my1 + eps {
+            return !self
+                .cutout
+                .is_some_and(|[cx0, cy0, cx1, cy1]| x > cx0 + eps && x < cx1 - eps && y > cy0 + eps && y < cy1 - eps);
+        }
+        self.outline.is_some_and(|q| in_convex(&q, x, y, 1e-9))
+    }
+}
+
+/// A room's floor and ceiling worked out once, for asking about very many points (as ray
+/// tracing does): [`Self::contains_xy`], [`Self::ceiling_height_at`] and [`Self::on_ceiling`]
+/// give the same answers as the [`RoomDims`] methods of the same names.
+#[derive(Clone, Copy, Debug)]
+pub struct RoomShape {
+    room: RoomDims,
+    /// [`RoomDims::cutout_rect`].
+    cutout: Option<[f64; 4]>,
+    bay: Option<BayParts>,
+}
+
+impl RoomShape {
+    pub fn new(room: RoomDims) -> Self {
+        Self { room, cutout: room.cutout_rect(), bay: room.bay_parts() }
+    }
+
+    /// [`RoomDims::contains_xy`].
+    #[inline]
+    pub fn contains_xy(&self, x: f64, y: f64) -> bool {
+        let eps = 1e-9;
+        if x < -eps || x > self.room.width + eps || y < -eps || y > self.room.length + eps {
+            return false;
+        }
+        if let Some(p) = &self.bay {
+            return p.contains_in_box(x, y);
+        }
+        !self
+            .cutout
+            .is_some_and(|[cx0, cy0, cx1, cy1]| x > cx0 + eps && x < cx1 - eps && y > cy0 + eps && y < cy1 - eps)
+    }
+
+    /// [`RoomDims::ceiling_height_at`].
+    #[inline]
+    pub fn ceiling_height_at(&self, x: f64, y: f64) -> f64 {
+        match &self.bay {
+            Some(p) => p.split.height_at(x, y),
+            None => self.room.ceiling_height_at(x, y),
+        }
+    }
+
+    /// [`RoomDims::on_ceiling`].
+    pub fn on_ceiling(&self, planes: &[RoomPlane], p: [f64; 3]) -> bool {
+        match &self.bay {
+            Some(b) => self.contains_xy(p[0], p[1]) && b.split.on_ceiling(p),
+            None => self.contains_xy(p[0], p[1]) && planes.iter().all(|other| other.signed_dist(p) >= -1e-5),
+        }
+    }
+}
+
+/// `(along, perp)` coordinates of a bay on `wall` → `(x, y)`; also the other way round,
+/// `(x, y)` → `(along, perp)`, as it only swaps them for a side wall.
+#[inline]
+pub fn bay_xy(wall: SlopeWall, along: f64, perp: f64) -> [f64; 2] {
+    match wall {
+        SlopeWall::Front | SlopeWall::Back => [along, perp],
+        SlopeWall::Left | SlopeWall::Right => [perp, along],
+    }
+}
+
+/// [`RoomDims::ray_hit_wall_2d`] against a room's [`RoomDims::wall_segments`] already worked out.
+pub fn ray_hit_walls_2d(walls: &[WallSegment], ox: f64, oy: f64, dx: f64, dy: f64) -> Option<(f64, WallSegment)> {
+    let mut best_t = f64::INFINITY;
+    let mut best_seg = None;
+    for &seg in walls {
+        let denom = seg.normal[0] * dx + seg.normal[1] * dy;
+        if denom >= -1e-12 {
+            continue;
+        }
+        let t = -seg.signed_dist(ox, oy) / denom;
+        if t < -1e-9 || t >= best_t {
+            continue;
+        }
+        let hx = ox + t.max(0.0) * dx;
+        let hy = oy + t.max(0.0) * dy;
+        if seg.covers(hx, hy, 1e-6) {
+            best_t = t.max(0.0);
+            best_seg = Some(seg);
+        }
+    }
+    best_seg.map(|s| (best_t, s))
+}
+
+/// Whether `(x, y)` is inside the convex polygon `poly` (either winding), within `eps`.
+fn in_convex(poly: &[[f64; 2]], x: f64, y: f64, eps: f64) -> bool {
+    let n = poly.len();
+    let (mut pos, mut neg) = (false, false);
+    for i in 0..n {
+        let [x0, y0] = poly[i];
+        let [x1, y1] = poly[(i + 1) % n];
+        let len = (x1 - x0).hypot(y1 - y0);
+        if len < 1e-12 {
+            continue;
+        }
+        let cross = ((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)) / len;
+        if cross > eps {
+            pos = true;
+        } else if cross < -eps {
+            neg = true;
+        }
+    }
+    !(pos && neg)
+}
+
+/// Twice the signed area of `poly` (positive counter-clockwise with `y` up).
+fn signed_area2(poly: &[[f64; 2]]) -> f64 {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let [x0, y0] = poly[i];
+            let [x1, y1] = poly[(i + 1) % n];
+            x0 * y1 - x1 * y0
+        })
+        .sum()
+}
+
+/// Whether the open segment `(ax, ay) → (bx, by)` passes through the open box `cut`
+/// (Liang–Barsky clipping); `false` without one.
+fn segment_crosses_open_box(cut: Option<[f64; 4]>, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
+    let Some([cx0, cy0, cx1, cy1]) = cut else {
+        return false;
+    };
+    let (dx, dy) = (bx - ax, by - ay);
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for (p, q) in [(-dx, ax - cx0), (dx, cx1 - ax), (-dy, ay - cy0), (dy, cy1 - ay)] {
+        if p.abs() < 1e-12 {
+            if q <= 1e-9 {
+                return false;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    t1 - t0 > 1e-5
+}
+
+/// The parts of a room's bounding box that are not floor, from [`RoomDims::floor_blockers`]:
+/// the same test as [`RoomDims::segment_blocked_2d`] without working them out on every call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloorBlockers {
+    /// The main room's box, with a bay.
+    main: Option<[f64; 4]>,
+    /// The bay's wings.
+    wings: Vec<[[f64; 2]; 4]>,
+    /// The L or U cutout.
+    cutout: Option<[f64; 4]>,
+}
+
+impl FloorBlockers {
+    /// [`RoomDims::segment_blocked_2d`] for the room these came from.
+    pub fn segment_blocked_2d(&self, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
+        if let Some([mx0, my0, mx1, my1]) = self.main {
+            let in_main = |x: f64, y: f64| x >= mx0 && x <= mx1 && y >= my0 && y <= my1;
+            if !(in_main(ax, ay) && in_main(bx, by))
+                && self.wings.iter().any(|wing| segment_crosses_convex([ax, ay], [bx, by], wing))
+            {
+                return true;
+            }
+        }
+        segment_crosses_open_box(self.cutout, ax, ay, bx, by)
+    }
+}
+
+/// Whether the open segment `a → b` passes through the open interior of the convex polygon
+/// `poly` (Cyrus–Beck clipping); touching its edges does not count.
+fn segment_crosses_convex(a: [f64; 2], b: [f64; 2], poly: &[[f64; 2]]) -> bool {
+    let area2 = signed_area2(poly);
+    if area2.abs() < 1e-9 {
+        return false;
+    }
+    let sign = area2.signum();
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    let n = poly.len();
+    for i in 0..n {
+        let [x0, y0] = poly[i];
+        let [x1, y1] = poly[(i + 1) % n];
+        let len = (x1 - x0).hypot(y1 - y0);
+        if len < 1e-12 {
+            continue;
+        }
+        // Inward unit normal.
+        let (nx, ny) = (-sign * (y1 - y0) / len, sign * (x1 - x0) / len);
+        let q = nx * (a[0] - x0) + ny * (a[1] - y0);
+        let p = nx * dx + ny * dy;
+        if p.abs() < 1e-12 {
+            if q <= 1e-9 {
+                return false;
+            }
+        } else {
+            let r = (1e-9 - q) / p;
+            if p > 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    t1 - t0 > 1e-5
+}
+
 /// One bounded vertical wall segment of the room footprint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WallSegment {
@@ -208,6 +625,8 @@ pub struct WallSegment {
     pub side: SlopeWall,
     /// True when this wall bounds an inner cutout/notch rather than the outer bounding box.
     pub is_inner: bool,
+    /// One of a [`Bay`]'s three panes.
+    pub bay: bool,
 }
 
 impl WallSegment {
@@ -215,6 +634,25 @@ impl WallSegment {
     #[inline]
     pub fn len(&self) -> f64 {
         (self.x1 - self.x0).hypot(self.y1 - self.y0)
+    }
+
+    /// True if the wall runs parallel to `x` or `y` (every wall but a bay's angled panes).
+    #[inline]
+    pub fn is_axis(&self) -> bool {
+        self.normal[0].abs() > 1.0 - 1e-9 || self.normal[1].abs() > 1.0 - 1e-9
+    }
+
+    /// Whether the point `(x, y)` on this wall's line lies within the segment's ends, within
+    /// `tol`, m.
+    #[inline]
+    pub fn covers(&self, x: f64, y: f64, tol: f64) -> bool {
+        let (dx, dy) = (self.x1 - self.x0, self.y1 - self.y0);
+        let len = dx.hypot(dy);
+        if len < 1e-12 {
+            return (x - self.x0).hypot(y - self.y0) <= tol;
+        }
+        let t = ((x - self.x0) * dx + (y - self.y0) * dy) / len;
+        t >= -tol && t <= len + tol
     }
 
     /// True if the wall runs parallel to `y` (constant `x = x0`).
@@ -349,7 +787,8 @@ pub enum RoomPlaneKind {
     Front,
     Back,
     Floor,
-    /// Ceiling facet (`0` for flat/slanted, `0..=1` for gable slopes, `0..=4` for double gable).
+    /// Ceiling facet (`0` for flat/slanted, `0..=1` for gable slopes, `0..=4` for double gable;
+    /// with a bay, the bay's flat ceiling comes after the main room's).
     Ceiling(usize),
 }
 
@@ -402,12 +841,15 @@ pub struct RoomDims {
     /// Floor-plan shape (defaults to rectangle when absent in saved files).
     #[serde(default)]
     pub footprint: Footprint,
+    /// A bay window reaching out through one wall, inside the bounding box (none in older files).
+    #[serde(default)]
+    pub bay: Option<Bay>,
 }
 
 impl RoomDims {
     /// A rectangular room with a flat ceiling.
     pub const fn new(width: f64, length: f64, height: f64) -> Self {
-        Self { width, length, height, ceiling: Ceiling::Flat, footprint: Footprint::Rectangle }
+        Self { width, length, height, ceiling: Ceiling::Flat, footprint: Footprint::Rectangle, bay: None }
     }
 
     /// A room with a single-slope ceiling from `low_height` up to `high_height` at `high_wall`.
@@ -418,6 +860,7 @@ impl RoomDims {
             height: low_height,
             ceiling: Ceiling::Slanted { high_wall, high_height },
             footprint: Footprint::Rectangle,
+            bay: None,
         }
     }
 
@@ -429,6 +872,7 @@ impl RoomDims {
             height: eave_height,
             ceiling: Ceiling::Gable { ridge, peak_height },
             footprint: Footprint::Rectangle,
+            bay: None,
         }
     }
 
@@ -441,6 +885,7 @@ impl RoomDims {
             height: eave_height,
             ceiling: Ceiling::DoubleGable { flat_height, slope_run },
             footprint: Footprint::Rectangle,
+            bay: None,
         }
     }
 
@@ -450,16 +895,182 @@ impl RoomDims {
         self
     }
 
+    /// Return a copy with a different [`Bay`] (or none).
+    pub const fn with_bay(mut self, bay: Option<Bay>) -> Self {
+        self.bay = bay;
+        self
+    }
+
     /// Return a copy with a different [`Ceiling`].
     pub const fn with_ceiling(mut self, ceiling: Ceiling) -> Self {
         self.ceiling = ceiling;
         self
     }
 
-    /// True if the floor footprint is a simple rectangle.
+    /// True if the floor footprint is a simple rectangle (no cutout, no bay).
     #[inline]
     pub fn is_rectangular(&self) -> bool {
-        matches!(self.footprint, Footprint::Rectangle)
+        matches!(self.footprint, Footprint::Rectangle) && self.bay.is_none()
+    }
+
+    /// The main room, without the bay, inside the bounding box: `[x0, y0, x1, y1]` (the whole box
+    /// when there is no bay). Any L or U cutout is inside it.
+    pub fn main_box(&self) -> [f64; 4] {
+        match self.bay_parts() {
+            Some(p) => p.norm.main_box_raw(),
+            None => self.main_box_raw(),
+        }
+    }
+
+    /// [`Self::main_box`] of a room already normalized.
+    fn main_box_raw(&self) -> [f64; 4] {
+        let (w, l) = (self.width, self.length);
+        match self.bay {
+            None => [0.0, 0.0, w, l],
+            Some(b) => match b.wall {
+                SlopeWall::Front => [0.0, b.depth, w, l],
+                SlopeWall::Back => [0.0, 0.0, w, l - b.depth],
+                SlopeWall::Left => [b.depth, 0.0, w, l],
+                SlopeWall::Right => [0.0, 0.0, w - b.depth, l],
+            },
+        }
+    }
+
+    /// The main room of a normalized room as a room of its own (its cutout in its own
+    /// coordinates), and where its origin is in this room.
+    fn main_room(&self) -> (RoomDims, [f64; 2]) {
+        let [x0, y0, x1, y1] = self.main_box_raw();
+        (RoomDims { width: x1 - x0, length: y1 - y0, bay: None, ..*self }, [x0, y0])
+    }
+
+    /// The bay's outline in this room, `[opening start, front start, front end, opening end]`
+    /// along its wall (increasing `x` on the front and back walls, `y` on the side walls), or
+    /// `None` without a bay. The opening is kept on the stretch of wall it was centred on,
+    /// clear of any L or U cutout on the same side ([`Self::normalized`] fits the stored opening,
+    /// front pane and offset to it, so they describe this outline).
+    pub fn bay_outline(&self) -> Option<[[f64; 2]; 4]> {
+        self.bay_parts()?.outline
+    }
+
+    /// [`Self::bay_outline`] of a room already normalized.
+    fn bay_outline_normalized(&self) -> Option<[[f64; 2]; 4]> {
+        let r = self;
+        let b = r.fit_bay(r.bay?)?;
+        let (lo, hi, m, e) = r.bay_wall_line(&b);
+        let a0 = 0.5 * (lo + hi) + b.offset - 0.5 * b.opening;
+        let a1 = a0 + b.opening;
+        let f = b.front;
+        let fc = 0.5 * (a0 + a1);
+        Some([
+            bay_xy(b.wall, a0, m),
+            bay_xy(b.wall, fc - 0.5 * f, e),
+            bay_xy(b.wall, fc + 0.5 * f, e),
+            bay_xy(b.wall, a1, m),
+        ])
+    }
+
+    /// The two parts of the bay's strip of the bounding box that are outside the room (beside
+    /// the bay), as convex polygons; empty without a bay.
+    pub fn bay_wings(&self) -> Vec<[[f64; 2]; 4]> {
+        let Some(BayParts { norm: r, outline: Some(q), .. }) = self.bay_parts() else { return Vec::new() };
+        let Some(b) = r.bay else { return Vec::new() };
+        let ([_, m], [_, e]) = (bay_xy(b.wall, q[0][0], q[0][1]), bay_xy(b.wall, q[1][0], q[1][1]));
+        let [end, _] = bay_xy(b.wall, r.width, r.length);
+        let xy = |a: f64, p: f64| bay_xy(b.wall, a, p);
+        // (The outline starts at least 5 cm along the wall, so each wing runs forward.)
+        vec![[xy(0.0, m), q[0], q[1], xy(0.0, e)], [q[3], xy(end, m), xy(end, e), q[2]]]
+            .into_iter()
+            .filter(|w| signed_area2(w).abs() > 1e-9)
+            .collect()
+    }
+
+    /// How the ceiling of a room with a bay is made up (`None` without a bay): over the main room
+    /// ([`Self::main_box`]) it is the ceiling the main room has as a room of its own, and the bay
+    /// has a flat ceiling at the lowest height of that ceiling along the opening.
+    fn bay_split(&self) -> Option<BaySplit> {
+        self.bay_parts().map(|p| p.split)
+    }
+
+    /// The normalized room, the bay's outline and how the ceiling splits, for a room with a bay
+    /// (`None` without one). Ray tracing asks about the same room very many times, so each thread
+    /// keeps these for the last room it was asked about instead of normalizing it every time.
+    fn bay_parts(&self) -> Option<BayParts> {
+        self.bay?;
+        thread_local! {
+            static LAST: Cell<Option<BayParts>> = const { Cell::new(None) };
+        }
+        LAST.with(|last| {
+            // (A room already normalized has the same parts as the room it came from.)
+            if let Some(p) = last.get().filter(|p| p.room == *self || p.norm == *self) {
+                return Some(p);
+            }
+            let norm = self.normalized();
+            let outline = norm.bay_outline_normalized();
+            let (main, [ox, oy]) = norm.main_room();
+            let cutout = main.cutout_rect().map(|[x0, y0, x1, y1]| [x0 + ox, y0 + oy, x1 + ox, y1 + oy]);
+            let p = BayParts { room: *self, norm, outline, cutout, split: norm.bay_split_normalized()? };
+            last.set(Some(p));
+            Some(p)
+        })
+    }
+
+    /// [`Self::bay_split`] of a room already normalized.
+    fn bay_split_normalized(&self) -> Option<BaySplit> {
+        let r = self;
+        let b = r.bay?;
+        let (main, origin) = r.main_room();
+        let (lo, hi, m, _) = r.bay_wall_line(&b);
+        let a0 = 0.5 * (lo + hi) + b.offset - 0.5 * b.opening;
+        let a1 = a0 + b.opening;
+        let mut s = BaySplit { main, origin, wall: b.wall, m, a0, a1, height: 0.0 };
+        // The ceiling along a wall is concave, so its lowest point along the opening is at an end.
+        let ([x0, y0], [x1, y1]) = (bay_xy(b.wall, a0, m), bay_xy(b.wall, a1, m));
+        s.height = s.main_height_at(x0, y0).min(s.main_height_at(x1, y1));
+        Some(s)
+    }
+
+    /// Area of the vertical face above a bay's opening, between the bay's flat ceiling and the
+    /// main room's ceiling, m².
+    fn bay_header_area(s: &BaySplit) -> f64 {
+        let ([x0, y0], [x1, y1]) = (bay_xy(s.wall, s.a0, s.m), bay_xy(s.wall, s.a1, s.m));
+        let [ox, oy] = s.origin;
+        let seg = WallSegment {
+            x0: x0 - ox,
+            y0: y0 - oy,
+            x1: x1 - ox,
+            y1: y1 - oy,
+            normal: [0.0, 0.0],
+            side: s.wall,
+            is_inner: true,
+            bay: false,
+        };
+        (s.main.wall_segment_area(seg) - s.height * (s.a1 - s.a0)).max(0.0)
+    }
+
+    /// The vertical face above a bay's opening, from the bay's flat ceiling up to the main room's
+    /// ceiling, facing into the main room, and the bay's ceiling height: a point `p` on the
+    /// segment is on the face when `height <= p.z <= ceiling_height_at(p)`. `None` without a bay
+    /// or when the main room's ceiling is at the bay's height all along the opening.
+    pub fn bay_header(&self) -> Option<(WallSegment, f64)> {
+        let s = self.bay_split()?;
+        if Self::bay_header_area(&s) < 1e-9 {
+            return None;
+        }
+        // Ends ordered so that the inward normal `(-dy, dx) / len` points into the main room.
+        let (a, b) = match s.wall {
+            SlopeWall::Front | SlopeWall::Right => (s.a0, s.a1),
+            SlopeWall::Back | SlopeWall::Left => (s.a1, s.a0),
+        };
+        let ([x0, y0], [x1, y1]) = (bay_xy(s.wall, a, s.m), bay_xy(s.wall, b, s.m));
+        let len = (x1 - x0).hypot(y1 - y0);
+        let normal = [-(y1 - y0) / len, (x1 - x0) / len];
+        Some((WallSegment { x0, y0, x1, y1, normal, side: s.wall, is_inner: true, bay: false }, s.height))
+    }
+
+    /// Whether the point `p`, on one of `planes` (this room's [`Self::ceiling_planes`]), is on the
+    /// ceiling itself: over the floor and not above another part of the ceiling.
+    pub fn on_ceiling(&self, planes: &[RoomPlane], p: [f64; 3]) -> bool {
+        RoomShape::new(*self).on_ceiling(planes, p)
     }
 
     /// True if the ceiling is flat (either `Ceiling::Flat` or zero slope difference).
@@ -506,6 +1117,18 @@ impl RoomDims {
         let mut r = *self;
         let w = r.width.max(1e-3);
         let l = r.length.max(1e-3);
+        if let Some(b) = r.bay {
+            let [along, perp] = bay_xy(b.wall, w, l);
+            r.bay = Some(b.normalized(along, perp));
+        }
+        // A double gable's slopes start at the main room's walls (the whole box without a bay).
+        let (cw, cl) = match r.bay {
+            None => (w, l),
+            Some(_) => {
+                let [mx0, my0, mx1, my1] = r.main_box_raw();
+                ((mx1 - mx0).max(1e-3), (my1 - my0).max(1e-3))
+            }
+        };
         match r.ceiling {
             Ceiling::Flat => {}
             Ceiling::Slanted { high_wall, high_height } if high_height < r.height => {
@@ -520,10 +1143,10 @@ impl RoomDims {
                 if flat_height < r.height {
                     std::mem::swap(&mut r.height, &mut flat_height);
                 }
-                let max_run = (0.5 * w.min(l)).max(0.1);
+                let max_run = (0.5 * cw.min(cl)).max(0.1);
                 let min_run = 0.10_f64.min(max_run);
                 if !slope_run.is_finite() || slope_run <= 0.0 {
-                    slope_run = (0.25 * w.min(l)).clamp(min_run, max_run);
+                    slope_run = (0.25 * cw.min(cl)).clamp(min_run, max_run);
                 } else {
                     slope_run = slope_run.clamp(min_run, max_run);
                 }
@@ -531,6 +1154,9 @@ impl RoomDims {
             }
             _ => {}
         }
+        // An L or U cutout lives in the main room beside the bay.
+        let [mx0, my0, mx1, my1] = r.main_box_raw();
+        let (w, l) = ((mx1 - mx0).max(1e-3), (my1 - my0).max(1e-3));
         r.footprint = match r.footprint {
             Footprint::Rectangle => Footprint::Rectangle,
             Footprint::LShape { corner, cut_width, cut_length } => {
@@ -564,12 +1190,97 @@ impl RoomDims {
                 Footprint::UShape { side, notch_width: nw, notch_depth: nd, notch_offset: off }
             }
         };
+        if let Some(b) = r.bay {
+            r.bay = Some(r.fit_bay(b).unwrap_or(b));
+        }
         r
+    }
+
+    /// The bay's wall line in a room whose bay depth and footprint are already normalized:
+    /// `(lo, hi, m, e)`: the main room's wall runs from `lo` to `hi` along the wall at `m` across
+    /// it, and the bay's front pane is at `e` across it.
+    fn bay_wall_line(&self, b: &Bay) -> (f64, f64, f64, f64) {
+        let [mx0, my0, mx1, my1] = self.main_box_raw();
+        match b.wall {
+            SlopeWall::Front => (mx0, mx1, my0, 0.0),
+            SlopeWall::Back => (mx0, mx1, my1, self.length),
+            SlopeWall::Left => (my0, my1, mx0, 0.0),
+            SlopeWall::Right => (my0, my1, mx1, self.width),
+        }
+    }
+
+    /// `b` with its opening, front pane and offset fitted to the stretch of the main room's wall
+    /// it sits on, in a room whose bay depth and footprint are already normalized: the stretch
+    /// the opening overlaps most (an L or U cutout on that side splits the wall in two), at least
+    /// [`BAY_END_GAP_M`] from its ends. `None` when no stretch is longer than
+    /// [`MIN_BAY_STRETCH_M`].
+    ///
+    /// Fitting a bay that already fits returns it unchanged, so [`Self::normalized`] gives the
+    /// same room when run again.
+    fn fit_bay(&self, b: Bay) -> Option<Bay> {
+        let (p0, p1) = self.bay_stretch_of(&b)?;
+        let (lo, hi, _, _) = self.bay_wall_line(&b);
+        let mid = 0.5 * (lo + hi);
+        let c = mid + b.offset;
+        let width = b.opening.min(p1 - p0 - 2.0 * BAY_END_GAP_M);
+        let (first, last) = (p0 + BAY_END_GAP_M, (p1 - BAY_END_GAP_M - width).max(p0 + BAY_END_GAP_M));
+        let a0 = c - 0.5 * width;
+        // Kept as it is when it fits, so that fitting again changes nothing.
+        let offset = if a0 >= first && a0 <= last { b.offset } else { a0.max(first).min(last) + 0.5 * width - mid };
+        Some(Bay { offset, opening: width, front: b.front.min(width), ..b })
+    }
+
+    /// The stretch of the main room's wall that the bay sits on, `(start, end)` along its wall
+    /// (as in [`Self::bay_outline`]), and the middle of the main room's whole wall there, which
+    /// [`Bay::offset`] is measured from; `None` without a bay. [`Self::normalized`] keeps the
+    /// opening on that stretch, at least [`BAY_END_GAP_M`] from each end.
+    pub fn bay_stretch(&self) -> Option<((f64, f64), f64)> {
+        let r = self.bay_parts()?.norm;
+        let b = r.bay?;
+        let (lo, hi, _, _) = r.bay_wall_line(&b);
+        Some((r.bay_stretch_of(&b)?, 0.5 * (lo + hi)))
+    }
+
+    /// The stretch of the main room's wall that `b` sits on, in a room whose bay depth and
+    /// footprint are already normalized ([`Self::fit_bay`]).
+    fn bay_stretch_of(&self, b: &Bay) -> Option<(f64, f64)> {
+        let (lo, hi, m, _) = self.bay_wall_line(b);
+        // Stretches of the main room's wall on that line (a cutout on that side splits it).
+        let mut parts = [(lo, hi), (0.0, -1.0)];
+        let (main, [ox, oy]) = self.main_room();
+        if let Some([cx0, cy0, cx1, cy1]) = main.cutout_rect().map(|[a, b, c, d]| [a + ox, b + oy, c + ox, d + oy]) {
+            let (touch, c0, c1) = match b.wall {
+                SlopeWall::Front => ((cy0 - m).abs() < 1e-6, cx0, cx1),
+                SlopeWall::Back => ((cy1 - m).abs() < 1e-6, cx0, cx1),
+                SlopeWall::Left => ((cx0 - m).abs() < 1e-6, cy0, cy1),
+                SlopeWall::Right => ((cx1 - m).abs() < 1e-6, cy0, cy1),
+            };
+            if touch {
+                parts = [(lo, c0.max(lo)), (c1.min(hi), hi)];
+            }
+        }
+        let mid = 0.5 * (lo + hi);
+        let c = mid + b.offset;
+        let (want0, want1) = (c - 0.5 * b.opening, c + 0.5 * b.opening);
+        let overlap = |&(p0, p1): &(f64, f64)| (want1.min(p1) - want0.max(p0)).max(0.0);
+        // On equal overlap, the stretch whose centre is nearer the bay's centre, then the one on
+        // the side the offset points to (so a room turned round picks the same stretch).
+        let key = |s: &(f64, f64)| {
+            let d = (0.5 * (s.0 + s.1) - c).abs();
+            (overlap(s), -d, (0.5 * (s.0 + s.1) - mid) * b.offset.signum())
+        };
+        parts.iter().copied().filter(|&(p0, p1)| p1 - p0 > MIN_BAY_STRETCH_M).max_by(|x, y| {
+            let (kx, ky) = (key(x), key(y));
+            kx.0.total_cmp(&ky.0).then(kx.1.total_cmp(&ky.1)).then(kx.2.total_cmp(&ky.2))
+        })
     }
 
     /// Axis-aligned missing cutout rectangle `[x0, y0, x1, y1]` for L- and U-shaped rooms, or
     /// `None` for a rectangular room.
     pub fn cutout_rect(&self) -> Option<[f64; 4]> {
+        if let Some(p) = self.bay_parts() {
+            return p.cutout;
+        }
         let r = self.normalized();
         let (w, l) = (r.width, r.length);
         match r.footprint {
@@ -603,6 +1314,9 @@ impl RoomDims {
 
     /// Projected floor area of the room, m².
     pub fn floor_area(&self) -> f64 {
+        if self.bay.is_some() {
+            return 0.5 * signed_area2(&self.floor_polygon()).abs();
+        }
         let full = self.width * self.length;
         match self.cutout_rect() {
             None => full,
@@ -614,6 +1328,9 @@ impl RoomDims {
     /// rectangles `[x0, y0, x1, y1]`.
     pub fn floor_rects(&self) -> Vec<[f64; 4]> {
         let r = self.normalized();
+        if r.bay.is_some() {
+            return r.with_bay_core(r.main_room().0.floor_rects());
+        }
         let (w, l) = (r.width, r.length);
         let Some([cx0, cy0, cx1, cy1]) = r.cutout_rect() else {
             return vec![[0.0, 0.0, w, l]];
@@ -638,8 +1355,15 @@ impl RoomDims {
     /// Maximal overlapping axis-aligned bars whose union equals the floor plan (1 for Rect,
     /// 2 for L, 3 for U). Any axis-aligned rectangle lying inside the room lies completely inside
     /// at least one maximal bar.
+    ///
+    /// With a bay these are the main room's bars and the rectangle in the bay in front of its
+    /// front pane. They leave out the floor beside an angled bay's side panes, and a rectangle
+    /// that crosses the bay's opening lies in none of them ([`Self::bay_bars`] has those).
     pub fn maximal_rects(&self) -> Vec<[f64; 4]> {
         let r = self.normalized();
+        if r.bay.is_some() {
+            return r.with_bay_core(r.main_room().0.maximal_rects());
+        }
         let (w, l) = (r.width, r.length);
         let Some([cx0, cy0, cx1, cy1]) = r.cutout_rect() else {
             return vec![[0.0, 0.0, w, l]];
@@ -661,6 +1385,66 @@ impl RoomDims {
         }
     }
 
+    /// The main room's rectangles `rects` (in its own coordinates) moved into this normalized
+    /// room, plus the rectangle in the bay in front of its front pane.
+    fn with_bay_core(&self, rects: Vec<[f64; 4]>) -> Vec<[f64; 4]> {
+        let [ox, oy, ..] = self.main_box_raw();
+        let mut out: Vec<[f64; 4]> = rects.into_iter().map(|[a, b, c, d]| [a + ox, b + oy, c + ox, d + oy]).collect();
+        if let Some(q) = self.bay_outline() {
+            let (xs, ys) = ([q[1][0], q[2][0], q[0][0], q[3][0]], [q[1][1], q[2][1], q[0][1], q[3][1]]);
+            // Front pane's span, from the opening's line to the front pane's.
+            let core = match self.bay.map(|b| b.wall) {
+                Some(SlopeWall::Front | SlopeWall::Back) => {
+                    [xs[0].min(xs[1]), ys[0].min(ys[2]), xs[0].max(xs[1]), ys[0].max(ys[2])]
+                }
+                _ => [xs[0].min(xs[2]), ys[0].min(ys[1]), xs[0].max(xs[2]), ys[0].max(ys[1])],
+            };
+            if core[2] - core[0] > 1e-3 && core[3] - core[1] > 1e-3 {
+                out.push(core);
+            }
+        }
+        out
+    }
+
+    /// Rectangles that cross a bay's opening (empty without a bay): as wide as the front pane,
+    /// from the front pane back into the main room as far as the main room's opposite wall. Where
+    /// an L or U cutout is in the way, one stops at the cutout's near edge and the others run
+    /// beside the cutout. An axis-aligned rectangle inside the room that reaches into the bay
+    /// within the front pane's width lies inside one of them. (One that reaches into an angled
+    /// bay beside its front pane lies in none.)
+    fn bay_bars(&self) -> Vec<[f64; 4]> {
+        let r = self.normalized();
+        let (Some(b), Some(q)) = (r.bay, r.bay_outline()) else { return Vec::new() };
+        // `[along, across]` the bay's wall.
+        let ap = |x: f64, y: f64| bay_xy(b.wall, x, y);
+        let ([_, m], [f0, e], [f1, _]) = (ap(q[0][0], q[0][1]), ap(q[1][0], q[1][1]), ap(q[2][0], q[2][1]));
+        let [mx0, my0, mx1, my1] = r.main_box_raw();
+        // The main room's wall opposite the bay.
+        let far = match b.wall {
+            SlopeWall::Front => my1,
+            SlopeWall::Back => my0,
+            SlopeWall::Left => mx1,
+            SlopeWall::Right => mx0,
+        };
+        // Spans along the wall, and how far back each runs.
+        let mut spans = vec![(f0, f1, far)];
+        if let Some([cx0, cy0, cx1, cy1]) = r.cutout_rect() {
+            let ([c0, p0], [c1, p1]) = (ap(cx0, cy0), ap(cx1, cy1));
+            if c0 < f1 - 1e-6 && c1 > f0 + 1e-6 {
+                let near = if (p0 - m).abs() < (p1 - m).abs() { p0 } else { p1 };
+                spans = vec![(f0, f1, near), (f0, c0.min(f1), far), (c1.max(f0), f1, far)];
+            }
+        }
+        spans
+            .into_iter()
+            .filter(|&(a0, a1, p)| a1 - a0 > 1e-3 && (p - e).abs() > 1e-3)
+            .map(|(a0, a1, p)| {
+                let ([x0, y0], [x1, y1]) = (bay_xy(b.wall, a0, p.min(e)), bay_xy(b.wall, a1, p.max(e)));
+                [x0, y0, x1, y1]
+            })
+            .collect()
+    }
+
     /// Largest single maximal rectangle in the floor plan (useful for default layout placement).
     pub fn main_rect(&self) -> [f64; 4] {
         self.maximal_rects()
@@ -677,6 +1461,31 @@ impl RoomDims {
     /// so every directed edge `(p0 → p1)` has inward normal `(-(y1 - y0), (x1 - x0)) / len`.
     pub fn floor_polygon(&self) -> Vec<[f64; 2]> {
         let r = self.normalized();
+        if let Some(b) = r.bay {
+            let (main, [ox, oy]) = r.main_room();
+            let mut poly: Vec<[f64; 2]> = main.floor_polygon().into_iter().map(|[x, y]| [x + ox, y + oy]).collect();
+            let Some(q) = r.bay_outline() else { return poly };
+            let along = |p: [f64; 2]| bay_xy(b.wall, p[0], p[1])[0];
+            let perp = |p: [f64; 2]| bay_xy(b.wall, p[0], p[1])[1];
+            let m = perp(q[0]);
+            let n = poly.len();
+            for i in 0..n {
+                let (u, v) = (poly[i], poly[(i + 1) % n]);
+                if (perp(u) - m).abs() > 1e-6 || (perp(v) - m).abs() > 1e-6 {
+                    continue;
+                }
+                let (ua, va) = (along(u), along(v));
+                if ua.min(va) > along(q[0]) + 1e-6 || ua.max(va) < along(q[3]) - 1e-6 {
+                    continue;
+                }
+                let pts = if va > ua { q } else { [q[3], q[2], q[1], q[0]] };
+                for (k, pt) in pts.into_iter().enumerate() {
+                    poly.insert(i + 1 + k, pt);
+                }
+                break;
+            }
+            return poly;
+        }
         let (w, l) = (r.width, r.length);
         let Some([cx0, cy0, cx1, cy1]) = r.cutout_rect() else {
             return vec![[0.0, 0.0], [w, 0.0], [w, l], [0.0, l]];
@@ -710,6 +1519,7 @@ impl RoomDims {
     pub fn wall_segments(&self) -> Vec<WallSegment> {
         let poly = self.floor_polygon();
         let (w, l) = (self.width, self.length);
+        let main = self.bay.map(|_| self.main_box());
         let n = poly.len();
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
@@ -722,16 +1532,22 @@ impl RoomDims {
                 continue;
             }
             let (nx, ny) = (-dy / len, dx / len);
-            let (side, is_inner) = if nx > 0.5 {
-                (SlopeWall::Left, x0 > 1e-6)
-            } else if nx < -0.5 {
-                (SlopeWall::Right, (w - x0).abs() > 1e-6)
-            } else if ny > 0.5 {
-                (SlopeWall::Front, y0 > 1e-6)
+            // The side it mostly faces (a bay's angled pane: the nearer of the two).
+            let (side, is_inner) = if nx.abs() >= ny.abs() && nx > 0.0 {
+                (SlopeWall::Left, x0.max(x1) > 1e-6)
+            } else if nx.abs() >= ny.abs() {
+                (SlopeWall::Right, (w - x0.min(x1)).abs() > 1e-6)
+            } else if ny > 0.0 {
+                (SlopeWall::Front, y0.max(y1) > 1e-6)
             } else {
-                (SlopeWall::Back, (l - y0).abs() > 1e-6)
+                (SlopeWall::Back, (l - y0.min(y1)).abs() > 1e-6)
             };
-            out.push(WallSegment { x0, y0, x1, y1, normal: [nx, ny], side, is_inner });
+            // A bay pane lies outside the main room.
+            let bay = main.is_some_and(|[a, b, c, d]| {
+                let (mx, my) = (0.5 * (x0 + x1), 0.5 * (y0 + y1));
+                mx < a - 1e-6 || mx > c + 1e-6 || my < b - 1e-6 || my > d + 1e-6
+            });
+            out.push(WallSegment { x0, y0, x1, y1, normal: [nx, ny], side, is_inner, bay });
         }
         out
     }
@@ -742,6 +1558,9 @@ impl RoomDims {
         let eps = 1e-9;
         if x < -eps || x > self.width + eps || y < -eps || y > self.length + eps {
             return false;
+        }
+        if let Some(p) = self.bay_parts() {
+            return p.contains_in_box(x, y);
         }
         if let Some([cx0, cy0, cx1, cy1]) = self.cutout_rect() {
             if x > cx0 + eps && x < cx1 - eps && y > cy0 + eps && y < cy1 - eps {
@@ -754,8 +1573,14 @@ impl RoomDims {
     /// Exact signed distance from `(x, y)` to the nearest wall in the floor plane, m
     /// (positive inside the room, negative outside or inside a cutout).
     pub fn signed_wall_distance_xy(&self, x: f64, y: f64) -> f64 {
+        self.signed_wall_distance_xy_in(&self.wall_segments(), x, y)
+    }
+
+    /// [`Self::signed_wall_distance_xy`] given this room's [`Self::wall_segments`], for testing
+    /// many points without working them out each time.
+    pub fn signed_wall_distance_xy_in(&self, walls: &[WallSegment], x: f64, y: f64) -> f64 {
         let mut min_d = f64::INFINITY;
-        for seg in self.wall_segments() {
+        for seg in walls {
             min_d = min_d.min(seg.dist_xy(x, y));
         }
         if self.contains_xy(x, y) {
@@ -768,57 +1593,49 @@ impl RoomDims {
     /// First vertical wall segment hit by the 2D ray `(ox, oy) + t · (dx, dy)` (`t > 1e-9`),
     /// returning `(t, segment)`.
     pub fn ray_hit_wall_2d(&self, ox: f64, oy: f64, dx: f64, dy: f64) -> Option<(f64, WallSegment)> {
-        let mut best_t = f64::INFINITY;
-        let mut best_seg = None;
-        for seg in self.wall_segments() {
-            let denom = seg.normal[0] * dx + seg.normal[1] * dy;
-            if denom >= -1e-12 {
-                continue;
-            }
-            let t = -seg.signed_dist(ox, oy) / denom;
-            if t < -1e-9 || t >= best_t {
-                continue;
-            }
-            let hx = ox + t.max(0.0) * dx;
-            let hy = oy + t.max(0.0) * dy;
-            let (lo, hi) = seg.span();
-            let along = if seg.is_constant_x() { hy } else { hx };
-            if along >= lo - 1e-6 && along <= hi + 1e-6 {
-                best_t = t.max(0.0);
-                best_seg = Some(seg);
-            }
-        }
-        best_seg.map(|s| (best_t, s))
+        ray_hit_walls_2d(&self.wall_segments(), ox, oy, dx, dy)
     }
 
     /// True if the open 2D segment `(ax, ay) → (bx, by)` crosses outside the floor footprint
     /// (e.g. cuts across a re-entrant corner of an L- or U-shaped room).
     pub fn segment_blocked_2d(&self, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
-        let Some([cx0, cy0, cx1, cy1]) = self.cutout_rect() else {
-            return false;
-        };
-        // Liang–Barsky clip of the open segment against the open cutout box.
-        let (dx, dy) = (bx - ax, by - ay);
-        let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
-        for (p, q) in [(-dx, ax - cx0), (dx, cx1 - ax), (-dy, ay - cy0), (dy, cy1 - ay)] {
-            if p.abs() < 1e-12 {
-                if q <= 1e-9 {
-                    return false;
-                }
-            } else {
-                let r = q / p;
-                if p < 0.0 {
-                    t0 = t0.max(r);
-                } else {
-                    t1 = t1.min(r);
-                }
+        if let Some(p) = self.bay_parts() {
+            // The bay's wings lie outside the main room, so a segment with both ends in it cannot
+            // pass through them (and this skips building them for most segments).
+            let [mx0, my0, mx1, my1] = p.norm.main_box_raw();
+            let in_main = |x: f64, y: f64| x >= mx0 && x <= mx1 && y >= my0 && y <= my1;
+            if !(in_main(ax, ay) && in_main(bx, by))
+                && self.bay_wings().iter().any(|wing| segment_crosses_convex([ax, ay], [bx, by], wing))
+            {
+                return true;
             }
         }
-        t1 - t0 > 1e-5
+        segment_crosses_open_box(self.cutout_rect(), ax, ay, bx, by)
+    }
+
+    /// What [`Self::segment_blocked_2d`] tests segments against, worked out once for testing many.
+    pub fn floor_blockers(&self) -> FloorBlockers {
+        let main = self.bay.map(|_| self.main_box());
+        let wings = if self.bay.is_some() { self.bay_wings() } else { Vec::new() };
+        FloorBlockers { main, wings, cutout: self.cutout_rect() }
     }
 
     /// Re-entrant (270°) inner corner vertices of an L- or U-shaped footprint (1 for L, 2 for U).
     pub fn inner_corners(&self) -> Vec<[f64; 2]> {
+        if self.bay.is_some() {
+            // Reflex vertices of the outline (counter-clockwise with `y` up: a right turn).
+            let poly = self.floor_polygon();
+            let n = poly.len();
+            return (0..n)
+                .filter(|&i| {
+                    let [px, py] = poly[(i + n - 1) % n];
+                    let [x, y] = poly[i];
+                    let [nx, ny] = poly[(i + 1) % n];
+                    (x - px) * (ny - y) - (y - py) * (nx - x) < -1e-9
+                })
+                .map(|i| poly[i])
+                .collect();
+        }
         let Some([cx0, cy0, cx1, cy1]) = self.cutout_rect() else {
             return Vec::new();
         };
@@ -836,6 +1653,10 @@ impl RoomDims {
     /// Exact flat centre deck rectangle `[x0, y0, x1, y1]` for a [`Ceiling::DoubleGable`] room,
     /// or `None` for other ceiling types (or when slopes meet at a ridge/apex).
     pub fn flat_deck_rect(&self) -> Option<[f64; 4]> {
+        if let Some(s) = self.bay_split() {
+            let [ox, oy] = s.origin;
+            return s.main.flat_deck_rect().map(|[a, b, c, d]| [a + ox, b + oy, c + ox, d + oy]);
+        }
         let r = self.normalized();
         let Ceiling::DoubleGable { slope_run, .. } = r.ceiling else {
             return None;
@@ -851,8 +1672,13 @@ impl RoomDims {
         }
     }
 
-    /// Exact ceiling height above the floor at `(x, y)`, m.
+    /// Exact ceiling height above the floor at `(x, y)`, m. With a bay, the main room's ceiling
+    /// is the one it has without the bay (worked out over [`Self::main_box`]) and the bay's
+    /// ceiling is flat (see [`Self::bay_header`]).
     pub fn ceiling_height_at(&self, x: f64, y: f64) -> f64 {
+        if let Some(s) = self.bay_split() {
+            return s.height_at(x, y);
+        }
         let w = self.width.max(1e-6);
         let l = self.length.max(1e-6);
         match self.ceiling {
@@ -886,6 +1712,10 @@ impl RoomDims {
 
     /// Exact weak gradient `(∂h/∂x, ∂h/∂y)` of the ceiling height at `(x, y)`.
     pub(crate) fn ceiling_gradient_at(&self, x: f64, y: f64) -> (f64, f64) {
+        if let Some(s) = self.bay_split() {
+            let [ox, oy] = s.origin;
+            return if s.in_bay(x, y) { (0.0, 0.0) } else { s.main.ceiling_gradient_at(x - ox, y - oy) };
+        }
         let r = self.normalized();
         let w = r.width.max(1e-6);
         let l = r.length.max(1e-6);
@@ -941,8 +1771,22 @@ impl RoomDims {
     /// Lowest ceiling height anywhere over the axis-aligned rectangle `[x0, x1] × [y0, y1]`, m.
     ///
     /// Because all supported ceilings are concave piecewise-linear functions of `(x, y)`, the
-    /// minimum over a rectangle is always attained at one of its four corners.
+    /// minimum over a rectangle is always attained at one of its four corners. With a bay, that
+    /// holds for the part over the main room, and a rectangle reaching into the bay also has the
+    /// bay's flat ceiling over it.
     pub fn min_ceiling_over_rect(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
+        if let Some(s) = self.bay_split() {
+            // The part over the main room, then the bay's flat ceiling if the rectangle reaches it.
+            let [ox, oy] = s.origin;
+            let (mw, ml) = (s.main.width, s.main.length);
+            let (ax0, ay0, ax1, ay1) = ((x0 - ox).max(0.0), (y0 - oy).max(0.0), (x1 - ox).min(mw), (y1 - oy).min(ml));
+            let mut h =
+                if ax0 <= ax1 && ay0 <= ay1 { s.main.min_ceiling_over_rect(ax0, ay0, ax1, ay1) } else { f64::INFINITY };
+            if s.rect_reaches_bay(x0, y0, x1, y1) || !h.is_finite() {
+                h = h.min(s.height);
+            }
+            return h;
+        }
         self.ceiling_height_at(x0, y0)
             .min(self.ceiling_height_at(x1, y0))
             .min(self.ceiling_height_at(x0, y1))
@@ -950,7 +1794,18 @@ impl RoomDims {
     }
 
     /// Perpendicular distance from `p` to the nearest ceiling plane, m (`0` if on or above it).
+    ///
+    /// With a bay: in the bay, the height of its flat ceiling above `p`; over the main room, the
+    /// distance to the main room's ceiling planes (the face above the opening is not counted).
     pub fn ceiling_clearance(&self, p: Point3) -> f64 {
+        if let Some(s) = self.bay_split() {
+            let [ox, oy] = s.origin;
+            return if s.in_bay(p.x, p.y) {
+                (s.height - p.z).max(0.0)
+            } else {
+                s.main.ceiling_clearance(Point3 { x: p.x - ox, y: p.y - oy, z: p.z })
+            };
+        }
         let q = [p.x, p.y, p.z];
         self.ceiling_planes().into_iter().map(|pl| pl.signed_dist(q)).fold(f64::INFINITY, f64::min).max(0.0)
     }
@@ -961,7 +1816,27 @@ impl RoomDims {
     }
 
     /// Inward-facing ceiling plane(s) (1 for flat/slanted, 2 for gable, 5 for double gable).
+    ///
+    /// With a bay: the main room's planes, then the bay's flat ceiling unless one of those is
+    /// already that plane (a flat ceiling). Each runs on past its own part of the room;
+    /// [`Self::on_ceiling`] tells whether a point on one is on the ceiling.
     pub fn ceiling_planes(&self) -> Vec<RoomPlane> {
+        if let Some(s) = self.bay_split() {
+            let [ox, oy] = s.origin;
+            let mut planes: Vec<RoomPlane> = s
+                .main
+                .ceiling_planes()
+                .into_iter()
+                .map(|p| RoomPlane { offset: p.offset - p.normal[0] * ox - p.normal[1] * oy, ..p })
+                .collect();
+            // (The same plane twice would reflect sound off it twice.)
+            let level = |p: &RoomPlane| p.normal == [0.0, 0.0, -1.0] && (p.offset - s.height).abs() < 1e-12;
+            if !planes.iter().any(level) {
+                let kind = RoomPlaneKind::Ceiling(planes.len());
+                planes.push(RoomPlane { normal: [0.0, 0.0, -1.0], offset: s.height, kind });
+            }
+            return planes;
+        }
         let r = self.normalized();
         let w = r.width.max(1e-6);
         let l = r.length.max(1e-6);
@@ -1208,18 +2083,36 @@ impl RoomDims {
         }
     }
 
-    /// Area of the ceiling (sloped surface area, not projected floor area), m².
+    /// Area of the ceiling (sloped surface area, not projected floor area), m². With a bay it
+    /// includes the bay's flat ceiling and the vertical face above its opening.
     pub fn ceiling_area(&self) -> f64 {
+        if let Some(s) = self.bay_split() {
+            return s.main.ceiling_area() + self.bay_floor_area() + Self::bay_header_area(&s);
+        }
         let r = self.normalized();
         let (_, full_surf) = r.integrate_ceiling_over_rect([0.0, 0.0, r.width, r.length]);
         match r.cutout_rect() {
-            None => full_surf,
+            None => full_surf.max(0.0),
             Some(cut) => (full_surf - r.integrate_ceiling_over_rect(cut).1).max(0.0),
         }
     }
 
+    /// Floor area of the bay alone (outside the main room), m².
+    fn bay_floor_area(&self) -> f64 {
+        self.bay_outline().map_or(0.0, |q| 0.5 * signed_area2(&q).abs())
+    }
+
     /// Exact area of one vertical wall segment under the room's ceiling, m².
     pub fn wall_segment_area(&self, seg: WallSegment) -> f64 {
+        if let Some(s) = self.bay_split() {
+            // A bay pane stands under the bay's flat ceiling; any other wall is the main room's.
+            if seg.bay {
+                return seg.len() * s.height;
+            }
+            let [ox, oy] = s.origin;
+            let main_seg = WallSegment { x0: seg.x0 - ox, y0: seg.y0 - oy, x1: seg.x1 - ox, y1: seg.y1 - oy, ..seg };
+            return s.main.wall_segment_area(main_seg);
+        }
         let r = self.normalized();
         let len = seg.len();
         if len < 1e-9 {
@@ -1240,6 +2133,25 @@ impl RoomDims {
                 RidgeAxis::LeftToRight if dy.abs() > 1e-9 => push_t((0.5 * r.length - seg.y0) / dy),
                 _ => {}
             },
+            Ceiling::DoubleGable { slope_run, .. } if dx.abs() > 1e-9 && dy.abs() > 1e-9 => {
+                // A segment at an angle to the walls: where it crosses each crease line.
+                let (w, l) = (r.width, r.length);
+                for cx in [slope_run, 0.5 * w, w - slope_run] {
+                    push_t((cx - seg.x0) / dx);
+                }
+                for cy in [slope_run, 0.5 * l, l - slope_run] {
+                    push_t((cy - seg.y0) / dy);
+                }
+                // The hip creases x = y, w - x = y, x = l - y and w - x = l - y.
+                if (dx - dy).abs() > 1e-12 {
+                    push_t((seg.y0 - seg.x0) / (dx - dy));
+                    push_t((w - l - seg.x0 + seg.y0) / (dx - dy));
+                }
+                if (dx + dy).abs() > 1e-12 {
+                    push_t((w - seg.x0 - seg.y0) / (dx + dy));
+                    push_t((l - seg.x0 - seg.y0) / (dx + dy));
+                }
+            }
             Ceiling::DoubleGable { slope_run, .. } => {
                 if dx.abs() > 1e-9 {
                     for cx in [
@@ -1289,10 +2201,13 @@ impl RoomDims {
     }
 
     pub fn volume(&self) -> f64 {
+        if let Some(s) = self.bay_split() {
+            return s.main.volume() + s.height * self.bay_floor_area();
+        }
         let r = self.normalized();
         let (full_vol, _) = r.integrate_ceiling_over_rect([0.0, 0.0, r.width, r.length]);
         match r.cutout_rect() {
-            None => full_vol,
+            None => full_vol.max(0.0),
             Some(cut) => (full_vol - r.integrate_ceiling_over_rect(cut).0).max(0.0),
         }
     }
@@ -1343,6 +2258,8 @@ impl RoomDims {
 
     /// Clamp an axis-aligned rectangle `(x, y, w, d)` completely inside the floor plan (shrinking
     /// only if it does not fit inside any maximal wing), keeping the smallest move from `(x, y)`.
+    /// It can lie across a bay's opening where it is no wider than the bay's front pane
+    /// ([`Self::bay_bars`]).
     pub fn clamp_rect(&self, x: f64, y: f64, w: f64, d: f64) -> (f64, f64, f64, f64) {
         let w_in = if w.is_finite() { w.max(0.1) } else { 0.5 };
         let d_in = if d.is_finite() { d.max(0.1) } else { 0.5 };
@@ -1354,13 +2271,15 @@ impl RoomDims {
             return (x_in.clamp(0.0, self.width - cw), y_in.clamp(0.0, self.length - cd), cw, cd);
         }
         let mut best: Option<(f64, f64, f64, f64, f64, f64)> = None; // (shrink_loss, dist2, cx, cy, cw, cd)
-        for [rx0, ry0, rx1, ry1] in self.maximal_rects() {
+        for [rx0, ry0, rx1, ry1] in self.maximal_rects().into_iter().chain(self.bay_bars()) {
             let rw = (rx1 - rx0).max(0.1);
             let rd = (ry1 - ry0).max(0.1);
             let cw = w_in.min(rw);
             let cd = d_in.min(rd);
-            let cx = x_in.clamp(rx0, rx1 - cw);
-            let cy = y_in.clamp(ry0, ry1 - cd);
+            // (`rx1 - cw` can round to just below `rx0` when the object fills the bar.)
+            let cx = x_in.clamp(rx0, (rx1 - cw).max(rx0));
+            let cy = y_in.clamp(ry0, (ry1 - cd).max(ry0));
+
             let shrink = (w_in - cw) + (d_in - cd);
             let d2 = (cx - x_in).powi(2) + (cy - y_in).powi(2);
             let better =
@@ -1407,6 +2326,21 @@ impl RoomDims {
         if !ceil_ok {
             return false;
         }
+        let bay_ok = self.bay.is_none_or(|b| {
+            let [along, perp] = bay_xy(b.wall, self.width, self.length);
+            [b.offset, b.opening, b.front, b.depth, b.head_gap, b.glass.sill].iter().all(|v| v.is_finite())
+                && b.depth >= MIN_BAY_DEPTH_M - 1e-6
+                && perp - b.depth >= MIN_MAIN_M - 1e-6
+                && b.opening >= MIN_BAY_OPENING_M - 1e-6
+                && b.opening <= along + 1e-6
+                && b.front >= MIN_BAY_FRONT_M - 1e-6
+                && b.front <= b.opening + 1e-6
+        });
+        if !bay_ok {
+            return false;
+        }
+        let [mx0, my0, mx1, my1] = self.main_box_raw();
+        let main = RoomDims { width: mx1 - mx0, length: my1 - my0, ..*self };
         match self.footprint {
             Footprint::Rectangle => true,
             Footprint::LShape { cut_width, cut_length, .. } => {
@@ -1414,13 +2348,13 @@ impl RoomDims {
                     && cut_length.is_finite()
                     && cut_width >= MIN_CUTOUT_M - 1e-6
                     && cut_length >= MIN_CUTOUT_M - 1e-6
-                    && self.width - cut_width >= MIN_WING_M - 1e-6
-                    && self.length - cut_length >= MIN_WING_M - 1e-6
+                    && main.width - cut_width >= MIN_WING_M - 1e-6
+                    && main.length - cut_length >= MIN_WING_M - 1e-6
             }
             Footprint::UShape { side, notch_width, notch_depth, notch_offset } => {
                 let (along, perp) = match side {
-                    SlopeWall::Front | SlopeWall::Back => (self.width, self.length),
-                    SlopeWall::Left | SlopeWall::Right => (self.length, self.width),
+                    SlopeWall::Front | SlopeWall::Back => (main.width, main.length),
+                    SlopeWall::Left | SlopeWall::Right => (main.length, main.width),
                 };
                 notch_width.is_finite()
                     && notch_depth.is_finite()
@@ -1437,6 +2371,9 @@ impl RoomDims {
     /// for a slanted ceiling, half-span to the centre ridge for a symmetric gable, or the
     /// horizontal slope run from each wall for a double gable), m.
     pub fn slope_run(&self) -> f64 {
+        if let Some(s) = self.bay_split() {
+            return s.main.slope_run();
+        }
         match self.ceiling {
             Ceiling::Flat => 0.0,
             Ceiling::Slanted { high_wall, .. } => match high_wall {
@@ -1453,6 +2390,9 @@ impl RoomDims {
 
     /// Full horizontal wall-to-wall span along the ceiling's sloped axis, m (`0` when flat).
     pub fn slope_span(&self) -> f64 {
+        if let Some(s) = self.bay_split() {
+            return s.main.slope_span();
+        }
         match self.ceiling {
             Ceiling::Flat => 0.0,
             Ceiling::Slanted { high_wall, .. } => match high_wall {
@@ -1495,7 +2435,7 @@ impl RoomDims {
                     return None;
                 }
                 let hi = (lo + run * tan).clamp(lo.max(1.5), max_height.max(1.5));
-                Self::slanted(r.width, r.length, lo, hi, high_wall).with_footprint(r.footprint)
+                Self::slanted(r.width, r.length, lo, hi, high_wall).with_footprint(r.footprint).with_bay(r.bay)
             }
             Ceiling::Gable { ridge, .. } => {
                 let run = r.slope_run();
@@ -1503,10 +2443,12 @@ impl RoomDims {
                     return None;
                 }
                 let hi = (lo + run * tan).clamp(lo.max(1.5), max_height.max(1.5));
-                Self::gable(r.width, r.length, lo, hi, ridge).with_footprint(r.footprint)
+                Self::gable(r.width, r.length, lo, hi, ridge).with_footprint(r.footprint).with_bay(r.bay)
             }
             Ceiling::DoubleGable { flat_height, slope_run } => {
-                let max_run = (0.5 * r.width.min(r.length)).max(0.1);
+                // The slopes start at the main room's walls (the whole box without a bay).
+                let [mx0, my0, mx1, my1] = r.main_box_raw();
+                let max_run = (0.5 * (mx1 - mx0).min(my1 - my0)).max(0.1);
                 let dh = (flat_height - lo).max(0.0);
                 let (hi, new_run) = if tan <= 1e-4 {
                     (lo.max(1.5), max_run)
@@ -1524,7 +2466,7 @@ impl RoomDims {
                         (hi, max_run)
                     }
                 };
-                Self::double_gable(r.width, r.length, lo, hi, new_run).with_footprint(r.footprint)
+                Self::double_gable(r.width, r.length, lo, hi, new_run).with_footprint(r.footprint).with_bay(r.bay)
             }
         }
         .normalized();
@@ -1542,6 +2484,7 @@ impl RoomDims {
         };
         let next = Self::double_gable(r.width, r.length, r.height, flat_height, slope_run)
             .with_footprint(r.footprint)
+            .with_bay(r.bay)
             .normalized();
         next.is_valid().then_some(next)
     }
@@ -2864,5 +3807,433 @@ mod tests {
         }
         assert!((sum_v - full_v).abs() < 1e-11, "sum_v={sum_v} vs full_v={full_v}");
         assert!((sum_s - full_s).abs() < 1e-11, "sum_s={sum_s} vs full_s={full_s}");
+    }
+
+    #[test]
+    fn angled_bay_outline_area_walls_and_paths() {
+        // 4.5 × 6.0 m main room with a back bay: 2.4 m opening, 1.4 m front pane, 0.6 m deep.
+        let room = RoomDims::new(4.5, 6.6, 2.5).with_bay(Some(Bay::new(SlopeWall::Back)));
+        assert!(room.is_valid() && !room.is_rectangular());
+        assert_eq!(room.main_box(), [0.0, 0.0, 4.5, 6.0]);
+        let q = room.bay_outline().unwrap();
+        let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+        assert!(
+            close(q[0], [1.05, 6.0])
+                && close(q[1], [1.55, 6.6])
+                && close(q[2], [2.95, 6.6])
+                && close(q[3], [3.45, 6.0])
+        );
+        assert!((Bay::new(SlopeWall::Back).side_angle_deg() - (0.6f64).atan2(0.5).to_degrees()).abs() < 1e-9);
+        // Main room plus a trapezoid.
+        let area = 4.5 * 6.0 + 0.5 * (2.4 + 1.4) * 0.6;
+        assert!((room.floor_area() - area).abs() < 1e-9, "{}", room.floor_area());
+        assert!((room.volume() - area * 2.5).abs() < 1e-6, "{}", room.volume());
+        // Eight walls, three of them glass, two of those at an angle.
+        let segs = room.wall_segments();
+        assert_eq!(segs.len(), 8);
+        assert_eq!(segs.iter().filter(|s| s.bay).count(), 3);
+        assert_eq!(segs.iter().filter(|s| s.bay && !s.is_axis()).count(), 2);
+        let perim: f64 = segs.iter().map(|s| s.len()).sum();
+        let side = 0.5f64.hypot(0.6);
+        assert!((perim - (2.0 * 4.5 + 2.0 * 6.0 - 2.4 + 1.4 + 2.0 * side)).abs() < 1e-9);
+        // Inside: the main room and the bay; outside: beside the bay.
+        assert!(room.contains_xy(2.25, 6.5) && room.contains_xy(1.2, 6.1) && room.contains_xy(2.0, 3.0));
+        assert!(!room.contains_xy(0.5, 6.3) && !room.contains_xy(1.1, 6.5) && !room.contains_xy(4.0, 6.3));
+        // Into the bay is clear; across the corner beside it is not.
+        assert!(!room.segment_blocked_2d(2.25, 3.0, 2.25, 6.5));
+        assert!(room.contains_xy(1.7, 6.55) && room.segment_blocked_2d(0.3, 5.9, 1.7, 6.55));
+        assert!(!room.segment_blocked_2d(0.5, 6.0, 4.0, 6.0));
+        // Two re-entrant corners, where the side panes leave the wall.
+        let corners = room.inner_corners();
+        assert_eq!(corners.len(), 2);
+        assert!(corners.iter().any(|&c| close(c, q[0])) && corners.iter().any(|&c| close(c, q[3])));
+        // A ray up the middle hits the front pane.
+        let (t, seg) = room.ray_hit_wall_2d(2.25, 3.0, 0.0, 1.0).unwrap();
+        assert!((t - 3.6).abs() < 1e-9 && seg.bay && seg.is_axis());
+        // Things stay inside.
+        let p = room.clamp(Point3::new(0.4, 6.4, 1.0), 0.05);
+        assert!(room.contains_xy(p.x, p.y));
+    }
+
+    #[test]
+    fn bay_beside_a_cutout_and_on_every_wall() {
+        // Back-right L cutout and a back bay: the bay stays on the stretch of back wall left of it.
+        let room = RoomDims::new(5.0, 6.6, 2.5)
+            .with_footprint(Footprint::LShape { corner: CutoutCorner::BackRight, cut_width: 2.0, cut_length: 2.0 })
+            .with_bay(Some(Bay { opening: 2.0, front: 1.0, depth: 0.6, ..Bay::new(SlopeWall::Back) }));
+        assert!(room.is_valid());
+        assert_eq!(room.cutout_rect(), Some([3.0, 4.0, 5.0, 6.0]));
+        let q = room.bay_outline().unwrap();
+        assert!(q[0][0] >= 0.05 - 1e-9 && q[3][0] <= 3.0 - 0.05 + 1e-9, "{q:?}");
+        let area = 5.0 * 6.0 - 4.0 + 0.5 * (2.0 + 1.0) * 0.6;
+        assert!((room.floor_area() - area).abs() < 1e-9);
+        assert!((room.volume() - area * 2.5).abs() < 1e-6);
+        assert_eq!(room.inner_corners().len(), 3);
+        // On every wall, the outline closes and the area adds up.
+        for wall in SlopeWall::ALL {
+            let r = RoomDims::new(5.6, 5.6, 2.5).with_bay(Some(Bay { offset: 0.4, ..Bay::new(wall) }));
+            let area = 5.6 * 5.0 + 0.5 * (2.4 + 1.4) * 0.6;
+            assert!((r.floor_area() - area).abs() < 1e-9, "{wall:?}");
+            assert_eq!(r.wall_segments().iter().filter(|s| s.bay).count(), 3, "{wall:?}");
+            let q = r.bay_outline().unwrap();
+            let mid = [0.25 * (q[0][0] + q[1][0] + q[2][0] + q[3][0]), 0.25 * (q[0][1] + q[1][1] + q[2][1] + q[3][1])];
+            assert!(r.contains_xy(mid[0], mid[1]), "{wall:?}");
+        }
+        // A bay too deep for the room is pulled back to leave 1 m of main room.
+        let deep = RoomDims::new(4.0, 2.0, 2.5).with_bay(Some(Bay { depth: 3.0, ..Bay::new(SlopeWall::Back) }));
+        assert!((deep.normalized().bay.unwrap().depth - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bay_survives_json_and_old_files_have_none() {
+        let room = RoomDims::new(4.5, 6.6, 2.5).with_bay(Some(Bay::new(SlopeWall::Back)));
+        let json = serde_json::to_string(&room).unwrap();
+        let back: RoomDims = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, room);
+        let old: RoomDims = serde_json::from_str(r#"{"width":4.5,"length":6.0,"height":2.5}"#).unwrap();
+        assert!(old.bay.is_none() && old.is_rectangular());
+        let sparse: RoomDims = serde_json::from_str(
+            r#"{"width":4.5,"length":6.6,"height":2.5,"bay":{"wall":"Back","opening":2.4,"front":1.4,"depth":0.6}}"#,
+        )
+        .unwrap();
+        let b = sparse.bay.unwrap();
+        assert!((b.head_gap - Bay::DEFAULT_HEAD_GAP_M).abs() < 1e-12 && b.glass.sill == 0.0);
+    }
+
+    #[test]
+    fn bay_room_bass_modes_come_from_the_floor_mesh() {
+        let main = RoomDims::new(4.5, 6.0, 2.5);
+        let bay = RoomDims::new(4.5, 6.6, 2.5).with_bay(Some(Bay::new(SlopeWall::Back)));
+        let m_main = ModalModel::new(main, 200.0, 0.4, 343.0);
+        let m_bay = ModalModel::new(bay, 200.0, 0.4, 343.0);
+        assert!(m_bay.mode_count() > 0);
+        // The lowest mode along the length drops a little: the room is longer through the bay.
+        let low = |m: &ModalModel| m.modes.iter().map(|m| m.omega).filter(|&w| w > 1.0).fold(f64::INFINITY, f64::min);
+        let (f_main, f_bay) = (low(&m_main) / (2.0 * PI), low(&m_bay) / (2.0 * PI));
+        assert!(f_bay < f_main && f_bay > 343.0 / (2.0 * 6.6) - 0.5, "{f_main} {f_bay}");
+    }
+
+    /// A room with `bay` whose main room is `main` (the bounding box grows by the bay's depth).
+    fn with_bay_on(main: RoomDims, bay: Bay) -> RoomDims {
+        let [dw, dl] = bay_xy(bay.wall, 0.0, bay.depth);
+        RoomDims { width: main.width + dw, length: main.length + dl, bay: Some(bay), ..main }
+    }
+
+    /// Checks that the stored bay of `room` describes the outline it builds, that normalizing
+    /// again changes nothing and that the floor is the main room plus the bay's trapezoid.
+    fn assert_bay_matches_outline(room: RoomDims) {
+        let r = room.normalized();
+        assert_eq!(r.normalized(), r, "{room:?}");
+        let b = r.bay.unwrap();
+        let q = r.bay_outline().unwrap_or_else(|| panic!("no outline: {room:?}"));
+        let along = |p: [f64; 2]| bay_xy(b.wall, p[0], p[1])[0];
+        let (lo, hi, _, _) = r.bay_wall_line(&b);
+        assert!((along(q[3]) - along(q[0]) - b.opening).abs() < 1e-9, "{room:?} {q:?}");
+        assert!((along(q[2]) - along(q[1]) - b.front).abs() < 1e-9, "{room:?} {q:?}");
+        assert!((0.5 * (along(q[0]) + along(q[3])) - 0.5 * (lo + hi) - b.offset).abs() < 1e-9, "{room:?}");
+        let side = (along(q[1]) - along(q[0])).abs();
+        assert!((b.depth.atan2(side).to_degrees() - b.side_angle_deg()).abs() < 1e-6, "{room:?}");
+        let main = r.main_room().0.floor_area();
+        let area = main + 0.5 * (b.opening + b.front) * b.depth;
+        assert!((r.floor_area() - area).abs() < 1e-6, "{room:?} {} {area}", r.floor_area());
+        assert!(r.volume().is_finite() && r.wall_segments().iter().filter(|s| s.bay).count() == 3, "{room:?}");
+    }
+
+    #[test]
+    fn bay_beside_a_cutout_that_nearly_fills_its_wall_does_not_panic() {
+        // 3 × 3 m main room with a U notch on the bay's wall: neither stretch beside the notch
+        // holds the default opening.
+        for wall in SlopeWall::ALL {
+            let notch = Footprint::UShape { side: wall, notch_width: 1.2, notch_depth: 1.0, notch_offset: 0.5 };
+            let room = with_bay_on(RoomDims::new(3.0, 3.0, 2.5).with_footprint(notch), Bay::new(wall)).normalized();
+            assert!(room.is_valid(), "{wall:?}");
+            assert_bay_matches_outline(room);
+            let q = room.bay_outline().unwrap();
+            let mid = [0.25 * (q[0][0] + q[1][0] + q[2][0] + q[3][0]), 0.25 * (q[0][1] + q[1][1] + q[2][1] + q[3][1])];
+            assert!(room.contains_xy(mid[0], mid[1]), "{wall:?}");
+        }
+        // L cutout beside a right bay whose opening fills the 4.5 m of wall left beside it.
+        let l_room = RoomDims::new(5.0, 6.5, 2.6)
+            .with_footprint(Footprint::LShape { corner: CutoutCorner::BackRight, cut_width: 1.8, cut_length: 2.0 })
+            .with_bay(Some(Bay { opening: 4.45, front: 3.0, depth: 0.6, ..Bay::new(SlopeWall::Right) }));
+        assert_bay_matches_outline(l_room);
+        assert!((l_room.normalized().bay.unwrap().opening - 4.4).abs() < 1e-9);
+        // U notch on the front wall, front bay pushed to the left end.
+        let u_room = RoomDims::new(5.6, 6.2, 2.5)
+            .with_footprint(Footprint::UShape {
+                side: SlopeWall::Front,
+                notch_width: 1.6,
+                notch_depth: 1.0,
+                notch_offset: -1.0,
+            })
+            .with_bay(Some(Bay { offset: -3.0, ..Bay::new(SlopeWall::Front) }));
+        assert_bay_matches_outline(u_room);
+        // Every wall, cutout and size of opening and offset.
+        let mut shapes = vec![Footprint::Rectangle];
+        for corner in CutoutCorner::ALL {
+            shapes.push(Footprint::LShape { corner, cut_width: 1.8, cut_length: 2.0 });
+        }
+        for side in SlopeWall::ALL {
+            for notch_offset in [-0.7, 0.0, 0.7] {
+                shapes.push(Footprint::UShape { side, notch_width: 1.4, notch_depth: 1.2, notch_offset });
+            }
+        }
+        for wall in SlopeWall::ALL {
+            for &shape in &shapes {
+                for opening in [0.6, 1.5, 2.4, 3.9, 4.45, 20.0] {
+                    for offset in [-3.0, -1.0, -0.4, 0.0, 0.4, 1.0, 3.0] {
+                        let bay = Bay { opening, offset, front: 0.6 * opening, ..Bay::new(wall) };
+                        let main = RoomDims::gable(4.6, 5.2, 2.2, 3.4, RidgeAxis::FrontToBack).with_footprint(shape);
+                        assert_bay_matches_outline(with_bay_on(main, bay));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ceiling height at `(x, y)` integrated along `seg` with the midpoint rule, m².
+    fn numeric_wall_area(room: &RoomDims, seg: WallSegment) -> f64 {
+        let n = 20_000;
+        let (dx, dy) = (seg.x1 - seg.x0, seg.y1 - seg.y0);
+        let sum: f64 = (0..n)
+            .map(|i| {
+                let t = (i as f64 + 0.5) / n as f64;
+                room.ceiling_height_at(seg.x0 + t * dx, seg.y0 + t * dy)
+            })
+            .sum();
+        sum / n as f64 * seg.len()
+    }
+
+    #[test]
+    fn bay_keeps_the_main_room_ceiling_and_has_a_flat_one_of_its_own() {
+        let main_rooms = [
+            RoomDims::slanted(4.5, 6.0, 2.4, 3.6, SlopeWall::Back),
+            RoomDims::slanted(4.5, 6.0, 2.4, 3.6, SlopeWall::Front),
+            RoomDims::slanted(4.5, 6.0, 2.4, 3.6, SlopeWall::Left),
+            RoomDims::slanted(4.5, 6.0, 2.4, 3.6, SlopeWall::Right),
+            RoomDims::gable(4.5, 6.0, 2.4, 3.6, RidgeAxis::FrontToBack),
+            RoomDims::gable(4.5, 6.0, 2.4, 3.6, RidgeAxis::LeftToRight),
+            RoomDims::double_gable(4.5, 6.0, 2.4, 3.2, 1.0),
+        ];
+        for main in main_rooms {
+            for wall in SlopeWall::ALL {
+                let room = with_bay_on(main, Bay { offset: 0.3, ..Bay::new(wall) });
+                let [ox, oy, mx1, my1] = room.main_box();
+                assert!((mx1 - ox - 4.5).abs() < 1e-12 && (my1 - oy - 6.0).abs() < 1e-12);
+                // Over the main room (its walls, corners and centre included) nothing changes.
+                for i in 0..=18 {
+                    for j in 0..=24 {
+                        let (x, y) = (0.25 * i as f64, 0.25 * j as f64);
+                        let (h0, h1) = (main.ceiling_height_at(x, y), room.ceiling_height_at(x + ox, y + oy));
+                        assert!((h0 - h1).abs() < 1e-12, "{main:?} {wall:?} at ({x}, {y}): {h0} vs {h1}");
+                        // (Off the creases, where the slope changes.)
+                        let (x, y) = (x.min(4.4) + 0.013, y.min(5.9) + 0.029);
+                        let (g0, g1) = (main.ceiling_gradient_at(x, y), room.ceiling_gradient_at(x + ox, y + oy));
+                        assert!((g0.0 - g1.0).abs() < 1e-12 && (g0.1 - g1.1).abs() < 1e-12, "{main:?} {wall:?}");
+                    }
+                }
+                assert!((room.min_height() - main.min_height()).abs() < 1e-12);
+                assert!((room.max_height() - main.max_height()).abs() < 1e-12);
+                assert!((room.slope_angle_deg() - main.slope_angle_deg()).abs() < 1e-9, "{main:?} {wall:?}");
+                // The bay's ceiling is flat at the lowest height along the opening.
+                let q = room.bay_outline().unwrap();
+                let lowest = (0..=2000)
+                    .map(|k| {
+                        let t = k as f64 / 2000.0;
+                        let (x, y) = (q[0][0] + t * (q[3][0] - q[0][0]), q[0][1] + t * (q[3][1] - q[0][1]));
+                        main.ceiling_height_at(x - ox, y - oy)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                for (u, v) in [(0.5, 0.1), (0.5, 0.5), (0.3, 0.9), (0.7, 0.95)] {
+                    // A point `u` of the way along the opening and `v` of the way to the front.
+                    let a = [q[0][0] + u * (q[3][0] - q[0][0]), q[0][1] + u * (q[3][1] - q[0][1])];
+                    let f = [q[1][0] + u * (q[2][0] - q[1][0]), q[1][1] + u * (q[2][1] - q[1][1])];
+                    let (x, y) = (a[0] + v * (f[0] - a[0]), a[1] + v * (f[1] - a[1]));
+                    assert!(room.contains_xy(x, y));
+                    assert!((room.ceiling_height_at(x, y) - lowest).abs() < 1e-9, "{main:?} {wall:?}");
+                    assert_eq!(room.ceiling_gradient_at(x, y), (0.0, 0.0));
+                }
+                // Volume: the main room's plus the bay's floor times its height (checked on a grid).
+                let bay_area = room.floor_area() - main.floor_area();
+                assert!((room.volume() - (main.volume() + lowest * bay_area)).abs() < 1e-6, "{main:?} {wall:?}");
+                let step = 0.01;
+                let (nx, ny) = ((room.width / step).round() as usize, (room.length / step).round() as usize);
+                let mut vol = 0.0;
+                for i in 0..nx {
+                    for j in 0..ny {
+                        let (x, y) = ((i as f64 + 0.5) * step, (j as f64 + 0.5) * step);
+                        if room.contains_xy(x, y) {
+                            vol += room.ceiling_height_at(x, y) * step * step;
+                        }
+                    }
+                }
+                assert!((vol - room.volume()).abs() < 0.05, "{main:?} {wall:?}: {vol} vs {}", room.volume());
+                // Wall areas, the bay's panes included, match the ceiling along each wall.
+                for seg in room.wall_segments() {
+                    let (a, n) = (room.wall_segment_area(seg), numeric_wall_area(&room, seg));
+                    assert!((a - n).abs() < 1e-5 * seg.len().max(1.0), "{main:?} {wall:?} {seg:?}: {a} vs {n}");
+                }
+                // The ceiling's area is the main room's, the bay's and the face above the opening.
+                let header = room.bay_header().map_or(0.0, |(seg, h)| room.wall_segment_area(seg) - h * seg.len());
+                let ceiling = main.ceiling_area() + bay_area + header;
+                assert!((room.ceiling_area() - ceiling).abs() < 1e-9, "{main:?} {wall:?}");
+                // The lowest ceiling over a rectangle across the opening.
+                let a = [0.5 * (q[0][0] + q[3][0]), 0.5 * (q[0][1] + q[3][1])];
+                let (x0, y0, x1, y1) = (a[0] - 0.3, a[1] - 0.3, a[0] + 0.3, a[1] + 0.3);
+                let mut lowest_here = f64::INFINITY;
+                for i in 0..=60 {
+                    for j in 0..=60 {
+                        let (x, y) = (x0 + 0.01 * i as f64, y0 + 0.01 * j as f64);
+                        if room.contains_xy(x, y) {
+                            lowest_here = lowest_here.min(room.ceiling_height_at(x, y));
+                        }
+                    }
+                }
+                let got = room.min_ceiling_over_rect(x0, y0, x1, y1);
+                assert!((got - lowest_here).abs() < 1e-9, "{main:?} {wall:?}: {got} vs {lowest_here}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rectangle_can_lie_across_a_bay_opening() {
+        // Whether the whole rectangle is on the floor (sampled on a 5 cm grid).
+        let inside = |room: RoomDims, [x0, y0, x1, y1]: [f64; 4]| {
+            let (nx, ny) = (((x1 - x0) / 0.05).ceil() as usize, ((y1 - y0) / 0.05).ceil() as usize);
+            (0..=nx).all(|i| {
+                (0..=ny).all(|j| {
+                    let (x, y) = (x0 + (x1 - x0) * i as f64 / nx as f64, y0 + (y1 - y0) * j as f64 / ny as f64);
+                    room.contains_xy(x, y)
+                })
+            })
+        };
+        // A 1.2 m deep box bay in the back wall of a 4.5 x 6.0 m room (x 1.05..3.45, y 6.0..7.2).
+        let boxed = with_bay_on(
+            RoomDims::new(4.5, 6.0, 2.6),
+            Bay { opening: 2.4, front: 2.4, depth: 1.2, ..Bay::new(SlopeWall::Back) },
+        );
+        assert_eq!(boxed.maximal_rects().len(), 2);
+        assert_eq!(boxed.bay_bars(), vec![[1.05, 0.0, 3.45, 7.2]]);
+        // A 2.0 x 0.9 m sofa reaching 0.4 m into the bay stays where it is.
+        assert_eq!(boxed.clamp_rect(1.25, 5.5, 2.0, 0.9), (1.25, 5.5, 2.0, 0.9));
+        // One wider than the bay is moved wholly into the main room (the smaller move).
+        let (x, y, w, d) = boxed.clamp_rect(1.0, 5.5, 3.0, 0.9);
+        assert!((w, d) == (3.0, 0.9) && (x - 1.0).abs() < 1e-9 && (y - 5.1).abs() < 1e-9, "{x} {y} {w} {d}");
+        // One wholly in the main room or wholly in the bay stays where it is.
+        assert_eq!(boxed.clamp_rect(0.2, 0.3, 4.0, 1.0), (0.2, 0.3, 4.0, 1.0));
+        assert_eq!(boxed.clamp_rect(1.2, 6.2, 2.0, 0.9), (1.2, 6.2, 2.0, 0.9));
+
+        // An angled bay: across the opening within the front pane's width (x 1.55..2.95).
+        let angled = with_bay_on(RoomDims::new(4.5, 6.0, 2.6), Bay::new(SlopeWall::Back));
+        assert_eq!(angled.clamp_rect(1.6, 5.0, 1.3, 1.5), (1.6, 5.0, 1.3, 1.5));
+        // Wider than the front pane: moved until all of it is on the floor.
+        let (x, y, w, d) = angled.clamp_rect(1.2, 5.6, 2.0, 0.9);
+        assert!((w, d) == (2.0, 0.9) && inside(angled, [x, y, x + w, y + d]), "{x} {y}");
+
+        // On every wall, with and without a cutout in the way, each bar is on the floor and
+        // reaches from the front pane into the main room.
+        for wall in SlopeWall::ALL {
+            let [w, l] = bay_xy(wall, 5.0, 6.0);
+            let plain = RoomDims::new(w, l, 2.6);
+            let l_cut = |corner| Footprint::LShape { corner, cut_width: 0.45 * w, cut_length: 0.4 * l };
+            let rooms = [
+                plain,
+                plain.with_footprint(l_cut(CutoutCorner::FrontLeft)),
+                plain.with_footprint(l_cut(CutoutCorner::BackRight)),
+                plain.with_footprint(Footprint::UShape {
+                    side: wall.opposite(),
+                    notch_width: 1.0,
+                    notch_depth: 1.5,
+                    notch_offset: 0.3,
+                }),
+            ];
+            for main in rooms {
+                let room = with_bay_on(main, Bay::new(wall));
+                let bars = room.bay_bars();
+                assert!(!bars.is_empty(), "{wall:?} {main:?}");
+                let [mx0, my0, mx1, my1] = room.main_box();
+                for bar in bars {
+                    assert!(inside(room, bar), "{wall:?} {main:?} {bar:?}");
+                    // It has floor on both sides of the opening's line.
+                    let (in_main, in_bay) = match wall {
+                        SlopeWall::Front => (bar[3] > my0 + 0.1, bar[1] < my0 - 0.1),
+                        SlopeWall::Back => (bar[1] < my1 - 0.1, bar[3] > my1 + 0.1),
+                        SlopeWall::Left => (bar[2] > mx0 + 0.1, bar[0] < mx0 - 0.1),
+                        SlopeWall::Right => (bar[0] < mx1 - 0.1, bar[2] > mx1 + 0.1),
+                    };
+                    assert!(in_main && in_bay, "{wall:?} {main:?} {bar:?}");
+                }
+            }
+        }
+        // The U notch opposite the bay's front pane: one bar stops at the notch, two run past it.
+        let notched = with_bay_on(
+            RoomDims::new(5.0, 6.0, 2.6).with_footprint(Footprint::UShape {
+                side: SlopeWall::Front,
+                notch_width: 0.6,
+                notch_depth: 1.5,
+                notch_offset: 0.0,
+            }),
+            Bay::new(SlopeWall::Back),
+        );
+        let bars = notched.bay_bars();
+        assert_eq!(bars.len(), 3, "{bars:?}");
+        assert!(
+            bars.iter().any(|b| (b[1] - 1.5).abs() < 1e-9) && bars.iter().filter(|b| b[1].abs() < 1e-9).count() == 2
+        );
+    }
+
+    #[test]
+    fn bay_ceiling_planes_and_header_bound_the_room() {
+        // Gable ridge running front to back over a back bay: the ceiling is higher over the middle
+        // of the opening than at its ends, so there is a face above the opening.
+        let room = with_bay_on(RoomDims::gable(4.5, 6.0, 2.4, 3.6, RidgeAxis::FrontToBack), Bay::new(SlopeWall::Back));
+        let (seg, h) = room.bay_header().unwrap();
+        let q = room.bay_outline().unwrap();
+        assert!((h - room.ceiling_height_at(q[1][0], q[1][1])).abs() < 1e-12);
+        assert_eq!(seg.normal, [0.0, -1.0]);
+        assert!(seg.signed_dist(2.25, 3.0) > 0.0);
+        // Every point on the ceiling is on one of its planes, and on_ceiling accepts it.
+        let planes = room.ceiling_planes();
+        assert_eq!(planes.len(), 3);
+        for (x, y) in [(1.0, 1.0), (2.25, 3.0), (4.0, 5.9), (2.25, 6.3), (1.6, 6.5)] {
+            let p = [x, y, room.ceiling_height_at(x, y)];
+            assert!(planes.iter().any(|pl| pl.signed_dist(p).abs() < 1e-9), "({x}, {y})");
+            assert!(room.on_ceiling(&planes, p), "({x}, {y})");
+            assert!(!room.on_ceiling(&planes, [x, y, p[2] - 0.1]), "({x}, {y})");
+        }
+        // No face above the opening when the ceiling is level along it.
+        let level = with_bay_on(RoomDims::slanted(4.5, 6.0, 2.4, 3.6, SlopeWall::Back), Bay::new(SlopeWall::Back));
+        assert!(level.bay_header().is_none());
+        // Under a flat ceiling the bay's ceiling is the main room's plane, listed once.
+        let flat = with_bay_on(RoomDims::new(4.5, 6.0, 2.5), Bay::new(SlopeWall::Left));
+        assert_eq!(flat.ceiling_planes(), RoomDims::new(4.5, 6.0, 2.5).ceiling_planes());
+        assert!(flat.on_ceiling(&flat.ceiling_planes(), [0.3, 3.0, 2.5]));
+        // Rooms without a bay are unchanged.
+        let plain = RoomDims::gable(4.5, 6.0, 2.4, 3.6, RidgeAxis::FrontToBack);
+        assert!(plain.bay_header().is_none() && plain.ceiling_planes().len() == 2);
+    }
+
+    #[test]
+    fn angled_wall_area_under_a_double_gable_matches_integration() {
+        // Angled bay panes under a double gable (the bay's flat ceiling) ...
+        let room = RoomDims::double_gable(5.0, 5.0, 2.4, 3.2, 1.5).with_bay(Some(Bay {
+            offset: -1.0,
+            depth: 1.2,
+            front: 0.6,
+            ..Bay::new(SlopeWall::Back)
+        }));
+        for seg in room.wall_segments() {
+            let (a, n) = (room.wall_segment_area(seg), numeric_wall_area(&room, seg));
+            assert!((a - n).abs() < 1e-5, "{seg:?}: {a} vs {n}");
+        }
+        // ... and segments at an angle across the hip creases of a room without a bay.
+        let attic = RoomDims::double_gable(5.0, 4.0, 2.0, 3.0, 1.2);
+        for (x0, y0, x1, y1) in [(0.2, 3.8, 4.7, 0.3), (0.1, 0.4, 3.9, 3.7), (1.0, 0.1, 1.9, 3.9), (4.9, 1.0, 0.3, 2.5)]
+        {
+            let seg =
+                WallSegment { x0, y0, x1, y1, normal: [0.0, 0.0], side: SlopeWall::Back, is_inner: true, bay: false };
+            let (a, n) = (attic.wall_segment_area(seg), numeric_wall_area(&attic, seg));
+            assert!((a - n).abs() < 1e-5, "{seg:?}: {a} vs {n}");
+        }
     }
 }
