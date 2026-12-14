@@ -18,7 +18,9 @@ mod planner_objects;
 mod planner_sub;
 
 pub use planner_bass::{PlannerBassComponent, PlannerBassContext, SeatSpread};
-pub use planner_objects::{ObjectKind, Panel, RoomObject, SeatStyle, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M};
+pub use planner_objects::{
+    Drapes, ObjectKind, Panel, RoomObject, SeatStyle, WindowSpec, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M,
+};
 use planner_sub::{sub_align_dt, sub_align_dt_by, SubEvalMode};
 pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 
@@ -688,9 +690,18 @@ impl Layout {
         });
     }
 
+    /// The window added last, if any (a new window copies its size, glazing and drapes).
+    fn last_window(&self) -> Option<&RoomObject> {
+        self.objects.iter().rev().find(|o| o.kind == ObjectKind::Window)
+    }
+
     /// Typical footprint of a new `kind` object in this layout (width, depth), m: a sofa turns
-    /// to face the way the seat faces.
+    /// to face the way the seat faces; a window is as wide as the last one added (laid along the
+    /// back wall).
     pub fn object_size(&self, kind: ObjectKind) -> (f64, f64) {
+        if let Some(last) = self.last_window().filter(|_| kind == ObjectKind::Window) {
+            return (last.w.max(last.d), last.w.min(last.d));
+        }
         let (w, d) = kind.default_size();
         let f = self.facing();
         if kind == ObjectKind::Sofa && f.0.abs() > f.1.abs() + 0.2 {
@@ -719,7 +730,13 @@ impl Layout {
         }
         let (w, d) = self.object_size(kind);
         let (cx, cy) = self.spot_for_object(kind);
-        RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d).clamped(self.room)
+        let mut o = RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d);
+        // A new window: also the top, sill, glazing and drapes of the last one added.
+        if let Some(last) = self.last_window().filter(|_| kind == ObjectKind::Window) {
+            o.h = last.h;
+            o.window = last.window;
+        }
+        o.clamped(self.room)
     }
 
     /// Where a new `kind` object of its typical size fits: against a wall or in a corner, clear of
@@ -743,6 +760,38 @@ impl Layout {
             return c;
         }
         let (hw, hd) = (0.5 * w, 0.5 * d);
+        if kind == ObjectKind::Window {
+            // In a wall facing the back of the room, where no other window is: the back wall
+            // first, then any inner wall facing the same way (in an L or U room the back wall can
+            // be short, and the rest of it an inner wall nearer the front).
+            let mut walls: Vec<_> = room
+                .wall_segments()
+                .into_iter()
+                .filter(|s| s.side == SlopeWall::Back && s.span().1 - s.span().0 >= w)
+                .collect();
+            walls.sort_by(|a, b| b.coord().total_cmp(&a.coord()));
+            let spots: Vec<(f64, f64)> = walls
+                .iter()
+                .flat_map(|s| {
+                    let (a, b) = s.span();
+                    [0.5, 0.25, 0.75, 0.1, 0.9].map(|t| (a + hw + t * (b - a - w), s.coord() - hd))
+                })
+                .collect();
+            let free = |&(x, y): &(f64, f64)| {
+                !self.objects.iter().any(|e| {
+                    let (ex, ey) = e.centre();
+                    // A door counts where its floor area reaches this wall.
+                    let reach = if e.kind == ObjectKind::Door { 0.5 * (d + e.d) } else { 0.5 };
+                    e.kind.is_opening() && (ex - x).abs() < 0.5 * (w + e.w) && (ey - y).abs() < reach
+                })
+            };
+            return spots
+                .iter()
+                .find(|p| free(p))
+                .or(spots.first())
+                .copied()
+                .unwrap_or((0.5 * room.width, room.length - hd));
+        }
         let mut spots = vec![
             (hw, room.length - hd),
             (room.width - hw, room.length - hd),
@@ -755,6 +804,17 @@ impl Layout {
         if kind == ObjectKind::Door {
             spots.truncate(2);
             spots.extend([(hw, hd), (room.width - hw, hd)]);
+            // Not where a window is, if another corner is clear of them: a doorway cannot be
+            // where the glass is.
+            let on_a_window = |&(cx, cy): &(f64, f64)| {
+                self.objects.iter().filter(|o| o.kind == ObjectKind::Window && !o.disabled).any(|o| {
+                    let (ox, oy) = o.centre();
+                    (cx - ox).abs() < 0.5 * (w + o.w) && (cy - oy).abs() < 0.5 * (d + o.d)
+                })
+            };
+            if !spots.iter().all(on_a_window) {
+                spots.retain(|p| !on_a_window(p));
+            }
         } else {
             // Then anywhere along the side and back walls.
             for k in 1..8 {

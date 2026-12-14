@@ -25,10 +25,12 @@ pub enum ObjectKind {
     Panel10,
     /// Deep 15 cm (6") broadband / upper-bass porous acoustic panel (60 × 15 × 120 cm).
     Panel15,
+    /// A window in a wall: glass, maybe with drapes ([`WindowSpec`], [`crate::openings`]).
+    Window,
 }
 
 impl ObjectKind {
-    pub const ALL: [ObjectKind; 10] = [
+    pub const ALL: [ObjectKind; 11] = [
         ObjectKind::Bed,
         ObjectKind::Desk,
         ObjectKind::Cabinet,
@@ -39,6 +41,7 @@ impl ObjectKind {
         ObjectKind::Panel5,
         ObjectKind::Panel10,
         ObjectKind::Panel15,
+        ObjectKind::Window,
     ];
 
     /// Display name in the current [length units](crate::units): "5 cm panel" or "2″ panel".
@@ -54,6 +57,7 @@ impl ObjectKind {
             (ObjectKind::Desk, _) => "Desk",
             (ObjectKind::Cabinet, _) => "Cabinet",
             (ObjectKind::Door, _) => "Door",
+            (ObjectKind::Window, _) => "Window",
             (ObjectKind::Rug, _) => "Rug",
             (ObjectKind::Sofa, _) => "Sofa",
             (ObjectKind::Soffit, _) => "Soffit trap",
@@ -95,6 +99,11 @@ impl ObjectKind {
         matches!(self, ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15)
     }
 
+    /// Whether it is part of a wall when flush with one: a door or a window ([`crate::openings`]).
+    pub const fn is_opening(self) -> bool {
+        matches!(self, ObjectKind::Door | ObjectKind::Window)
+    }
+
     /// Typical size (along the room's width, along its length), m.
     pub const fn default_size(self) -> (f64, f64) {
         match self {
@@ -108,10 +117,12 @@ impl ObjectKind {
             ObjectKind::Panel5 => (0.60, 0.05),
             ObjectKind::Panel10 => (0.60, 0.10),
             ObjectKind::Panel15 => (0.60, 0.15),
+            ObjectKind::Window => (1.2, 0.10),
         }
     }
 
-    /// Typical height (its top above the floor), m; 0 for a door (only its swing is drawn).
+    /// Typical height (its top above the floor), m; 0 for a door (only its swing is drawn). For
+    /// a window, the top of the glass.
     pub const fn default_height(self) -> f64 {
         match self {
             ObjectKind::Bed => 0.55,
@@ -122,6 +133,7 @@ impl ObjectKind {
             ObjectKind::Sofa => 0.85,
             ObjectKind::Soffit => 2.40,
             ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 1.20,
+            ObjectKind::Window => 2.10,
         }
     }
 
@@ -130,14 +142,16 @@ impl ObjectKind {
         !matches!(self, ObjectKind::Door | ObjectKind::Rug)
     }
 
-    /// Whether speakers must stay off it (everything but a rug).
+    /// Whether speakers must stay off it (everything but a rug or a window: a speaker can stand
+    /// in front of a window).
     pub const fn blocks(self) -> bool {
-        !matches!(self, ObjectKind::Rug)
+        !matches!(self, ObjectKind::Rug | ObjectKind::Window)
     }
 
-    /// Whether the seat must stay off it (a rug or a sofa is where you sit).
+    /// Whether the seat must stay off it (a rug or a sofa is where you sit; a window is in the
+    /// wall).
     pub const fn blocks_seat(self) -> bool {
-        !matches!(self, ObjectKind::Rug | ObjectKind::Sofa)
+        !matches!(self, ObjectKind::Rug | ObjectKind::Sofa | ObjectKind::Window)
     }
 }
 
@@ -177,6 +191,55 @@ pub struct RoomObject {
     /// the room ([`crate::openings::door_hinge`]). Ignored for every other kind.
     #[serde(default)]
     pub hinge_flip: bool,
+    /// A window's glazing and drapes. Ignored for every other kind.
+    #[serde(default)]
+    pub window: WindowSpec,
+}
+
+/// What hangs over a window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Drapes {
+    #[default]
+    None,
+    /// Thin curtains (about 340 g/m², 10 oz/sq yd).
+    Light,
+    /// Heavy, lined drapes (about 610 g/m², 18 oz/sq yd).
+    Heavy,
+}
+
+impl Drapes {
+    /// From its position in the order above (as the UI numbers them: `drapes as i32`).
+    pub const fn from_index(i: i32) -> Self {
+        match i {
+            1 => Drapes::Light,
+            2 => Drapes::Heavy,
+            _ => Drapes::None,
+        }
+    }
+}
+
+/// A window's glazing and drapes ([`crate::openings::window_material`]).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowSpec {
+    /// Double glazing (two panes with an air gap) instead of a single pane.
+    pub double: bool,
+    pub drapes: Drapes,
+    /// The drapes are drawn across the glass (otherwise gathered at the sides).
+    pub drapes_closed: bool,
+    /// Height of the bottom of the glass above the floor, m (0 for a glass door).
+    pub sill: f64,
+}
+
+impl WindowSpec {
+    /// Single glazing, no drapes, a 0.9 m sill.
+    pub const DEFAULT: Self = Self { double: false, drapes: Drapes::None, drapes_closed: false, sill: 0.9 };
+}
+
+impl Default for WindowSpec {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
 /// Lowest and highest height an object can be given, m.
@@ -204,6 +267,7 @@ impl RoomObject {
             side_wall: false,
             double_door: false,
             hinge_flip: false,
+            window: WindowSpec::DEFAULT,
         }
     }
 
