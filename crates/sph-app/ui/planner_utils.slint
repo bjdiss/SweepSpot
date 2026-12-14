@@ -1,6 +1,6 @@
 // Shared formatting helpers and small visual primitives for the Room planner.
 
-import { Theme, Overline, InfoTip, TipArea, ElideText } from "widgets.slint";
+import { Theme, Overline, InfoTip, TipArea, ElideText, Segmented } from "widgets.slint";
 
 export global PlannerFmt {
     // Clamp `v` into `[lo, hi]`.
@@ -118,6 +118,43 @@ export component ToggleRow inherits HorizontalLayout {
             tip: root.tip;
             toggled => { root.toggled(); }
         }
+    }
+}
+
+// The glazing and drapes of a window: double glazing, the drapes and,
+// with drapes, whether they are drawn across the glass.
+export component GlazingDrapes inherits VerticalLayout {
+    in property <bool> double-glazed;
+    in property <int> drapes;
+    in property <bool> drapes-closed;
+    callback double-glazed-toggled();
+    callback drapes-chosen(int);
+    callback drapes-closed-toggled();
+    spacing: 6px;
+    ToggleRow {
+        label: "Double glazing";
+        tip: "Two panes with an air gap. A single pane flexes more and soaks up more bass.";
+        checked: root.double-glazed;
+        toggled => { root.double-glazed-toggled(); }
+    }
+    Segmented {
+        small: true;
+        items: ["No drapes", "Light", "Heavy"];
+        tips: [
+            "Bare glass",
+            "Thin curtains (about 340 g/m², 10 oz/sq yd): a little treble absorption",
+            "Heavy, lined drapes (about 610 g/m², 18 oz/sq yd): absorb much of the mids and treble when closed"
+        ];
+        current: root.drapes;
+        changed(i) => { root.drapes-chosen(i); }
+    }
+    if root.drapes != 0: ToggleRow {
+        label: "Drapes closed";
+        note: root.drapes-closed ? "Drawn across the glass" : "Gathered at the sides";
+        note-tip: "Closed: the fabric covers the glass. Open: taken to cover a quarter of it (an estimate).";
+        tip: "Draw the drapes across the glass or open them.";
+        checked: root.drapes-closed;
+        toggled => { root.drapes-closed-toggled(); }
     }
 }
 

@@ -602,7 +602,7 @@ export component PlannerControls inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             InfoTip {
-                                text: "Furniture shapes the 3D acoustics above the bass: reflections, decay time and shadows (with its height). Auto-place keeps the speakers and the seat off beds, desks, cabinets and a door's swing; a rug can go under them.\n\nFurniture does not change the bass prediction (too small for bass wavelengths); Room sound covers that. Drag to move; click to type the exact size.";
+                                text: "Furniture shapes the 3D acoustics above the bass: reflections, decay time and shadows (with its height). Auto-place keeps the speakers and the seat off beds, desks, cabinets and a door's swing; a rug can go under them.\n\nFurniture does not change the bass prediction (too small for bass wavelengths); Room sound covers that. A window in a wall does: its glass adds some bass damping. Speakers and the seat can stand in front of a window. Drag to move; click to type the exact size.";
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
@@ -660,6 +660,19 @@ export component PlannerControls inherits Rectangle {
                             tip: "Add a sofa (" + Planner.object-sizes[5] + ") under the seat: it soaks up sound and shortens the echo";
                             clicked => { Planner.add-object(5); }
                         }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        PresetChip {
+                            compact: true;
+                            horizontal-stretch: 1;
+                            preferred-width: 10px;
+                            text: "Window";
+                            tip: "Add a window (" + Planner.object-sizes[10] + ") in the back wall: glass soaks up some bass, drapes the mids and treble";
+                            clicked => { Planner.add-object(10); }
+                        }
+                        Rectangle { horizontal-stretch: 1; preferred-width: 10px; }
+                        Rectangle { horizontal-stretch: 1; preferred-width: 10px; }
                     }
 
                     PlannerTreatmentPicker { }

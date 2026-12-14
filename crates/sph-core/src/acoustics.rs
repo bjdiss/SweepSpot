@@ -9,9 +9,9 @@
 //! at the ears, a tall cabinet can stand in the way of the direct sound.
 //!
 //! The scene is the room box with its surfaces split by material (rugs are patches of the
-//! floor, [`Panel`]s patches of the walls) and the furniture as boxes (a desk is its top),
-//! each with octave-band absorption and a scattering coefficient. On it, per main speaker
-//! (subwoofers only play bass):
+//! floor, [`Panel`]s, doorways and window glass patches of the walls) and the furniture as
+//! boxes (a desk is its top), each with octave-band absorption and a scattering coefficient. On
+//! it, per main speaker (subwoofers only play bass):
 //!
 //! - **direct sound**, exact, with the speaker's directivity (aimed at the seat) and, when an
 //!   object is in the way, diffraction over or around it (Maekawa's barrier formula on the
@@ -24,8 +24,9 @@
 //!   reverberation time (T20, Schroeder integration), early decay time, clarity (C50, C80) and
 //!   direct-to-reverberant ratio.
 //!
-//! What isn't drawn (curtains, shelves, cushions, people) is the planner's *Room sound*
-//! setting ([`Liveliness`]), added as an equivalent absorption spread through the volume.
+//! What isn't drawn (curtains away from a drawn window, shelves, cushions, people) is the
+//! planner's *Room sound* setting ([`Liveliness`]), added as an equivalent absorption spread
+//! through the volume.
 //! Sabine/Eyring estimates from the same surfaces are kept as a check and for "what if"
 //! suggestions. Like any geometric model this ignores wave effects above the Schroeder
 //! frequency except the diffraction of the direct sound; it is a planning aid, accurate to a
@@ -99,6 +100,66 @@ pub const DOOR: Material = Material { name: "Door", alpha: [0.14, 0.10, 0.06, 0.
 /// the sabin).
 pub const OPEN_DOORWAY: Material =
     Material { name: "Open doorway", alpha: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0], scattering: 0.0 };
+/// Single glazing: "ordinary window glass" in the absorption tables of sengpielaudio.com
+/// ("Absorption coefficients") and the MTSU reverberation notes (w1.mtsu.edu, reverb_2).
+/// Published values for glass disagree: pyroomacoustics' `glass_window` has 0.10 at 125 Hz.
+pub const GLASS_SINGLE: Bands = [0.35, 0.25, 0.18, 0.12, 0.07, 0.04];
+/// Double glazing, 2–3 mm panes, > 30 mm gap: pyroomacoustics materials database
+/// (`double_glazing_30mm`, Glazing).
+pub const GLASS_DOUBLE: Bands = [0.15, 0.05, 0.03, 0.03, 0.02, 0.02];
+/// Light drapes: 10 oz/sq yd (340 g/m²) molleton, sengpielaudio.com absorption table.
+pub const DRAPES_LIGHT: Bands = [0.03, 0.04, 0.11, 0.17, 0.24, 0.35];
+/// Heavy drapes: 18 oz/sq yd (610 g/m²), MTSU reverberation notes and sengpielaudio.com.
+pub const DRAPES_HEAVY: Bands = [0.14, 0.35, 0.55, 0.72, 0.70, 0.65];
+/// Share of a window that open drapes, gathered at the sides, still cover (an estimate).
+pub const OPEN_DRAPES_SHARE: f64 = 0.25;
+
+/// Drapes drawn across glass: what the fabric does not absorb reaches the glass (an
+/// approximation: `1 − (1 − α_glass)(1 − α_drapes)`).
+const fn layered(glass: Bands, drapes: Bands) -> Bands {
+    let mut out = [0.0; NB];
+    let mut i = 0;
+    while i < NB {
+        out[i] = 1.0 - (1.0 - glass[i]) * (1.0 - drapes[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Drapes gathered at the sides: they cover [`OPEN_DRAPES_SHARE`] of the window.
+const fn gathered(glass: Bands, drapes: Bands) -> Bands {
+    let covered = layered(glass, drapes);
+    let mut out = [0.0; NB];
+    let mut i = 0;
+    while i < NB {
+        out[i] = (1.0 - OPEN_DRAPES_SHARE) * glass[i] + OPEN_DRAPES_SHARE * covered[i];
+        i += 1;
+    }
+    out
+}
+
+const fn window_mat(name: &'static str, alpha: Bands, scattering: f64) -> Material {
+    Material { name, alpha, scattering }
+}
+
+/// Window materials by `[double glazing][drapes]`, drapes in the order none, light open, light
+/// closed, heavy open, heavy closed.
+pub const WINDOWS: [[Material; 5]; 2] = [
+    [
+        window_mat("Window", GLASS_SINGLE, 0.05),
+        window_mat("Window, light drapes open", gathered(GLASS_SINGLE, DRAPES_LIGHT), 0.05),
+        window_mat("Window, light drapes closed", layered(GLASS_SINGLE, DRAPES_LIGHT), 0.10),
+        window_mat("Window, heavy drapes open", gathered(GLASS_SINGLE, DRAPES_HEAVY), 0.05),
+        window_mat("Window, heavy drapes closed", layered(GLASS_SINGLE, DRAPES_HEAVY), 0.10),
+    ],
+    [
+        window_mat("Double-glazed window", GLASS_DOUBLE, 0.05),
+        window_mat("Double-glazed window, light drapes open", gathered(GLASS_DOUBLE, DRAPES_LIGHT), 0.05),
+        window_mat("Double-glazed window, light drapes closed", layered(GLASS_DOUBLE, DRAPES_LIGHT), 0.10),
+        window_mat("Double-glazed window, heavy drapes open", gathered(GLASS_DOUBLE, DRAPES_HEAVY), 0.05),
+        window_mat("Double-glazed window, heavy drapes closed", layered(GLASS_DOUBLE, DRAPES_HEAVY), 0.10),
+    ],
+];
 /// 5 cm mineral-wool / foam panels.
 pub const PANELS: Material =
     Material { name: "Absorbing panels", alpha: [0.20, 0.60, 0.95, 0.98, 0.95, 0.92], scattering: 0.10 };
@@ -123,13 +184,13 @@ pub fn object_material(kind: ObjectKind) -> Option<&'static Material> {
         ObjectKind::Cabinet => Some(&CABINET),
         ObjectKind::Sofa => Some(&SOFA),
         ObjectKind::Rug => Some(&RUG),
-        ObjectKind::Door => None,
+        ObjectKind::Door | ObjectKind::Window => None,
         ObjectKind::Soffit | ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => unreachable!(),
     }
 }
 
-/// Equivalent absorption per m³ of room volume of what the plan doesn't draw (curtains,
-/// shelves, cushions, people…) for each *Room sound* setting, m²/m³.
+/// Equivalent absorption per m³ of room volume of what the plan doesn't draw (curtains away
+/// from a drawn window, shelves, cushions, people…) for each *Room sound* setting, m²/m³.
 pub const fn furnishings_per_m3(l: Liveliness) -> Bands {
     match l {
         Liveliness::Bare => [0.01, 0.02, 0.03, 0.03, 0.03, 0.03],
@@ -296,12 +357,12 @@ fn clip_2d(a: V3, b: V3, lo: V3, hi: V3) -> Option<(f64, f64)> {
 }
 
 /// 3D bounding box `(lo, hi)` of a furniture or treatment object that interacts with sound
-/// (`None` for rugs and doors, but for the leaf of an open single door).
+/// (`None` for rugs, windows and doors, but for the leaf of an open single door).
 pub(crate) fn obstacle_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3])> {
     if o.kind == ObjectKind::Door {
         return crate::openings::door_leaf_box(room, o);
     }
-    if o.disabled || o.kind == ObjectKind::Rug {
+    if o.disabled || matches!(o.kind, ObjectKind::Rug | ObjectKind::Window) {
         return None;
     }
     if o.kind.is_treatment() {
@@ -513,9 +574,12 @@ impl Scene {
                 continue;
             }
             let o = o.clamped(room);
-            // A door on a wall: its doorway, the leaf or an opening (`crate::openings`).
-            if let Some((lo, hi)) = crate::openings::doorway_box(room, &o) {
-                obstacles.push(Obstacle { lo, hi, mat: crate::openings::door_material(&o), object: k });
+            // A door or window in a wall: a patch of its doorway (closed, or an opening) or of its
+            // glass with its drapes (`crate::openings`).
+            if let Some(((lo, hi), mat)) =
+                crate::openings::opening_box(room, &o).zip(crate::openings::opening_material(&o))
+            {
+                obstacles.push(Obstacle { lo, hi, mat, object: k });
                 // An open single door's leaf stands in the room.
                 if let Some((lo, hi)) = crate::openings::door_leaf_box(room, &o) {
                     obstacles.push(Obstacle { lo, hi, mat: &DOOR, object: k });
@@ -1599,10 +1663,10 @@ fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
     let mut worst: Option<&EarlyReflection> = None;
     for s in &a.speakers {
         for r in &s.reflections {
-            let is_treatment = matches!(r.surface, Surface::Object { index, .. }
-                if layout.objects.get(index).is_some_and(|o| o.kind.is_treatment() || o.kind == ObjectKind::Door));
+            let not_furniture = matches!(r.surface, Surface::Object { index, .. }
+                if layout.objects.get(index).is_some_and(|o| o.kind.is_treatment() || o.kind.is_opening()));
             if matches!(r.surface, Surface::Object { .. })
-                && !is_treatment
+                && !not_furniture
                 && r.delay_ms < 15.0
                 && r.level_db[B2K] > -8.0
                 && worst.is_none_or(|w| r.level_db[B2K] > w.level_db[B2K])

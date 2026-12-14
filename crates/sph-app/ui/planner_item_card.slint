@@ -4,7 +4,7 @@
 
 import { Theme, Icons, TipArea, InfoTip, ElideText, Segmented } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
-import { PlannerToggle, ToggleRow } from "planner_utils.slint";
+import { PlannerToggle, ToggleRow, GlazingDrapes } from "planner_utils.slint";
 import { SubTunePanel } from "sub_controls.slint";
 
 component PropField inherits VerticalLayout {
@@ -518,8 +518,10 @@ export component PlannerItemCard inherits Rectangle {
                 opacity: root.card.disabled ? 0.62 : 1.0;
                 PropField {
                     horizontal-stretch: 1;
-                    label: "HEIGHT";
-                    tip: "Height of its top above the floor (Enter to apply; supports math like 90cm or 36in)";
+                    label: root.card.is-window ? "TOP" : "HEIGHT";
+                    tip: root.card.is-window
+                        ? "Height of the top of the glass above the floor; the glass runs from the sill up to here (Enter to apply; supports math like 210cm or 84in)"
+                        : "Height of its top above the floor (Enter to apply; supports math like 90cm or 36in)";
                     value: root.card.height-text;
                     dimmed: root.card.disabled;
                     commit => { Planner.item-height-entered(root.card.item-index, self.text); }
@@ -640,6 +642,27 @@ export component PlannerItemCard inherits Rectangle {
                 label: "Flip hinge";
                 tip: "Hinge the door at the other end of its doorway (it then opens against the other side)";
                 clicked => { Planner.item-flip-hinge(root.card.item-index); }
+            }
+
+            // Window: sill, glazing and drapes.
+            if root.card.is-window: VerticalLayout {
+                spacing: 6px;
+                opacity: root.card.disabled ? 0.62 : 1.0;
+                PropField {
+                    label: "SILL";
+                    tip: "Height of the bottom of the glass above the floor; 0 for a glass door (Enter to apply; supports units like 90cm or 36in)";
+                    value: root.card.sill-text;
+                    dimmed: root.card.disabled;
+                    commit => { Planner.item-sill-entered(root.card.item-index, self.text); }
+                }
+                GlazingDrapes {
+                    double-glazed: root.card.double-glazed;
+                    drapes: root.card.drapes;
+                    drapes-closed: root.card.drapes-closed;
+                    double-glazed-toggled => { Planner.item-toggle-double-glazed(root.card.item-index); }
+                    drapes-chosen(i) => { Planner.item-drapes-chosen(root.card.item-index, i); }
+                    drapes-closed-toggled => { Planner.item-toggle-drapes-closed(root.card.item-index); }
+                }
             }
 
             // Pin toggle (Seat & Speakers).

@@ -1,4 +1,8 @@
-//! Doors as part of the wall: the leaf when closed, an opening into the next room when open.
+//! Doors and windows as part of the wall.
+//!
+//! ## Doors
+//!
+//! The leaf when closed, an opening into the next room when open.
 //!
 //! A [`ObjectKind::Door`] is drawn as the floor its swing needs. Its doorway is the edge of that
 //! area on the nearest wall it is flush with along its whole width ([`door_wall`]); a door in a
@@ -18,9 +22,18 @@
 //!   of the sabin) at every frequency. That is an upper bound in the bass: a doorway reflects
 //!   part of a long wavelength, and the room next door couples to this one, changing its modes,
 //!   which this model does not do. The planner says so in a tip.
+//!
+//! ## Windows
+//!
+//! A [`ObjectKind::Window`] is drawn as a thin strip along a wall (along the front or back wall
+//! when it is wider than deep, along a side wall otherwise) and counts when it is flush with that
+//! wall along its whole width, on one stretch of wall, as a doorway must be. Its glass is a patch
+//! on the wall from the sill ([`WindowSpec::sill`]) to the top of the glass
+//! ([`RoomObject::height`]), handled like a doorway, of the material for its glazing and drapes
+//! ([`window_material`], [`crate::acoustics::WINDOWS`]).
 
-use crate::acoustics::{Bands, Material, BANDS_HZ, DOOR, NB, OPEN_DOORWAY, WALLS};
-use crate::planner::{ObjectKind, RoomObject, Wall};
+use crate::acoustics::{Bands, Material, BANDS_HZ, DOOR, NB, OPEN_DOORWAY, WALLS, WINDOWS};
+use crate::planner::{ObjectKind, RoomObject, Wall, WindowSpec};
 use crate::room::{RoomDims, SlopeWall};
 use crate::treatment::WALL_FLUSH_M;
 
@@ -29,12 +42,18 @@ pub const DOOR_HEIGHT_M: f64 = 2.0;
 /// Thickness of the patch that stands for the doorway in the 3D scene, m.
 const PATCH_DEPTH_M: f64 = 0.02;
 
-/// How far a doorway's ends may reach past the ends of the wall segment it is on, m.
+/// How far under the ceiling the top of a window's glass stops, m.
+pub const GLASS_CEILING_GAP_M: f64 = 0.02;
+
+/// Least height of a window's glass, from its sill to its top, m.
+pub const MIN_GLASS_M: f64 = 0.1;
+
+/// How far the ends of a doorway or window may reach past the ends of its wall segment, m.
 const ALONG_WALL_TOL_M: f64 = 0.01;
 
-/// For each side `[left, right, front, back]` of the clamped door `c`, the span `(lo, hi)` along
-/// the wall of the wall segment that edge lies on: flush with it, and with both ends of the edge
-/// on that one segment (to within [`ALONG_WALL_TOL_M`]). `None` where the edge is on no wall, or
+/// For each side `[left, right, front, back]` of the clamped door or window `c`, the span
+/// `(lo, hi)` along the wall of the wall segment that edge lies on: flush with it, and with both
+/// ends of the edge on that one segment (to within [`ALONG_WALL_TOL_M`]). `None` where the edge is on no wall, or
 /// runs past the end of its wall (past an inner corner of an L or U room, for example).
 fn wall_spans(room: RoomDims, c: &RoomObject) -> [Option<(f64, f64)>; 4] {
     let (x1, y1) = (c.x + c.w, c.y + c.d);
@@ -55,24 +74,44 @@ fn wall_spans(room: RoomDims, c: &RoomObject) -> [Option<(f64, f64)>; 4] {
     spans
 }
 
-/// The wall a door stands against, whether or not it is disabled: a side wall or the front or
-/// back wall whose one segment its swing area is flush with along the area's whole edge, the one
-/// for the door's half of the room first (left in the left half, front in the front half), then
-/// the other (an inner wall of an L or U room can face either way from either half). In a corner,
-/// where it is flush with a side wall and the front or back wall, [`RoomObject::side_wall`] picks.
-pub fn standing_wall(room: RoomDims, o: &RoomObject) -> Option<Wall> {
-    if o.kind != ObjectKind::Door {
-        return None;
-    }
+/// The side wall and the front or back wall the clamped `o` is flush with along its whole edge,
+/// on one stretch of wall ([`wall_spans`]), if any: of each pair, the one for its half of the room
+/// first (left in the left half, front in the front half), then the other (an inner wall of an L
+/// or U room can face either way from either half).
+fn near_walls(room: RoomDims, o: &RoomObject) -> (Option<Wall>, Option<Wall>) {
     let c = o.clamped(room);
     let (cx, cy) = c.centre();
     let spans = wall_spans(room, &c);
-    // Of a pair of facing walls, the first the door is flush with.
+    // Of a pair of facing walls, the first `o` is flush with.
     let pick =
         |first: (usize, Wall), then: (usize, Wall)| spans[first.0].map(|_| first.1).or(spans[then.0].map(|_| then.1));
     let (left, right, front, back) = ((0, Wall::Left), (1, Wall::Right), (2, Wall::Front), (3, Wall::Back));
     let side = if cx > 0.5 * room.width { pick(right, left) } else { pick(left, right) };
     let end = if cy > 0.5 * room.length { pick(back, front) } else { pick(front, back) };
+    (side, end)
+}
+
+/// 3D box `(lo, hi)` of the patch the clamped `c` makes in `wall`, from `z0` up to `z1`.
+fn wall_patch(c: &RoomObject, wall: Wall, z0: f64, z1: f64) -> ([f64; 3], [f64; 3]) {
+    let (x1, y1) = (c.x + c.w, c.y + c.d);
+    let (lo, hi) = match wall {
+        Wall::Left => ([c.x, c.y], [c.x + PATCH_DEPTH_M, y1]),
+        Wall::Right => ([x1 - PATCH_DEPTH_M, c.y], [x1, y1]),
+        Wall::Front => ([c.x, c.y], [x1, c.y + PATCH_DEPTH_M]),
+        Wall::Back => ([c.x, y1 - PATCH_DEPTH_M], [x1, y1]),
+    };
+    ([lo[0], lo[1], z0], [hi[0], hi[1], z1])
+}
+
+/// The wall a door stands against, whether or not it is disabled: of the walls its swing area is
+/// flush with along its whole width ([`near_walls`]), the side wall or the front or back wall. In
+/// a corner, where it is flush with a side wall and the front or back wall,
+/// [`RoomObject::side_wall`] picks.
+pub fn standing_wall(room: RoomDims, o: &RoomObject) -> Option<Wall> {
+    if o.kind != ObjectKind::Door {
+        return None;
+    }
+    let (side, end) = near_walls(room, o);
     if o.side_wall {
         side.or(end)
     } else {
@@ -209,15 +248,7 @@ pub fn door_leaf_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 
 pub fn doorway_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3])> {
     let wall = door_wall(room, o)?;
     let c = o.clamped(room);
-    let top = door_top(room, &c);
-    let (x1, y1) = (c.x + c.w, c.y + c.d);
-    let (lo, hi) = match wall {
-        Wall::Left => ([c.x, c.y], [c.x + PATCH_DEPTH_M, y1]),
-        Wall::Right => ([x1 - PATCH_DEPTH_M, c.y], [x1, y1]),
-        Wall::Front => ([c.x, c.y], [x1, c.y + PATCH_DEPTH_M]),
-        Wall::Back => ([c.x, y1 - PATCH_DEPTH_M], [x1, y1]),
-    };
-    Some(([lo[0], lo[1], 0.0], [hi[0], hi[1], top]))
+    Some(wall_patch(&c, wall, 0.0, door_top(room, &c)))
 }
 
 /// Whether `(x, y, z)` on `wall` lies in the doorway of an open door in `objects`: there is no
@@ -254,13 +285,77 @@ pub fn band_alpha(alpha: &Bands, f_hz: f64) -> f64 {
     alpha[NB - 1]
 }
 
-/// Low-frequency absorption a doorway adds to the room at `f_hz`: its own minus that of the
-/// wall it replaces (the wall's share is already in the room's damping).
-pub fn doorway_lf_alpha(o: &RoomObject, f_hz: f64) -> f64 {
-    if o.kind != ObjectKind::Door {
-        return 0.0;
+/// The material of a window with `spec`'s glazing and drapes.
+pub fn window_material(spec: &WindowSpec) -> &'static Material {
+    // Bare, then light open and closed, then heavy open and closed (the order of `WINDOWS`).
+    let drapes = (2 * spec.drapes as usize).saturating_sub(usize::from(!spec.drapes_closed));
+    &WINDOWS[usize::from(spec.double)][drapes]
+}
+
+/// The wall a window is in, if it is flush with one ([`near_walls`]): the front or back wall when
+/// it is wider than deep, a side wall otherwise.
+pub fn window_wall(room: RoomDims, o: &RoomObject) -> Option<Wall> {
+    if o.kind != ObjectKind::Window || o.disabled {
+        return None;
     }
-    (band_alpha(&door_material(o).alpha, f_hz) - band_alpha(&WALLS.alpha, f_hz)).max(0.0)
+    let (side, end) = near_walls(room, o);
+    let c = o.clamped(room);
+    if c.w >= c.d {
+        end
+    } else {
+        side
+    }
+}
+
+/// Bottom and top of a window's glass in `room`, m.
+pub fn window_z(room: RoomDims, o: &RoomObject) -> (f64, f64) {
+    let c = o.clamped(room);
+    let ceil = room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d) - GLASS_CEILING_GAP_M;
+    let top = c.height().min(ceil).max(0.2);
+    let sill = if o.window.sill.is_finite() { o.window.sill } else { WindowSpec::DEFAULT.sill };
+    (sill.clamp(0.0, top - MIN_GLASS_M), top)
+}
+
+/// 3D box `(lo, hi)` of a window's glass on its wall, or `None` if it is not on a wall.
+pub fn window_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3])> {
+    let wall = window_wall(room, o)?;
+    let (z0, z1) = window_z(room, o);
+    Some(wall_patch(&o.clamped(room), wall, z0, z1))
+}
+
+/// The patch a door or window makes in its wall, or `None` for anything else or one that is not
+/// on a wall.
+pub fn opening_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3])> {
+    match o.kind {
+        ObjectKind::Door => doorway_box(room, o),
+        ObjectKind::Window => window_box(room, o),
+        _ => None,
+    }
+}
+
+/// Low-frequency absorption a door or window adds to the room at `f_hz`: its own minus that of
+/// the wall it replaces (the wall's share is already in the room's damping).
+pub fn opening_lf_alpha(o: &RoomObject, f_hz: f64) -> f64 {
+    opening_material(o).map_or(0.0, |m| (band_alpha(&m.alpha, f_hz) - band_alpha(&WALLS.alpha, f_hz)).max(0.0))
+}
+
+/// The material of a door's doorway or a window's glass, or `None` for anything else.
+pub fn opening_material(o: &RoomObject) -> Option<&'static Material> {
+    match o.kind {
+        ObjectKind::Door => Some(door_material(o)),
+        ObjectKind::Window => Some(window_material(&o.window)),
+        _ => None,
+    }
+}
+
+/// What a door or window on a wall adds to the room's absorption over the wall it replaces, per
+/// band, as m² of open window (negative where it reflects more than the wall); `None` for
+/// anything else or one that is not on a wall.
+pub fn opening_absorption(room: RoomDims, o: &RoomObject) -> Option<Bands> {
+    let (lo, hi) = opening_box(room, o)?;
+    let mat = opening_material(o)?;
+    let area = (hi[0] - lo[0]).max(hi[1] - lo[1]) * (hi[2] - lo[2]);
+    Some(std::array::from_fn(|b| area * (mat.alpha[b] - WALLS.alpha[b])))
 }
 
 /// Whether any active, wall-mounted door in `objects` stands open.
@@ -271,6 +366,7 @@ pub fn any_open_door(room: RoomDims, objects: &[RoomObject]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::planner::Drapes;
 
     fn door_at(room: RoomDims, x: f64, y: f64, open: bool) -> RoomObject {
         let mut o = RoomObject::new(ObjectKind::Door, x, y);
@@ -385,9 +481,9 @@ mod tests {
         let closed = door_at(room, 0.45, 5.55, false);
         let open = door_at(room, 0.45, 5.55, true);
         for f in [40.0, 125.0, 1000.0] {
-            assert!(doorway_lf_alpha(&open, f) > doorway_lf_alpha(&closed, f));
+            assert!(opening_lf_alpha(&open, f) > opening_lf_alpha(&closed, f));
         }
-        assert!((doorway_lf_alpha(&open, 60.0) - (1.0 - WALLS.alpha[0])).abs() < 1e-9);
+        assert!((opening_lf_alpha(&open, 60.0) - (1.0 - WALLS.alpha[0])).abs() < 1e-9);
         assert!(any_open_door(room, &[open]));
     }
 
@@ -563,6 +659,205 @@ mod tests {
         // The 3D model and the planner's blocked-path check see the leaf, and only the leaf.
         assert_eq!(crate::acoustics::obstacle_box(room, &d), door_leaf_box(room, &d));
         assert!(crate::acoustics::obstacle_box(room, &double).is_none());
+    }
+
+    fn window_at(room: RoomDims, x: f64, y: f64, spec: WindowSpec) -> RoomObject {
+        let mut o = RoomObject::new(ObjectKind::Window, x, y);
+        o.window = spec;
+        o.clamped(room)
+    }
+
+    #[test]
+    fn window_sits_in_the_wall_it_runs_along() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let back = window_at(room, 2.25, 6.0 - 0.05, WindowSpec::DEFAULT);
+        assert_eq!(window_wall(room, &back), Some(Wall::Back));
+        let (lo, hi) = window_box(room, &back).unwrap();
+        assert!((lo[2] - 0.9).abs() < 1e-9 && (hi[2] - 2.1).abs() < 1e-9 && (hi[1] - 6.0).abs() < 1e-9);
+        // Turned to run front to back, against the left wall.
+        let mut left = back;
+        (left.w, left.d, left.x, left.y) = (back.d, back.w, 0.0, 2.0);
+        assert_eq!(window_wall(room, &left), Some(Wall::Left));
+        // Away from the walls it is not part of one.
+        let middle = window_at(room, 2.25, 3.0, WindowSpec::DEFAULT);
+        assert_eq!(window_wall(room, &middle), None);
+        // A glass door: the sill can be the floor.
+        let door = window_at(room, 2.25, 0.05, WindowSpec { sill: 0.0, ..WindowSpec::DEFAULT });
+        assert_eq!(window_box(room, &door).unwrap().0[2], 0.0);
+    }
+
+    #[test]
+    fn windows_on_the_inner_walls_of_an_l_room() {
+        use crate::room::{CutoutCorner, Footprint};
+        // Each inner wall is in the half of the room the opposite outer wall is in.
+        let room = RoomDims::new(6.0, 8.0, 2.6).with_footprint(Footprint::LShape {
+            corner: CutoutCorner::FrontLeft,
+            cut_width: 3.5,
+            cut_length: 5.0,
+        });
+        let across = window_at(room, 1.75, 5.05, WindowSpec::DEFAULT);
+        assert_eq!(window_wall(room, &across), Some(Wall::Front));
+        assert!((window_box(room, &across).unwrap().0[1] - 5.0).abs() < 1e-9);
+        let mut along = across;
+        (along.w, along.d, along.x, along.y) = (across.d, across.w, 3.5, 1.4);
+        assert_eq!(window_wall(room, &along), Some(Wall::Left));
+        assert!((window_box(room, &along).unwrap().0[0] - 3.5).abs() < 1e-9);
+        // Like a doorway, a window must lie on one stretch of wall: x 3.0 to 4.2 runs past the
+        // inner corner at x = 3.5, so part of it would be over open floor.
+        let past = window_at(room, 3.6, 5.05, WindowSpec::DEFAULT);
+        assert_eq!(window_wall(room, &past), None);
+        assert!(window_box(room, &past).is_none());
+    }
+
+    #[test]
+    fn new_windows_in_an_l_room_go_side_by_side_in_walls_facing_the_back() {
+        use crate::planner::{Layout, LayoutPreset};
+        use crate::room::{CutoutCorner, Footprint};
+        // The back wall is 2.5 m long; the rest of the back is an inner wall at y = 5.
+        let room = RoomDims::new(6.0, 8.0, 2.6).with_footprint(Footprint::LShape {
+            corner: CutoutCorner::BackRight,
+            cut_width: 3.5,
+            cut_length: 3.0,
+        });
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let first = lay.new_object(ObjectKind::Window);
+        lay.objects.push(first);
+        let second = lay.new_object(ObjectKind::Window);
+        assert_eq!(window_wall(room, &first), Some(Wall::Back));
+        assert_eq!(window_wall(room, &second), Some(Wall::Back));
+        assert!((first.y + first.d - 8.0).abs() < 1e-9 && first.x + first.w <= 2.5 + 1e-9);
+        assert!((second.y + second.d - 5.0).abs() < 1e-9 && second.x >= 2.5 - 1e-9);
+    }
+
+    #[test]
+    fn window_materials_follow_glazing_and_drapes() {
+        let spec = |double, drapes, drapes_closed| WindowSpec { double, drapes, drapes_closed, sill: 0.9 };
+        let single = window_material(&spec(false, Drapes::None, false));
+        let double = window_material(&spec(true, Drapes::None, false));
+        assert_eq!(single.alpha, crate::acoustics::GLASS_SINGLE);
+        assert_eq!(double.alpha, crate::acoustics::GLASS_DOUBLE);
+        let heavy_open = window_material(&spec(false, Drapes::Heavy, false));
+        let heavy_shut = window_material(&spec(false, Drapes::Heavy, true));
+        let light_shut = window_material(&spec(false, Drapes::Light, true));
+        for b in 0..6 {
+            assert!(single.alpha[b] <= heavy_open.alpha[b] && heavy_open.alpha[b] <= heavy_shut.alpha[b]);
+            assert!(light_shut.alpha[b] <= heavy_shut.alpha[b] && heavy_shut.alpha[b] < 1.0);
+        }
+        // 1 kHz: 1 − (1 − 0.12)(1 − 0.72).
+        assert!((heavy_shut.alpha[3] - (1.0 - 0.88 * 0.28)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn windows_damp_bass_by_glazing_and_drapes_shorten_the_echo() {
+        use crate::acoustics::{simulate, SimOptions};
+        use crate::planner::{Layout, LayoutPreset};
+        use crate::room::ModalModel;
+        use std::sync::atomic::AtomicBool;
+
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let bass_rt = |objects: &[RoomObject]| {
+            let mut m = ModalModel::new(room, 320.0, 0.4, 343.2);
+            crate::treatment::apply_modal_damping(&mut m, objects);
+            crate::treatment::effective_lf_rt60(&m)
+        };
+        let big = |spec| {
+            let mut o = window_at(room, 2.25, 5.95, spec);
+            o.w = 3.0;
+            o.x = 0.75;
+            o
+        };
+        let single = big(WindowSpec::DEFAULT);
+        let double = big(WindowSpec { double: true, ..WindowSpec::DEFAULT });
+        assert!(bass_rt(&[single]) < bass_rt(&[double]) - 1e-6);
+
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let opts = SimOptions { rays: 1500, seed: 1 };
+        let cancel = AtomicBool::new(false);
+        lay.objects = vec![single];
+        let bare = simulate(&lay, &opts, &cancel).unwrap();
+        lay.objects = vec![big(WindowSpec { drapes: Drapes::Heavy, drapes_closed: true, ..WindowSpec::DEFAULT })];
+        let draped = simulate(&lay, &opts, &cancel).unwrap();
+        assert!(draped.rt60[3] < bare.rt60[3], "{:?} vs {:?}", draped.rt60, bare.rt60);
+    }
+
+    #[test]
+    fn window_absorption_over_the_wall_follows_glazing_and_drapes() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mids = |spec: WindowSpec| {
+            let mut o = window_at(room, 2.25, 5.95, spec);
+            o.w = 1.5;
+            o.x = 1.5;
+            let a = opening_absorption(room, &o).unwrap();
+            0.5 * (a[2] + a[3])
+        };
+        let s = WindowSpec::DEFAULT;
+        let bare = mids(s);
+        let double = mids(WindowSpec { double: true, ..s });
+        let light = mids(WindowSpec { drapes: Drapes::Light, drapes_closed: true, ..s });
+        let heavy = mids(WindowSpec { drapes: Drapes::Heavy, drapes_closed: true, ..s });
+        // Double glazing reflects the mids a little better than the wall; drapes absorb.
+        assert!(double < 0.0 && 0.0 < bare && bare < light && light < heavy, "{double} {bare} {light} {heavy}");
+        // 1.5 m × 1.2 m of glass: (α_mids − α_wall) × area.
+        assert!((bare - 1.8 * (0.15 - 0.045)).abs() < 1e-9);
+        // Not on a wall: nothing.
+        assert!(opening_absorption(room, &window_at(room, 2.25, 3.0, s)).is_none());
+    }
+
+    #[test]
+    fn a_new_window_copies_the_last_ones_size_glazing_and_drapes() {
+        use crate::planner::{Layout, LayoutPreset};
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let first = lay.new_object(ObjectKind::Window);
+        assert!((first.w - 1.2).abs() < 1e-9 && first.window.sill == WindowSpec::DEFAULT.sill);
+        // Resized, turned onto a side wall, with drapes.
+        let mut side = first;
+        (side.w, side.d, side.x, side.y, side.h) = (0.1, 1.5, 0.0, 2.0, 2.2);
+        side.window = WindowSpec { sill: 0.4, drapes: Drapes::Heavy, ..WindowSpec::DEFAULT };
+        lay.objects.push(side);
+        let next = lay.new_object(ObjectKind::Window);
+        assert!((next.w - 1.5).abs() < 1e-9 && (next.d - 0.1).abs() < 1e-9);
+        assert!((next.h - 2.2).abs() < 1e-9 && (next.window.sill - 0.4).abs() < 1e-9);
+        assert_eq!(next.window, side.window);
+        assert_eq!(window_wall(room, &next), Some(Wall::Back));
+    }
+
+    #[test]
+    fn a_new_window_and_a_new_door_keep_off_each_other_in_a_narrow_room() {
+        use crate::planner::{Layout, LayoutPreset};
+        // Whether the two floor rectangles overlap.
+        let overlap = |a: &RoomObject, b: &RoomObject| {
+            a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.d - 1e-9 && b.y < a.y + a.d - 1e-9
+        };
+        // 2.6 m wide: a window in the middle of the back wall would reach into a corner doorway.
+        let room = RoomDims::new(2.6, 5.0, 2.6);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let door = lay.new_object(ObjectKind::Door);
+        assert_eq!(door_wall(room, &door), Some(Wall::Back));
+        lay.objects.push(door);
+        let win = lay.new_object(ObjectKind::Window);
+        assert_eq!(window_wall(room, &win), Some(Wall::Back));
+        assert!(!overlap(&door, &win), "{door:?} {win:?}");
+        // The window first: it takes the middle of the back wall and the door goes elsewhere.
+        lay.objects.clear();
+        let win = lay.new_object(ObjectKind::Window);
+        assert!((win.x + 0.5 * win.w - 1.3).abs() < 1e-9);
+        lay.objects.push(win);
+        let door = lay.new_object(ObjectKind::Door);
+        assert!(door_wall(room, &door).is_some());
+        assert!(!overlap(&door, &win), "{door:?} {win:?}");
+        // A door whose floor area is deeper than it is wide still keeps the window off its doorway.
+        lay.objects = vec![RoomObject::sized(ObjectKind::Door, 0.0, 5.0 - 1.6, 0.9, 1.6)];
+        assert_eq!(door_wall(room, &lay.objects[0]), Some(Wall::Back));
+        let win = lay.new_object(ObjectKind::Window);
+        assert!(!overlap(&lay.objects[0], &win), "{win:?}");
+        // In a room wide enough for both, the window stays in the middle of the back wall.
+        let room = RoomDims::new(3.4, 5.0, 2.6);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let door = lay.new_object(ObjectKind::Door);
+        lay.objects.push(door);
+        let win = lay.new_object(ObjectKind::Window);
+        assert!((win.x + 0.5 * win.w - 1.7).abs() < 1e-9 && !overlap(&door, &win));
     }
 
     #[test]

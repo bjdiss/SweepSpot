@@ -176,8 +176,9 @@ pub fn lf_alpha(o: &RoomObject, f_hz: f64) -> f64 {
 /// every mode's pressure antinode and strongly damp bass ringing, whereas thin 5 cm panels
 /// barely affect deep modes and act primarily in the upper bass / midrange.
 ///
-/// Doors on a wall count the same way, with the doorway's absorption above the wall it replaces
-/// ([`crate::openings::doorway_lf_alpha`]): little for a closed door, a lot for an open one.
+/// Doors and windows on a wall count the same way, with their absorption above the wall they
+/// replace ([`crate::openings::opening_lf_alpha`]): little for a closed door, a lot for an open
+/// one, some for single glazing.
 pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
     let room = model.room;
     let active: Vec<(&RoomObject, [f64; 3], [f64; 3])> = objects
@@ -188,7 +189,7 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
                 let (lo, hi) = treatment_box(room, o);
                 Some((o, lo, hi))
             } else {
-                crate::openings::doorway_box(room, o).map(|(lo, hi)| (o, lo, hi))
+                crate::openings::opening_box(room, o).map(|(lo, hi)| (o, lo, hi))
             }
         })
         .collect();
@@ -230,7 +231,7 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
             }
             let f_m = m.omega / (2.0 * PI);
             let alpha =
-                if o.kind.is_treatment() { lf_alpha(o, f_m) } else { crate::openings::doorway_lf_alpha(o, f_m) };
+                if o.kind.is_treatment() { lf_alpha(o, f_m) } else { crate::openings::opening_lf_alpha(o, f_m) };
             if alpha <= 0.0 {
                 continue;
             }

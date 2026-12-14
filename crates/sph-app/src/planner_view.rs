@@ -324,6 +324,16 @@ fn wall_name(w: Wall) -> &'static str {
     }
 }
 
+/// The height an item's card shows: for a window the top of its glass, which a low ceiling can
+/// bring under the height it was given ([`sph_core::openings::window_z`]).
+fn shown_height(room: RoomDims, o: &RoomObject) -> f64 {
+    if o.kind == ObjectKind::Window {
+        sph_core::openings::window_z(room, o).1
+    } else {
+        o.height()
+    }
+}
+
 /// Parse a typed length (current units, arithmetic expression, explicit unit, or smart cm/in
 /// fallback) within `min..=max` m; text still showing `current` gives `current` back exactly.
 fn parse_len(text: &str, current: f64, min: f64, max: f64) -> Option<f64> {
@@ -963,11 +973,11 @@ fn effective_map_kind(
 ///
 /// The Seat map does not depend on where the seat sits, the Speaker map of speaker `i` does
 /// not depend on where `i` (or its mirrored partner) sits, and the Frequency map (pressure at
-/// ear height) does not depend on where the seat sits horizontally. Treatment and doors change
-/// the bass damping, so every map depends on them.
+/// ear height) does not depend on where the seat sits horizontally. Treatment, doors and
+/// windows change the bass damping, so every map depends on them.
 fn heatmap_depends_on_item(kind: MapKind, item_idx: usize, layout: &Layout) -> bool {
     if let Some(k) = object_index(layout, item_idx) {
-        if layout.objects.get(k).is_some_and(|o| o.kind.is_treatment() || o.kind == ObjectKind::Door) {
+        if layout.objects.get(k).is_some_and(|o| o.kind.is_treatment() || o.kind.is_opening()) {
             return true;
         }
         return !matches!(kind, MapKind::Frequency { .. });
@@ -1042,7 +1052,7 @@ fn build_items_with_locks(
         disabled: false,
         lock_x: seat_lx,
         lock_y: seat_ly,
-        // Door fields: only read for doors.
+        // Door and window fields: only read for doors and windows.
         ..Default::default()
     });
     for (i, sp) in layout.speakers.iter().enumerate() {
@@ -1098,6 +1108,7 @@ fn build_items_with_locks(
                 ObjectKind::Door => 5,
                 ObjectKind::Soffit => 6,
                 ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 7,
+                ObjectKind::Window => 8,
                 _ => 3,
             },
             label: o.kind.short_label().into(),
@@ -1115,15 +1126,51 @@ fn build_items_with_locks(
             open: o.kind == ObjectKind::Door && o.open,
             side_wall: o.kind == ObjectKind::Door && sph_core::openings::leaf_on_side_wall(layout.room, o),
             // Left, right, front, back as 0 to 3 (their order in `Wall`).
-            door_wall: sph_core::openings::door_wall(layout.room, o).map_or(-1, |w| w as i32),
+            door_wall: match o.kind {
+                ObjectKind::Door => sph_core::openings::door_wall(layout.room, o),
+                ObjectKind::Window => sph_core::openings::window_wall(layout.room, o),
+                _ => None,
+            }
+            .map_or(-1, |w| w as i32),
             double_door: o.kind == ObjectKind::Door && o.double_door,
             fold_low: fold.0 as f32,
             fold_high: fold.1 as f32,
+            double_glazed: o.window.double,
+            drapes: o.window.drapes as i32,
+            drapes_closed: o.window.drapes_closed,
             lock_x: lx,
             lock_y: ly,
         });
     }
     items
+}
+
+/// What a door or window on a wall adds to the room's absorption over the wall it replaces, in
+/// words ("Compared with the wall it replaces, it adds as much absorption in the mids as 0.31 m²
+/// of open window, and 0.16 m² more at 125 Hz."); "" for anything else or one not on a wall.
+fn opening_absorption_text(room: RoomDims, o: &RoomObject) -> String {
+    let area_text = |a: f64| {
+        if units::imperial() {
+            format!("{:.1} sq ft", a * 10.764)
+        } else {
+            format!("{a:.2} m²")
+        }
+    };
+    let Some(a) = sph_core::openings::opening_absorption(room, o) else { return String::new() };
+    let (mids, bass) = (0.5 * (a[2] + a[3]), a[0]);
+    let mids_text = if mids >= 0.005 {
+        format!("adds as much absorption in the mids as {} of open window", area_text(mids))
+    } else if mids <= -0.005 {
+        format!("reflects the mids a little better ({} less absorption)", area_text(-mids))
+    } else {
+        "absorbs the mids about the same".to_string()
+    };
+    let bass_text = if bass.abs() >= 0.005 {
+        format!(", and {} {} at 125 Hz", area_text(bass.abs()), if bass > 0.0 { "more" } else { "less" })
+    } else {
+        String::new()
+    };
+    format!("Compared with the wall it replaces, it {mids_text}{bass_text}.")
 }
 
 fn pick_worst_boundary(boundaries: &[Boundary]) -> Option<&Boundary> {
@@ -1430,6 +1477,13 @@ fn build_selection_card_with_locks(
                     "Not against a wall, so it is not a doorway: for that its whole width must be flush with one \
                      stretch of wall. Auto-place keeps the speakers and the seat off it."
                 }
+                ObjectKind::Window => match sph_core::openings::window_wall(layout.room, &o) {
+                    Some(_) => {
+                        "Glass flexes and soaks up some bass (single glazing more than double); closed drapes soak up the \
+                         mids and treble. Speakers and the seat can stand in front of it."
+                    }
+                    None => "Not against a wall, so it has no effect. Drag it flush to a wall (Rotate 90° for a side wall).",
+                },
                 ObjectKind::Desk => {
                     if layout.seat_style.is_head() && layout.seat.z > o.height() {
                         "Head position can sit over it (ears are above the desk top); Auto-place keeps the speakers off it."
@@ -1443,13 +1497,30 @@ fn build_selection_card_with_locks(
             }
             .to_string()
         };
-        let size = if o.kind.has_height() {
+        let size = if o.kind == ObjectKind::Window {
+            // The glass: its width along the wall and how far it runs up the wall.
+            let (z0, z1) = sph_core::openings::window_z(layout.room, &o);
+            format!(
+                "{} wide, glass {} tall (from {} to {} above the floor)",
+                units::len(o.w.max(o.d)),
+                units::len(z1 - z0),
+                units::len(z0),
+                units::len(z1)
+            )
+        } else if o.kind.has_height() {
             format!("{} × {} × {} high", units::len(o.w), units::len(o.d), units::len(o.height()))
         } else {
             format!("{} × {}", units::len(o.w), units::len(o.d))
         };
         let soaks = if o.disabled {
             String::new()
+        } else if o.kind.is_opening() {
+            let text = opening_absorption_text(layout.room, &o);
+            if text.is_empty() {
+                text
+            } else {
+                format!("\n{text}")
+            }
         } else {
             acoustics::object_absorption(&o)
                 .map(|a| 0.5 * (a[2] + a[3]))
@@ -1481,7 +1552,7 @@ fn build_selection_card_with_locks(
                 "Its size across the room, left to right (e.g. 1.6, 160cm, 60in)".into(),
                 "Its size along the room, front to back (e.g. 0.9, 90cm, 36in)".into(),
             ],
-            height: if o.kind.has_height() { units::field(o.height()) } else { String::new() },
+            height: if o.kind.has_height() { units::field(shown_height(layout.room, &o)) } else { String::new() },
             disableable: true,
             disabled: o.disabled,
             // A door only rotates in a corner, to the other wall of it.
@@ -3337,6 +3408,9 @@ fn object_size_text(kind: ObjectKind) -> String {
     let (w, d) = kind.default_size();
     if kind.is_treatment() {
         format!("{} × {} × {}", units::short(w), units::short(d), units::short(kind.default_height()))
+    } else if kind == ObjectKind::Window {
+        let glass = kind.default_height() - sph_core::planner::WindowSpec::DEFAULT.sill;
+        format!("{} wide × {} tall", units::len(w), units::len(glass))
     } else {
         format!("{} × {}", units::len(w), units::len(d))
     }
@@ -4966,6 +5040,32 @@ mod tests {
         assert!(a.speakers.iter().flat_map(|s| &s.reflections).any(off_door), "the 3D model has the reflection");
         let (guides, markers) = build_acoustic_guides(&lay, &a);
         assert!(guides.is_empty() && markers.is_empty(), "{} {}", guides.len(), markers.len());
+    }
+
+    #[test]
+    fn a_windows_top_field_shows_the_top_of_its_glass_under_a_low_ceiling() {
+        let mut lay = sample_layout();
+        lay.room = RoomDims::new(4.0, 6.0, 2.0);
+        let mut win = RoomObject::new(ObjectKind::Window, 2.0, 5.95);
+        win.w = 1.2;
+        win.d = 0.1;
+        lay.objects = vec![win.clamped(lay.room)];
+        let o = lay.objects[0];
+        assert!((o.height() - 2.1).abs() < 1e-9);
+        // The glass stops 2 cm under the 2.0 m ceiling, and the card shows that.
+        assert!((shown_height(lay.room, &o) - 1.98).abs() < 1e-9);
+        let card = build_selection_card(&lay, &analyze(&lay), Some(object_item(&lay, 0)));
+        assert_eq!(card.height, units::field(1.98));
+        // Entering what the field shows changes nothing, and the glass cannot reach the ceiling.
+        let parse = |t: &str| selection_actions::parse_item_height(lay.room, &o, t);
+        assert_eq!(parse(&units::field(1.98)), None);
+        assert_eq!(parse("200cm"), None);
+        assert!((parse("150cm").unwrap() - 1.5).abs() < 1e-9);
+        // Other items show the height they were given.
+        let bed = RoomObject::new(ObjectKind::Bed, 1.0, 3.0);
+        assert!((shown_height(lay.room, &bed) - bed.height()).abs() < 1e-9);
+        // The glass changes the bass, so the Frequency map is redrawn when a window is moved.
+        assert!(heatmap_depends_on_item(MapKind::Frequency { hz: 50.0 }, object_item(&lay, 0), &lay));
     }
 
     fn sample_layout() -> Layout {

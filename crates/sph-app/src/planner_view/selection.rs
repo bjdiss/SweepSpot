@@ -216,6 +216,7 @@ fn item_kind_and_color(layout: &Layout, idx: usize) -> (i32, Color) {
             ObjectKind::Door => 5,
             ObjectKind::Soffit => 6,
             ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 7,
+            ObjectKind::Window => 8,
             _ => 3,
         };
         let color = if o.kind.is_treatment() {
@@ -241,7 +242,10 @@ fn item_subtitle(layout: &Layout, idx: usize) -> String {
     }
     if let Some(k) = object_index(layout, idx) {
         let o = layout.objects[k];
-        let dims = if o.kind.has_height() {
+        let dims = if o.kind == ObjectKind::Window {
+            let (z0, z1) = sph_core::openings::window_z(room, &o);
+            format!("{} wide · glass {} tall", units::len(o.w.max(o.d)), units::len(z1 - z0))
+        } else if o.kind.has_height() {
             format!("{} × {} × {}", units::len(o.w), units::len(o.d), units::len(o.height()))
         } else {
             format!("{} × {}", units::len(o.w), units::len(o.d))
@@ -279,6 +283,7 @@ pub(super) fn build_selected_cards(
         let card = build_selection_card_with_locks(layout, analysis, Some(idx), mirror_lock, axis_locks);
         let (kind, color) = item_kind_and_color(layout, idx);
         let door = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.kind == ObjectKind::Door);
+        let window = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.kind == ObjectKind::Window);
         let (is_sub, sub_delay_ms, sub_gain_db, sub_invert, sub_phase_deg, sub_hw) =
             sub_controls::sub_card_fields(layout, analysis, idx);
         let full_detail = if card.reference.is_empty() {
@@ -334,6 +339,14 @@ pub(super) fn build_selected_cards(
             sub_invert,
             sub_phase_deg,
             sub_hw: sub_hw.into(),
+            is_window: window.is_some(),
+            double_glazed: window.is_some_and(|o| o.window.double),
+            drapes: window.map_or(0, |o| o.window.drapes as i32),
+            drapes_closed: window.is_some_and(|o| o.window.drapes_closed),
+            sill_text: window
+                .map(|o| units::field(sph_core::openings::window_z(layout.room, &o).0))
+                .unwrap_or_default()
+                .into(),
         });
     }
     out

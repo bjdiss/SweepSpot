@@ -2025,14 +2025,24 @@ export component PlannerCanvas inherits Rectangle {
                     property <bool> soffit: it.kind == 6;
                     property <bool> treat-panel: it.kind == 7;
                     property <bool> treatment: self.soffit || self.treat-panel;
+                    property <bool> window: it.kind == 8;
+                    // A window runs along its longer side; in a wall, along that wall (front or back
+                    // as door-wall 2 or 3).
+                    property <bool> window-across: self.window-in-wall ? it.door-wall >= 2 : self.pw >= self.ph;
+                    // A window in a wall is drawn in the wall (below), not as a strip in the room.
+                    property <bool> window-in-wall: self.window && it.door-wall >= 0;
                     // Door hinge corner (angle): 0 top-left, 90 top-right, 180 bottom-right, 270 bottom-left.
                     property <bool> hinge-right: it.angle > 45 && it.angle < 225;
                     property <bool> hinge-bottom: it.angle > 135;
                     // Guarantee thin 5/10/15 cm wall panels stay visible and easy to grab on the plan.
                     property <length> raw-w: it.width * root.ppm;
                     property <length> raw-h: it.depth * root.ppm;
-                    property <length> draw-w: self.treat-panel ? Math.max(8px, self.raw-w) : self.raw-w;
-                    property <length> draw-h: self.treat-panel ? Math.max(8px, self.raw-h) : self.raw-h;
+                    property <length> draw-w: self.treat-panel || self.window ? Math.max(8px, self.raw-w) : self.raw-w;
+                    property <length> draw-h: self.treat-panel || self.window ? Math.max(8px, self.raw-h) : self.raw-h;
+                    // How far the drawn box reaches past the item on each side (a thin window or panel
+                    // when zoomed out): the wall line of a window in a wall is this far inside the box.
+                    property <length> inset-w: (self.draw-w - self.raw-w) / 2;
+                    property <length> inset-h: (self.draw-h - self.raw-h) / 2;
                     property <float> pw: Math.max(1, self.width / 1px);
                     property <float> ph: Math.max(1, self.height / 1px);
                     property <float> hx: self.hinge-right ? self.pw : 0;
@@ -2063,7 +2073,7 @@ export component PlannerCanvas inherits Rectangle {
                     width: self.draw-w;
                     height: self.draw-h;
                     opacity: it.disabled ? 0.46 : 1.0;
-                    border-radius: self.rug ? 7px : self.treat-panel ? 2.5px : 4px;
+                    border-radius: self.rug ? 7px : self.treat-panel || self.window ? 2.5px : 4px;
                     background: it.disabled
                         ? Theme.sunken.with-alpha(Theme.dark ? 0.36 : 0.48)
                         : self.rug
@@ -2072,13 +2082,19 @@ export component PlannerCanvas inherits Rectangle {
                                 ? Theme.green.with-alpha(Theme.dark ? 0.26 : 0.22)
                                 : self.treat-panel
                                     ? Theme.green.with-alpha(Theme.dark ? 0.46 : 0.38)
-                                    : self.door ? (obj-touch.has-hover || self.is-selected ? Theme.card.with-alpha(0.35) : transparent) : Theme.card.with-alpha(0.74);
-                    border-width: self.door ? 0px : self.is-selected ? 2px : (it.disabled || self.rug) ? 0px : self.treatment ? 1.4px : 1px;
+                                    : self.window
+                                        ? (self.window-in-wall
+                                            ? (obj-touch.has-hover || self.is-selected ? Theme.card.with-alpha(0.35) : transparent)
+                                            : Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.16))
+                                        : self.door ? (obj-touch.has-hover || self.is-selected ? Theme.card.with-alpha(0.35) : transparent) : Theme.card.with-alpha(0.74);
+                    border-width: self.door || self.window-in-wall ? 0px : self.is-selected ? 2px : (it.disabled || self.rug) ? 0px : self.treatment ? 1.4px : 1px;
                     border-color: self.is-selected
                         ? Theme.accent
                         : obj-touch.has-hover
                             ? Theme.accent.with-alpha(0.75)
-                            : self.treatment ? Theme.green.with-alpha(0.85) : Theme.line-strong;
+                            : self.treatment
+                                ? Theme.green.with-alpha(0.85)
+                                : self.window ? Theme.accent.with-alpha(0.7) : Theme.line-strong;
                     drop-shadow-blur: (it.disabled || self.rug || self.door) ? 0px : 6px;
                     drop-shadow-color: Theme.dark ? #00000055 : #0f172a1f;
 
@@ -2117,10 +2133,11 @@ export component PlannerCanvas inherits Rectangle {
                     // swing is dashed; open, it stands at 90° with a solid swing and a threshold line
                     // across the opening, in amber (sound gets out). The leaf's two positions are the
                     // swing's ends: along the front/back wall (pw - hx, hy) or the side wall (hx, ph - hy).
-                    if obj.door && it.door-wall >= 0: Rectangle {
+                    if (obj.door || obj.window) && it.door-wall >= 0: Rectangle {
                         property <bool> side: it.door-wall <= 1;
-                        x: it.door-wall == 0 ? -root.wall-t - 1px : it.door-wall == 1 ? obj.width : 0px;
-                        y: it.door-wall == 2 ? -root.wall-t - 1px : it.door-wall == 3 ? obj.height : 0px;
+                        // From the wall line, not the edge of an enlarged box (inset is 0 for a door).
+                        x: it.door-wall == 0 ? obj.inset-w - root.wall-t - 1px : it.door-wall == 1 ? obj.width - obj.inset-w : 0px;
+                        y: it.door-wall == 2 ? obj.inset-h - root.wall-t - 1px : it.door-wall == 3 ? obj.height - obj.inset-h : 0px;
                         width: self.side ? root.wall-t + 1px : obj.width;
                         height: self.side ? obj.height : root.wall-t + 1px;
                         background: Theme.card;
@@ -2138,8 +2155,16 @@ export component PlannerCanvas inherits Rectangle {
                             height: parent.side ? 2.5px : parent.height;
                             background: Theme.muted;
                         }
+                        // A window's glass: one thin line across the gap, two for double glazing.
+                        for f in (obj.window ? (it.double-glazed ? [0.32, 0.68] : [0.5]) : []): Rectangle {
+                            x: parent.side ? parent.width * f - 0.6px : 2.5px;
+                            y: parent.side ? 2.5px : parent.height * f - 0.6px;
+                            width: parent.side ? 1.2px : parent.width - 5px;
+                            height: parent.side ? parent.height - 5px : 1.2px;
+                            background: obj-touch.has-hover || obj.is-selected ? Theme.accent : Theme.accent.with-alpha(0.85);
+                        }
                         // Open: the threshold across the opening, in amber (sound gets out here).
-                        if it.open: Rectangle {
+                        if obj.door && it.open: Rectangle {
                             x: parent.side ? (parent.width - 2px) / 2 : 2.5px;
                             y: parent.side ? 2.5px : (parent.height - 2px) / 2;
                             width: parent.side ? 2px : parent.width - 5px;
@@ -2261,20 +2286,64 @@ export component PlannerCanvas inherits Rectangle {
 
                     // Door selected or under the pointer: an outline round the whole door, its
                     // doorway in the wall included (and an open double door's folded leaves).
-                    if obj.door && (obj.is-selected || obj-touch.has-hover): Rectangle {
+                    if (obj.door || obj.window-in-wall) && (obj.is-selected || obj-touch.has-hover): Rectangle {
                         property <bool> side: it.side-wall;
                         property <length> fold-low: it.double-door && it.open ? obj.dd-fold-low * 1px : 0px;
                         property <length> fold-high: it.double-door && it.open ? obj.dd-fold-high * 1px : 0px;
                         property <length> pad: 2px;
-                        x: (it.door-wall == 0 ? -root.wall-t : 0px) - (self.side ? 0px : self.fold-low) - self.pad;
-                        y: (it.door-wall == 2 ? -root.wall-t : 0px) - (self.side ? self.fold-low : 0px) - self.pad;
-                        width: obj.width + (it.door-wall == 0 || it.door-wall == 1 ? root.wall-t : 0px)
+                        x: (it.door-wall == 0 ? obj.inset-w - root.wall-t : 0px) - (self.side ? 0px : self.fold-low) - self.pad;
+                        y: (it.door-wall == 2 ? obj.inset-h - root.wall-t : 0px) - (self.side ? self.fold-low : 0px) - self.pad;
+                        width: obj.width + (it.door-wall == 0 || it.door-wall == 1 ? root.wall-t - obj.inset-w : 0px)
                             + (self.side ? 0px : self.fold-low + self.fold-high) + 2 * self.pad;
-                        height: obj.height + (it.door-wall == 2 || it.door-wall == 3 ? root.wall-t : 0px)
+                        height: obj.height + (it.door-wall == 2 || it.door-wall == 3 ? root.wall-t - obj.inset-h : 0px)
                             + (self.side ? self.fold-low + self.fold-high : 0px) + 2 * self.pad;
                         border-radius: 4px;
                         border-width: obj.is-selected ? 2px : 1px;
                         border-color: obj.is-selected ? Theme.accent : Theme.accent.with-alpha(0.75);
+                    }
+
+                    // Window: one line per pane along its length; drapes as a dashed line on the room
+                    // side, along the whole length when closed, in the outer eighth at each end when
+                    // open.
+                    if obj.window && !obj.window-in-wall && !it.disabled: panes := Path {
+                        // Where the two glass lines are across the strip (one line when single glazed).
+                        property <float> across: obj.window-across ? obj.ph : obj.pw;
+                        property <float> p0: self.across * (it.double-glazed ? 0.35 : 0.5);
+                        property <float> p1: self.across * (it.double-glazed ? 0.65 : 0.5);
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: Theme.accent.with-alpha(0.85);
+                        stroke-width: 1.2px;
+                        MoveTo { x: obj.window-across ? 2 : panes.p0; y: obj.window-across ? panes.p0 : 2; }
+                        LineTo { x: obj.window-across ? obj.pw - 2 : panes.p0; y: obj.window-across ? panes.p0 : obj.ph - 2; }
+                        MoveTo { x: obj.window-across ? 2 : panes.p1; y: obj.window-across ? panes.p1 : 2; }
+                        LineTo { x: obj.window-across ? obj.pw - 2 : panes.p1; y: obj.window-across ? panes.p1 : obj.ph - 2; }
+                    }
+                    if obj.window && !it.disabled && it.drapes != 0: drapes := Path {
+                        // Not in a wall: the room side of the glass, away from the nearer wall.
+                        property <bool> far: obj.window-across ? it.y < Planner.room-l / 2 : it.x < Planner.room-w / 2;
+                        // In a wall the drapes hang just inside the wall's face: the high edge (far side
+                        // from x = 0 or y = 0) for the right or back wall, which for an inner wall of an
+                        // L or U room can be in either half of the room. Otherwise on the room side.
+                        property <bool> high: obj.window-in-wall ? it.door-wall == 1 || it.door-wall == 3 : self.far;
+                        // The wall line is this far inside the drawn box, px.
+                        property <float> inset: obj.window-in-wall ? (obj.window-across ? obj.inset-h : obj.inset-w) / 1px : 0;
+                        property <float> extent: obj.window-across ? obj.ph : obj.pw;
+                        property <float> edge: self.high ? self.extent - self.inset - 1.5 : self.inset + 1.5;
+                        property <float> len: obj.window-across ? obj.pw : obj.ph;
+                        property <float> a1: it.drapes-closed ? self.len - 1 : self.len / 8;
+                        property <float> b0: it.drapes-closed ? 1 : self.len * 7 / 8;
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: Theme.violet.with-alpha(it.drapes == 2 ? 0.95 : 0.6);
+                        stroke-width: it.drapes == 2 ? 2.2px : 1.4px;
+                        stroke-dash-array: [3px, 2px];
+                        MoveTo { x: obj.window-across ? 1 : drapes.edge; y: obj.window-across ? drapes.edge : 1; }
+                        LineTo { x: obj.window-across ? drapes.a1 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.a1; }
+                        MoveTo { x: obj.window-across ? drapes.b0 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.b0; }
+                        LineTo { x: obj.window-across ? drapes.len - 1 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.len - 1; }
                     }
 
                     // Soffit bass trap: acoustic cross-hatching inside the square column.

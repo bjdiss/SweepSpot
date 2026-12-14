@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
-use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind};
+use sph_core::planner::{Drapes, ObjectKind, RoomObject, SpeakerKind, WindowSpec};
+use sph_core::room::RoomDims;
 use sph_core::sub_config::parse_phase_deg;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -184,18 +185,40 @@ pub(super) fn apply_woofer_for_item(c: &mut Controller, idx: usize, text: &str) 
 
 pub(super) fn apply_height_for_item(c: &mut Controller, idx: usize, text: &str) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
-    let o = c.layout.objects[k];
+    let Some(h) = parse_item_height(c.layout.room, &c.layout.objects[k], text) else { return false };
+    c.layout.objects[k].h = h;
+    true
+}
+
+/// The new height of `o` typed as `text` in its height field, or `None` if it does not parse or
+/// is what the field shows ([`super::shown_height`]). A window's height is the top of its glass,
+/// which stays 2 cm under the ceiling.
+pub(super) fn parse_item_height(room: RoomDims, o: &RoomObject, text: &str) -> Option<f64> {
     if !o.kind.has_height() {
-        return false;
+        return None;
     }
     let (lo, hi) = sph_core::planner::OBJECT_HEIGHT_RANGE_M;
-    let cur = o.height();
-    let max_h = c.layout.room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
-    let Some(h) = parse_len(text, cur, lo, hi.min(max_h)) else { return false };
-    if (h - cur).abs() < 1e-9 {
+    let cur = super::shown_height(room, o);
+    let ceiling = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
+    let max_h = if o.kind == ObjectKind::Window { ceiling - sph_core::openings::GLASS_CEILING_GAP_M } else { ceiling };
+    let h = parse_len(text, cur, lo, hi.min(max_h))?;
+    ((h - cur).abs() >= 1e-9).then_some(h)
+}
+
+/// A window's sill height typed in the Properties panel: from the floor up to 10 cm under the
+/// top of the glass.
+pub(super) fn apply_sill_for_item(c: &mut Controller, idx: usize, text: &str) -> bool {
+    let Some(k) = object_index(&c.layout, idx) else { return false };
+    let o = c.layout.objects[k];
+    if o.kind != ObjectKind::Window {
         return false;
     }
-    c.layout.objects[k].h = h;
+    let (cur, top) = sph_core::openings::window_z(c.layout.room, &o);
+    let Some(sill) = parse_len(text, cur, 0.0, top - sph_core::openings::MIN_GLASS_M) else { return false };
+    if (sill - cur).abs() < 1e-9 {
+        return false;
+    }
+    c.layout.objects[k].window.sill = sill;
     true
 }
 
@@ -502,6 +525,25 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
     p.on_item_flip_hinge(on_item(ctrl, |c, idx| {
         edit_object(c, idx, ObjectKind::Door, |o| o.hinge_flip = !o.hinge_flip)
     }));
+    let window = |f: fn(&mut WindowSpec)| {
+        on_item(ctrl, move |c, idx| edit_object(c, idx, ObjectKind::Window, |o| f(&mut o.window)))
+    };
+    p.on_item_toggle_double_glazed(window(|w| w.double = !w.double));
+    p.on_item_toggle_drapes_closed(window(|w| w.drapes_closed = !w.drapes_closed));
+    let weak = Rc::downgrade(ctrl);
+    p.on_item_drapes_chosen(move |index, drapes| {
+        let (Some(ctrl), Ok(idx)) = (weak.upgrade(), usize::try_from(index)) else { return };
+        let drapes = Drapes::from_index(drapes);
+        commit_edit(&ctrl, None, |c| edit_object(c, idx, ObjectKind::Window, |o| o.window.drapes = drapes));
+    });
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_item_sill_entered(move |index, text| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let Ok(idx) = usize::try_from(index) else { return };
+            commit_edit(&ctrl, None, move |c| apply_sill_for_item(c, idx, &text));
+        });
+    }
     {
         let weak = Rc::downgrade(ctrl);
         p.on_item_toggle_pin(move |index| {

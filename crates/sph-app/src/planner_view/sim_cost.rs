@@ -34,7 +34,7 @@ pub(super) fn estimate_sim_cost(layout: &Layout) -> SimCost {
     for o in &layout.objects {
         if o.disabled {
             n_disabled_objects += 1;
-        } else if matches!(o.kind, ObjectKind::Rug | ObjectKind::Door) {
+        } else if matches!(o.kind, ObjectKind::Rug | ObjectKind::Door | ObjectKind::Window) {
             n_flat_objects += 1;
         } else {
             n_box_objects += 1;

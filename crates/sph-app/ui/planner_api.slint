@@ -11,7 +11,7 @@ export struct PlannerItem {
     // the seat, the middle of the front baffle for a main speaker, the centre for a subwoofer.
     // 0 seat (listener + mic), 1 main speaker (L, R, C, surrounds, full range), 2 subwoofer,
     // 3 furniture (bed, desk, cabinet, sofa), 4 rug, 5 door, 6 soffit bass trap,
-    // 7 acoustic wall panel (5/10/15 cm). Objects (3..7) are drawn under everything else;
+    // 7 acoustic wall panel (5/10/15 cm), 8 window. Objects (3..8) are drawn under everything else;
     // their x, y is their centre.
     kind: int,
     // Short label drawn on the icon: "L", "R", "C", "Sub", "SL"… (seat: "").
@@ -42,7 +42,8 @@ export struct PlannerItem {
     open: bool,
     // Doors only: the leaf is on a side wall (left/right) instead of the front or back wall.
     side-wall: bool,
-    // Doors only: the wall its doorway is in (0 left, 1 right, 2 front, 3 back), -1 for none.
+    // Doors and windows: the wall the doorway or glass is in (0 left, 1 right, 2 front, 3 back),
+    // -1 for none.
     door-wall: int,
     // Doors only: a pair of doors meeting in the middle.
     double-door: bool,
@@ -50,6 +51,10 @@ export struct PlannerItem {
     // where an open double door's leaves fold.
     fold-low: float,
     fold-high: float,
+    // Windows only: double glazing; drapes 0 none, 1 light, 2 heavy; drapes drawn across.
+    double-glazed: bool,
+    drapes: int,
+    drapes-closed: bool,
     // Editing constraint: lock left-right (X) or front-back (Y) position when dragging/nudging.
     lock-x: bool,
     lock-y: bool,
@@ -234,6 +239,12 @@ export struct PlannerSelectedCard {
     sub-invert: bool,
     sub-phase-deg: float,
     sub-hw: string,
+    // Windows: glazing, drapes (0 none, 1 light, 2 heavy) and the sill height (current units).
+    is-window: bool,
+    double-glazed: bool,
+    drapes: int,
+    drapes-closed: bool,
+    sill-text: string,
 }
 
 export global Planner {
@@ -295,7 +306,8 @@ export global Planner {
     in property <bool> imperial;
     in property <string> length-unit: "m"; // shown next to length fields: "m" or "ft"
     in property <[string]> layout-presets; // "Stereo", "Stereo + sub", "Stereo + 2 subs", "5.1"
-    // Per kind of object, indexed like `add-object` (0 bed … 9 15 cm panel), in the current units:
+    // Per kind of object, indexed like `add-object` (0 bed … 9 15 cm panel, 10 window), in the
+    // current units:
     // its name ("5 cm panel" / "2″ panel"), floor-plan label ("5 cm" / "2″") and typical size
     // ("1.60 m × 2.00 m"; treatment adds its height: "60 cm × 5 cm × 120 cm").
     in property <[string]> object-names;
@@ -509,6 +521,10 @@ export global Planner {
     callback item-toggle-open(int); // open / close a door
     callback item-toggle-double-door(int); // a single door / a pair of doors
     callback item-flip-hinge(int); // hinge a single door at the other end of its doorway
+    callback item-toggle-double-glazed(int); // a window: single / double glazing
+    callback item-drapes-chosen(int, int); // a window's drapes: 0 none, 1 light, 2 heavy
+    callback item-toggle-drapes-closed(int); // a window's drapes: drawn across / gathered
+    callback item-sill-entered(int, string); // a window's sill height (current units)
     callback item-toggle-axis-lock(int, int); // (item_idx, axis: 0 X, 1 Y)
     callback item-sub-delay-live(int, float);
     callback item-sub-delay-changed(int, float);
@@ -533,7 +549,7 @@ export global Planner {
     callback nudge-selected(float, float); // nudge selected item by (dx_m, dy_m)
     callback bass-shelf-changed(int); // preference curve bass shelf changed (0..=10 dB)
     callback add-item(int); // 0 main speaker (Rust picks the role: L, R, C, …), 1 subwoofer
-    callback add-object(int); // 0 bed, 1 desk, 2 cabinet, 3 door, 4 rug, 5 sofa, 6 soffit, 7 5cm, 8 10cm, 9 15cm
+    callback add-object(int); // 0 bed, 1 desk, 2 cabinet, 3 door, 4 rug, 5 sofa, 6 soffit, 7 5cm, 8 10cm, 9 15cm, 10 window
     callback bass-view-changed(int); // 0 Sum, 1 All overlay, >= 2 solo component (mode - 2)
     callback seat-weight-preset-picked(int); // 0 Equal, 1 Center 50%/40%, 2 Center 60%/50%
     callback seat-weight-entered(int, string); // (canonical seat_index, typed percent)
