@@ -719,7 +719,7 @@ impl Layout {
         }
         let (w, d) = self.object_size(kind);
         let (cx, cy) = self.spot_for_object(kind);
-        RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }.clamped(self.room)
+        RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d).clamped(self.room)
     }
 
     /// Where a new `kind` object of its typical size fits: against a wall or in a corner, clear of
@@ -733,17 +733,13 @@ impl Layout {
             // Under the seat, its back a little behind the listener's head.
             let f = self.facing();
             let (cx, cy) = (self.seat.x - f.0 * 0.15, self.seat.y - f.1 * 0.15);
-            return RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }
-                .clamped(room)
-                .centre();
+            return RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d).clamped(room).centre();
         }
         if kind == ObjectKind::Rug {
             // In front of the seat, between it and the speakers.
             let f = self.facing();
             let (cx, cy) = (self.seat.x + f.0 * 0.9, self.seat.y + f.1 * 0.9);
-            let c = RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false }
-                .clamped(room)
-                .centre();
+            let c = RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d).clamped(room).centre();
             return c;
         }
         let (hw, hd) = (0.5 * w, 0.5 * d);
@@ -770,7 +766,7 @@ impl Layout {
         }
         let (seats, n_seats) = layout_points(room, self);
         let clearance = |cx: f64, cy: f64| -> f64 {
-            let o = RoomObject { kind, x: cx - hw, y: cy - hd, w, d, h: 0.0, disabled: false };
+            let o = RoomObject::sized(kind, cx - hw, cy - hd, w, d);
             let mut m = seats[..n_seats].iter().fold(f64::INFINITY, |m, p| m.min(o.gap(p.x, p.y) - 0.4));
             for sp in &self.speakers {
                 m = m.min(o.gap(sp.pos.x, sp.pos.y) - 0.3);
@@ -1165,18 +1161,36 @@ impl Frame {
         for sp in &mut out.speakers {
             sp.pos = self.point_to(sp.pos, layout.room);
         }
-        for o in &mut out.objects {
+        for (o, src) in out.objects.iter_mut().zip(&layout.objects) {
             let a = self.point_to(Point3::new(o.x, o.y, 0.0), layout.room);
             let b = self.point_to(Point3::new(o.x + o.w, o.y + o.d, 0.0), layout.room);
             *o = RoomObject {
-                kind: o.kind,
                 x: a.x.min(b.x),
                 y: a.y.min(b.y),
                 w: (a.x - b.x).abs(),
                 d: (a.y - b.y).abs(),
-                h: o.h,
-                disabled: o.disabled,
+                // Turned a quarter, the side walls become the front and back walls.
+                side_wall: o.side_wall != matches!(self, Frame::Left | Frame::Right),
+                ..*o
             };
+            // A single door keeps its hinge at the same end of the doorway. A door half way
+            // along its wall has no end nearer a corner, and the turned room can pick the other.
+            if o.kind == ObjectKind::Door && !o.double_door {
+                let (right, back) = crate::openings::door_hinge(layout.room, src);
+                let corner = Point3::new(
+                    if right { src.x + src.w } else { src.x },
+                    if back { src.y + src.d } else { src.y },
+                    0.0,
+                );
+                let h = self.point_to(corner, layout.room);
+                let want = (h.x > o.x + 0.5 * o.w, h.y > o.y + 0.5 * o.d);
+                let got = crate::openings::door_hinge(out.room, o);
+                let same_end =
+                    if crate::openings::leaf_on_side_wall(out.room, o) { got.1 == want.1 } else { got.0 == want.0 };
+                if !same_end {
+                    o.hinge_flip = !o.hinge_flip;
+                }
+            }
         }
         // Panels only affect the reflection tips, never the score the optimiser compares.
         out.panels.clear();
@@ -2380,6 +2394,10 @@ fn compute_reflections(
                 continue;
             }
             let wall = wall_from_side(seg.side);
+            // An open door: no wall there, the sound leaves the room.
+            if crate::openings::in_open_doorway(room, objects, wall, x, y, bounce.z) {
+                continue;
+            }
             let treat_obj = crate::treatment::covers_wall_reflection(room, objects, wall, seg.coord(), x, y, bounce.z);
             // Furniture occlusion on either leg of the reflection path (ignoring a wall treatment covering this bounce).
             if segment_blocked_by_obstacles(s, bounce, obstacles, treat_obj)
@@ -2924,6 +2942,20 @@ fn build_tips(
                 ),
             ));
         }
+    }
+
+    // 7c. An open door: bass leaks into the next room, which this model does not include.
+    if crate::openings::any_open_door(layout.room, &layout.objects) {
+        items.push((
+            45.0,
+            Tip::new(
+                TipKind::Info,
+                "An open door lets sound out into the next room: shorter echo, a little less bass ringing.",
+                "The bass prediction with a door open is a rough guide: the opening is counted as a perfect \
+                 absorber, but the room behind it changes the bass modes in ways this model does not include. \
+                 Measure with the door as it will be when you listen.",
+            ),
+        ));
     }
 
     // 8. Good bass summary.
@@ -7334,7 +7366,7 @@ mod tests {
 
     #[test]
     fn objects_have_edges_gaps_and_stay_in_the_room() {
-        let bed = RoomObject { kind: ObjectKind::Bed, x: 1.0, y: 2.0, w: 1.6, d: 2.0, h: 0.0, disabled: false };
+        let bed = RoomObject::sized(ObjectKind::Bed, 1.0, 2.0, 1.6, 2.0);
         assert_eq!(bed.centre(), (1.8, 3.0));
         assert!((bed.gap(1.8, 3.0) + 0.8).abs() < 1e-12, "inside: minus the distance to the nearest edge");
         assert!((bed.gap(0.5, 3.0) - 0.5).abs() < 1e-12);
@@ -7354,13 +7386,38 @@ mod tests {
         assert_eq!((o.w, o.d), (2.0, 1.6));
         assert_eq!(Frame::Left.layout_from(&canon, &lay), lay);
 
+        // An open single door's leaf stays at the same end of its doorway through every turn,
+        // also half way along a wall, hinged either way.
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        for (x, y) in [(2.25, 0.45), (0.45, 3.0), (4.05, 3.0), (2.25, 5.55), (1.0, 0.45), (0.45, 0.45)] {
+            for (flip, side_wall) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut door = RoomObject::new(ObjectKind::Door, x, y);
+                (door.open, door.hinge_flip, door.side_wall) = (true, flip, side_wall);
+                lay.objects = vec![door];
+                let (lo, hi) = crate::openings::door_leaf_box(room, &door).expect("a leaf");
+                for frame in [Frame::Front, Frame::Back, Frame::Left, Frame::Right] {
+                    let canon = frame.layout_to(&lay);
+                    let (a, b) = crate::openings::door_leaf_box(canon.room, &canon.objects[0]).expect("a leaf");
+                    let a = frame.point_from(Point3::new(a[0], a[1], 0.0), room);
+                    let b = frame.point_from(Point3::new(b[0], b[1], 0.0), room);
+                    let near = |p: f64, q: f64| (p - q).abs() < 1e-9;
+                    assert!(
+                        near(a.x.min(b.x), lo[0]) && near(a.y.min(b.y), lo[1]),
+                        "{frame:?} ({x}, {y}) flip {flip} side {side_wall}"
+                    );
+                    assert!(near(a.x.max(b.x), hi[0]) && near(a.y.max(b.y), hi[1]), "{frame:?} ({x}, {y})");
+                }
+            }
+        }
+
         // New objects go somewhere free.
         let lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
         let (pts, n) = layout_points(lay.room, &lay);
         for kind in ObjectKind::ALL {
             let (cx, cy) = lay.spot_for_object(kind);
             let (w, d) = kind.default_size();
-            let o = RoomObject { kind, x: cx - 0.5 * w, y: cy - 0.5 * d, w, d, h: 0.0, disabled: false };
+            let o = RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d);
             let r = lay.room;
             assert!(
                 o.x >= -1e-9 && o.y >= -1e-9 && o.x + o.w <= r.width + 1e-9 && o.y + o.d <= r.length + 1e-9,
@@ -7454,15 +7511,7 @@ mod tests {
         assert!(f.y > sp.y && f.y < lay.seat.y && !f.on_rug);
         let mid = ((sp.x + lay.seat.x) / 2.0, (sp.y + lay.seat.y) / 2.0);
         assert!(((f.x - sp.x).hypot(f.y - sp.y) - (mid.0 - sp.x).hypot(mid.1 - sp.y)).abs() < 0.2);
-        lay.objects.push(RoomObject {
-            kind: ObjectKind::Rug,
-            x: 0.25,
-            y: f.y - 0.7,
-            w: 4.0,
-            d: 1.4,
-            h: 0.0,
-            disabled: false,
-        });
+        lay.objects.push(RoomObject::sized(ObjectKind::Rug, 0.25, f.y - 0.7, 4.0, 1.4));
         let rug = analyze(&lay);
         assert!(rug.floor_reflections.iter().all(|f| f.on_rug));
         assert!(rug.tips.iter().any(|t| t.text.contains("The rug covers")));
@@ -7908,15 +7957,8 @@ mod tests {
         // Place a tall cabinet midway between speaker 0 and its left-wall bounce point.
         let mx = 0.5 * (flat.speakers[0].pos.x + left_refl.x);
         let my = 0.5 * (flat.speakers[0].pos.y + left_refl.y);
-        flat.objects.push(RoomObject {
-            kind: ObjectKind::Cabinet,
-            x: mx - 0.2,
-            y: my - 0.2,
-            w: 0.4,
-            d: 0.4,
-            h: 1.8,
-            disabled: false,
-        });
+        flat.objects
+            .push(RoomObject { h: 1.8, ..RoomObject::sized(ObjectKind::Cabinet, mx - 0.2, my - 0.2, 0.4, 0.4) });
         let a_blocked = analyze(&flat);
         assert!(
             !a_blocked.reflections.iter().any(|r| r.speaker == 0 && r.wall == Wall::Left),

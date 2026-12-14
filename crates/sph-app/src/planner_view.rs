@@ -963,10 +963,11 @@ fn effective_map_kind(
 ///
 /// The Seat map does not depend on where the seat sits, the Speaker map of speaker `i` does
 /// not depend on where `i` (or its mirrored partner) sits, and the Frequency map (pressure at
-/// ear height) does not depend on where the seat sits horizontally.
+/// ear height) does not depend on where the seat sits horizontally. Treatment and doors change
+/// the bass damping, so every map depends on them.
 fn heatmap_depends_on_item(kind: MapKind, item_idx: usize, layout: &Layout) -> bool {
     if let Some(k) = object_index(layout, item_idx) {
-        if layout.objects.get(k).is_some_and(|o| o.kind.is_treatment()) {
+        if layout.objects.get(k).is_some_and(|o| o.kind.is_treatment() || o.kind == ObjectKind::Door) {
             return true;
         }
         return !matches!(kind, MapKind::Frequency { .. });
@@ -1041,6 +1042,8 @@ fn build_items_with_locks(
         disabled: false,
         lock_x: seat_lx,
         lock_y: seat_ly,
+        // Door fields: only read for doors.
+        ..Default::default()
     });
     for (i, sp) in layout.speakers.iter().enumerate() {
         let (lx, ly) = item_locks(axis_locks, i + 1);
@@ -1060,14 +1063,19 @@ fn build_items_with_locks(
             disabled: sp.disabled,
             lock_x: lx,
             lock_y: ly,
+            ..Default::default()
         });
     }
     for (k, o) in layout.objects.iter().enumerate() {
         let idx = object_item(layout, k);
         let (lx, ly) = item_locks(axis_locks, idx);
         let (cx, cy) = o.centre();
-        let right = cx > layout.room.width * 0.5;
-        let bottom = cy > layout.room.length * 0.5;
+        // A door's corner at its hinge (its own setting); everything else, the nearer corner.
+        let (right, bottom) = if o.kind == ObjectKind::Door {
+            sph_core::openings::door_hinge(layout.room, o)
+        } else {
+            (cx > layout.room.width * 0.5, cy > layout.room.length * 0.5)
+        };
         let angle = match (right, bottom) {
             (false, false) => 0.0,
             (true, false) => 90.0,
@@ -1075,6 +1083,8 @@ fn build_items_with_locks(
             (false, true) => 270.0,
         };
         let name = if o.disabled { format!("{} (disabled)", o.kind.name()) } else { o.kind.name().to_string() };
+        // Wall beyond each end of a door's doorway, for its folded leaves; off a wall, no limit.
+        let fold = sph_core::openings::wall_beyond_doorway(layout.room, o).unwrap_or((100.0, 100.0));
         let color = if o.kind.is_treatment() {
             Color::from_rgb_u8(16, 185, 129)
         } else if o.kind == ObjectKind::Rug {
@@ -1102,6 +1112,13 @@ fn build_items_with_locks(
             depth: o.d as f32,
             width: o.w as f32,
             disabled: o.disabled,
+            open: o.kind == ObjectKind::Door && o.open,
+            side_wall: o.kind == ObjectKind::Door && sph_core::openings::leaf_on_side_wall(layout.room, o),
+            // Left, right, front, back as 0 to 3 (their order in `Wall`).
+            door_wall: sph_core::openings::door_wall(layout.room, o).map_or(-1, |w| w as i32),
+            double_door: o.kind == ObjectKind::Door && o.double_door,
+            fold_low: fold.0 as f32,
+            fold_high: fold.1 as f32,
             lock_x: lx,
             lock_y: ly,
         });
@@ -1409,6 +1426,10 @@ fn build_selection_card_with_locks(
                      the mids and treble; the bass doesn't change."
                 }
                 ObjectKind::Sofa => "The seat can be on it; Auto-place keeps the speakers off it.",
+                ObjectKind::Door if sph_core::openings::standing_wall(layout.room, &o).is_none() => {
+                    "Not against a wall, so it is not a doorway: for that its whole width must be flush with one \
+                     stretch of wall. Auto-place keeps the speakers and the seat off it."
+                }
                 ObjectKind::Desk => {
                     if layout.seat_style.is_head() && layout.seat.z > o.height() {
                         "Head position can sit over it (ears are above the desk top); Auto-place keeps the speakers off it."
@@ -1463,7 +1484,8 @@ fn build_selection_card_with_locks(
             height: if o.kind.has_height() { units::field(o.height()) } else { String::new() },
             disableable: true,
             disabled: o.disabled,
-            rotatable: true,
+            // A door only rotates in a corner, to the other wall of it.
+            rotatable: o.kind != ObjectKind::Door || sph_core::openings::door_in_corner(layout.room, &o),
             lock_x,
             lock_y,
             can_center_x: true,
@@ -2420,7 +2442,17 @@ fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<PlannerGuide>, 
             });
         }
         let col = speaker_color(&layout.speakers, s.speaker);
-        for r in s.reflections.iter().filter(|r| matches!(r.surface, Surface::Object { .. }) && r.level_db[4] > -10.0) {
+        // A closed door reflects about as much as the wall it is in, and that wall reflection has
+        // its own marker: only an open door's leaf is drawn as furniture.
+        let closed_door = |r: &acoustics::EarlyReflection| {
+            matches!(r.surface, Surface::Object { index, .. }
+                if layout.objects.get(index).is_some_and(|o| o.kind == ObjectKind::Door && !o.open))
+        };
+        for r in s
+            .reflections
+            .iter()
+            .filter(|r| matches!(r.surface, Surface::Object { .. }) && r.level_db[4] > -10.0 && !closed_door(r))
+        {
             for (x1, y1, x2, y2) in [(sp.pos.x, sp.pos.y, r.point.x, r.point.y), (r.point.x, r.point.y, seat.x, seat.y)]
             {
                 guides.push(PlannerGuide {
@@ -4892,6 +4924,49 @@ fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) {
 mod tests {
     use super::render::*;
     use super::*;
+
+    #[test]
+    fn door_items_and_cards_follow_the_wall_the_door_stands_against() {
+        let mut lay = sample_layout();
+        // Disabled, on the left wall away from a corner.
+        let mut side = RoomObject::new(ObjectKind::Door, 0.45, 2.45);
+        side.disabled = true;
+        // A 1.6 m double door in the front-left corner.
+        let mut corner = RoomObject::new(ObjectKind::Door, 0.45, 0.45);
+        corner.w = 1.6;
+        corner.double_door = true;
+        // In the middle of the room.
+        let middle = RoomObject::new(ObjectKind::Door, 2.25, 3.0);
+        lay.objects = vec![side, corner, middle];
+        let (side_i, corner_i, middle_i) = (object_item(&lay, 0), object_item(&lay, 1), object_item(&lay, 2));
+        let items = build_items_with_locks(&lay, &SelectionState::single(side_i), &HashMap::new());
+        // Disabled: no doorway, but the leaf is still drawn along the left wall.
+        assert!(items[side_i].side_wall && items[side_i].door_wall == -1);
+        assert!((items[corner_i].fold_low).abs() < 1e-6 && (items[corner_i].fold_high - 2.9).abs() < 1e-5);
+        assert_eq!(items[corner_i].door_wall, 2);
+        let a = analyze(&lay);
+        let card = |idx| build_selection_card_with_locks(&lay, &a, Some(idx), true, &HashMap::new());
+        // Rotate 90 degrees is offered only for the door in a corner.
+        assert!(card(corner_i).rotatable && !card(side_i).rotatable && !card(middle_i).rotatable);
+        assert!(card(middle_i).detail.contains("Not against a wall"));
+        assert!(!card(corner_i).detail.contains("Not against a wall"));
+        // A door changes the bass, so the Frequency map is redrawn when one is moved.
+        assert!(heatmap_depends_on_item(MapKind::Frequency { hz: 50.0 }, side_i, &lay));
+    }
+
+    #[test]
+    fn a_closed_door_is_not_drawn_as_a_furniture_reflection() {
+        let mut lay = sample_layout();
+        let y = analyze(&lay).reflections.iter().find(|r| r.wall == Wall::Left).expect("a left-wall reflection").y;
+        lay.objects = vec![RoomObject::new(ObjectKind::Door, 0.45, y)];
+        let a = acoustics::simulate(&lay, &SimOptions { rays: 1500, seed: 1 }, &AtomicBool::new(false)).unwrap();
+        let off_door = |r: &acoustics::EarlyReflection| {
+            matches!(r.surface, Surface::Object { index: 0, .. }) && r.level_db[4] > -10.0
+        };
+        assert!(a.speakers.iter().flat_map(|s| &s.reflections).any(off_door), "the 3D model has the reflection");
+        let (guides, markers) = build_acoustic_guides(&lay, &a);
+        assert!(guides.is_empty() && markers.is_empty(), "{} {}", guides.len(), markers.len());
+    }
 
     fn sample_layout() -> Layout {
         Layout {

@@ -4,7 +4,7 @@
 
 import { Theme, Icons, TipArea, InfoTip, ElideText, Segmented } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
-import { PlannerToggle } from "planner_utils.slint";
+import { PlannerToggle, ToggleRow } from "planner_utils.slint";
 import { SubTunePanel } from "sub_controls.slint";
 
 component PropField inherits VerticalLayout {
@@ -560,7 +560,9 @@ export component PlannerItemCard inherits Rectangle {
                     if root.card.rotatable && root.card.height-text == "": PropChip {
                         horizontal-stretch: 1;
                         label: "Rotate 90°";
-                        tip: "Swap width and depth around this item's centre (Hotkey: R)";
+                        tip: root.card.openable
+                            ? "Move the door to the other wall of its corner (Hotkey: R)"
+                            : "Swap width and depth around this item's centre (Hotkey: R)";
                         clicked => { Planner.item-rotate(root.card.item-index); }
                     }
                 }
@@ -613,6 +615,31 @@ export component PlannerItemCard inherits Rectangle {
                         toggled => { Planner.item-toggle-disable(root.card.item-index); }
                     }
                 }
+            }
+
+            // Door: open or closed; single or double.
+            if root.card.openable: ToggleRow {
+                label: "Open";
+                note: root.card.open ? "Sound escapes into the next room" : "Closed";
+                note-tip: "Open: the doorway absorbs everything that reaches it. Shortens the echo; the bass prediction gets less reliable (the room next door isn't modelled). Only a door whose whole width is flush with one stretch of wall counts; in a corner, Rotate 90° picks which wall.";
+                note-color: root.card.open ? Theme.amber : Theme.faint;
+                tip: "Open or close this door.";
+                checked: root.card.open;
+                toggled => { Planner.item-toggle-open(root.card.item-index); }
+            }
+            if root.card.openable: ToggleRow {
+                label: "Double door";
+                note: root.card.double-door ? "Two leaves; open, they fold flat to the wall" : "One leaf; open, it stands at 90°";
+                note-tip: "A double door is two leaves meeting in the middle of the doorway. Open, they fold flat against the wall, so only the opening counts. A single door's leaf stands at 90° to the wall at its hinge, where it reflects and can block sound.";
+                tip: "A pair of doors meeting in the middle of the doorway.";
+                checked: root.card.double-door;
+                toggled => { Planner.item-toggle-double-door(root.card.item-index); }
+            }
+            if root.card.openable && !root.card.double-door: PropChip {
+                height: 24px;
+                label: "Flip hinge";
+                tip: "Hinge the door at the other end of its doorway (it then opens against the other side)";
+                clicked => { Planner.item-flip-hinge(root.card.item-index); }
             }
 
             // Pin toggle (Seat & Speakers).

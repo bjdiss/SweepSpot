@@ -2037,6 +2037,26 @@ export component PlannerCanvas inherits Rectangle {
                     property <float> ph: Math.max(1, self.height / 1px);
                     property <float> hx: self.hinge-right ? self.pw : 0;
                     property <float> hy: self.hinge-bottom ? self.ph : 0;
+                    // Door leaf: its thickness, whether it runs front to back, and its colour.
+                    property <length> leaf-t: 1.8px;
+                    property <bool> leaf-vertical: it.open != it.side-wall;
+                    property <color> door-ink: obj-touch.has-hover || self.is-selected ? Theme.accent : it.open ? Theme.amber : Theme.muted;
+                    // Double door, drawn in the wall's own frame: `a` along the doorway (0 to dd-a),
+                    // `n` into the room from the wall line (dd-s gives the direction); dd-gap is the
+                    // middle of the wall gap when the door is in a wall.
+                    property <float> dd-s: it.side-wall ? (self.hinge-right ? -1 : 1) : (self.hinge-bottom ? -1 : 1);
+                    property <float> dd-a: it.side-wall ? self.ph : self.pw;
+                    property <float> dd-gap: it.door-wall >= 0 ? -(root.wall-t / 1px) / 2 : 0;
+                    // Open double door: each folded leaf is half the doorway, shortened to the wall
+                    // there is beyond that end of the doorway (none past a corner).
+                    property <float> dd-fold-low: Math.min(self.dd-a / 2, it.fold-low * root.ppm / 1px);
+                    property <float> dd-fold-high: Math.min(self.dd-a / 2, it.fold-high * root.ppm / 1px);
+                    pure function dx(a: float, n: float) -> float {
+                        return it.side-wall ? obj.hx + obj.dd-s * n : a;
+                    }
+                    pure function dy(a: float, n: float) -> float {
+                        return it.side-wall ? a : obj.hy + obj.dd-s * n;
+                    }
 
                     x: self.cx * root.ppm - self.draw-w / 2;
                     y: self.cy * root.ppm - self.draw-h / 2;
@@ -2052,8 +2072,8 @@ export component PlannerCanvas inherits Rectangle {
                                 ? Theme.green.with-alpha(Theme.dark ? 0.26 : 0.22)
                                 : self.treat-panel
                                     ? Theme.green.with-alpha(Theme.dark ? 0.46 : 0.38)
-                                    : self.door ? Theme.card.with-alpha(0.45) : Theme.card.with-alpha(0.74);
-                    border-width: self.is-selected ? 2px : (it.disabled || self.rug || self.door) ? 0px : self.treatment ? 1.4px : 1px;
+                                    : self.door ? (obj-touch.has-hover || self.is-selected ? Theme.card.with-alpha(0.35) : transparent) : Theme.card.with-alpha(0.74);
+                    border-width: self.door ? 0px : self.is-selected ? 2px : (it.disabled || self.rug) ? 0px : self.treatment ? 1.4px : 1px;
                     border-color: self.is-selected
                         ? Theme.accent
                         : obj-touch.has-hover
@@ -2092,15 +2112,48 @@ export component PlannerCanvas inherits Rectangle {
                         Close { }
                     }
 
-                    // Door: the leaf and its swing.
-                    if obj.door: Path {
+                    // Door, drawn as on an architect's plan, in thin lines. The doorway is a gap in
+                    // the wall with the wall ends capped. Closed, the leaf lies in the gap and its
+                    // swing is dashed; open, it stands at 90° with a solid swing and a threshold line
+                    // across the opening, in amber (sound gets out). The leaf's two positions are the
+                    // swing's ends: along the front/back wall (pw - hx, hy) or the side wall (hx, ph - hy).
+                    if obj.door && it.door-wall >= 0: Rectangle {
+                        property <bool> side: it.door-wall <= 1;
+                        x: it.door-wall == 0 ? -root.wall-t - 1px : it.door-wall == 1 ? obj.width : 0px;
+                        y: it.door-wall == 2 ? -root.wall-t - 1px : it.door-wall == 3 ? obj.height : 0px;
+                        width: self.side ? root.wall-t + 1px : obj.width;
+                        height: self.side ? obj.height : root.wall-t + 1px;
+                        background: Theme.card;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.side ? parent.width : 2.5px;
+                            height: parent.side ? 2.5px : parent.height;
+                            background: Theme.muted;
+                        }
+                        Rectangle {
+                            x: parent.side ? 0px : parent.width - 2.5px;
+                            y: parent.side ? parent.height - 2.5px : 0px;
+                            width: parent.side ? parent.width : 2.5px;
+                            height: parent.side ? 2.5px : parent.height;
+                            background: Theme.muted;
+                        }
+                        // Open: the threshold across the opening, in amber (sound gets out here).
+                        if it.open: Rectangle {
+                            x: parent.side ? (parent.width - 2px) / 2 : 2.5px;
+                            y: parent.side ? 2.5px : (parent.height - 2px) / 2;
+                            width: parent.side ? 2px : parent.width - 5px;
+                            height: parent.side ? parent.height - 5px : 2px;
+                            background: obj.door-ink;
+                        }
+                    }
+                    if obj.door && !it.double-door && it.open: Path {
                         viewbox-width: obj.pw;
                         viewbox-height: obj.ph;
                         fit: fill;
-                        stroke: obj-touch.has-hover || obj.is-selected ? Theme.accent : Theme.muted;
+                        stroke: obj.door-ink;
                         stroke-width: 1.4px;
-                        MoveTo { x: obj.hx; y: obj.hy; }
-                        LineTo { x: obj.hx; y: obj.ph - obj.hy; }
+                        MoveTo { x: obj.hx; y: obj.ph - obj.hy; }
                         ArcTo {
                             x: obj.pw - obj.hx;
                             y: obj.hy;
@@ -2110,6 +2163,118 @@ export component PlannerCanvas inherits Rectangle {
                             large-arc: false;
                             sweep: obj.hinge-right != obj.hinge-bottom;
                         }
+                    }
+                    if obj.door && !it.double-door && !it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink.with-alpha(0.6);
+                        stroke-width: 1.2px;
+                        stroke-dash-array: [4px, 4px];
+                        MoveTo { x: obj.hx; y: obj.ph - obj.hy; }
+                        ArcTo {
+                            x: obj.pw - obj.hx;
+                            y: obj.hy;
+                            radius-x: obj.pw;
+                            radius-y: obj.ph;
+                            x-rotation: 0;
+                            large-arc: false;
+                            sweep: obj.hinge-right != obj.hinge-bottom;
+                        }
+                    }
+                    if obj.door && !it.double-door: Rectangle {
+                        // Closed in a wall: in the middle of the gap.
+                        property <bool> in-gap: !it.open && it.door-wall >= 0;
+                        property <length> gap-x: it.door-wall == 0 ? -root.wall-t / 2 : obj.width + root.wall-t / 2;
+                        property <length> gap-y: it.door-wall == 2 ? -root.wall-t / 2 : obj.height + root.wall-t / 2;
+                        x: obj.leaf-vertical
+                            ? (self.in-gap ? self.gap-x - obj.leaf-t / 2 : (obj.hinge-right ? obj.width - obj.leaf-t : 0px))
+                            : 0px;
+                        y: obj.leaf-vertical
+                            ? 0px
+                            : (self.in-gap ? self.gap-y - obj.leaf-t / 2 : (obj.hinge-bottom ? obj.height - obj.leaf-t : 0px));
+                        width: obj.leaf-vertical ? obj.leaf-t : obj.width;
+                        height: obj.leaf-vertical ? obj.height : obj.leaf-t;
+                        border-radius: 1px;
+                        background: obj.door-ink;
+                    }
+
+                    // Double door: two leaves hinged at the two ends of the doorway. Closed, they
+                    // meet in the middle of the gap and their swings are dashed; open, they lie
+                    // flat against the wall on each side of the doorway.
+                    if obj.door && it.double-door && !it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink;
+                        stroke-width: obj.leaf-t;
+                        MoveTo { x: obj.dx(0, obj.dd-gap); y: obj.dy(0, obj.dd-gap); }
+                        LineTo { x: obj.dx(obj.dd-a / 2 - 1, obj.dd-gap); y: obj.dy(obj.dd-a / 2 - 1, obj.dd-gap); }
+                        MoveTo { x: obj.dx(obj.dd-a, obj.dd-gap); y: obj.dy(obj.dd-a, obj.dd-gap); }
+                        LineTo { x: obj.dx(obj.dd-a / 2 + 1, obj.dd-gap); y: obj.dy(obj.dd-a / 2 + 1, obj.dd-gap); }
+                    }
+                    if obj.door && it.double-door && !it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink.with-alpha(0.6);
+                        stroke-width: 1.2px;
+                        stroke-dash-array: [4px, 4px];
+                        // Each leaf swings a quarter circle about its hinge, from the middle of
+                        // the doorway to where it stands when open.
+                        MoveTo { x: obj.dx(obj.dd-a / 2, 0); y: obj.dy(obj.dd-a / 2, 0); }
+                        ArcTo {
+                            x: obj.dx(0, obj.dd-a / 2);
+                            y: obj.dy(0, obj.dd-a / 2);
+                            radius-x: obj.dd-a / 2;
+                            radius-y: obj.dd-a / 2;
+                            x-rotation: 0;
+                            large-arc: false;
+                            sweep: (obj.dd-s > 0) != it.side-wall;
+                        }
+                        // On to the wall at the hinge: the leaf when open.
+                        LineTo { x: obj.dx(0, 0); y: obj.dy(0, 0); }
+                        MoveTo { x: obj.dx(obj.dd-a / 2, 0); y: obj.dy(obj.dd-a / 2, 0); }
+                        ArcTo {
+                            x: obj.dx(obj.dd-a, obj.dd-a / 2);
+                            y: obj.dy(obj.dd-a, obj.dd-a / 2);
+                            radius-x: obj.dd-a / 2;
+                            radius-y: obj.dd-a / 2;
+                            x-rotation: 0;
+                            large-arc: false;
+                            sweep: (obj.dd-s > 0) == it.side-wall;
+                        }
+                        // On to the wall at the hinge: the leaf when open.
+                        LineTo { x: obj.dx(obj.dd-a, 0); y: obj.dy(obj.dd-a, 0); }
+                    }
+                    if obj.door && it.double-door && it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink;
+                        stroke-width: obj.leaf-t;
+                        MoveTo { x: obj.dx(0, 1.5); y: obj.dy(0, 1.5); }
+                        LineTo { x: obj.dx(-obj.dd-fold-low, 1.5); y: obj.dy(-obj.dd-fold-low, 1.5); }
+                        MoveTo { x: obj.dx(obj.dd-a, 1.5); y: obj.dy(obj.dd-a, 1.5); }
+                        LineTo { x: obj.dx(obj.dd-a + obj.dd-fold-high, 1.5); y: obj.dy(obj.dd-a + obj.dd-fold-high, 1.5); }
+                    }
+
+                    // Door selected or under the pointer: an outline round the whole door, its
+                    // doorway in the wall included (and an open double door's folded leaves).
+                    if obj.door && (obj.is-selected || obj-touch.has-hover): Rectangle {
+                        property <bool> side: it.side-wall;
+                        property <length> fold-low: it.double-door && it.open ? obj.dd-fold-low * 1px : 0px;
+                        property <length> fold-high: it.double-door && it.open ? obj.dd-fold-high * 1px : 0px;
+                        property <length> pad: 2px;
+                        x: (it.door-wall == 0 ? -root.wall-t : 0px) - (self.side ? 0px : self.fold-low) - self.pad;
+                        y: (it.door-wall == 2 ? -root.wall-t : 0px) - (self.side ? self.fold-low : 0px) - self.pad;
+                        width: obj.width + (it.door-wall == 0 || it.door-wall == 1 ? root.wall-t : 0px)
+                            + (self.side ? 0px : self.fold-low + self.fold-high) + 2 * self.pad;
+                        height: obj.height + (it.door-wall == 2 || it.door-wall == 3 ? root.wall-t : 0px)
+                            + (self.side ? self.fold-low + self.fold-high : 0px) + 2 * self.pad;
+                        border-radius: 4px;
+                        border-width: obj.is-selected ? 2px : 1px;
+                        border-color: obj.is-selected ? Theme.accent : Theme.accent.with-alpha(0.75);
                     }
 
                     // Soffit bass trap: acoustic cross-hatching inside the square column.
