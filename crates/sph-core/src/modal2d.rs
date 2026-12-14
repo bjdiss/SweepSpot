@@ -123,11 +123,16 @@ impl CrossSection2D {
             even_pairs = elliptic_pairs(p_ord, q_ord);
         }
 
-        let mut modes = solve_trapezoid(trap_len, h0, h1, area, is_gable, false, &even_pairs, k_max_sq);
+        // A gable's even and odd halves are independent problems: solve the odd one on a second thread.
+        let (mut modes, odd) = std::thread::scope(|scope| {
+            let odd = is_gable
+                .then(|| scope.spawn(|| solve_trapezoid(trap_len, h0, h1, area, true, true, &even_pairs, k_max_sq)));
+            let even = solve_trapezoid(trap_len, h0, h1, area, is_gable, false, &even_pairs, k_max_sq);
+            (even, odd.map(|h| h.join().expect("odd gable solve panicked")))
+        });
 
-        let (odd_pairs, odd_p_max, odd_q_max) = if is_gable {
+        let (odd_pairs, odd_p_max, odd_q_max) = if let Some(odd) = odd {
             let pairs = even_pairs.clone();
-            let odd = solve_trapezoid(trap_len, h0, h1, area, true, true, &pairs, k_max_sq);
             modes.extend(odd);
             let pm = pairs.iter().map(|&(p, _)| p + 1).max().unwrap_or(1);
             let qm = pairs.iter().map(|&(_, q)| q).max().unwrap_or(0);
@@ -441,7 +446,7 @@ fn solve_trapezoid(
         }
     }
 
-    let (eigvals, eigvecs) = solve_gen_sym_eig(&k_mat, &m_mat, n);
+    let (eigvals, eigvecs) = solve_gen_sym_eig(&k_mat, &m_mat, n, k_max_sq);
 
     // Precompute basis values at the 4 edges for exact boundary perimeter integrals γ = ∮ φ² ds.
     let mut p_m1 = vec![0.0; p_deg];
@@ -520,10 +525,16 @@ fn solve_trapezoid(
     out
 }
 
+/// Callers of `solve_gen_sym_eig` treat eigenvalues below this as the zero mode.
+const ZERO_MODE_EPS: f64 = 1e-9;
+
 /// Solve the generalized symmetric eigenvalue problem `K v = λ M v` (`M` symmetric positive
-/// definite), returning `(eigenvalues, eigenvectors)` sorted ascending by eigenvalue, where
-/// eigenvector `k` lives at `eigvecs[k * n..(k + 1) * n]` and satisfies `vᵀ M v = 1`.
-pub(crate) fn solve_gen_sym_eig(k: &[f64], m: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+/// definite), returning `(eigenvalues, eigenvectors)`. All `n` eigenvalues are returned, sorted
+/// ascending. Eigenvectors are returned only for the leading eigenvalues
+/// `<= lam_max.max(ZERO_MODE_EPS)`, so a zero mode always has its eigenvector. Eigenvector `k`
+/// lives at `eigvecs[k * n..(k + 1) * n]`, belongs to eigenvalue `k` and satisfies `vᵀ M v = 1`;
+/// the number of eigenvectors returned is `eigvecs.len() / n`.
+pub(crate) fn solve_gen_sym_eig(k: &[f64], m: &[f64], n: usize, lam_max: f64) -> (Vec<f64>, Vec<f64>) {
     // 1. Cholesky factorisation M = L Lᵀ (lower triangular L, row-major).
     let mut l = vec![0.0; n * n];
     for i in 0..n {
@@ -541,26 +552,40 @@ pub(crate) fn solve_gen_sym_eig(k: &[f64], m: &[f64], n: usize) -> (Vec<f64>, Ve
     }
 
     // 2. Transform to standard symmetric problem A = L⁻¹ K L⁻ᵀ.
-    // First solve L Y = K (Y[i, j] = (L⁻¹ K)[i, j]).
-    let mut y = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            let mut sum = k[i * n + j];
-            for r in 0..i {
-                sum -= l[i * n + r] * y[r * n + j];
+    // First solve L Y = K (Y[i, j] = (L⁻¹ K)[i, j]), a whole row of Y at a time.
+    let mut y = k[..n * n].to_vec();
+    for i in 0..n {
+        let (done, rest) = y.split_at_mut(i * n);
+        let y_i = &mut rest[..n];
+        for r in 0..i {
+            let l_ir = l[i * n + r];
+            for (v, &y_r) in y_i.iter_mut().zip(&done[r * n..(r + 1) * n]) {
+                *v -= l_ir * y_r;
             }
-            y[i * n + j] = sum / l[i * n + i];
+        }
+        let l_ii = l[i * n + i];
+        for v in y_i {
+            *v /= l_ii;
         }
     }
-    // Next solve L Aᵀ = Yᵀ, i.e. for each row i of A: L a_i = y_i.
+    // Next solve L Aᵀ = Yᵀ, a whole row of Aᵀ at a time, so `a` holds Aᵀ (a[j * n + i] = A[i, j]).
+    // A is symmetric, and the symmetrisation below gives the same result for A and Aᵀ.
     let mut a = vec![0.0; n * n];
-    for i in 0..n {
-        for j in 0..n {
-            let mut sum = y[i * n + j];
-            for r in 0..j {
-                sum -= l[j * n + r] * a[i * n + r];
+    for j in 0..n {
+        let (done, rest) = a.split_at_mut(j * n);
+        let a_j = &mut rest[..n];
+        for (i, v) in a_j.iter_mut().enumerate() {
+            *v = y[i * n + j];
+        }
+        for r in 0..j {
+            let l_jr = l[j * n + r];
+            for (v, &a_r) in a_j.iter_mut().zip(&done[r * n..(r + 1) * n]) {
+                *v -= l_jr * a_r;
             }
-            a[i * n + j] = sum / l[j * n + j];
+        }
+        let l_jj = l[j * n + j];
+        for v in a_j {
+            *v /= l_jj;
         }
     }
     // Symmetrise to cancel floating-point drift.
@@ -580,32 +605,57 @@ pub(crate) fn solve_gen_sym_eig(k: &[f64], m: &[f64], n: usize) -> (Vec<f64>, Ve
     // 4. Implicit QL diagonalisation with Wilkinson shift (EISPACK tql2).
     tql2(&mut d, &mut e, &mut a, n);
 
-    // 5. Sort eigenpairs ascending and back-transform v = L⁻ᵀ z.
+    // 5. Sort eigenpairs ascending and back-transform v = L⁻ᵀ z for the eigenvalues callers keep.
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&i, &j| d[i].total_cmp(&d[j]));
+    let eigvals: Vec<f64> = order.iter().map(|&col| d[col]).collect();
+    let vec_cut = lam_max.max(ZERO_MODE_EPS);
+    let n_vecs = eigvals.iter().position(|&lam| lam > vec_cut).unwrap_or(n);
 
-    let mut eigvals = Vec::with_capacity(n);
-    let mut eigvecs = vec![0.0; n * n];
-    for (out_idx, &col) in order.iter().enumerate() {
-        eigvals.push(d[col]);
-        let dst = &mut eigvecs[out_idx * n..(out_idx + 1) * n];
-        // Solve Lᵀ v = z_col.
+    // Lᵀ row by row, so the back substitution reads it contiguously.
+    let mut lt = vec![0.0; n * n];
+    for r in 0..n {
+        for i in 0..=r {
+            lt[i * n + r] = l[r * n + i];
+        }
+    }
+    let mut eigvecs = vec![0.0; n_vecs * n];
+    // Solve Lᵀ v = z_col for 4 columns at a time; `x[r * 4 + c]` holds entry r of column c, so the
+    // 4 independent sums run side by side.
+    let mut x = vec![0.0; n * 4];
+    for (block, cols) in order[..n_vecs].chunks(4).enumerate() {
         for i in (0..n).rev() {
-            let mut sum = a[i * n + col];
-            for r in (i + 1)..n {
-                sum -= l[r * n + i] * dst[r];
+            let mut sum = [0.0; 4];
+            for (s, &col) in sum.iter_mut().zip(cols) {
+                *s = a[col * n + i];
             }
-            dst[i] = sum / l[i * n + i];
+            let lt_i = &lt[i * n..(i + 1) * n];
+            for r in (i + 1)..n {
+                let l_ri = lt_i[r];
+                let x_r = &x[r * 4..r * 4 + 4];
+                for c in 0..4 {
+                    sum[c] -= l_ri * x_r[c];
+                }
+            }
+            for c in 0..4 {
+                x[i * 4 + c] = sum[c] / lt_i[i];
+            }
+        }
+        for (c, dst) in eigvecs[block * 4 * n..(block * 4 + cols.len()) * n].chunks_exact_mut(n).enumerate() {
+            for (i, v) in dst.iter_mut().enumerate() {
+                *v = x[i * 4 + c];
+            }
         }
     }
     (eigvals, eigvecs)
 }
 
 /// Householder reduction of a real symmetric `n × n` matrix `z` (overwritten with orthogonal
-/// transformation matrix) to tridiagonal form `(d, e)`.
+/// transformation matrix) to tridiagonal form `(d, e)`. `z` is stored column by column (column `c`
+/// at `z[c * n..(c + 1) * n]`) so the inner loops walk contiguous memory.
 fn tred2(z: &mut [f64], n: usize, d: &mut [f64], e: &mut [f64]) {
     for j in 0..n {
-        d[j] = z[(n - 1) * n + j];
+        d[j] = z[j * n + n - 1];
     }
     for i in (1..n).rev() {
         let scale: f64 = d[..i].iter().map(|v| v.abs()).sum();
@@ -613,7 +663,7 @@ fn tred2(z: &mut [f64], n: usize, d: &mut [f64], e: &mut [f64]) {
         if scale == 0.0 {
             e[i] = d[i - 1];
             for j in 0..i {
-                d[j] = z[(i - 1) * n + j];
+                d[j] = z[j * n + i - 1];
                 z[i * n + j] = 0.0;
                 z[j * n + i] = 0.0;
             }
@@ -630,11 +680,11 @@ fn tred2(z: &mut [f64], n: usize, d: &mut [f64], e: &mut [f64]) {
             e[..i].fill(0.0);
             for j in 0..i {
                 let dj = d[j];
-                z[j * n + i] = dj;
+                z[i * n + j] = dj;
                 let mut g = e[j] + z[j * n + j] * dj;
                 for k in (j + 1)..i {
-                    g += z[k * n + j] * d[k];
-                    e[k] += z[k * n + j] * dj;
+                    g += z[j * n + k] * d[k];
+                    e[k] += z[j * n + k] * dj;
                 }
                 e[j] = g;
             }
@@ -651,39 +701,39 @@ fn tred2(z: &mut [f64], n: usize, d: &mut [f64], e: &mut [f64]) {
                 let f = d[j];
                 let g = e[j];
                 for k in j..i {
-                    z[k * n + j] -= f * e[k] + g * d[k];
+                    z[j * n + k] -= f * e[k] + g * d[k];
                 }
-                d[j] = z[(i - 1) * n + j];
-                z[i * n + j] = 0.0;
+                d[j] = z[j * n + i - 1];
+                z[j * n + i] = 0.0;
             }
         }
         d[i] = h;
     }
     for i in 0..(n.saturating_sub(1)) {
-        z[(n - 1) * n + i] = z[i * n + i];
+        z[i * n + n - 1] = z[i * n + i];
         z[i * n + i] = 1.0;
         let h = d[i + 1];
         if h != 0.0 {
             for k in 0..=i {
-                d[k] = z[k * n + (i + 1)] / h;
+                d[k] = z[(i + 1) * n + k] / h;
             }
             for j in 0..=i {
                 let mut g = 0.0;
                 for k in 0..=i {
-                    g += z[k * n + (i + 1)] * z[k * n + j];
+                    g += z[(i + 1) * n + k] * z[j * n + k];
                 }
                 for k in 0..=i {
-                    z[k * n + j] -= g * d[k];
+                    z[j * n + k] -= g * d[k];
                 }
             }
         }
         for k in 0..=i {
-            z[k * n + (i + 1)] = 0.0;
+            z[(i + 1) * n + k] = 0.0;
         }
     }
     for j in 0..n {
-        d[j] = z[(n - 1) * n + j];
-        z[(n - 1) * n + j] = 0.0;
+        d[j] = z[j * n + n - 1];
+        z[j * n + n - 1] = 0.0;
     }
     if n > 0 {
         z[(n - 1) * n + (n - 1)] = 1.0;
@@ -692,7 +742,8 @@ fn tred2(z: &mut [f64], n: usize, d: &mut [f64], e: &mut [f64]) {
 }
 
 /// Implicit QL diagonalisation of a symmetric tridiagonal matrix `(d, e)`, accumulating
-/// eigenvectors in the columns of `z`.
+/// eigenvectors in the columns of `z`, stored column by column: eigenvector `k` (eigenvalue `d[k]`)
+/// ends up at `z[k * n..(k + 1) * n]`.
 pub(crate) fn tql2(d: &mut [f64], e: &mut [f64], z: &mut [f64], n: usize) {
     if n <= 1 {
         return;
@@ -756,11 +807,11 @@ pub(crate) fn tql2(d: &mut [f64], e: &mut [f64], z: &mut [f64], n: usize) {
                     c = p / r;
                     p = c * d[i] - s * g;
                     d[i + 1] = h + s * (c * g + s * d[i]);
-                    for k in 0..n {
-                        let a = z[k * n + (i + 1)];
-                        let b = z[k * n + i];
-                        z[k * n + (i + 1)] = s * b + c * a;
-                        z[k * n + i] = c * b - s * a;
+                    let (zi, zi1) = z[i * n..(i + 2) * n].split_at_mut(n);
+                    for (b, a) in zi.iter_mut().zip(zi1.iter_mut()) {
+                        let (av, bv) = (*a, *b);
+                        *a = s * bv + c * av;
+                        *b = c * bv - s * av;
                     }
                 }
                 p = -s * s2 * c3 * el1 * e[l] / dl1;
@@ -908,5 +959,70 @@ mod tests {
             let expected = -cs.modes[i].k2 * c0[i];
             assert!((lap - expected).abs() < 0.02 * (cs.modes[i].k2 + 1.0), "gable mode {i}: {lap} vs {expected}");
         }
+    }
+
+    #[test]
+    fn gen_sym_eig_returns_sorted_values_and_leading_m_normalised_vectors() {
+        // Solve with the given cut-off, check the eigenvalues against `want` (ascending) and every
+        // returned vector against K v = λ M v and vᵀ M v = 1, and return the number of vectors.
+        fn check(k: &[f64], m: &[f64], n: usize, want: &[f64], lam_max: f64) -> usize {
+            let (vals, vecs) = solve_gen_sym_eig(k, m, n, lam_max);
+            assert_eq!(vals.len(), n);
+            for (i, (&got, &exp)) in vals.iter().zip(want).enumerate() {
+                assert!((got - exp).abs() < 1e-10, "eigenvalue {i}: {got} vs {exp}");
+            }
+            assert_eq!(vecs.len() % n, 0);
+            for (i, v) in vecs.chunks_exact(n).enumerate() {
+                let mul = |a: &[f64], r: usize| (0..n).map(|c| a[r * n + c] * v[c]).sum::<f64>();
+                for r in 0..n {
+                    let (kv, mv) = (mul(k, r), mul(m, r));
+                    assert!((kv - vals[i] * mv).abs() < 1e-9, "vector {i} row {r}: {kv} vs {}", vals[i] * mv);
+                }
+                let norm: f64 = (0..n).map(|r| v[r] * mul(m, r)).sum();
+                assert!((norm - 1.0).abs() < 1e-10, "vector {i} M-norm {norm}");
+            }
+            vecs.len() / n
+        }
+
+        // Diagonal K with distinct unsorted entries and M = identity: the eigenvalues are the entries.
+        let n = 7;
+        let diag = [4.0, 0.5, 6.0, 2.0, 7.5, 1.0, 3.0];
+        let mut want = diag.to_vec();
+        want.sort_by(f64::total_cmp);
+        let (mut k, mut m) = (vec![0.0; n * n], vec![0.0; n * n]);
+        for i in 0..n {
+            k[i * n + i] = diag[i];
+            m[i * n + i] = 1.0;
+        }
+        assert_eq!(check(&k, &m, n, &want, 6.5), 6);
+        assert_eq!(check(&k, &m, n, &want, 2.5), 3);
+        assert_eq!(check(&k, &m, n, &want, 0.1), 0);
+        assert_eq!(check(&k, &m, n, &want, f64::INFINITY), n);
+
+        // Non-diagonal M = L Lᵀ and K = L D Lᵀ: the eigenvalues are the entries of D.
+        let n = 6;
+        let diag = [5.0, 0.5, 3.5, 7.0, 1.5, 2.0];
+        let mut want = diag.to_vec();
+        want.sort_by(f64::total_cmp);
+        let mut l = vec![0.0; n * n];
+        for i in 0..n {
+            for j in 0..i {
+                l[i * n + j] = 0.3 * ((i * 3 + j * 5) % 7) as f64 - 0.8;
+            }
+            l[i * n + i] = 1.0 + 0.25 * i as f64;
+        }
+        let (mut k, mut m) = (vec![0.0; n * n], vec![0.0; n * n]);
+        for i in 0..n {
+            for j in 0..n {
+                for r in 0..n {
+                    m[i * n + j] += l[i * n + r] * l[j * n + r];
+                    k[i * n + j] += l[i * n + r] * diag[r] * l[j * n + r];
+                }
+            }
+        }
+        assert_eq!(check(&k, &m, n, &want, 6.0), 5);
+        assert_eq!(check(&k, &m, n, &want, 1.0), 1);
+        assert_eq!(check(&k, &m, n, &want, 0.1), 0);
+        assert_eq!(check(&k, &m, n, &want, f64::INFINITY), n);
     }
 }
