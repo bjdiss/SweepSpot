@@ -373,9 +373,20 @@ pub fn room_image(
             blend(&mut px[y * w + w - 1 - t], ink, 0.5);
         }
     }
+    let void_bg = if dark { (22u8, 25u8, 30u8) } else { (248u8, 250u8, 252u8) };
+    // A bay window: the box beside it is outside the room.
+    if room.bay.is_some() {
+        for y in 0..h {
+            for x in 0..w {
+                let (mx, my) = ((x as f64 + 0.5) / w as f64 * room.width, (y as f64 + 0.5) / h as f64 * room.length);
+                if !room.contains_xy(mx, my) {
+                    px[y * w + x] = Rgba8Pixel { r: void_bg.0, g: void_bg.1, b: void_bg.2, a: 255 };
+                }
+            }
+        }
+    }
     // Non-rectangular (L-shape / U-shape) cutout void + architectural inner walls.
     if let Some([cx0, cy0, cx1, cy1]) = room.cutout_rect() {
-        let void_bg = if dark { (22u8, 25u8, 30u8) } else { (248u8, 250u8, 252u8) };
         let px0 = ((cx0 / room.width) * w as f64).round().clamp(0.0, w as f64) as usize;
         let py0 = ((cy0 / room.length) * h as f64).round().clamp(0.0, h as f64) as usize;
         let px1 = ((cx1 / room.width) * w as f64).round().clamp(0.0, w as f64) as usize;

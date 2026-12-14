@@ -3,7 +3,7 @@
 use super::{default_layout, living_room_dims, MAP_OFF};
 use serde::{Deserialize, Serialize};
 use sph_core::planner::Layout;
-use sph_core::room::{Ceiling, Point3, RoomDims};
+use sph_core::room::{Bay, Ceiling, Point3, RoomDims};
 use sph_core::score::EqPlan;
 use sph_core::sub_config::clamp_crossover_hz;
 use std::path::PathBuf;
@@ -22,6 +22,8 @@ pub struct SavedPlanner {
     pub show_intro: bool,
     #[serde(default)]
     pub map_modes_version: u32,
+    /// The bay last taken away, which turning the bay on brings back.
+    pub last_bay: Option<Bay>,
 }
 
 impl Default for SavedPlanner {
@@ -38,6 +40,7 @@ impl Default for SavedPlanner {
             show_ceiling: true,
             show_intro: true,
             map_modes_version: 1,
+            last_bay: None,
         }
     }
 }
@@ -62,45 +65,41 @@ impl SavedPlanner {
         }
         self.layout.room.width = self.layout.room.width.clamp(1.5, 15.0);
         self.layout.room.length = self.layout.room.length.clamp(1.5, 15.0);
-        let fp = self.layout.room.footprint;
+        // A rebuilt ceiling keeps the room's floor shape and bay.
+        let (fp, bay) = (self.layout.room.footprint, self.layout.room.bay);
+        let keep = |r: RoomDims| r.with_footprint(fp).with_bay(bay).normalized();
         match self.layout.room.ceiling {
             Ceiling::Flat => {
                 self.layout.room.height = self.layout.room.height.clamp(1.5, 40.0);
                 self.layout.room = self.layout.room.normalized();
             }
             Ceiling::Slanted { high_wall, high_height } => {
-                self.layout.room = RoomDims::slanted(
+                self.layout.room = keep(RoomDims::slanted(
                     self.layout.room.width,
                     self.layout.room.length,
                     self.layout.room.height.clamp(0.5, 40.0),
                     high_height.clamp(1.5, 40.0),
                     high_wall,
-                )
-                .with_footprint(fp)
-                .normalized();
+                ));
             }
             Ceiling::Gable { ridge, peak_height } => {
-                self.layout.room = RoomDims::gable(
+                self.layout.room = keep(RoomDims::gable(
                     self.layout.room.width,
                     self.layout.room.length,
                     self.layout.room.height.clamp(0.5, 40.0),
                     peak_height.clamp(1.5, 40.0),
                     ridge,
-                )
-                .with_footprint(fp)
-                .normalized();
+                ));
             }
             Ceiling::DoubleGable { flat_height, slope_run } => {
                 let max_run = 0.5 * self.layout.room.width.min(self.layout.room.length);
-                self.layout.room = RoomDims::double_gable(
+                self.layout.room = keep(RoomDims::double_gable(
                     self.layout.room.width,
                     self.layout.room.length,
                     self.layout.room.height.clamp(0.5, 40.0),
                     flat_height.clamp(1.5, 40.0),
                     slope_run.clamp(0.05, max_run),
-                )
-                .with_footprint(fp)
-                .normalized();
+                ));
             }
         }
         if !self.layout.seat.x.is_finite() || !self.layout.seat.y.is_finite() || !self.layout.seat.z.is_finite() {

@@ -18,11 +18,15 @@ use std::rc::Rc;
 pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y: &str, z: &str, depth: &str) -> bool {
     let room = c.layout.room;
     let mirror = c.mirror_lock;
+    // Typed distances are from the main room's left and front walls (a bay is not part of them).
+    let (mx, my, ..) = super::main_frame(room);
+    let from_left = |text: &str, cur: f64| parse_len(text, cur - mx, -mx, room.width - mx).map(|v| v + mx);
+    let from_front = |text: &str, cur: f64| parse_len(text, cur - my, -my, room.length - my).map(|v| v + my);
     if let Some(k) = object_index(&c.layout, idx) {
         let o = c.layout.objects[k];
         let parsed = (
-            parse_len(x, o.x, 0.0, room.width),
-            parse_len(y, o.y, 0.0, room.length),
+            from_left(x, o.x),
+            from_front(y, o.y),
             parse_len(z, o.w, 0.1, room.width),
             parse_len(depth, o.d, 0.1, room.length),
         );
@@ -40,11 +44,7 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
         }
     };
     let max_z = room.ceiling_height_at(cur.x, cur.y);
-    let parsed = (
-        parse_len(x, cur.x, 0.0, room.width),
-        parse_len(y, cur.y, 0.0, room.length),
-        parse_len(z, cur.z, 0.0, room.max_height().max(max_z)),
-    );
+    let parsed = (from_left(x, cur.x), from_front(y, cur.y), parse_len(z, cur.z, 0.0, room.max_height().max(max_z)));
     let (Some(nx), Some(ny), Some(nz)) = parsed else { return false };
     let ceil_at = room.ceiling_height_at(nx, ny);
     let nz = nz.clamp(WALL_MARGIN_M, (ceil_at - WALL_MARGIN_M).max(WALL_MARGIN_M));
@@ -73,10 +73,13 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
 pub(super) fn apply_center_for_item(c: &mut Controller, idx: usize, axis: i32) -> bool {
     let room = c.layout.room;
     let mirror = c.mirror_lock;
+    // The centre of the main room (a bay is not part of it).
+    let (mx, my, mw, ml) = super::main_frame(room);
+    let (centre_x, centre_y) = (mx + 0.5 * mw, my + 0.5 * ml);
     if let Some(k) = object_index(&c.layout, idx) {
         let o = c.layout.objects[k];
         let (cx, cy) = o.centre();
-        let (nx, ny) = if axis == 0 { (0.5 * room.width, cy) } else { (cx, 0.5 * room.length) };
+        let (nx, ny) = if axis == 0 { (centre_x, cy) } else { (cx, centre_y) };
         let next = RoomObject { x: nx - 0.5 * o.w, y: ny - 0.5 * o.d, ..o }.clamped(room);
         c.layout.objects[k] = next;
         return next != o;
@@ -89,7 +92,7 @@ pub(super) fn apply_center_for_item(c: &mut Controller, idx: usize, axis: i32) -
             None => return false,
         }
     };
-    let (nx, ny) = if axis == 0 { (0.5 * room.width, cur_y) } else { (cur_x, 0.5 * room.length) };
+    let (nx, ny) = if axis == 0 { (centre_x, cur_y) } else { (cur_x, centre_y) };
     let before = c.layout.clone();
     apply_item_move(&mut c.layout, idx, nx, ny, mirror && axis != 0);
     c.layout != before

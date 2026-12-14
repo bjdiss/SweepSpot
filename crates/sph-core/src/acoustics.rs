@@ -36,7 +36,7 @@
 
 use crate::planner::{Layout, Liveliness, ObjectKind, Panel, PlannedSpeaker, RoomObject, Tip, TipKind, Wall};
 use crate::rng::Rng;
-use crate::room::{Ceiling, Point3, RoomDims, RoomPlane, SlopeWall, WallSegment};
+use crate::room::{Ceiling, FloorBlockers, Point3, RoomDims, RoomPlane, RoomShape, SlopeWall, WallSegment};
 use crate::sim::directivity;
 use crate::units::len;
 use std::f64::consts::PI;
@@ -140,6 +140,14 @@ const fn gathered(glass: Bands, drapes: Bands) -> Bands {
 
 const fn window_mat(name: &'static str, alpha: Bands, scattering: f64) -> Material {
     Material { name, alpha, scattering }
+}
+
+/// The name of a bay's glass of material `mat` in the absorption list: "Bay window", "Bay
+/// double-glazed window, heavy drapes closed".
+fn bay_glass_name(mat: &Material) -> String {
+    let mut c = mat.name.chars();
+    let rest = c.next().map_or_else(String::new, |f| f.to_lowercase().collect::<String>() + c.as_str());
+    format!("Bay {rest}")
 }
 
 /// Window materials by `[double glazing][drapes]`, drapes in the order none, light open, light
@@ -285,6 +293,8 @@ fn to_point(a: V3) -> Point3 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Wall(Wall),
+    /// One of a bay's panes (its glass, or the wall below or above the glass).
+    Bay,
     Floor,
     Ceiling,
     /// `Layout::objects[index]`; `top` for its upper face (a desk top, a bed).
@@ -421,34 +431,69 @@ pub(crate) fn wall_detour_m(dims: RoomDims, s: [f64; 3], r: [f64; 3]) -> Option<
     if !dims.segment_blocked_2d(s[0], s[1], r[0], r[1]) {
         return None;
     }
-    let direct = dist(s, r);
-    let corners = dims.inner_corners();
-    let mut best_path = f64::INFINITY;
-    let dz = r[2] - s[2];
-    // Single-corner detour (L-shape or adjacent wing of U-shape): both legs must stay inside the room.
-    for &[cx, cy] in &corners {
-        if dims.segment_blocked_2d(s[0], s[1], cx, cy) || dims.segment_blocked_2d(cx, cy, r[0], r[1]) {
-            continue;
-        }
-        let d1_xy = (cx - s[0]).hypot(cy - s[1]);
-        let d2_xy = (r[0] - cx).hypot(r[1] - cy);
-        let path_3d = (d1_xy + d2_xy).hypot(dz);
-        if path_3d < best_path {
-            best_path = path_3d;
-        }
+    Some(WallDetour::new(dims).around_corners(s, r))
+}
+
+/// [`wall_detour_m`] for one room, with its geometry worked out once for many paths.
+#[derive(Clone, Debug)]
+pub(crate) struct WallDetour {
+    blockers: FloorBlockers,
+    corners: Vec<[f64; 2]>,
+}
+
+impl WallDetour {
+    pub(crate) fn new(dims: RoomDims) -> Self {
+        Self { blockers: dims.floor_blockers(), corners: dims.inner_corners() }
     }
-    // Two-corner detour (across a U-notch between opposite wings).
-    if corners.len() == 2 {
-        let [c0, c1] = [corners[0], corners[1]];
-        let d01_xy = (c1[0] - c0[0]).hypot(c1[1] - c0[1]);
-        for (a, b) in [(c0, c1), (c1, c0)] {
-            if !dims.segment_blocked_2d(s[0], s[1], a[0], a[1]) && !dims.segment_blocked_2d(b[0], b[1], r[0], r[1]) {
-                let xy = (a[0] - s[0]).hypot(a[1] - s[1]) + d01_xy + (r[0] - b[0]).hypot(r[1] - b[1]);
-                best_path = best_path.min(xy.hypot(dz));
+
+    /// [`wall_detour_m`] in this room.
+    pub(crate) fn detour_m(&self, s: [f64; 3], r: [f64; 3]) -> Option<f64> {
+        if !self.blockers.segment_blocked_2d(s[0], s[1], r[0], r[1]) {
+            return None;
+        }
+        Some(self.around_corners(s, r))
+    }
+
+    /// The detour of a blocked path round the room's inner corners, m.
+    fn around_corners(&self, s: [f64; 3], r: [f64; 3]) -> f64 {
+        let blocked = |ax: f64, ay: f64, bx: f64, by: f64| self.blockers.segment_blocked_2d(ax, ay, bx, by);
+        let direct = dist(s, r);
+        let corners = &self.corners;
+        let mut best_path = f64::INFINITY;
+        let dz = r[2] - s[2];
+        // Single-corner detour (L-shape or adjacent wing of U-shape): both legs must stay inside the room.
+        for &[cx, cy] in corners {
+            if blocked(s[0], s[1], cx, cy) || blocked(cx, cy, r[0], r[1]) {
+                continue;
+            }
+            let d1_xy = (cx - s[0]).hypot(cy - s[1]);
+            let d2_xy = (r[0] - cx).hypot(r[1] - cy);
+            let path_3d = (d1_xy + d2_xy).hypot(dz);
+            if path_3d < best_path {
+                best_path = path_3d;
             }
         }
+        // Two-corner detour (across a U-notch between opposite wings, or round a bay's corners).
+        for (i, &a) in corners.iter().enumerate() {
+            for &b in &corners[i + 1..] {
+                if blocked(a[0], a[1], b[0], b[1]) {
+                    continue;
+                }
+                let d_ab = (b[0] - a[0]).hypot(b[1] - a[1]);
+                for (a, b) in [(a, b), (b, a)] {
+                    if !blocked(s[0], s[1], a[0], a[1]) && !blocked(b[0], b[1], r[0], r[1]) {
+                        let xy = (a[0] - s[0]).hypot(a[1] - s[1]) + d_ab + (r[0] - b[0]).hypot(r[1] - b[1]);
+                        best_path = best_path.min(xy.hypot(dz));
+                    }
+                }
+            }
+        }
+        if best_path.is_finite() {
+            (best_path - direct).max(0.05)
+        } else {
+            1.0
+        }
     }
-    Some(if best_path.is_finite() { (best_path - direct).max(0.05) } else { 1.0 })
 }
 
 /// Diffraction loss of a path whose detour over/around an obstacle is `delta` m longer than the
@@ -499,8 +544,14 @@ fn dir_mean() -> Bands {
 #[derive(Clone, Debug)]
 pub struct Scene {
     dims: RoomDims,
+    /// `dims` worked out once for testing points against its floor and ceiling.
+    shape: RoomShape,
+    /// `dims.floor_blockers()`, for testing segments against its walls.
+    blockers: FloorBlockers,
     walls: Vec<WallSegment>,
     ceiling_planes: Vec<RoomPlane>,
+    /// The face above a bay's opening and the bay's ceiling height ([`RoomDims::bay_header`]).
+    header: Option<(WallSegment, f64)>,
     obstacles: Vec<Obstacle>,
     /// Rugs: (x0, y0, x1, y1).
     rugs: Vec<[f64; 4]>,
@@ -552,7 +603,7 @@ fn safe_room(r: RoomDims) -> RoomDims {
             out
         }
     };
-    base.with_footprint(r.footprint).normalized()
+    base.with_footprint(r.footprint).with_bay(r.bay).normalized()
 }
 
 fn wall_from_side(side: SlopeWall) -> Wall {
@@ -612,7 +663,20 @@ impl Scene {
         }
         let walls = room.wall_segments();
         let ceiling_planes = room.ceiling_planes();
-        Self { dims: room, walls, ceiling_planes, obstacles, rugs, panels: layout.panels.clone(), furnishings, atten }
+        let header = room.bay_header();
+        Self {
+            dims: room,
+            shape: RoomShape::new(room),
+            blockers: room.floor_blockers(),
+            walls,
+            ceiling_planes,
+            header,
+            obstacles,
+            rugs,
+            panels: layout.panels.clone(),
+            furnishings,
+            atten,
+        }
     }
 
     pub fn volume(&self) -> f64 {
@@ -632,8 +696,55 @@ impl Scene {
         self.rugs.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
     }
 
+    /// The material of wall `seg` at `p`: an absorbing panel, a bay's glass, or plain wall. A
+    /// panel on a bay pane covers the glass behind it, as in [`Self::bay_glass_area`].
+    fn wall_material(&self, seg: WallSegment, p: V3) -> &'static Material {
+        if self.panel_at_seg(seg, p) {
+            &PANELS
+        } else if let Some(mat) = crate::openings::bay_glass_at(self.dims, seg, p) {
+            mat
+        } else {
+            &WALLS
+        }
+    }
+
+    /// Area of a bay's glass that sound reaches, m²: on each pane, its length times the glass
+    /// from the sill to the glass top (the bay's ceiling is flat), less the part any absorbing
+    /// panel covers (a panel on a pane covers the glass behind it, as in [`Self::wall_material`]).
+    /// 0 without a bay.
+    fn bay_glass_area(&self) -> f64 {
+        let mut area = 0.0;
+        for seg in self.walls.iter().filter(|s| s.bay) {
+            let (mx, my) = (0.5 * (seg.x0 + seg.x1), 0.5 * (seg.y0 + seg.y1));
+            let Some((z0, z1)) = crate::openings::bay_glass_z(self.dims, mx, my) else { continue };
+            area += seg.len() * (z1 - z0);
+            if !seg.is_axis() {
+                continue;
+            }
+            // The panels on this pane: their height there against the glass, and their width
+            // along the pane.
+            let (wall, coord) = (wall_from_side(seg.side), seg.coord());
+            let pz1 = PANEL_Z_M.1.min(self.shape.ceiling_height_at(mx, my));
+            let dz = (pz1.min(z1) - PANEL_Z_M.0.max(z0)).max(0.0);
+            let (s0, s1) = if seg.is_constant_x() { (seg.y0, seg.y1) } else { (seg.x0, seg.x1) };
+            let (s0, s1) = (s0.min(s1), s0.max(s1));
+            for pn in &self.panels {
+                if pn.wall != wall || (pn.wall_coord(self.dims) - coord).abs() > 0.08 {
+                    continue;
+                }
+                let half = 0.5 * pn.width.max(0.0);
+                let along = (s1.min(pn.at + half) - s0.max(pn.at - half)).max(0.0);
+                area -= along * dz;
+            }
+        }
+        area.max(0.0)
+    }
+
     fn panel_at_seg(&self, seg: WallSegment, p: V3) -> bool {
-        let h_here = self.dims.ceiling_height_at(p[0], p[1]);
+        if !seg.is_axis() {
+            return false;
+        }
+        let h_here = self.shape.ceiling_height_at(p[0], p[1]);
         let (z0, z1) = (PANEL_Z_M.0, PANEL_Z_M.1.min(h_here));
         let wall = wall_from_side(seg.side);
         let coord = seg.coord();
@@ -656,7 +767,7 @@ impl Scene {
                 let tc = t.max(0.0);
                 let px = o[0] + tc * d[0];
                 let py = o[1] + tc * d[1];
-                if self.dims.contains_xy(px, py) {
+                if self.shape.contains_xy(px, py) {
                     t_best = tc;
                     hit_nrm = [0.0, 0.0, 1.0];
                     hit_mat = if self.on_rug(px, py) { &RUG } else { &FLOOR };
@@ -672,9 +783,7 @@ impl Scene {
                 if t >= -1e-9 && t < t_best {
                     let tc = t.max(0.0);
                     let p = [o[0] + tc * d[0], o[1] + tc * d[1], o[2] + tc * d[2]];
-                    if self.dims.contains_xy(p[0], p[1])
-                        && self.ceiling_planes.iter().all(|other| other.signed_dist(p) >= -1e-5)
-                    {
+                    if self.shape.on_ceiling(&self.ceiling_planes, p) {
                         t_best = tc;
                         hit_nrm = pl.normal;
                         hit_mat = &CEILING;
@@ -691,16 +800,33 @@ impl Scene {
                 if t >= -1e-9 && t < t_best {
                     let tc = t.max(0.0);
                     let p = [o[0] + tc * d[0], o[1] + tc * d[1], o[2] + tc * d[2]];
-                    let (lo, hi) = seg.span();
-                    let along = if seg.is_constant_x() { p[1] } else { p[0] };
-                    if along >= lo - 1e-5
-                        && along <= hi + 1e-5
+                    if seg.covers(p[0], p[1], 1e-5)
                         && p[2] >= -1e-5
-                        && p[2] <= self.dims.ceiling_height_at(p[0], p[1]) + 1e-5
+                        && p[2] <= self.shape.ceiling_height_at(p[0], p[1]) + 1e-5
                     {
                         t_best = tc;
                         hit_nrm = [seg.normal[0], seg.normal[1], 0.0];
-                        hit_mat = if self.panel_at_seg(seg, p) { &PANELS } else { &WALLS };
+                        hit_mat = self.wall_material(seg, p);
+                    }
+                }
+            }
+        }
+
+        // 3b. The face above a bay's opening, between the bay's lower ceiling and the main room's.
+        if let Some((seg, h)) = self.header {
+            let denom = seg.normal[0] * d[0] + seg.normal[1] * d[1];
+            if denom < -1e-12 {
+                let t = -seg.signed_dist(o[0], o[1]) / denom;
+                if t >= -1e-9 && t < t_best {
+                    let tc = t.max(0.0);
+                    let p = [o[0] + tc * d[0], o[1] + tc * d[1], o[2] + tc * d[2]];
+                    if seg.covers(p[0], p[1], 1e-5)
+                        && p[2] >= h - 1e-5
+                        && p[2] <= self.shape.ceiling_height_at(p[0], p[1]) + 1e-5
+                    {
+                        t_best = tc;
+                        hit_nrm = [seg.normal[0], seg.normal[1], 0.0];
+                        hit_mat = &CEILING;
                     }
                 }
             }
@@ -724,7 +850,7 @@ impl Scene {
 
     /// True if the open segment `a → b` passes outside a non-convex room cutout (blocked by an inner wall).
     fn wall_blocked(&self, a: V3, b: V3) -> bool {
-        self.dims.segment_blocked_2d(a[0], a[1], b[0], b[1])
+        self.blockers.segment_blocked_2d(a[0], a[1], b[0], b[1])
     }
 
     /// The first object (index into `Layout::objects`) the segment `a → b` passes through.
@@ -742,23 +868,32 @@ impl Scene {
 
     /// The direct sound's loss to objects or inner room corners in the way per band (dB), and those objects.
     fn shadow(&self, s: V3, r: V3) -> (Bands, Vec<usize>) {
-        let mut total_delta = 0.0;
         let mut by = Vec::new();
-        for ob in &self.obstacles {
-            let Some(delta) = box_detour_m(s, r, ob.lo, ob.hi) else { continue };
-            total_delta += delta;
-            by.push(ob.object);
-        }
-        // Re-entrant wall corner diffraction (L/U-shaped rooms when speaker and seat lack line of sight).
-        if let Some(delta) = wall_detour_m(self.dims, s, r) {
-            total_delta += delta;
-        }
+        let total_delta = self.shadow_delta(s, r, wall_detour_m(self.dims, s, r), Some(&mut by));
         let loss = if total_delta > 0.0 {
             std::array::from_fn(|b| barrier_loss_db(total_delta, BANDS_HZ[b]))
         } else {
             [0.0; NB]
         };
         (loss, by)
+    }
+
+    /// The total detour, m, of the direct path `s → r` over the furniture in the way (listed in
+    /// `by`) and round the walls (`wall`, from [`wall_detour_m`]).
+    fn shadow_delta(&self, s: V3, r: V3, wall: Option<f64>, mut by: Option<&mut Vec<usize>>) -> f64 {
+        let mut total_delta = 0.0;
+        for ob in &self.obstacles {
+            let Some(delta) = box_detour_m(s, r, ob.lo, ob.hi) else { continue };
+            total_delta += delta;
+            if let Some(by) = by.as_deref_mut() {
+                by.push(ob.object);
+            }
+        }
+        // Re-entrant wall corner diffraction (L/U-shaped rooms when speaker and seat lack line of sight).
+        if let Some(delta) = wall {
+            total_delta += delta;
+        }
+        total_delta
     }
 
     /// Absorption by what it comes from: (name, equivalent area per band, m²); and the total
@@ -800,7 +935,7 @@ impl Scene {
             .iter()
             .map(|p| {
                 let ((x0, y0), (x1, y1)) = p.ends(self.dims);
-                let h_here = self.dims.ceiling_height_at(0.5 * (x0 + x1), 0.5 * (y0 + y1));
+                let h_here = self.shape.ceiling_height_at(0.5 * (x0 + x1), 0.5 * (y0 + y1));
                 let panel_h = (PANEL_Z_M.1.min(h_here) - PANEL_Z_M.0).max(0.0);
                 p.width.max(0.0) * panel_h
             })
@@ -816,12 +951,18 @@ impl Scene {
         let floor = (floor_total - footprint - rug_area).max(0.0);
         add(FLOOR.name, floor, &FLOOR.alpha);
         add(RUG.name, rug_area, &RUG.alpha);
-        let walls = (self.dims.wall_area_total() - panel_area - wall_covered_by_obs).max(0.0);
+        // A bay's glass, with its glazing and drapes, takes the place of that much wall.
+        let bay = self.dims.bay.map(|b| (crate::openings::window_material(&b.glass), self.bay_glass_area()));
+        let glass = bay.map_or(0.0, |(_, a)| a);
+        let walls = (self.dims.wall_area_total() - panel_area - wall_covered_by_obs - glass).max(0.0);
         add(WALLS.name, walls, &WALLS.alpha);
         add(PANELS.name, panel_area, &PANELS.alpha);
+        if let Some((mat, area)) = bay {
+            add(&bay_glass_name(mat), area, &mat.alpha);
+        }
         let ceil = self.dims.ceiling_area();
         add(CEILING.name, ceil, &CEILING.alpha);
-        surface += floor + rug_area + walls + panel_area + ceil;
+        surface += floor + rug_area + walls + panel_area + glass + ceil;
         for (ob, (exp, _)) in self.obstacles.iter().zip(ob_areas) {
             add(ob.mat.name, exp, &ob.mat.alpha);
             surface += exp;
@@ -1013,6 +1154,12 @@ fn db(v: f64) -> f64 {
     10.0 * v.max(1e-30).log10()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Rays [`trace`] stopped on this thread because they met no surface (for tests).
+    static RAYS_LOST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Ray-trace one source: the reflected energy reaching the receiver, per 1 ms bin and band, in
 /// intensity per unit source power (so the direct sound is g/(4πd²)).
 #[allow(clippy::too_many_arguments)]
@@ -1048,6 +1195,8 @@ fn trace(
         loop {
             let (t, normal, mat) = scene.hit(pos, dir);
             if !t.is_finite() || t <= 0.0 {
+                #[cfg(test)]
+                RAYS_LOST.with(|n| n.set(n.get() + 1));
                 break;
             }
             if order > 0 {
@@ -1157,7 +1306,7 @@ fn first_reflections(
         let image = [s[0], s[1], -s[2]];
         let t = s[2] / (s[2] + r[2]);
         let p = lerp3(image, r, t);
-        if scene.dims.contains_xy(p[0], p[1]) {
+        if scene.shape.contains_xy(p[0], p[1]) {
             let mat = if scene.on_rug(p[0], p[1]) { &RUG } else { &FLOOR };
             if let Some(refl) = emit(Surface::Floor, mat, image, p) {
                 out.push(refl);
@@ -1176,9 +1325,7 @@ fn first_reflections(
             continue;
         }
         let p = lerp3(image, r, t);
-        if !scene.dims.contains_xy(p[0], p[1])
-            || !scene.ceiling_planes.iter().all(|other| other.signed_dist(p) >= -1e-5)
-        {
+        if !scene.shape.on_ceiling(&scene.ceiling_planes, p) {
             continue;
         }
         if let Some(refl) = emit(Surface::Ceiling, &CEILING, image, p) {
@@ -1201,19 +1348,34 @@ fn first_reflections(
             continue;
         }
         let p = lerp3(image, r, t);
-        let (lo, hi) = seg.span();
-        let along = if seg.is_constant_x() { p[1] } else { p[0] };
-        if along < lo - 1e-5
-            || along > hi + 1e-5
-            || p[2] < -1e-5
-            || p[2] > scene.dims.ceiling_height_at(p[0], p[1]) + 1e-5
-        {
+        if !seg.covers(p[0], p[1], 1e-5) || p[2] < -1e-5 || p[2] > scene.shape.ceiling_height_at(p[0], p[1]) + 1e-5 {
             continue;
         }
-        let surface = Surface::Wall(wall_from_side(seg.side));
-        let mat = if scene.panel_at_seg(seg, p) { &PANELS } else { &WALLS };
+        let surface = if seg.bay { Surface::Bay } else { Surface::Wall(wall_from_side(seg.side)) };
+        let mat = scene.wall_material(seg, p);
         if let Some(refl) = emit(surface, mat, image, p) {
             out.push(refl);
+        }
+    }
+    // The face above a bay's opening (part of the ceiling).
+    if let Some((seg, h)) = scene.header {
+        if seg.signed_dist(s[0], s[1]) > 1e-6 && seg.signed_dist(r[0], r[1]) > 1e-6 {
+            let pl = seg.to_plane();
+            let image = pl.reflect_point(s);
+            let denom = dot(pl.normal, sub(r, image));
+            if denom.abs() >= 1e-9 {
+                let t = -pl.signed_dist(image) / denom;
+                let p = lerp3(image, r, t);
+                if (0.0..=1.0).contains(&t)
+                    && seg.covers(p[0], p[1], 1e-5)
+                    && p[2] >= h - 1e-5
+                    && p[2] <= scene.shape.ceiling_height_at(p[0], p[1]) + 1e-5
+                {
+                    if let Some(refl) = emit(Surface::Ceiling, &CEILING, image, p) {
+                        out.push(refl);
+                    }
+                }
+            }
         }
     }
     // Every outer face of every piece of furniture.
@@ -1455,6 +1617,7 @@ pub fn simulate(layout: &Layout, opts: &SimOptions, cancel: &AtomicBool) -> Opti
 /// the Eyring reverberation time and effective absorption area `A_eff = 0.161·V/T = −S ln(1−ᾱ_s) + A_vol`, m².
 struct ClarityModel {
     scene: Scene,
+    detour: WallDetour,
     sources: Vec<(V3, V3)>,
     rt: Bands,
     a_eff: Bands,
@@ -1484,37 +1647,46 @@ impl ClarityModel {
         // exp(−13.82·d/(c·T)) already accounts for missing energy before arrival, so dividing by
         // (1 − ᾱ) as well would double-count it and conflate volume absorption with surface α).
         let a_eff = std::array::from_fn(|b| 0.161 * v / rt[b].max(1e-6));
-        Self { scene, sources, rt, a_eff, norm_g: dir_mean() }
+        let detour = WallDetour::new(scene.dims);
+        Self { scene, detour, sources, rt, a_eff, norm_g: dir_mean() }
     }
 
     /// Clarity C50 in the mids (mean of 500 Hz and 1 kHz, dB) for ears at `r`, all main speakers
     /// playing; NaN inside furniture that reaches above the ears.
     fn c50_at(&self, r: V3) -> f64 {
         if self.sources.is_empty()
-            || !self.scene.dims.contains_xy(r[0], r[1])
+            || !self.scene.shape.contains_xy(r[0], r[1])
             || !self.scene.dims.fits_under_ceiling(r[0], r[1], r[2], 0.02)
             || self.scene.obstacles.iter().any(|ob| ob.contains(r))
         {
             return f64::NAN;
         }
-        let mut sum = 0.0;
-        for b in MID {
-            let (mut early, mut late) = (0.0, 0.0);
-            let decay = 13.82 / self.rt[b].max(0.05);
-            let reverb = 4.0 / self.a_eff[b].max(1e-6);
-            for &(s, axis) in &self.sources {
-                let d = dist(s, r).max(0.1);
-                let d_arr = d + wall_detour_m(self.scene.dims, s, r).unwrap_or(0.0);
-                let g = dir_power(dot(unit3(sub(r, s)), axis).clamp(-1.0, 1.0).acos())[b] / self.norm_g[b];
-                let (loss, _) = self.scene.shadow(s, r);
-                early += g / (4.0 * PI * d_arr * d_arr) * (-AIR_M[b] * d_arr).exp() * 10f64.powf(-loss[b] / 10.0);
+        // Per band in MID, summed over the speakers in the same order as one band at a time; what
+        // does not depend on the band is worked out once per speaker.
+        let mut early = [0.0; MID.len()];
+        let mut late = [0.0; MID.len()];
+        for &(s, axis) in &self.sources {
+            let d = dist(s, r).max(0.1);
+            let wall = self.detour.detour_m(s, r);
+            let d_arr = d + wall.unwrap_or(0.0);
+            let theta = dot(unit3(sub(r, s)), axis).clamp(-1.0, 1.0).acos();
+            let total_delta = self.scene.shadow_delta(s, r, wall, None);
+            for (k, b) in MID.into_iter().enumerate() {
+                let decay = 13.82 / self.rt[b].max(0.05);
+                let reverb = 4.0 / self.a_eff[b].max(1e-6);
+                let g = directivity(BANDS_HZ[b], theta).powi(2) / self.norm_g[b];
+                let loss = if total_delta > 0.0 { barrier_loss_db(total_delta, BANDS_HZ[b]) } else { 0.0 };
+                early[k] += g / (4.0 * PI * d_arr * d_arr) * (-AIR_M[b] * d_arr).exp() * 10f64.powf(-loss / 10.0);
                 // Barron & Lee: the reflected energy decays from the moment of emission.
                 let at_direct = (-decay * d_arr / C).exp();
                 let after_50 = (-decay * 0.05).exp();
-                early += reverb * at_direct * (1.0 - after_50);
-                late += reverb * at_direct * after_50;
+                early[k] += reverb * at_direct * (1.0 - after_50);
+                late[k] += reverb * at_direct * after_50;
             }
-            sum += db(early / late.max(1e-30));
+        }
+        let mut sum = 0.0;
+        for k in 0..MID.len() {
+            sum += db(early[k] / late[k].max(1e-30));
         }
         sum / MID.len() as f64
     }
@@ -1586,6 +1758,13 @@ fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {
                 format!("panel on the {wall}")
             } else {
                 wall.to_string()
+            }
+        }
+        Surface::Bay => {
+            if material == PANELS.name {
+                "panel on the bay window".into()
+            } else {
+                "bay window".into()
             }
         }
         Surface::Floor => {

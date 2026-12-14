@@ -1033,6 +1033,19 @@ export component PlannerCanvas inherits Rectangle {
     // Ruler and grid unit: 1 m, or 1 ft in imperial.
     property <float> unit-m: Planner.imperial ? 0.3048 : 1.0;
     property <string> unit-suffix: Planner.imperial ? "′" : "m";
+    // Whole ruler units between the room's outer edge and the main room's left / front wall (a
+    // left or front bay): the rulers count from the main room's walls.
+    property <int> ruler-x-lead: Math.floor(Planner.main-x0 / root.unit-m + 0.0001);
+    property <int> ruler-y-lead: Math.floor(Planner.main-y0 / root.unit-m + 0.0001);
+    // Whether the rulers show the main room's exact width / length at its right / back wall (it
+    // is not on a whole unit, and far enough past the last one for both texts).
+    property <bool> ruler-x-exact: ((Planner.main-x1 - Planner.main-x0) / root.unit-m - Math.floor((Planner.main-x1 - Planner.main-x0) / root.unit-m)) * root.unit-m * root.ppm > 30px;
+    property <bool> ruler-y-exact: ((Planner.main-y1 - Planner.main-y0) / root.unit-m - Math.floor((Planner.main-y1 - Planner.main-y0) / root.unit-m)) * root.unit-m * root.ppm > 16px;
+    // Gridline spacing, m: 0.5 m, or 1 ft in imperial. The gridlines count from the main room's
+    // walls, as the rulers do, so a left or front bay starts them this many lines in.
+    property <float> grid-m: Planner.imperial ? 0.3048 : 0.5;
+    property <int> grid-x-lead: Math.floor(Planner.main-x0 / root.grid-m + 0.0001);
+    property <int> grid-y-lead: Math.floor(Planner.main-y0 / root.grid-m + 0.0001);
     // Smart ruler tick interval (in units): wider when zoomed far out.
     property <int> ruler-step: Planner.imperial
         ? (root.ppm * 0.3048 < 13px ? 5 : root.ppm * 0.3048 < 26px ? 2 : 1)
@@ -1070,10 +1083,11 @@ export component PlannerCanvas inherits Rectangle {
         let cx = (axis == 2 || axis == 3) ? root.drag-start-x : mut-x;
         let cy = (axis == 1 || axis == 3) ? root.drag-start-y : mut-y;
 
-        // Magnetic snap to room centerlines (~10 screen px, capped at 12 cm). Hold Alt to bypass.
+        // Magnetic snap to the main room's centerlines (without a bay; ~10 screen px, capped at
+        // 12 cm). Hold Alt to bypass.
         let snap-tol = Math.min(0.12, 10px / Math.max(12px, root.ppm));
-        let mid-x = root.rw * 0.5;
-        let mid-y = root.rl * 0.5;
+        let mid-x = (Planner.main-x0 + Planner.main-x1) * 0.5;
+        let mid-y = (Planner.main-y0 + Planner.main-y1) * 0.5;
         let snap-x = !root.alt-held && axis != 2 && axis != 3 && Math.abs(cx - mid-x) <= snap-tol;
         let snap-y = !root.alt-held && axis != 1 && axis != 3 && Math.abs(cy - mid-y) <= snap-tol;
 
@@ -1103,6 +1117,10 @@ export component PlannerCanvas inherits Rectangle {
     property <length> resize-start-ppm: 80px;
     property <length> resize-start-px-x: 0px;
     property <length> resize-start-px-y: 0px;
+    // A bay's depth across the width / length when a wall drag began: the drag sizes the main
+    // room, which stays at least 1.5 m.
+    property <float> resize-bay-w: 0;
+    property <float> resize-bay-l: 0;
 
     // Clicking empty canvas background deselects and gives keyboard focus to the canvas.
     TouchArea {
@@ -1125,10 +1143,15 @@ export component PlannerCanvas inherits Rectangle {
         horizontal-alignment: center;
     }
 
-    // ---- Top ruler (0 .. room-w) ----
+    // ---- Top ruler: 0 at the main room's left wall (negative into a left bay) ----
     for m in 50: Rectangle {
-        visible: m * root.unit-m <= root.rw + 0.0001 && Math.mod(m, root.ruler-step) == 0;
-        x: root.floor-x + m * root.unit-m * root.ppm - 14px;
+        // Tick `i` units from the main room's left wall.
+        property <int> i: m - root.ruler-x-lead;
+        property <float> at-m: Planner.main-x0 + self.i * root.unit-m;
+        // A tick in a right bay too close to the exact-width label is left out.
+        visible: self.at-m >= -0.0001 && self.at-m <= root.rw + 0.0001 && Math.mod(Math.abs(self.i), root.ruler-step) == 0
+            && !(root.ruler-x-exact && self.at-m > Planner.main-x1 && (self.at-m - Planner.main-x1) * root.ppm < 44px);
+        x: root.floor-x + self.at-m * root.ppm - 14px;
         y: root.floor-y - root.wall-t - 18px;
         width: 28px;
         height: 18px;
@@ -1137,7 +1160,7 @@ export component PlannerCanvas inherits Rectangle {
             x: 0;
             y: 0;
             width: parent.width;
-            text: m == 0 ? "0" : m + root.unit-suffix;
+            text: parent.i == 0 ? "0" : parent.i + root.unit-suffix;
             font-size: 9.5px;
             font-weight: 500;
             color: Theme.faint;
@@ -1153,23 +1176,28 @@ export component PlannerCanvas inherits Rectangle {
         }
     }
 
-    // Rightmost exact width tick if not already right on an integer metre.
-    if (root.rw / root.unit-m - Math.floor(root.rw / root.unit-m)) * root.unit-m * root.ppm > 30px: Text {
-        x: root.floor-x + root.floor-w - 22px;
+    // The main room's exact width at its right wall, if not already on a whole unit.
+    if root.ruler-x-exact: Text {
+        x: root.floor-x + Planner.main-x1 * root.ppm - 22px;
         y: root.floor-y - root.wall-t - 18px;
         width: 56px;
-        text: Planner.imperial ? Planner.room-w-text : PlannerFmt.fmt1(root.rw) + "m";
+        text: Planner.imperial ? Planner.room-w-text : PlannerFmt.fmt1(Planner.main-x1 - Planner.main-x0) + "m";
         font-size: 9.5px;
         font-weight: 600;
         color: Theme.muted;
         horizontal-alignment: center;
     }
 
-    // ---- Left ruler (0 .. room-l) ----
+    // ---- Left ruler: 0 at the main room's front wall (negative into a front bay) ----
     for m in 50: Rectangle {
-        visible: m * root.unit-m <= root.rl + 0.0001 && Math.mod(m, root.ruler-step) == 0;
+        // Tick `i` units from the main room's front wall.
+        property <int> i: m - root.ruler-y-lead;
+        property <float> at-m: Planner.main-y0 + self.i * root.unit-m;
+        // A tick in a back bay too close to the exact-length label is left out.
+        visible: self.at-m >= -0.0001 && self.at-m <= root.rl + 0.0001 && Math.mod(Math.abs(self.i), root.ruler-step) == 0
+            && !(root.ruler-y-exact && self.at-m > Planner.main-y1 && (self.at-m - Planner.main-y1) * root.ppm < 16px);
         x: root.floor-x - root.wall-t - 36px;
-        y: root.floor-y + m * root.unit-m * root.ppm - 7px;
+        y: root.floor-y + self.at-m * root.ppm - 7px;
         width: 36px;
         height: 14px;
 
@@ -1178,7 +1206,7 @@ export component PlannerCanvas inherits Rectangle {
             y: 0;
             width: 28px;
             height: parent.height;
-            text: m == 0 ? "0" : m + root.unit-suffix;
+            text: parent.i == 0 ? "0" : parent.i + root.unit-suffix;
             font-size: 9.5px;
             font-weight: 500;
             color: Theme.faint;
@@ -1195,11 +1223,11 @@ export component PlannerCanvas inherits Rectangle {
         }
     }
 
-    if (root.rl / root.unit-m - Math.floor(root.rl / root.unit-m)) * root.unit-m * root.ppm > 16px: Text {
+    if root.ruler-y-exact: Text {
         x: root.floor-x - root.wall-t - 52px;
-        y: root.floor-y + root.floor-h - 7px;
+        y: root.floor-y + Planner.main-y1 * root.ppm - 7px;
         width: 46px;
-        text: Planner.imperial ? Planner.room-l-text : PlannerFmt.fmt1(root.rl) + "m";
+        text: Planner.imperial ? Planner.room-l-text : PlannerFmt.fmt1(Planner.main-y1 - Planner.main-y0) + "m";
         font-size: 9.5px;
         font-weight: 600;
         color: Theme.muted;
@@ -1263,11 +1291,13 @@ export component PlannerCanvas inherits Rectangle {
             }
         }
 
-        // Faint gridlines every 0.5 m (1 ft), stronger every 1 m (5 ft) (vertical).
+        // Faint gridlines every 0.5 m (1 ft), stronger every 1 m (5 ft) (vertical), `n` lines from
+        // the main room's left wall (negative into a left bay).
         for k in 50: Rectangle {
-            property <float> pos-m: (k + 1) * (Planner.imperial ? 0.3048 : 0.5);
-            property <bool> major: Math.mod(k + 1, Planner.imperial ? 5 : 2) == 0;
-            visible: self.pos-m < root.rw - 0.02;
+            property <int> n: k - root.grid-x-lead;
+            property <float> pos-m: Planner.main-x0 + self.n * root.grid-m;
+            property <bool> major: Math.mod(Math.abs(self.n), Planner.imperial ? 5 : 2) == 0;
+            visible: self.pos-m > 0.02 && self.pos-m < root.rw - 0.02;
             x: self.pos-m * root.ppm;
             y: 0px;
             width: 1px;
@@ -1275,11 +1305,13 @@ export component PlannerCanvas inherits Rectangle {
             background: Theme.text.with-alpha(self.major ? (Theme.dark ? 0.11 : 0.10) : 0.042);
         }
 
-        // Faint gridlines every 0.5 m (1 ft), stronger every 1 m (5 ft) (horizontal).
+        // Faint gridlines every 0.5 m (1 ft), stronger every 1 m (5 ft) (horizontal), `n` lines
+        // from the main room's front wall (negative into a front bay).
         for k in 50: Rectangle {
-            property <float> pos-m: (k + 1) * (Planner.imperial ? 0.3048 : 0.5);
-            property <bool> major: Math.mod(k + 1, Planner.imperial ? 5 : 2) == 0;
-            visible: self.pos-m < root.rl - 0.02;
+            property <int> n: k - root.grid-y-lead;
+            property <float> pos-m: Planner.main-y0 + self.n * root.grid-m;
+            property <bool> major: Math.mod(Math.abs(self.n), Planner.imperial ? 5 : 2) == 0;
+            visible: self.pos-m > 0.02 && self.pos-m < root.rl - 0.02;
             x: 0px;
             y: self.pos-m * root.ppm;
             width: parent.width;
@@ -1301,9 +1333,12 @@ export component PlannerCanvas inherits Rectangle {
         }
 
         // ---- Slanted / Gable ceiling top-down visualization layer (toggleable) ----
+        // Over the main room only: a bay's ceiling is flat.
         if Planner.ceiling-kind != 0 && Planner.show-ceiling: ceiling-layer := Rectangle {
-            width: floor.width;
-            height: floor.height;
+            x: Planner.main-x0 * root.ppm;
+            y: Planner.main-y0 * root.ppm;
+            width: (Planner.main-x1 - Planner.main-x0) * root.ppm;
+            height: (Planner.main-y1 - Planner.main-y0) * root.ppm;
             clip: true;
 
             property <bool> map-off: Planner.map-mode == 4;
@@ -1886,10 +1921,11 @@ export component PlannerCanvas inherits Rectangle {
         // Carves the cutout cleanly out of the outer bounding box (gridlines, ceiling overlay,
         // and outer wall) and draws matching thick architectural inner walls around the cutout.
         if Planner.has-cutout: cutout-mask := Rectangle {
-            property <bool> touch-l: Planner.cut-x0 <= 0.001;
-            property <bool> touch-r: Planner.cut-x1 >= root.rw - 0.001;
-            property <bool> touch-t: Planner.cut-y0 <= 0.001;
-            property <bool> touch-b: Planner.cut-y1 >= root.rl - 0.001;
+            // Sides of the main room (without a bay) the cutout reaches.
+            property <bool> touch-l: Planner.cut-x0 <= Planner.main-x0 + 0.001;
+            property <bool> touch-r: Planner.cut-x1 >= Planner.main-x1 - 0.001;
+            property <bool> touch-t: Planner.cut-y0 <= Planner.main-y0 + 0.001;
+            property <bool> touch-b: Planner.cut-y1 >= Planner.main-y1 - 0.001;
             property <length> pad-l: self.touch-l ? root.wall-t + 6px : 0px;
             property <length> pad-r: self.touch-r ? root.wall-t + 6px : 0px;
             property <length> pad-t: self.touch-t ? root.wall-t + 6px : 0px;
@@ -1997,6 +2033,112 @@ export component PlannerCanvas inherits Rectangle {
                 background: Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42);
                 border-width: 1px;
                 border-color: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+            }
+        }
+
+        // ---- Bay window: blank the box beside it, hide the outer wall there, draw its walls and glass ----
+        if Planner.has-bay: bay-layer := Rectangle {
+            x: 0px;
+            y: 0px;
+            width: floor.width;
+            height: floor.height;
+            property <length> pad: root.wall-t + 6px;
+            property <float> vw: Math.max(0.01, root.rw);
+            property <float> vh: Math.max(0.01, root.rl);
+
+            for w in Planner.bay-wings: Path {
+                width: bay-layer.width;
+                height: bay-layer.height;
+                viewbox-width: bay-layer.vw;
+                viewbox-height: bay-layer.vh;
+                fit: fill;
+                fill: Theme.window;
+                MoveTo { x: w.ax; y: w.ay; }
+                LineTo { x: w.bx; y: w.by; }
+                LineTo { x: w.cx; y: w.cy; }
+                LineTo { x: w.dx; y: w.dy; }
+                Close { }
+            }
+            for c in Planner.bay-covers: Rectangle {
+                x: c.x0 * root.ppm - (c.pad-l ? bay-layer.pad : 0px);
+                y: c.y0 * root.ppm - (c.pad-t ? bay-layer.pad : 0px);
+                width: (c.x1 - c.x0) * root.ppm + (c.pad-l ? bay-layer.pad : 0px) + (c.pad-r ? bay-layer.pad : 0px);
+                height: (c.y1 - c.y0) * root.ppm + (c.pad-t ? bay-layer.pad : 0px) + (c.pad-b ? bay-layer.pad : 0px);
+                background: Theme.window;
+            }
+            // What is left of the main room's wall on the bay's line, drawn like the outer walls:
+            // outside the floor, as thick, on into the corner where it meets another wall (an
+            // outer wall or an L / U cutout's), and cut along the glass where it meets the bay.
+            for l in Planner.bay-lines: wall := Path {
+                property <bool> horiz: Math.abs(l.y1 - l.y0) < 0.0001;
+                // Along the wall (px) and the wall's line across it (px).
+                property <float> ppx: root.ppm / 1px;
+                property <float> lo: (self.horiz ? Math.min(l.x0, l.x1) : Math.min(l.y0, l.y1)) * self.ppx;
+                property <float> hi: (self.horiz ? Math.max(l.x0, l.x1) : Math.max(l.y0, l.y1)) * self.ppx;
+                property <float> line: (self.horiz ? l.y0 : l.x0) * self.ppx;
+                property <float> t: root.wall-t / 1px;
+                // Outside the main room is toward the bay: up for a front bay, left for a left one.
+                property <float> out: (Planner.bay-wall == 0 || Planner.bay-wall == 2) ? -self.t : self.t;
+                // Corners in (along, across): inner face from lo to hi, outer face beyond it.
+                property <float> a1: self.lo - l.lo-in * self.t;
+                property <float> a2: self.hi + l.hi-in * self.t;
+                property <float> a3: self.hi + l.hi-out * self.t;
+                property <float> a4: self.lo - l.lo-out * self.t;
+                property <float> b-out: self.line + self.out;
+                visible: !l.glass;
+                width: bay-layer.width;
+                height: bay-layer.height;
+                viewbox-width: bay-layer.width / 1px;
+                viewbox-height: bay-layer.height / 1px;
+                fit: fill;
+                fill: Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42);
+                stroke: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+                stroke-width: 1px;
+                MoveTo { x: wall.horiz ? wall.a1 : wall.line; y: wall.horiz ? wall.line : wall.a1; }
+                LineTo { x: wall.horiz ? wall.a2 : wall.line; y: wall.horiz ? wall.line : wall.a2; }
+                LineTo { x: wall.horiz ? wall.a3 : wall.b-out; y: wall.horiz ? wall.b-out : wall.a3; }
+                LineTo { x: wall.horiz ? wall.a4 : wall.b-out; y: wall.horiz ? wall.b-out : wall.a4; }
+                Close { }
+            }
+            // The bay's glass panes.
+            for l in Planner.bay-lines: Path {
+                width: bay-layer.width;
+                height: bay-layer.height;
+                viewbox-width: bay-layer.vw;
+                viewbox-height: bay-layer.vh;
+                fit: fill;
+                visible: l.glass;
+                stroke: Theme.accent.with-alpha(0.85);
+                stroke-width: 5px;
+                MoveTo { x: l.x0; y: l.y0; }
+                LineTo { x: l.x1; y: l.y1; }
+            }
+            // Glass: a light line down the middle of each pane; drapes as a dashed line over it.
+            for l in Planner.bay-lines: Path {
+                width: bay-layer.width;
+                height: bay-layer.height;
+                viewbox-width: bay-layer.vw;
+                viewbox-height: bay-layer.vh;
+                fit: fill;
+                visible: l.glass && (Planner.bay-drapes == 0 || Planner.bay-drapes-closed);
+                stroke: Planner.bay-drapes == 0 ? Theme.card : Theme.violet.with-alpha(Planner.bay-drapes == 2 ? 0.95 : 0.6);
+                stroke-width: Planner.bay-drapes == 0 ? 1.2px : 2px;
+                MoveTo { x: l.x0; y: l.y0; }
+                LineTo { x: l.x1; y: l.y1; }
+            }
+            // Open drapes: dashed.
+            for l in Planner.bay-lines: Path {
+                width: bay-layer.width;
+                height: bay-layer.height;
+                viewbox-width: bay-layer.vw;
+                viewbox-height: bay-layer.vh;
+                fit: fill;
+                visible: l.glass && Planner.bay-drapes != 0 && !Planner.bay-drapes-closed;
+                stroke: Theme.violet.with-alpha(Planner.bay-drapes == 2 ? 0.95 : 0.6);
+                stroke-width: 2px;
+                stroke-dash-array: [3px, 3px];
+                MoveTo { x: l.x0; y: l.y0; }
+                LineTo { x: l.x1; y: l.y1; }
             }
         }
 
@@ -2321,11 +2463,13 @@ export component PlannerCanvas inherits Rectangle {
                         LineTo { x: obj.window-across ? obj.pw - 2 : panes.p1; y: obj.window-across ? panes.p1 : obj.ph - 2; }
                     }
                     if obj.window && !it.disabled && it.drapes != 0: drapes := Path {
-                        // Not in a wall: the room side of the glass, away from the nearer wall.
-                        property <bool> far: obj.window-across ? it.y < Planner.room-l / 2 : it.x < Planner.room-w / 2;
+                        // Not in a wall: the room side of the glass, away from the main room's nearer wall.
+                        property <bool> far: obj.window-across
+                            ? it.y < (Planner.main-y0 + Planner.main-y1) / 2
+                            : it.x < (Planner.main-x0 + Planner.main-x1) / 2;
                         // In a wall the drapes hang just inside the wall's face: the high edge (far side
                         // from x = 0 or y = 0) for the right or back wall, which for an inner wall of an
-                        // L or U room can be in either half of the room. Otherwise on the room side.
+                        // L or U room or a bay's side pane can be in either half. Otherwise on the room side.
                         property <bool> high: obj.window-in-wall ? it.door-wall == 1 || it.door-wall == 3 : self.far;
                         // The wall line is this far inside the drawn box, px.
                         property <float> inset: obj.window-in-wall ? (obj.window-across ? obj.inset-h : obj.inset-w) / 1px : 0;
@@ -2610,14 +2754,14 @@ export component PlannerCanvas inherits Rectangle {
 
             // Magnetic room-center snap guide (vertical centre line: x = room_w / 2).
             if root.snapped-center-x: Rectangle {
-                x: floor.width * 0.5 - 0.75px;
+                x: (Planner.main-x0 + Planner.main-x1) * 0.5 * root.ppm - 0.75px;
                 y: 0px;
                 width: 1.5px;
                 height: floor.height;
                 background: Theme.violet.with-alpha(0.85);
             }
             if root.snapped-center-x: Rectangle {
-                x: floor.width * 0.5 - self.width / 2;
+                x: (Planner.main-x0 + Planner.main-x1) * 0.5 * root.ppm - self.width / 2;
                 y: 6px;
                 width: cx-lbl.preferred-width + 10px;
                 height: 16px;
@@ -2636,14 +2780,14 @@ export component PlannerCanvas inherits Rectangle {
             // Magnetic room-center snap guide (horizontal centre line: y = room_l / 2).
             if root.snapped-center-y: Rectangle {
                 x: 0px;
-                y: floor.height * 0.5 - 0.75px;
+                y: (Planner.main-y0 + Planner.main-y1) * 0.5 * root.ppm - 0.75px;
                 width: floor.width;
                 height: 1.5px;
                 background: Theme.violet.with-alpha(0.85);
             }
             if root.snapped-center-y: Rectangle {
                 x: 6px;
-                y: floor.height * 0.5 - self.height / 2;
+                y: (Planner.main-y0 + Planner.main-y1) * 0.5 * root.ppm - self.height / 2;
                 width: cy-lbl.preferred-width + 10px;
                 height: 16px;
                 border-radius: 5px;
@@ -2685,18 +2829,19 @@ export component PlannerCanvas inherits Rectangle {
 
         // ---- Markers (kind 0 reflection wall diamonds, kind 1 best spot, kind 2 clickable suggestion) ----
         for m[i] in Planner.markers: Rectangle {
-            visible: (m.kind != 0 && m.kind != 3) || Planner.show-reflections;
+            visible: (m.kind != 0 && m.kind != 3 && m.kind != 4) || Planner.show-reflections;
             property <color> mcol: m.color == transparent
-                ? (m.kind == 0 ? Theme.amber : m.kind == 1 ? Theme.gold : Theme.green)
+                ? (m.kind == 0 || m.kind == 4 ? Theme.amber : m.kind == 1 ? Theme.gold : Theme.green)
                 : m.color;
 
             x: m.x * root.ppm - self.width / 2;
             y: m.y * root.ppm - self.height / 2;
-            width: m.kind == 0 || m.kind == 3 ? 18px : 32px;
-            height: m.kind == 0 || m.kind == 3 ? 18px : 32px;
+            width: m.kind == 0 || m.kind == 3 || m.kind == 4 ? 18px : 32px;
+            height: m.kind == 0 || m.kind == 3 || m.kind == 4 ? 18px : 32px;
 
-            // kind 0: first-reflection point diamond on a wall.
-            if m.kind == 0: Rectangle {
+            // kind 0: first-reflection point diamond on a wall; kind 4: the same on a bay window's
+            // angled pane, where no panel goes (it does nothing when clicked).
+            if m.kind == 0 || m.kind == 4: Rectangle {
                 width: 18px;
                 height: 18px;
 
@@ -2717,13 +2862,17 @@ export component PlannerCanvas inherits Rectangle {
                 }
 
                 ref-tip := TipArea {
-                    tip: m.treated
-                        ? m.label + ": a panel covers it. Click to remove the panel."
-                        : m.label + ": click to put an absorbing panel here (clearer image; the bass doesn't change).";
-                    mouse-cursor: pointer;
+                    tip: m.kind == 4
+                        ? m.label + ": a panel cannot go on an angled pane."
+                        : m.treated
+                            ? m.label + ": a panel covers it. Click to remove the panel."
+                            : m.label + ": click to put an absorbing panel here (clearer image; the bass doesn't change).";
+                    mouse-cursor: m.kind == 4 ? help : pointer;
                     clicked => {
                         root.request-focus();
-                        Planner.marker-clicked(i);
+                        if m.kind == 0 {
+                            Planner.marker-clicked(i);
+                        }
                     }
                 }
             }
@@ -3455,11 +3604,12 @@ export component PlannerCanvas inherits Rectangle {
     }
 
     // ---- Wall resize handles (right wall = width, back wall = length, bottom-right corner = both) ----
+    // On the main room's walls, or a bay's front pane (Planner.handle-*).
 
     // Right wall grip (drag -> width).
     right-wall-handle := Rectangle {
-        x: root.floor-x + root.floor-w - 3px;
-        y: root.floor-y + root.floor-h / 2 - 30px;
+        x: root.floor-x + Planner.handle-right-x * root.ppm - 3px;
+        y: root.floor-y + Planner.handle-right-y * root.ppm - 30px;
         width: 18px;
         height: 60px;
 
@@ -3502,6 +3652,8 @@ export component PlannerCanvas inherits Rectangle {
                     root.resize-start-l = Planner.room-l;
                     root.resize-last-w = Planner.room-w;
                     root.resize-last-l = Planner.room-l;
+                    root.resize-bay-w = Planner.room-w - (Planner.main-x1 - Planner.main-x0);
+                    root.resize-bay-l = Planner.room-l - (Planner.main-y1 - Planner.main-y0);
                     root.resize-start-ppm = Math.max(1px, root.ppm);
                     root.resize-start-px-x = right-wall-handle.x + self.mouse-x;
                 } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
@@ -3518,7 +3670,7 @@ export component PlannerCanvas inherits Rectangle {
                         PlannerFmt.snap05(
                             root.resize-start-w + (right-wall-handle.x + self.mouse-x - root.resize-start-px-x) / root.resize-start-ppm
                         ),
-                        1.5,
+                        1.5 + root.resize-bay-w,
                         15.0
                     );
                     if (root.resize-cand-w != root.resize-last-w) {
@@ -3533,8 +3685,8 @@ export component PlannerCanvas inherits Rectangle {
 
     // Back / bottom wall grip (drag -> length).
     bottom-wall-handle := Rectangle {
-        x: root.floor-x + root.floor-w / 2 - 30px;
-        y: root.floor-y + root.floor-h - 3px;
+        x: root.floor-x + Planner.handle-back-x * root.ppm - 30px;
+        y: root.floor-y + Planner.handle-back-y * root.ppm - 3px;
         width: 60px;
         height: 18px;
 
@@ -3577,6 +3729,8 @@ export component PlannerCanvas inherits Rectangle {
                     root.resize-start-l = Planner.room-l;
                     root.resize-last-w = Planner.room-w;
                     root.resize-last-l = Planner.room-l;
+                    root.resize-bay-w = Planner.room-w - (Planner.main-x1 - Planner.main-x0);
+                    root.resize-bay-l = Planner.room-l - (Planner.main-y1 - Planner.main-y0);
                     root.resize-start-ppm = Math.max(1px, root.ppm);
                     root.resize-start-px-y = bottom-wall-handle.y + self.mouse-y;
                 } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
@@ -3593,7 +3747,7 @@ export component PlannerCanvas inherits Rectangle {
                         PlannerFmt.snap05(
                             root.resize-start-l + (bottom-wall-handle.y + self.mouse-y - root.resize-start-px-y) / root.resize-start-ppm
                         ),
-                        1.5,
+                        1.5 + root.resize-bay-l,
                         15.0
                     );
                     if (root.resize-cand-l != root.resize-last-l) {
@@ -3608,8 +3762,8 @@ export component PlannerCanvas inherits Rectangle {
 
     // Bottom-right corner grip (drag -> width & length).
     corner-handle := Rectangle {
-        x: root.floor-x + root.floor-w - 3px;
-        y: root.floor-y + root.floor-h - 3px;
+        x: root.floor-x + Planner.handle-corner-x * root.ppm - 3px;
+        y: root.floor-y + Planner.handle-corner-y * root.ppm - 3px;
         width: 22px;
         height: 22px;
 
@@ -3663,6 +3817,8 @@ export component PlannerCanvas inherits Rectangle {
                     root.resize-start-l = Planner.room-l;
                     root.resize-last-w = Planner.room-w;
                     root.resize-last-l = Planner.room-l;
+                    root.resize-bay-w = Planner.room-w - (Planner.main-x1 - Planner.main-x0);
+                    root.resize-bay-l = Planner.room-l - (Planner.main-y1 - Planner.main-y0);
                     root.resize-start-ppm = Math.max(1px, root.ppm);
                     root.resize-start-px-x = corner-handle.x + self.mouse-x;
                     root.resize-start-px-y = corner-handle.y + self.mouse-y;
@@ -3680,14 +3836,14 @@ export component PlannerCanvas inherits Rectangle {
                         PlannerFmt.snap05(
                             root.resize-start-w + (corner-handle.x + self.mouse-x - root.resize-start-px-x) / root.resize-start-ppm
                         ),
-                        1.5,
+                        1.5 + root.resize-bay-w,
                         15.0
                     );
                     root.resize-cand-l = PlannerFmt.clamp(
                         PlannerFmt.snap05(
                             root.resize-start-l + (corner-handle.y + self.mouse-y - root.resize-start-px-y) / root.resize-start-ppm
                         ),
-                        1.5,
+                        1.5 + root.resize-bay-l,
                         15.0
                     );
                     if (root.resize-cand-w != root.resize-last-w || root.resize-cand-l != root.resize-last-l) {

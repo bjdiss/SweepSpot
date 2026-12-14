@@ -4,6 +4,7 @@
 //! placement transitions, manages undo/redo, and persists `planner.json`.
 
 mod bass_panel;
+mod bay;
 mod render;
 mod selection;
 mod selection_actions;
@@ -37,7 +38,8 @@ use sph_core::planner::{
     Wall, PANEL_WIDTH_M, SEAT_PITCH_M,
 };
 use sph_core::room::{
-    Ceiling, CutoutCorner, Footprint, Point3, RidgeAxis, RoomDims, SlopeWall, MIN_CUTOUT_M, MIN_WING_M,
+    ray_hit_walls_2d, Bay, Ceiling, CutoutCorner, Footprint, Point3, RidgeAxis, RoomDims, SlopeWall, WallSegment,
+    MIN_CUTOUT_M, MIN_WING_M,
 };
 use sph_core::score::EqPlan;
 use sph_core::units;
@@ -340,14 +342,44 @@ fn parse_len(text: &str, current: f64, min: f64, max: f64) -> Option<f64> {
     units::parse_field_range(text, current, min, max)
 }
 
+/// The main room (without a bay) as `(left x, front y, width, length)`, m: what the panel's room
+/// size and every distance "from the left / front wall" are measured against. The whole room
+/// when there is no bay.
+pub(super) fn main_frame(room: RoomDims) -> (f64, f64, f64, f64) {
+    let [x0, y0, x1, y1] = room.main_box();
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
+/// The room while its right or back wall is dragged to an overall size of `w` x `l` m, from `cur`
+/// (the room now) and `start` (the room when the drag began). Without a bay, `cur` takes the new
+/// size. With a bay, `start` does, so the bay keeps its depth and its opening and only the main
+/// room changes; `None` (keep the room as it is) when that leaves the main room under 1.5 m.
+fn resized_room(cur: RoomDims, start: RoomDims, w: f64, l: f64) -> Option<RoomDims> {
+    let (w, l) = (w.clamp(1.5, 15.0), l.clamp(1.5, 15.0));
+    let Some(bay) = start.bay else {
+        return Some(RoomDims { width: w, length: l, ..cur }.normalized());
+    };
+    let (_, _, mw, ml) = main_frame(start);
+    if w - (start.width - mw) < 1.5 - 1e-9 || l - (start.length - ml) < 1.5 - 1e-9 {
+        return None;
+    }
+    let r = RoomDims { width: w, length: l, ..start }.normalized();
+    (r.is_valid() && r.bay.is_some_and(|b| (b.depth - bay.depth).abs() < 1e-9)).then_some(r)
+}
+
+/// Room size typed in the panel: the main room's width and length (a bay's depth is added back to
+/// the overall size).
 fn parse_room_dims(w: &str, l: &str, h: &str, current: RoomDims) -> Option<RoomDims> {
     let min_h = if matches!(current.ceiling, Ceiling::Flat) { 1.5 } else { 0.5 };
+    let (_, _, mw, ml) = main_frame(current);
+    let (extra_w, extra_l) = (current.width - mw, current.length - ml);
     let dims = RoomDims {
-        width: parse_len(w, current.width, 1.5, 15.0)?,
-        length: parse_len(l, current.length, 1.5, 15.0)?,
+        width: parse_len(w, mw, 1.5, 15.0 - extra_w)? + extra_w,
+        length: parse_len(l, ml, 1.5, 15.0 - extra_l)? + extra_l,
         height: parse_len(h, current.height, min_h, 40.0)?,
         ceiling: current.ceiling,
         footprint: current.footprint,
+        bay: current.bay,
     }
     .normalized();
     dims.is_valid().then_some(dims)
@@ -365,11 +397,13 @@ fn ceiling_ui_state(r: RoomDims) -> (i32, i32, f64) {
 fn ceiling_run_state(r: RoomDims) -> (f64, f32, String) {
     match r.ceiling {
         Ceiling::DoubleGable { slope_run, .. } => {
-            let half_min = 0.5 * r.width.min(r.length);
+            // The slopes start at the main room's walls (the whole room without a bay).
+            let (_, _, w, l) = main_frame(r);
+            let half_min = 0.5 * w.min(l);
             let run = slope_run.clamp(0.05, half_min);
             // Fraction of the smaller cross-section occupied by the central flat roof.
-            let flat_w = (r.width - 2.0 * run).max(0.0);
-            let flat_l = (r.length - 2.0 * run).max(0.0);
+            let flat_w = (w - 2.0 * run).max(0.0);
+            let flat_l = (l - 2.0 * run).max(0.0);
             let flat_frac = ((1.0 - run / half_min.max(1e-6)) * 0.85).clamp(0.0, 0.82) as f32;
             let flat_label = if flat_w > 0.05 && flat_l > 0.05 {
                 format!("Flat {} × {}", units::len(flat_w), units::len(flat_l))
@@ -384,20 +418,19 @@ fn ceiling_run_state(r: RoomDims) -> (f64, f32, String) {
 
 fn apply_ceiling_edit(current: RoomDims, kind: i32, dir: i32, high_text: &str) -> Option<RoomDims> {
     let (cur_kind, _, cur_high) = ceiling_ui_state(current);
-    let fp = current.footprint;
+    // The new ceiling keeps the room's floor shape and bay.
+    let keep = |r: RoomDims| r.with_footprint(current.footprint).with_bay(current.bay);
     let next = match kind {
-        0 => RoomDims::new(current.width, current.length, current.mean_height().clamp(1.5, 40.0)).with_footprint(fp),
+        0 => keep(RoomDims::new(current.width, current.length, current.mean_height().clamp(1.5, 40.0))),
         1 => {
             let high_wall = SlopeWall::from_index(dir.clamp(0, 3) as usize);
             if cur_kind == 0 {
                 let lo = current.height.min(2.0).clamp(0.5, 39.5);
                 let hi = (current.height + 0.8).clamp(lo.max(1.5) + 0.2, 40.0);
-                RoomDims::slanted(current.width, current.length, lo, hi, high_wall).with_footprint(fp)
+                keep(RoomDims::slanted(current.width, current.length, lo, hi, high_wall))
             } else {
                 let hi = parse_len(high_text, cur_high, 0.5, 40.0)?;
-                RoomDims::slanted(current.width, current.length, current.height, hi, high_wall)
-                    .with_footprint(fp)
-                    .normalized()
+                keep(RoomDims::slanted(current.width, current.length, current.height, hi, high_wall)).normalized()
             }
         }
         2 => {
@@ -405,32 +438,27 @@ fn apply_ceiling_edit(current: RoomDims, kind: i32, dir: i32, high_text: &str) -
             if cur_kind == 0 {
                 let lo = current.height.min(2.0).clamp(0.5, 39.5);
                 let hi = (current.height + 0.8).clamp(lo.max(1.5) + 0.2, 40.0);
-                RoomDims::gable(current.width, current.length, lo, hi, ridge).with_footprint(fp)
+                keep(RoomDims::gable(current.width, current.length, lo, hi, ridge))
             } else {
                 let hi = parse_len(high_text, cur_high, 0.5, 40.0)?;
-                RoomDims::gable(current.width, current.length, current.height, hi, ridge)
-                    .with_footprint(fp)
-                    .normalized()
+                keep(RoomDims::gable(current.width, current.length, current.height, hi, ridge)).normalized()
             }
         }
         3 => {
-            let half_min = 0.5 * current.width.min(current.length);
-            let default_run = (0.25 * current.width.min(current.length)).clamp(0.35, half_min);
+            let (_, _, mw, ml) = main_frame(current);
+            let half_min = 0.5 * mw.min(ml);
+            let default_run = (0.25 * mw.min(ml)).clamp(0.35, half_min);
             if cur_kind == 0 {
                 let lo = current.height.min(1.5).clamp(0.5, 39.5);
                 let hi = current.height.max(lo + 0.8).clamp(1.5, 40.0);
-                RoomDims::double_gable(current.width, current.length, lo, hi, default_run)
-                    .with_footprint(fp)
-                    .normalized()
+                keep(RoomDims::double_gable(current.width, current.length, lo, hi, default_run)).normalized()
             } else {
                 let hi = parse_len(high_text, cur_high, 0.5, 40.0)?;
                 let run = match current.ceiling {
                     Ceiling::DoubleGable { slope_run, .. } => slope_run,
                     _ => default_run,
                 };
-                RoomDims::double_gable(current.width, current.length, current.height, hi, run)
-                    .with_footprint(fp)
-                    .normalized()
+                keep(RoomDims::double_gable(current.width, current.length, current.height, hi, run)).normalized()
             }
         }
         _ => return None,
@@ -451,14 +479,18 @@ fn shape_ui_state(r: RoomDims) -> (i32, i32, f64, f64, f64) {
 fn apply_shape_edit(current: RoomDims, kind: i32, orient: i32, cut_w_text: &str, cut_l_text: &str) -> Option<RoomDims> {
     let (cur_kind, _, cur_cw, cur_cl, cur_off) = shape_ui_state(current);
     let mut base = current;
+    // The cutout's limits are those of the main room (the whole room without a bay); a bay's
+    // depth comes on top of it in the overall size.
+    let (_, _, mut mw, mut ml) = main_frame(current);
+    let (bay_w, bay_l) = (current.width - mw, current.length - ml);
     let next = match kind {
         0 => base.with_footprint(Footprint::Rectangle),
         1 => {
             let corner = CutoutCorner::from_index(orient.clamp(0, 3) as usize);
-            let max_cw = (base.width - MIN_WING_M).max(MIN_CUTOUT_M);
-            let max_cl = (base.length - MIN_WING_M).max(MIN_CUTOUT_M);
+            let max_cw = (mw - MIN_WING_M).max(MIN_CUTOUT_M);
+            let max_cl = (ml - MIN_WING_M).max(MIN_CUTOUT_M);
             let (cw, cl) = if cur_kind != 1 {
-                ((base.width * 0.42).clamp(MIN_CUTOUT_M, max_cw), (base.length * 0.42).clamp(MIN_CUTOUT_M, max_cl))
+                ((mw * 0.42).clamp(MIN_CUTOUT_M, max_cw), (ml * 0.42).clamp(MIN_CUTOUT_M, max_cl))
             } else {
                 (
                     parse_len(cut_w_text, cur_cw, MIN_CUTOUT_M, max_cw)?,
@@ -473,13 +505,15 @@ fn apply_shape_edit(current: RoomDims, kind: i32, orient: i32, cut_w_text: &str,
             let min_along = 2.0 * MIN_WING_M + MIN_CUTOUT_M;
             if cur_kind != 2 {
                 // Ensure the room is wide enough along the notched wall for two wings + a notch.
-                if fb && base.width < min_along {
-                    base.width = (min_along + 0.4).min(15.0);
-                } else if !fb && base.length < min_along {
-                    base.length = (min_along + 0.4).min(15.0);
+                if fb && mw < min_along {
+                    mw = (min_along + 0.4).min(15.0 - bay_w);
+                    base.width = mw + bay_w;
+                } else if !fb && ml < min_along {
+                    ml = (min_along + 0.4).min(15.0 - bay_l);
+                    base.length = ml + bay_l;
                 }
             }
-            let (along, perp) = if fb { (base.width, base.length) } else { (base.length, base.width) };
+            let (along, perp) = if fb { (mw, ml) } else { (ml, mw) };
             if along < min_along - 1e-6 {
                 return None;
             }
@@ -500,6 +534,50 @@ fn apply_shape_edit(current: RoomDims, kind: i32, orient: i32, cut_w_text: &str,
     }
     .normalized();
     next.is_valid().then_some(next)
+}
+
+/// Make `parsed` the room (one undo step, everything moved inside it), or put the panel back
+/// as it was when it is `None` or unchanged. When the main room moves inside its bounding box (a
+/// bay added to, moved to, resized on or taken off the front or left wall), everything in it moves
+/// with it, so it keeps its place relative to the main room's walls.
+fn commit_room(ctrl: &Rc<RefCell<Controller>>, parsed: Option<RoomDims>) {
+    let (ui, patch, changed) = {
+        let mut c = ctrl.borrow_mut();
+        match parsed {
+            Some(dims) if dims != c.layout.room => {
+                let opt_stopped = c.cancel_optimize();
+                c.stop_move_animation();
+                c.banner_tip = None;
+                c.ghost_curve.clear();
+                let prev = c.layout.clone();
+                let ([ox, oy, ..], [nx, ny, ..]) = (prev.room.main_box(), dims.main_box());
+                if (nx - ox).abs() > 1e-9 || (ny - oy).abs() > 1e-9 {
+                    c.layout.shift_contents(prev.room, nx - ox, ny - oy);
+                }
+                c.layout.room = dims;
+                c.layout.clamp_into_room();
+                c.push_undo_step(prev);
+                c.run_analyze();
+                let mut patch = prepare_full_patch(&mut c, true);
+                if opt_stopped {
+                    patch.optimizing = Some(false);
+                }
+                (c.ui.upgrade(), patch, true)
+            }
+            _ => {
+                let mut patch = UiPatch::empty();
+                patch.room = Some(c.layout.room);
+                (c.ui.upgrade(), patch, false)
+            }
+        }
+    };
+    if let Some(ui) = ui {
+        patch.apply(&ui);
+    }
+    if changed {
+        request_heatmap(ctrl, false, true);
+        schedule_save(ctrl);
+    }
 }
 
 fn apply_cutout_resize(current: RoomDims, cw: f64, cl: f64, offset: f64) -> Option<RoomDims> {
@@ -597,12 +675,17 @@ fn ceiling_low_zone_frac(r: RoomDims) -> f32 {
     }
 }
 
-/// Iso-height contour lines across the floor plan for sloped and gable ceilings.
+/// Iso-height contour lines across the floor plan for sloped and gable ceilings, in the main
+/// room's own coordinates (the canvas draws them over the main room; a bay's ceiling is flat).
 fn build_ceiling_contours(r: RoomDims) -> Vec<PlannerCeilingContour> {
     if r.is_flat() {
         return Vec::new();
     }
     let r = r.normalized();
+    if r.bay.is_some() {
+        let (_, _, w, l) = main_frame(r);
+        return build_ceiling_contours(RoomDims { width: w, length: l, bay: None, ..r });
+    }
     let lo = r.min_height();
     let hi = r.max_height();
     let dh = hi - lo;
@@ -814,8 +897,10 @@ fn ceiling_descriptions(r: RoomDims) -> CeilingDescriptions {
             }
         }
         Ceiling::DoubleGable { slope_run, .. } => {
-            let flat_w = (r.width - 2.0 * slope_run).max(0.0);
-            let flat_l = (r.length - 2.0 * slope_run).max(0.0);
+            // The slopes start at the main room's walls (the whole room without a bay).
+            let (_, _, w, l) = main_frame(r);
+            let flat_w = (w - 2.0 * slope_run).max(0.0);
+            let flat_l = (l - 2.0 * slope_run).max(0.0);
             let deck = if flat_w > 0.05 && flat_l > 0.05 {
                 format!("flat centre {} × {}", units::len(flat_w), units::len(flat_l))
             } else {
@@ -1351,7 +1436,45 @@ fn field_labels(depth: bool, seat: bool) -> ([String; 4], [String; 4]) {
     )
 }
 
-/// Where the back of a main speaker's cabinet is: (gap to the nearest wall, wall name).
+/// Whether the wall `seg` is an inner wall of an L or U room: not one of the main room's four
+/// outer walls and not a bay's pane. ([`WallSegment::is_inner`] is also set for the main room's
+/// wall on a bay's side, which is not on the bounding box's edge.)
+fn is_inner_wall(room: RoomDims, seg: &WallSegment) -> bool {
+    let [x0, y0, x1, y1] = room.main_box();
+    let edge = match seg.side {
+        SlopeWall::Left => x0,
+        SlopeWall::Right => x1,
+        SlopeWall::Front => y0,
+        SlopeWall::Back => y1,
+    };
+    seg.is_inner && !seg.bay && (seg.coord() - edge).abs() > 1e-6
+}
+
+/// The wall segment a first reflection off `wall` at `(x, y)` is on.
+fn reflection_segment(walls: &[WallSegment], wall: Wall, x: f64, y: f64) -> Option<WallSegment> {
+    let side = match wall {
+        Wall::Left => SlopeWall::Left,
+        Wall::Right => SlopeWall::Right,
+        Wall::Front => SlopeWall::Front,
+        Wall::Back => SlopeWall::Back,
+    };
+    walls
+        .iter()
+        .filter(|s| s.side == side && s.contains_xy(x, y, 0.03))
+        .min_by(|a, b| a.dist_xy(x, y).total_cmp(&b.dist_xy(x, y)))
+        .copied()
+}
+
+/// Whether the surface `dist` m from `pos` along one of `dirs` is a bay's pane. (The walls that
+/// load a woofer, [`Boundary::side`] and [`Boundary::end`], are the first ones met along the
+/// room's axes.)
+fn bay_pane_at(walls: &[WallSegment], pos: Point3, dirs: [(f64, f64); 2], dist: f64) -> bool {
+    dirs.into_iter().any(|(ux, uy)| {
+        ray_hit_walls_2d(walls, pos.x, pos.y, ux, uy).is_some_and(|(t, seg)| seg.bay && (t - dist).abs() < 1e-6)
+    })
+}
+
+/// Where the back of a main speaker's cabinet is: (gap to the nearest wall, that wall's name).
 fn cabinet_back_gap(room: RoomDims, seat: Point3, sp: &PlannedSpeaker) -> Option<(f64, &'static str)> {
     if sp.role.is_sub() {
         return None;
@@ -1364,18 +1487,30 @@ fn cabinet_back_gap(room: RoomDims, seat: Point3, sp: &PlannedSpeaker) -> Option
     let d = sp.depth();
     let (bx, by) = (sp.pos.x - dx / n * d, sp.pos.y - dy / n * d);
     if room.is_rectangular() {
-        return [(bx, "left"), (room.width - bx, "right"), (by, "front"), (room.length - by, "back")]
-            .into_iter()
-            .min_by(|a, b| a.0.total_cmp(&b.0));
+        return [
+            (bx, "left wall"),
+            (room.width - bx, "right wall"),
+            (by, "front wall"),
+            (room.length - by, "back wall"),
+        ]
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0));
     }
-    let dirs = [(-1.0, 0.0, "left"), (1.0, 0.0, "right"), (0.0, -1.0, "front"), (0.0, 1.0, "back")];
+    let dirs = [(-1.0, 0.0, "left wall"), (1.0, 0.0, "right wall"), (0.0, -1.0, "front wall"), (0.0, 1.0, "back wall")];
     if !room.contains_xy(bx, by) {
-        return Some((0.0, "inner"));
+        return Some((0.0, "inner wall"));
     }
+    let walls = room.wall_segments();
     dirs.into_iter()
         .filter_map(|(ux, uy, fallback)| {
-            let (t, seg) = room.ray_hit_wall_2d(bx, by, ux, uy)?;
-            let name = if seg.is_inner { "inner" } else { fallback };
+            let (t, seg) = ray_hit_walls_2d(&walls, bx, by, ux, uy)?;
+            let name = if seg.bay {
+                "bay window"
+            } else if is_inner_wall(room, &seg) {
+                "inner wall"
+            } else {
+                fallback
+            };
             Some((t, name))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -1400,9 +1535,12 @@ fn build_selection_card_with_locks(
     let room = layout.room;
     if idx == 0 {
         let s = layout.seat;
-        let (side_d, side_name) = if s.x <= room.width - s.x { (s.x, "left") } else { (room.width - s.x, "right") };
-        let back_d = (room.length - s.y).max(0.0);
-        let pct = (s.y / room.length.max(1e-6) * 100.0).round();
+        // Measured from the main room's walls (a bay is not part of them).
+        let (mx, my, mw, ml) = main_frame(room);
+        let (sx, sy) = (s.x - mx, s.y - my);
+        let (side_d, side_name) = if sx <= mw - sx { (sx, "left") } else { (mw - sx, "right") };
+        let back_d = (ml - sy).max(0.0);
+        let pct = (sy / ml.max(1e-6) * 100.0).round();
         let seats = match (layout.seat_style, layout.area) {
             (SeatStyle::Head, 0) => "Single head position".to_string(),
             (SeatStyle::Head, n) => format!(
@@ -1424,7 +1562,7 @@ fn build_selection_card_with_locks(
         };
         let detail = format!(
             "{} from the front wall · {} from the {side_name} wall\n{} from the back wall ({pct:.0}% of room length)\n{seats} · faces the {}{ceiling_line}",
-            units::len(s.y),
+            units::len(sy),
             units::len(side_d),
             units::len(back_d),
             layout.anchor().name()
@@ -1446,8 +1584,8 @@ fn build_selection_card_with_locks(
             removable: false,
             reference: reference.to_string(),
             pinned: layout.seat_pinned,
-            x: units::field(s.x),
-            y: units::field(s.y),
+            x: units::field(sx),
+            y: units::field(sy),
             z: units::field(s.z),
             labels: field_labels(false, true).0,
             tips: field_labels(false, true).1,
@@ -1532,17 +1670,18 @@ fn build_selection_card_with_locks(
                 })
                 .unwrap_or_default()
         };
+        let (mx, my, ..) = main_frame(room);
         return SelectionCard {
             title: if o.disabled { format!("{} (disabled)", o.kind.name()) } else { o.kind.name().to_string() },
             detail: format!(
                 "{size} · {} from the left wall, {} from the front wall\n{what}{soaks}",
-                units::len(o.x),
-                units::len(o.y)
+                units::len(o.x - mx),
+                units::len(o.y - my)
             ),
             removable: true,
             reference: "Distances are to its left and front edges.".to_string(),
-            x: units::field(o.x),
-            y: units::field(o.y),
+            x: units::field(o.x - mx),
+            y: units::field(o.y - my),
             z: units::field(o.w),
             depth: units::field(o.d),
             labels: ["LEFT EDGE".into(), "FRONT EDGE".into(), "WIDTH".into(), "DEPTH".into()],
@@ -1569,28 +1708,38 @@ fn build_selection_card_with_locks(
         return SelectionCard::default();
     };
     let title = speaker_name(&layout.speakers, sp_idx);
-    let (side_d, side_name) =
-        if sp.pos.x <= room.width - sp.pos.x { (sp.pos.x, "left") } else { (room.width - sp.pos.x, "right") };
+    let (mx, my, mw, _) = main_frame(room);
+    let (spx, spy) = (sp.pos.x - mx, sp.pos.y - my);
+    let (side_d, side_name) = if spx <= mw - spx { (spx, "left") } else { (mw - spx, "right") };
     let dist_seat = sp.pos.dist(&layout.seat);
     let mut lines = vec![
-        format!("{} from the front wall · {} from the {side_name} wall", units::len(sp.pos.y), units::len(side_d)),
+        format!("{} from the front wall · {} from the {side_name} wall", units::len(spy), units::len(side_d)),
         format!("{} to your ears", units::len(dist_seat)),
     ];
     if let Some((gap, wall)) = cabinet_back_gap(room, layout.seat, sp) {
-        lines.push(format!("Back of the cabinet ≈ {} from the {wall} wall", units::len(gap.max(0.0))));
+        lines.push(format!("Back of the cabinet ≈ {} from the {wall}", units::len(gap.max(0.0))));
     }
     if !room.is_flat() {
         lines.push(format!("Ceiling above: {}", units::len(room.ceiling_height_at(sp.pos.x, sp.pos.y))));
     }
     if let Some(b) = analysis.boundaries.iter().find(|b| b.speaker == sp_idx) {
         let floor = if sp.bass_z() > room.ceiling_clearance(sp.bass_pos()) { "ceiling" } else { "floor" };
+        // A bay's pane is named as the bay, not as the wall it mostly faces.
+        let walls = if room.bay.is_some() { room.wall_segments() } else { Vec::new() };
+        let surface = |(wall, dist): (Wall, f64), dirs: [(f64, f64); 2]| {
+            if bay_pane_at(&walls, sp.pos, dirs, dist) {
+                "bay window".to_string()
+            } else {
+                format!("{} wall", wall_name(wall))
+            }
+        };
         lines.push(format!(
-            "Boundary dip {:.0} dB at {:.0} Hz ({} wall {}, {} wall {}, {floor} {}) · floor bounce ≈ {:.0} Hz",
+            "Boundary dip {:.0} dB at {:.0} Hz ({} {}, {} {}, {floor} {}) · floor bounce ≈ {:.0} Hz",
             b.dip_db,
             b.dip_hz,
-            wall_name(b.end.0),
+            surface(b.end, [(0.0, -1.0), (0.0, 1.0)]),
             units::len(b.end.1),
-            wall_name(b.side.0),
+            surface(b.side, [(-1.0, 0.0), (1.0, 0.0)]),
             units::len(b.side.1),
             units::len(b.floor_m),
             b.floor_hz
@@ -1613,8 +1762,8 @@ fn build_selection_card_with_locks(
         removable: true,
         reference,
         pinned: sp.pinned,
-        x: units::field(sp.pos.x),
-        y: units::field(sp.pos.y),
+        x: units::field(spx),
+        y: units::field(spy),
         z: units::field(sp.pos.z),
         depth: units::field(sp.depth()),
         kind_editable: !sp.role.is_sub(),
@@ -1649,6 +1798,18 @@ enum MarkerAction {
         x: f64,
         y: f64,
     },
+}
+
+/// [`MarkerAction::TogglePanel`]: take away the panels covering `(x, y)` on `wall` (on the wall
+/// line `coord`, or the outer wall), or put one there if none does.
+fn toggle_panel(layout: &mut Layout, wall: Wall, coord: Option<f64>, x: f64, y: f64) {
+    let room = layout.room;
+    let before = layout.panels.len();
+    layout.panels.retain(|p| !p.covers_on_coord(wall, coord, room, x, y));
+    if layout.panels.len() == before {
+        let at = if matches!(wall, Wall::Left | Wall::Right) { y } else { x };
+        layout.panels.push(Panel { wall, at, width: PANEL_WIDTH_M, coord });
+    }
 }
 
 /// Find the best cell within `SUGGEST_RADIUS_M` of `(ix, iy)` where the item can really go
@@ -1695,6 +1856,31 @@ fn find_near_suggestion(
     } else {
         None
     }
+}
+
+/// How far the wall-distance guides from `(ix, iy)` reach `[left, right, front, back]`, m: to
+/// the first wall each way. From the main room, a guide through a bay's opening stops at the main
+/// room's wall line across it (what the cards measure from). From inside the bay, every guide
+/// stops at the first wall or pane it meets.
+fn wall_reach(room: RoomDims, ix: f64, iy: f64) -> [f64; 4] {
+    let [mx0, my0, mx1, my1] = room.main_box();
+    let in_bay = room.bay.is_some_and(|b| match b.wall {
+        SlopeWall::Left => ix < mx0 - 1e-9,
+        SlopeWall::Right => ix > mx1 + 1e-9,
+        SlopeWall::Front => iy < my0 - 1e-9,
+        SlopeWall::Back => iy > my1 + 1e-9,
+    });
+    let walls = room.wall_segments();
+    let reach = |ux: f64, uy: f64, main_d: f64, fallback: f64| {
+        ray_hit_walls_2d(&walls, ix, iy, ux, uy)
+            .map_or(fallback, |(t, seg)| if seg.bay && !in_bay { main_d } else { t })
+    };
+    [
+        reach(-1.0, 0.0, ix - mx0, ix),
+        reach(1.0, 0.0, mx1 - ix, (room.width - ix).max(0.0)),
+        reach(0.0, -1.0, iy - my0, iy),
+        reach(0.0, 1.0, my1 - iy, (room.length - iy).max(0.0)),
+    ]
 }
 
 fn build_guides_and_markers(
@@ -1779,9 +1965,18 @@ fn build_guides_and_markers(
 
     // 2. First-reflection paths (guide kind 2) and wall points (marker kind 0).
     if show_reflections {
+        let walls = layout.room.wall_segments();
         for refl in &analysis.reflections {
             let Some(sp) = layout.speakers.get(refl.speaker) else { continue };
             let col = speaker_color(&layout.speakers, refl.speaker);
+            let seg = reflection_segment(&walls, refl.wall, refl.x, refl.y);
+            // A panel cannot go on a bay's angled pane: that marker only shows the point.
+            let angled = seg.is_some_and(|s| !s.is_axis());
+            let off = if seg.is_some_and(|s| s.bay) {
+                "bay window".to_string()
+            } else {
+                format!("{} wall", wall_name(refl.wall))
+            };
             guides.push(PlannerGuide {
                 x1: sp.pos.x as f32,
                 y1: sp.pos.y as f32,
@@ -1803,19 +1998,21 @@ fn build_guides_and_markers(
             markers.push(PlannerMarker {
                 x: refl.x as f32,
                 y: refl.y as f32,
-                kind: 0,
-                label: format!("{} reflection off the {} wall", sp.role.short(), wall_name(refl.wall)).into(),
+                kind: if angled { 4 } else { 0 },
+                label: format!("{} reflection off the {off}", sp.role.short()).into(),
                 color: col,
                 treated: refl.treated,
             });
+            if angled {
+                actions.push(MarkerAction::None);
+                continue;
+            }
             let panel_coord = if layout.room.is_rectangular() {
                 None
             } else {
-                layout
-                    .room
-                    .wall_segments()
-                    .into_iter()
-                    .filter(|seg| seg.is_inner && seg.contains_xy(refl.x, refl.y, 0.03))
+                walls
+                    .iter()
+                    .filter(|seg| seg.is_inner && seg.is_axis() && seg.contains_xy(refl.x, refl.y, 0.03))
                     .map(|seg| seg.coord())
                     .next()
             };
@@ -1850,11 +2047,7 @@ fn build_guides_and_markers(
         };
         if let Some((ix, iy)) = pos {
             let wall_col = Color::from_rgb_u8(100, 116, 139);
-            let room = layout.room;
-            let dl = room.ray_hit_wall_2d(ix, iy, -1.0, 0.0).map_or(ix, |(t, _)| t);
-            let dr = room.ray_hit_wall_2d(ix, iy, 1.0, 0.0).map_or((room.width - ix).max(0.0), |(t, _)| t);
-            let df = room.ray_hit_wall_2d(ix, iy, 0.0, -1.0).map_or(iy, |(t, _)| t);
-            let db = room.ray_hit_wall_2d(ix, iy, 0.0, 1.0).map_or((room.length - iy).max(0.0), |(t, _)| t);
+            let [dl, dr, df, db] = wall_reach(layout.room, ix, iy);
             // Nearest side wall (outer or inner).
             if dl <= dr {
                 guides.push(PlannerGuide {
@@ -1998,6 +2191,8 @@ struct Controller {
     show_reflections: bool,
     show_ceiling: bool,
     show_intro: bool,
+    /// The bay last taken away (saved), which turning the bay on brings back.
+    last_bay: Option<Bay>,
 
     items_model: Rc<VecModel<PlannerItem>>,
     cards_model: Rc<VecModel<PlannerSelectedCard>>,
@@ -2063,6 +2258,7 @@ impl Controller {
             eq_index: self.layout.eq.index(),
             show_intro: self.show_intro,
             map_modes_version: 1,
+            last_bay: self.last_bay,
         }
     }
 
@@ -2150,6 +2346,8 @@ struct UiPatch {
     sync_map: Option<(i32, f32)>,
     sync_wave: Option<bool>,
     sync_intro: Option<bool>,
+    /// The tip of the switch that adds a bay ([`bay::bay_add_tip`]), set with `room`.
+    bay_add_tip: Option<String>,
 }
 
 enum ItemsUpdate {
@@ -2207,6 +2405,7 @@ impl UiPatch {
             sync_map: None,
             sync_wave: None,
             sync_intro: None,
+            bay_add_tip: None,
         }
     }
 
@@ -2236,6 +2435,10 @@ impl UiPatch {
             p.set_cut_l_text(if skind != 0 { units::field(cl).into() } else { SharedString::default() });
             p.set_shape_area_label(area_label.into());
             p.set_shape_hint(shape_hint.into());
+            bay::push_bay(&p, r);
+            if let Some(tip) = self.bay_add_tip {
+                p.set_bay_add_tip(tip.into());
+            }
             if let Some([x0, y0, x1, y1]) = r.cutout_rect() {
                 p.set_has_cutout(true);
                 p.set_cut_x0(x0 as f32);
@@ -2249,8 +2452,9 @@ impl UiPatch {
                 p.set_cut_x1(0.0);
                 p.set_cut_y1(0.0);
             }
-            p.set_room_w_text(units::field(r.width).into());
-            p.set_room_l_text(units::field(r.length).into());
+            let (_, _, main_w, main_l) = main_frame(r);
+            p.set_room_w_text(units::field(main_w).into());
+            p.set_room_l_text(units::field(main_l).into());
             p.set_room_h_text(units::field(r.height).into());
             p.set_room_h_high_text(units::field(chigh).into());
             let angle_deg = r.slope_angle_deg();
@@ -2767,6 +2971,7 @@ fn prepare_full_patch(c: &mut Controller, include_room: bool) -> UiPatch {
     let mut patch = UiPatch::empty();
     if include_room {
         patch.room = Some(c.layout.room);
+        patch.bay_add_tip = Some(bay::bay_add_tip(c.layout.room, c.last_bay));
     }
     patch.items_update = Some(prepare_items_update(c));
     patch.orientation = Some(orientation_of(&c.layout));
@@ -3218,6 +3423,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         show_reflections: saved.show_reflections,
         show_ceiling: saved.show_ceiling,
         show_intro: saved.show_intro,
+        last_bay: saved.last_bay,
         items_model: items_model.clone(),
         cards_model: cards_model.clone(),
         properties_show_all: true,
@@ -3297,6 +3503,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
 
     connect_callbacks(ui, &ctrl);
     selection_actions::connect_selection_callbacks(ui, &ctrl);
+    bay::connect_bay_callbacks(ui, &ctrl);
     sub_controls::connect_sub_callbacks(ui, &ctrl);
 
     // Kick off the initial background heatmap and acoustics without blocking startup.
@@ -3365,41 +3572,45 @@ fn show_banner(ctrl: &Rc<RefCell<Controller>>, tip: PlannerTip) {
     }
 }
 
+/// One line describing the room: its shape, the main room's size (as the room panel shows it)
+/// and ceiling, and the depth of any bay.
 pub(crate) fn room_summary(r: RoomDims) -> String {
+    let (_, _, w, l) = main_frame(r);
     let shape_prefix = match r.footprint {
         Footprint::Rectangle => String::new(),
         Footprint::LShape { .. } => "L-shape · ".to_string(),
         Footprint::UShape { .. } => "U-shape · ".to_string(),
     };
     let dims = match r.ceiling {
-        Ceiling::Flat => format!("{} × {} × {}", units::len(r.width), units::len(r.length), units::len(r.height)),
+        Ceiling::Flat => format!("{} × {} × {}", units::len(w), units::len(l), units::len(r.height)),
         Ceiling::Slanted { .. } if !r.is_flat() => format!(
             "{} × {} × {}–{} sloped ({:.1}°)",
-            units::len(r.width),
-            units::len(r.length),
+            units::len(w),
+            units::len(l),
             units::len(r.min_height()),
             units::len(r.max_height()),
             r.slope_angle_deg()
         ),
         Ceiling::Gable { .. } if !r.is_flat() => format!(
             "{} × {} × {}–{} gable ({:.1}°)",
-            units::len(r.width),
-            units::len(r.length),
+            units::len(w),
+            units::len(l),
             units::len(r.min_height()),
             units::len(r.max_height()),
             r.slope_angle_deg()
         ),
         Ceiling::DoubleGable { .. } if !r.is_flat() => format!(
             "{} × {} × {}–{} attic ({:.1}°)",
-            units::len(r.width),
-            units::len(r.length),
+            units::len(w),
+            units::len(l),
             units::len(r.min_height()),
             units::len(r.max_height()),
             r.slope_angle_deg()
         ),
-        _ => format!("{} × {} × {}", units::len(r.width), units::len(r.length), units::len(r.mean_height())),
+        _ => format!("{} × {} × {}", units::len(w), units::len(l), units::len(r.mean_height())),
     };
-    format!("{shape_prefix}{dims}")
+    let bay = r.bay.map_or(String::new(), |b| format!(" + {} bay", units::len(b.depth)));
+    format!("{shape_prefix}{dims}{bay}")
 }
 
 /// Typical size of a new `kind` object in the current units: furniture by its footprint
@@ -3746,13 +3957,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 if let Some(MarkerAction::TogglePanel { wall, coord, x, y }) = action {
                     drop(c);
                     commit_edit(&ctrl, None, move |c| {
-                        let room = c.layout.room;
-                        let before = c.layout.panels.len();
-                        c.layout.panels.retain(|p| !p.covers_on_coord(wall, coord, room, x, y));
-                        if c.layout.panels.len() == before {
-                            let at = if matches!(wall, Wall::Left | Wall::Right) { y } else { x };
-                            c.layout.panels.push(Panel { wall, at, width: PANEL_WIDTH_M, coord });
-                        }
+                        toggle_panel(&mut c.layout, wall, coord, x, y);
                         true
                     });
                     return;
@@ -3875,9 +4080,10 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                     c.ghost_curve = c.current_curve.clone();
                 }
                 c.banner_tip = None;
-                c.layout.room.width = (w as f64).clamp(1.5, 15.0);
-                c.layout.room.length = (l as f64).clamp(1.5, 15.0);
-                c.layout.room = c.layout.room.normalized();
+                let start = c.resize_start_layout.as_ref().map_or(c.layout.room, |s| s.room);
+                if let Some(room) = resized_room(c.layout.room, start, w as f64, l as f64) {
+                    c.layout.room = room;
+                }
                 c.layout.clamp_into_room();
                 c.run_analyze();
                 let mut patch = prepare_full_patch(&mut c, true);
@@ -4084,7 +4290,8 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             let Some(ctrl) = weak.upgrade() else { return };
             let cur = ctrl.borrow().layout.room;
             let (cur_run, _, _) = ceiling_run_state(cur);
-            let max_run = 0.5 * cur.width.min(cur.length);
+            let (_, _, mw, ml) = main_frame(cur);
+            let max_run = 0.5 * mw.min(ml);
             let parsed =
                 parse_len(run_text.as_str(), cur_run, 0.05, max_run).and_then(|r| cur.with_double_gable_run(r));
             let (ui, patch, changed) = {
@@ -4134,45 +4341,7 @@ fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
         p.on_shape_changed(move |kind, orient, cw_text, cl_text| {
             let Some(ctrl) = weak.upgrade() else { return };
             let cur = ctrl.borrow().layout.room;
-            let parsed = apply_shape_edit(cur, kind, orient, cw_text.as_str(), cl_text.as_str());
-            let (ui, patch, changed) = {
-                let mut c = ctrl.borrow_mut();
-                match parsed {
-                    None => {
-                        let mut patch = UiPatch::empty();
-                        patch.room = Some(c.layout.room);
-                        (c.ui.upgrade(), patch, false)
-                    }
-                    Some(dims) if dims == c.layout.room => {
-                        let mut patch = UiPatch::empty();
-                        patch.room = Some(c.layout.room);
-                        (c.ui.upgrade(), patch, false)
-                    }
-                    Some(dims) => {
-                        let opt_stopped = c.cancel_optimize();
-                        c.stop_move_animation();
-                        c.banner_tip = None;
-                        c.ghost_curve.clear();
-                        let prev = c.layout.clone();
-                        c.layout.room = dims;
-                        c.layout.clamp_into_room();
-                        c.push_undo_step(prev);
-                        c.run_analyze();
-                        let mut patch = prepare_full_patch(&mut c, true);
-                        if opt_stopped {
-                            patch.optimizing = Some(false);
-                        }
-                        (c.ui.upgrade(), patch, true)
-                    }
-                }
-            };
-            if let Some(ui) = ui {
-                patch.apply(&ui);
-            }
-            if changed {
-                request_heatmap(&ctrl, false, true);
-                schedule_save(&ctrl);
-            }
+            commit_room(&ctrl, apply_shape_edit(cur, kind, orient, cw_text.as_str(), cl_text.as_str()));
         });
     }
 
@@ -5068,6 +5237,81 @@ mod tests {
         assert!(heatmap_depends_on_item(MapKind::Frequency { hz: 50.0 }, object_item(&lay, 0), &lay));
     }
 
+    #[test]
+    fn room_texts_give_the_main_rooms_size_with_a_bay() {
+        units::set_imperial(false);
+        let plain = RoomDims::new(4.5, 6.0, 2.5);
+        assert!(!room_summary(plain).contains("bay"));
+        // A 0.6 m back bay: overall 6.6 m long, but the summary gives the main room and the bay.
+        let back = bay::apply_bay_toggle(plain, true, None).unwrap();
+        let depth = back.bay.unwrap().depth;
+        assert!((back.length - 6.0 - depth).abs() < 1e-9);
+        let summary = room_summary(back);
+        let main = format!("{} × {} × ", units::len(4.5), units::len(6.0));
+        assert!(summary.starts_with(&main), "{summary}");
+        assert!(summary.ends_with(&format!(" + {} bay", units::len(depth))), "{summary}");
+        // An attic ceiling: the flat centre in the pitch tip is the main room's less the slopes.
+        let attic = apply_ceiling_edit(back, 3, 0, "2.8").unwrap();
+        let Ceiling::DoubleGable { slope_run, .. } = attic.normalized().ceiling else { panic!() };
+        let (_, _, w, l) = main_frame(attic.normalized());
+        let deck = format!("flat centre {} × {}", units::len(w - 2.0 * slope_run), units::len(l - 2.0 * slope_run));
+        let tip = ceiling_descriptions(attic).pitch_tip;
+        assert!(tip.contains(&deck), "{tip} / {deck}");
+        assert!(ceiling_run_state(attic).2.ends_with(&deck["flat centre ".len()..]));
+    }
+
+    #[test]
+    fn wall_guides_from_inside_a_bay_stop_at_its_panes() {
+        let plain = RoomDims::new(4.5, 6.0, 2.5);
+        // The default back bay: 0.6 m deep, centred, so the room is 6.6 m long.
+        let back = bay::apply_bay_toggle(plain, true, None).unwrap();
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        // In the bay: sideways each guide ends at a side pane, well short of the main room's walls.
+        let [dl, dr, df, _] = wall_reach(back, 2.0, 6.4);
+        let pane = |ux, uy| back.ray_hit_wall_2d(2.0, 6.4, ux, uy).unwrap();
+        assert!(pane(-1.0, 0.0).1.bay && pane(1.0, 0.0).1.bay);
+        assert!(near(dl, pane(-1.0, 0.0).0) && dl < 1.0, "{dl}");
+        assert!(near(dr, pane(1.0, 0.0).0) && dr < 2.0, "{dr}");
+        // Toward the front, through the opening, to the front wall.
+        assert!(near(df, 6.4));
+        // In the main room: toward the bay, to the main room's back wall line, not the bay's front.
+        let [dl, dr, df, db] = wall_reach(back, 2.25, 3.0);
+        assert!(near(dl, 2.25) && near(dr, 2.25) && near(df, 3.0) && near(db, 3.0));
+        // A left bay: from inside it, the front guide ends at the front side pane.
+        let left = bay::apply_bay_wall(back, SlopeWall::Left).unwrap();
+        let x0 = left.main_box()[0];
+        assert!(x0 > 0.5);
+        let [_, _, df, db] = wall_reach(left, 0.2, 3.0);
+        assert!(near(df, left.ray_hit_wall_2d(0.2, 3.0, 0.0, -1.0).unwrap().0) && df < 1.0, "{df}");
+        assert!(db < 3.5, "{db}");
+        // From the main room, the left guide stops at the opening line.
+        assert!(near(wall_reach(left, x0 + 1.0, 3.0)[0], 1.0));
+    }
+
+    #[test]
+    fn dragging_a_wall_keeps_a_bays_depth_and_sizes_the_main_room() {
+        // Without a bay the room simply takes the dragged size.
+        let plain = RoomDims::new(4.5, 6.0, 2.5);
+        assert_eq!(resized_room(plain, plain, 3.0, 6.0), Some(RoomDims::new(3.0, 6.0, 2.5).normalized()));
+        // A 0.6 m bay on the right wall: overall 5.1 m wide.
+        let start = bay::apply_bay_wall(bay::apply_bay_toggle(plain, true, None).unwrap(), SlopeWall::Right).unwrap();
+        // Dragged in to 3.0 m overall: the main room is 2.4 m, the bay still 0.6 m.
+        let narrow = resized_room(start, start, 3.0, 6.0).unwrap();
+        assert_eq!(narrow.bay.unwrap().depth, start.bay.unwrap().depth);
+        assert!((main_frame(narrow).2 - 2.4).abs() < 1e-9);
+        // A size that would leave the main room under 1.5 m is refused, not taken from the bay.
+        assert_eq!(resized_room(narrow, start, 1.5, 6.0), None);
+        assert_eq!(resized_room(narrow, start, 2.0, 6.0), None);
+        // Dragged back out in the same drag, the room is as it began.
+        assert_eq!(resized_room(narrow, start, start.width, 6.0), Some(start.normalized()));
+        // A back bay keeps its depth when the back wall (or the corner) is dragged.
+        let back = bay::apply_bay_toggle(plain, true, None).unwrap();
+        let short = resized_room(back, back, 3.0, 4.0).unwrap();
+        assert_eq!(short.bay.unwrap().depth, back.bay.unwrap().depth);
+        assert_eq!(short.main_box(), [0.0, 0.0, 3.0, 4.0 - back.bay.unwrap().depth]);
+        assert_eq!(resized_room(short, back, 3.0, 2.0), None);
+    }
+
     fn sample_layout() -> Layout {
         Layout {
             room: RoomDims::new(4.5, 6.0, 2.6),
@@ -5381,6 +5625,7 @@ mod tests {
             eq_index: 1,
             show_intro: false,
             map_modes_version: 1,
+            last_bay: None,
         };
         let json = serde_json::to_string_pretty(&orig).unwrap();
         let back: SavedPlanner = serde_json::from_str(&json).unwrap();
@@ -5561,6 +5806,7 @@ mod tests {
             eq_index: 2,
             show_intro: false,
             map_modes_version: 1,
+            last_bay: None,
         };
         orig.save_to(&path).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();

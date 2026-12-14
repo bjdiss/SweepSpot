@@ -237,8 +237,9 @@ fn item_subtitle(layout: &Layout, idx: usize) -> String {
     let room = layout.room;
     if idx == 0 {
         let s = layout.seat;
-        let pct = (s.y / room.length.max(1e-6) * 100.0).round();
-        return format!("{} front · {} left · {pct:.0}% depth", units::len(s.y), units::len(s.x));
+        let (mx, my, _, ml) = super::main_frame(room);
+        let pct = ((s.y - my) / ml.max(1e-6) * 100.0).round();
+        return format!("{} front · {} left · {pct:.0}% depth", units::len(s.y - my), units::len(s.x - mx));
     }
     if let Some(k) = object_index(layout, idx) {
         let o = layout.objects[k];
@@ -250,11 +251,18 @@ fn item_subtitle(layout: &Layout, idx: usize) -> String {
         } else {
             format!("{} × {}", units::len(o.w), units::len(o.d))
         };
-        return format!("{dims} · {} left, {} front", units::len(o.x), units::len(o.y));
+        let (mx, my, ..) = super::main_frame(room);
+        return format!("{dims} · {} left, {} front", units::len(o.x - mx), units::len(o.y - my));
     }
     let Some(sp) = layout.speakers.get(idx - 1) else { return String::new() };
     let dist_seat = sp.pos.dist(&layout.seat);
-    format!("{} front · {} left · {} to ears", units::len(sp.pos.y), units::len(sp.pos.x), units::len(dist_seat))
+    let (mx, my, ..) = super::main_frame(room);
+    format!(
+        "{} front · {} left · {} to ears",
+        units::len(sp.pos.y - my),
+        units::len(sp.pos.x - mx),
+        units::len(dist_seat)
+    )
 }
 
 fn stable_title(layout: &Layout, idx: usize, fallback: &str) -> String {
