@@ -19,7 +19,7 @@
 //! Arrivals use the *first* strong envelope maximum ([`refine_first_arrival`]), not the
 //! strongest one, so a reflection louder than the direct sound cannot shift a distance.
 
-use crate::deconv::{band_weight, deconvolve};
+use crate::deconv::{band_weight, deconvolve, deconvolve_circular};
 use crate::fft::{irfft, rfft};
 use crate::lin_to_db;
 use crate::plan::{EventKind, MeasurementPlan};
@@ -214,13 +214,14 @@ pub fn analyze(
     let chirp_band = plan.chirp.as_ref().map(|c| (c.f_start, c.f_end));
 
     // Pass 1: nominal rate only.
-    let (h1, hc1) = {
+    let (h1_full, h1_len, hc1) = {
         let rec1 = resample(&raw, nominal);
-        let hs = deconvolve(&rec1, &plan.sweep.samples, fs, band);
+        let hs = deconvolve_circular(&rec1, &plan.sweep.samples, fs, band);
         let hc = plan.chirp.as_ref().map(|c| deconvolve(&rec1, &c.samples, fs, (c.f_start, c.f_end)));
-        (hs, hc)
+        (hs, rec1.len(), hc)
     };
-    let coarse = locate_events(&h1, hc1.as_deref(), plan, fs, s)?;
+    let h1 = &h1_full[..h1_len];
+    let coarse = locate_events(h1, hc1.as_deref(), plan, fs, s)?;
 
     let hw = (0.02 * fs) as usize;
     let first_chirp = plan.events[0].kind.is_chirp();
@@ -233,10 +234,10 @@ pub fn analyze(
             (refine_peak(hc, coarse[0], hw, 8).position, refine_peak(hc, coarse[n_ev - 1], hw, 8).position)
         }
         (false, true, Some(hc), Some(sb)) => (
-            refine_band_matched(&h1, coarse[0], hw, 8, fs, sb, false).position,
+            refine_band_matched(h1, coarse[0], hw, 8, fs, sb, false).position,
             refine_band_matched(hc, coarse[n_ev - 1], hw, 8, fs, sb, false).position,
         ),
-        _ => (refine_peak(&h1, coarse[0], hw, 8).position, refine_peak(&h1, coarse[n_ev - 1], hw, 8).position),
+        _ => (refine_peak(h1, coarse[0], hw, 8).position, refine_peak(h1, coarse[n_ev - 1], hw, 8).position),
     };
     let s0 = plan.events[0].start as f64;
     let s1 = last.start as f64;
@@ -266,16 +267,17 @@ pub fn analyze(
 
     // Pass 2: drift-corrected.
     let total_ratio = nominal * rho;
-    let (h2, hc2) = if (total_ratio - 1.0).abs() < 1e-10 {
-        (h1, hc1)
+    let (h2_full, h2_len, hc2) = if (total_ratio - 1.0).abs() < 1e-10 {
+        (h1_full, h1_len, hc1)
     } else {
-        drop(h1);
+        drop(h1_full);
         drop(hc1);
         let rec2 = resample(&raw, total_ratio);
-        let hs = deconvolve(&rec2, &plan.sweep.samples, fs, band);
+        let hs = deconvolve_circular(&rec2, &plan.sweep.samples, fs, band);
         let hc = plan.chirp.as_ref().map(|c| deconvolve(&rec2, &c.samples, fs, (c.f_start, c.f_end)));
-        (hs, hc)
+        (hs, rec2.len(), hc)
     };
+    let h2 = &h2_full[..h2_len];
     let single_anchored = plan.is_single_anchored();
     let arrivals: Vec<PeakEstimate> = coarse
         .iter()
@@ -283,7 +285,7 @@ pub fn analyze(
         .map(|(ei, &c)| {
             let approx = ((c as f64) / rho).round() as usize;
             if plan.events[ei].kind.is_chirp() {
-                let hc = hc2.as_deref().unwrap_or(&h2);
+                let hc = hc2.as_deref().unwrap_or(h2);
                 if single_anchored {
                     let sb = shared_band.unwrap_or(band);
                     let timed = refine_band_matched(hc, approx, hw, 8, fs, sb, true);
@@ -294,13 +296,15 @@ pub fn analyze(
                 }
             } else if single_anchored {
                 // Match both anchor chirp and moved sweep to the same inner band so there is zero
-                // bandwidth-induced timing offset between them.
+                // bandwidth-induced timing offset between them; fall back to full-band arrival for
+                // band-limited speakers (e.g. subwoofers) with negligible energy in the HF band.
                 let sb = shared_band.unwrap_or(band);
-                let timed = refine_band_matched(&h2, approx, hw, 8, fs, sb, true);
-                let full_amp = refine_first_arrival(&h2, approx, hw, 8, fs).amplitude;
-                PeakEstimate { position: timed.position, amplitude: full_amp }
+                let timed = refine_band_matched(h2, approx, hw, 8, fs, sb, true);
+                let full = refine_first_arrival(h2, approx, hw, 8, fs);
+                let pos = if timed.amplitude >= 0.05 * full.amplitude { timed.position } else { full.position };
+                PeakEstimate { position: pos, amplitude: full.amplitude }
             } else {
-                refine_first_arrival(&h2, approx, hw, 8, fs)
+                refine_first_arrival(h2, approx, hw, 8, fs)
             }
         })
         .collect();
@@ -313,14 +317,14 @@ pub fn analyze(
     } else {
         0.5 * (off0 + off1)
     };
-    let noise_sweep = robust_noise(&h2);
+    let noise_sweep = robust_noise(h2);
     let noise_chirp = hc2.as_deref().map(robust_noise).unwrap_or(noise_sweep);
 
     let capture = |ei: usize| -> SpeakerCapture {
         let arr = arrivals[ei];
         let ev = plan.events[ei];
         let is_chirp = ev.kind.is_chirp();
-        let src = if is_chirp { hc2.as_deref().unwrap_or(&h2) } else { &h2 };
+        let src = if is_chirp { hc2.as_deref().unwrap_or(h2) } else { h2 };
         let noise = if is_chirp { noise_chirp } else { noise_sweep };
         let post_s = if is_chirp { s.ir_post_s.min(0.25) } else { s.ir_post_s };
         let delay_s = (arr.position - ev.start as f64 - offset) / fs;
@@ -371,7 +375,7 @@ pub fn analyze(
         .collect();
 
     let thd_ev = plan.events.iter().position(|e| !e.kind.is_chirp()).unwrap_or(0);
-    let thd = harmonic_distortion(&h2, arrivals[thd_ev].position, plan, fs);
+    let thd = harmonic_distortion(&h2_full, h2_len, arrivals[thd_ev].position, plan, fs);
 
     debug_assert!(matches!(plan.events[0].kind, EventKind::ReferenceFirst | EventKind::ChirpFirst));
     Ok(Measurement {
@@ -394,19 +398,34 @@ pub const THD_FREQS: [f64; 12] = [31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 160.0, 25
 
 /// THD of the reference speaker from the harmonic impulse responses the exponential sweep
 /// separates in time (Farina): the k-th harmonic lands `L ln k` before the linear response.
-fn harmonic_distortion(h: &[f64], arrival: f64, plan: &MeasurementPlan, fs: f64) -> Vec<ThdPoint> {
+/// Uses the full circular deconvolution buffer `h_full` (recording length `rec_len`) so negative
+/// lags before sample 0 remain accessible from the alias-free zero-padded tail.
+fn harmonic_distortion(h_full: &[f64], rec_len: usize, arrival: f64, plan: &MeasurementPlan, fs: f64) -> Vec<ThdPoint> {
     const MAX_K: u32 = 5;
     let rate = plan.sweep.rate;
     let pre = (0.002 * fs) as usize;
     // Short enough that harmonic k's window ends before harmonic k-1 begins.
     let len = ((rate * (5.0f64 / 4.0).ln() * 0.8).min(0.06) * fs) as usize;
+    let win = pre + len;
+    let n = h_full.len();
+    let guard = (0.05 * fs) as isize;
     let cut = |center: f64| -> Option<Spectrum> {
-        let c = center.round();
-        if c < pre as f64 || c as usize + len >= h.len() {
-            return None;
-        }
-        let start = c as usize - pre;
-        let mut seg = h[start..start + pre + len].to_vec();
+        let start = center.round() as isize - pre as isize;
+        let mut seg = if start >= 0 {
+            let s = start as usize;
+            if s + win > rec_len || s + win > n {
+                return None;
+            }
+            h_full[s..s + win].to_vec()
+        } else {
+            // Negative lag wraps into the zero-padded tail `[rec_len + guard, n)`.
+            let wrapped_start = start + n as isize;
+            let rec_end = rec_len as isize;
+            if n <= rec_len || wrapped_start < rec_end + guard || start + win as isize > rec_end {
+                return None;
+            }
+            (0..win).map(|j| h_full[(start + j as isize).rem_euclid(n as isize) as usize]).collect()
+        };
         let fade = len / 2;
         fade_out(&mut seg, fade);
         Some(Spectrum::from_ir(&seg, fs, 8_192))
@@ -433,9 +452,9 @@ fn harmonic_distortion(h: &[f64], arrival: f64, plan: &MeasurementPlan, fs: f64)
                 }
                 if let Some(s) = hk {
                     ph += band(s, k * f);
-                }
-                if let Some(n) = &noise {
-                    pn += band(n, k * f);
+                    if let Some(n) = &noise {
+                        pn += band(n, k * f);
+                    }
                 }
             }
             let clean = (ph - pn).max(0.0);

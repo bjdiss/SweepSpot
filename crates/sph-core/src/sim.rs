@@ -308,7 +308,7 @@ fn polyhedron_images(dims: &RoomDims, src: Point3, mic: Point3, max_order: u32) 
     for &cp in &ceiling_planes {
         facets.push(SimFacet::Ceiling(cp));
     }
-    if let Some((seg, h)) = dims.bay_header() {
+    for (seg, h) in dims.bay_headers() {
         facets.push(SimFacet::Header(seg, seg.to_plane(), h));
     }
 

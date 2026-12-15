@@ -182,8 +182,12 @@ pub fn lf_alpha(o: &RoomObject, f_hz: f64) -> f64 {
 /// closed door, a lot for an open one, some for single glazing.
 pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
     let room = model.room;
-    // Every absorber as (exposed area, four sample points, the object or `None` for bay glass).
-    let absorbers: Vec<(f64, [Point3; 4], Option<&RoomObject>)> = objects
+    enum Absorber<'a> {
+        Object(&'a RoomObject),
+        Bay(crate::room::Bay),
+    }
+    // Every absorber as (exposed area, four sample points, the object or bay glass).
+    let absorbers: Vec<(f64, [Point3; 4], Absorber<'_>)> = objects
         .iter()
         .filter(|o| !o.disabled)
         .filter_map(|o| {
@@ -193,17 +197,22 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
             let at = |i: usize, t: f64| lo[i] + t * (hi[i] - lo[i]);
             let samples = [(0.25, 0.25, 0.25), (0.75, 0.75, 0.25), (0.25, 0.75, 0.75), (0.75, 0.25, 0.75)]
                 .map(|(u, v, w)| Point3::new(at(0, u), at(1, v), at(2, w)));
-            Some((exposed_and_covered_areas(room, lo, hi).0, samples, Some(o)))
+            Some((exposed_and_covered_areas(room, lo, hi).0, samples, Absorber::Object(o)))
         })
-        // A bay's glass panes, each sampled at four points 2 cm into the room.
+        // Every bay's glass panes, each sampled at four points 2 cm into the room.
         .chain(room.wall_segments().into_iter().filter(|s| s.bay).filter_map(|s| {
             let (mx, my) = (0.5 * (s.x0 + s.x1), 0.5 * (s.y0 + s.y1));
+            let b = room.bay_for_point(mx, my)?;
             let (z0, z1) = crate::openings::bay_glass_z(room, mx, my)?;
             let at = |t: f64, z: f64| {
                 let (x, y) = (s.x0 + t * (s.x1 - s.x0), s.y0 + t * (s.y1 - s.y0));
                 Point3::new(x + 0.02 * s.normal[0], y + 0.02 * s.normal[1], z0 + z * (z1 - z0))
             };
-            Some((s.len() * (z1 - z0), [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)], None))
+            Some((
+                s.len() * (z1 - z0),
+                [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)],
+                Absorber::Bay(b),
+            ))
         }))
         .collect();
     if absorbers.is_empty() || model.modes.is_empty() {
@@ -215,7 +224,7 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
     let mut shapes = vec![0.0; n_modes];
     let mut delta_add = vec![0.0; n_modes];
 
-    for (s_eff, samples, o) in absorbers {
+    for (s_eff, samples, abs) in absorbers {
         if s_eff <= 1e-4 {
             continue;
         }
@@ -232,10 +241,10 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
                 continue;
             }
             let f_m = m.omega / (2.0 * PI);
-            let alpha = match o {
-                Some(o) if o.kind.is_treatment() => lf_alpha(o, f_m),
-                Some(o) => crate::openings::opening_lf_alpha(o, f_m),
-                None => crate::openings::bay_glass_lf_alpha(room, f_m),
+            let alpha = match abs {
+                Absorber::Object(o) if o.kind.is_treatment() => lf_alpha(o, f_m),
+                Absorber::Object(o) => crate::openings::opening_lf_alpha(o, f_m),
+                Absorber::Bay(b) => crate::openings::bay_lf_alpha(&b, f_m),
             };
             if alpha <= 0.0 {
                 continue;

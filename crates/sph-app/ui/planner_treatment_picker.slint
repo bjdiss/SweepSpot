@@ -70,7 +70,7 @@ export component PlannerTreatmentPicker inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             InfoTip {
-                text: "Place broadband acoustic treatment on the plan to tune BOTH bass modes (20–250 Hz) and 3D room acoustics (125 Hz–4 kHz).\n\n• Soffit trap: floor-to-ceiling corner bass trap (" + Planner.object-sizes[6] + ") that strongly damps room modes where pressure peaks in corners.\n• " + Planner.object-labels[7] + " / " + Planner.object-labels[8] + " / " + Planner.object-labels[9] + " wall panels — thicker panels absorb much deeper into the low mids & upper bass while treating first reflections.\n\nClick any piece to resize, Rotate (R), or Disable (D) to A/B test its effect.";
+                text: "Place broadband acoustic treatment on the plan to tune BOTH bass modes (20–250 Hz) and 3D room acoustics (125 Hz–4 kHz).\n\n• Soffit trap: floor-to-ceiling corner bass trap (" + Planner.object-sizes[6] + ") that strongly damps room modes where pressure peaks in corners.\n• Wall panel: porous wall absorber (" + Planner.object-sizes[8] + " default) that treats first reflections and decay — change thickness (" + Planner.object-labels[7] + " / " + Planner.object-labels[8] + " / " + Planner.object-labels[9] + ") in Properties to A/B test absorption depth.\n\nClick any piece to resize, Duplicate (Ctrl+D), Rotate (R), or Disable (D).";
             }
         }
         Rectangle { horizontal-stretch: 1; }
@@ -89,27 +89,9 @@ export component PlannerTreatmentPicker inherits VerticalLayout {
         TreatChip {
             horizontal-stretch: 1;
             preferred-width: 10px;
-            text: Planner.object-names[7];
-            tip: "Add a " + Planner.object-names[7] + " (" + Planner.object-sizes[7] + "): porous wall panel; treats first reflections & mid/high decay";
-            clicked => { Planner.add-object(7); }
-        }
-    }
-
-    HorizontalLayout {
-        spacing: 6px;
-        TreatChip {
-            horizontal-stretch: 1;
-            preferred-width: 10px;
-            text: Planner.object-names[8];
-            tip: "Add a " + Planner.object-names[8] + " (" + Planner.object-sizes[8] + "): broadband panel; strong absorption down to 125–250 Hz";
+            text: "Wall panel";
+            tip: "Add a broadband porous wall panel (" + Planner.object-sizes[8] + "): treats first reflections & decay. Adjust thickness (" + Planner.object-labels[7] + " / " + Planner.object-labels[8] + " / " + Planner.object-labels[9] + ") in Properties.";
             clicked => { Planner.add-object(8); }
-        }
-        TreatChip {
-            horizontal-stretch: 1;
-            preferred-width: 10px;
-            text: Planner.object-names[9];
-            tip: "Add a " + Planner.object-names[9] + " (" + Planner.object-sizes[9] + "): deep broadband panel; extends absorption into the upper bass";
-            clicked => { Planner.add-object(9); }
         }
     }
 }

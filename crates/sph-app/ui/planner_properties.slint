@@ -1,9 +1,9 @@
-// Docked, scrollable Selection Properties side panel (to the right of the left Controls rail).
-// Replaces the floating canvas popup so items on the floor plan are never obstructed and multiple
-// items can be selected, inspected, and edited simultaneously in a stable scrollable list.
+// Selection Properties panel for the Room planner.
+// Works both embedded inside the right Inspector's "Props" tab (default 3-pane workspace)
+// and pinned side-by-side on wide displays when the user opts into a 4-pane view.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Overline, GhostButton, TipArea, Segmented } from "widgets.slint";
+import { Theme, Icons, Overline, GhostButton, TipArea, Segmented } from "widgets.slint";
 import { Planner, PlannerItem } from "planner_api.slint";
 import { PlannerItemCard } from "planner_item_card.slint";
 
@@ -51,7 +51,7 @@ component RoomItemChip inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 0px;
             text: root.chip-label;
-            font-size: 10.5px;
+            font-size: 11px;
             font-weight: root.item.selected ? 700 : 550;
             color: root.item.selected ? Theme.text : Theme.muted;
             vertical-alignment: center;
@@ -61,103 +61,30 @@ component RoomItemChip inherits Rectangle {
 
     touch := TipArea {
         tip: root.item.name
-            + (root.item.selected ? " (selected — click to remove from list)" : " — click to add to Properties list");
+            + (root.item.selected ? " (selected — click to deselect)" : " — click to select");
         mouse-cursor: pointer;
         clicked => { root.toggled(); }
     }
 }
 
 export component PlannerPropertiesPanel inherits Rectangle {
-    in property <bool> compact;
+    in property <bool> embedded: true;
     private property <bool> picker-collapsed: false;
     private property <bool> all-collapsed: false;
 
-    width: Planner.properties-open ? (root.compact ? 256px : 280px) : 30px;
     background: Theme.panel;
     clip: true;
 
-    // ---- Collapsed vertical side-tab strip ----
-    if !Planner.properties-open: Rectangle {
-        width: parent.width;
-        height: parent.height;
-        background: tab-touch.has-hover ? Theme.card-hover : Theme.panel;
-        animate background { duration: 110ms; }
-
-        VerticalLayout {
-            padding-top: 12px;
-            spacing: 10px;
-            alignment: start;
-
-            HorizontalLayout {
-                alignment: center;
-                Path {
-                    width: 12px;
-                    height: 12px;
-                    viewbox-width: 12;
-                    viewbox-height: 12;
-                    stroke: tab-touch.has-hover ? Theme.accent : Theme.muted;
-                    stroke-width: 1.7px;
-                    stroke-line-cap: round;
-                    stroke-line-join: round;
-                    commands: "M 4 2.5 L 8 6 L 4 9.5";
-                }
-            }
-
-            if Planner.selected-count > 0: HorizontalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 20px;
-                    height: 20px;
-                    border-radius: 10px;
-                    background: Theme.accent-soft;
-                    border-width: 1px;
-                    border-color: Theme.accent.with-alpha(0.55);
-                    Text {
-                        text: "" + Planner.selected-count;
-                        font-size: 10px;
-                        font-weight: 800;
-                        color: Theme.accent;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-
-            // Sliders icon representing Properties.
-            HorizontalLayout {
-                alignment: center;
-                Path {
-                    width: 14px;
-                    height: 14px;
-                    viewbox-width: 16;
-                    viewbox-height: 16;
-                    stroke: tab-touch.has-hover ? Theme.accent : Theme.faint;
-                    stroke-width: 1.5px;
-                    stroke-line-cap: round;
-                    commands: "M 2 4 L 14 4 M 2 8 L 14 8 M 2 12 L 14 12 M 6 2.5 L 6 5.5 M 10.5 6.5 L 10.5 9.5 M 5 10.5 L 5 13.5";
-                }
-            }
-        }
-
-        tab-touch := TipArea {
-            tip: "Expand Selection Properties panel"
-                + (Planner.selected-count > 0 ? " (" + Planner.selected-count + " selected)" : "");
-            mouse-cursor: pointer;
-            clicked => { Planner.properties-open = true; }
-        }
-    }
-
-    // ---- Expanded Properties panel ----
-    if Planner.properties-open: VerticalLayout {
+    VerticalLayout {
         width: parent.width;
         height: parent.height;
 
-        // Sticky panel header
-        HorizontalLayout {
+        // Standalone pinned header (hidden when embedded inside Inspector tab).
+        if !root.embedded: HorizontalLayout {
             padding-left: 12px;
             padding-right: 8px;
-            padding-top: 10px;
-            padding-bottom: 9px;
+            padding-top: 9px;
+            padding-bottom: 8px;
             spacing: 6px;
 
             Overline {
@@ -168,15 +95,15 @@ export component PlannerPropertiesPanel inherits Rectangle {
             if Planner.selected-count > 0: VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    height: 17px;
+                    height: 18px;
                     width: Math.max(18px, cnt-lbl.preferred-width + 10px);
-                    border-radius: 8.5px;
+                    border-radius: 9px;
                     background: Theme.accent-soft;
                     border-width: 1px;
                     border-color: Theme.accent.with-alpha(0.45);
                     cnt-lbl := Text {
                         text: "" + Planner.selected-count;
-                        font-size: 9.5px;
+                        font-size: 10px;
                         font-weight: 800;
                         color: Theme.accent;
                         horizontal-alignment: center;
@@ -187,13 +114,74 @@ export component PlannerPropertiesPanel inherits Rectangle {
 
             Rectangle { horizontal-stretch: 1; }
 
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 5px;
+                background: unpin-ta.has-hover ? Theme.line : transparent;
+                Path {
+                    width: 11px;
+                    height: 11px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: unpin-ta.has-hover ? Theme.text : Theme.muted;
+                    stroke-width: 1.7px;
+                    stroke-line-cap: round;
+                    commands: Icons.close;
+                }
+                unpin-ta := TipArea {
+                    tip: "Unpin side-by-side Properties (return to Inspector tab)";
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (Planner.inspector-tab == 1) {
+                            Planner.inspector-tab = 0;
+                        }
+                        Planner.properties-pinned-split = false;
+                    }
+                }
+            }
+        }
+
+        if !root.embedded: Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+
+        // Scope switch + fold-all control bar.
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 7px;
+            padding-bottom: 7px;
+            spacing: 6px;
+
+            Segmented {
+                horizontal-stretch: 1;
+                small: true;
+                controlled: true;
+                height: 24px;
+                items: ["Selected only", "All in room"];
+                tips: [
+                    "Show property cards only for currently selected item(s)",
+                    "Show property cards for every item in the room"
+                ];
+                current: Planner.properties-show-all ? 1 : 0;
+                changed(i) => {
+                    let show-all = (i == 1);
+                    Planner.properties-show-all = show-all;
+                    Planner.properties-show-all-toggled(show-all);
+                }
+            }
+
             if Planner.selected-cards.length >= 2: VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 22px;
-                    height: 22px;
-                    border-radius: 5px;
-                    background: fold-touch.has-hover ? Theme.line : transparent;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: fold-touch.has-hover ? Theme.line : Theme.sunken;
+                    border-width: 1px;
+                    border-color: Theme.line;
                     Path {
                         width: 11px;
                         height: 11px;
@@ -208,81 +196,13 @@ export component PlannerPropertiesPanel inherits Rectangle {
                             : "M 3 3 L 7 6 L 11 3 M 3 11 L 7 8 L 11 11";
                     }
                     fold-touch := TipArea {
-                        tip: root.all-collapsed ? "Expand all visible cards" : "Collapse all visible cards";
+                        tip: root.all-collapsed ? "Expand all cards" : "Collapse all cards";
                         mouse-cursor: pointer;
                         clicked => {
                             root.all-collapsed = !root.all-collapsed;
                             Planner.cards-collapse-all(root.all-collapsed);
                         }
                     }
-                }
-            }
-
-            if Planner.selected-count > 0: VerticalLayout {
-                alignment: center;
-                GhostButton {
-                    text: "Clear";
-                    tip: "Clear selection (Esc)";
-                    tint: Theme.muted;
-                    clicked => { Planner.clear-selection(); }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 22px;
-                    height: 22px;
-                    border-radius: 5px;
-                    background: close-panel-touch.has-hover ? Theme.line : transparent;
-                    animate background { duration: 100ms; }
-                    Path {
-                        width: 11px;
-                        height: 11px;
-                        viewbox-width: 12;
-                        viewbox-height: 12;
-                        stroke: close-panel-touch.has-hover ? Theme.text : Theme.muted;
-                        stroke-width: 1.7px;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                        commands: "M 8 2.5 L 4 6 L 8 9.5";
-                    }
-                    close-panel-touch := TipArea {
-                        tip: "Collapse Properties panel to give the floor plan more space";
-                        mouse-cursor: pointer;
-                        clicked => { Planner.properties-open = false; }
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            height: 1px;
-            background: Theme.line;
-        }
-
-        // View scope toggle: Show all items in room (default) vs Only selected items.
-        HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-top: 7px;
-            padding-bottom: 7px;
-            spacing: 6px;
-
-            Segmented {
-                horizontal-stretch: 1;
-                small: true;
-                height: 24px;
-                items: ["All in room", "Selected only"];
-                tips: [
-                    "Show property cards for every item in the room",
-                    "Show property cards only for the currently selected item(s)"
-                ];
-                current: Planner.properties-show-all ? 0 : 1;
-                changed(i) => {
-                    let show-all = (i == 0);
-                    Planner.properties-show-all = show-all;
-                    Planner.properties-show-all-toggled(show-all);
                 }
             }
         }
@@ -305,7 +225,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
                 spacing: 10px;
                 alignment: start;
 
-                // ---- ROOM ITEMS quick multi-select strip (manually collapsible) ----
+                // ---- ROOM ITEMS quick multi-select strip ----
                 VerticalLayout {
                     spacing: 6px;
 
@@ -338,7 +258,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
 
                         Text {
                             text: "ROOM ITEMS";
-                            font-size: 9.5px;
+                            font-size: 10px;
                             font-weight: 800;
                             letter-spacing: 0.6px;
                             color: Theme.muted;
@@ -348,13 +268,13 @@ export component PlannerPropertiesPanel inherits Rectangle {
                         Rectangle { horizontal-stretch: 1; }
 
                         if Planner.items.length > 0: GhostButton {
-                            text: Planner.selected-count == Planner.items.length ? "None" : "Select all";
-                            tip: Planner.selected-count == Planner.items.length
-                                ? "Deselect all items"
+                            text: Planner.selected-count > 0 ? "Clear" : "Select all";
+                            tip: Planner.selected-count > 0
+                                ? "Clear selection (Esc)"
                                 : "Select every item in the room (Ctrl+A)";
-                            tint: Theme.accent;
+                            tint: Planner.selected-count > 0 ? Theme.muted : Theme.accent;
                             clicked => {
-                                if (Planner.selected-count == Planner.items.length) {
+                                if (Planner.selected-count > 0) {
                                     Planner.clear-selection();
                                 } else {
                                     Planner.select-all-items();
@@ -364,7 +284,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
                     }
 
                     if !root.picker-collapsed && Planner.items.length > 0: chip-grid := Rectangle {
-                        property <int> cols: 3;
+                        property <int> cols: self.width >= 270px ? 3 : 2;
                         property <length> gap: 4px;
                         property <length> row-h: 24px;
                         property <length> col-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
@@ -386,7 +306,6 @@ export component PlannerPropertiesPanel inherits Rectangle {
                     background: Theme.line;
                 }
 
-                // ---- Empty selection hint ----
                 if Planner.selected-cards.length == 0: Rectangle {
                     height: empty-col.preferred-height;
                     border-radius: 9px;
@@ -401,14 +320,14 @@ export component PlannerPropertiesPanel inherits Rectangle {
 
                         Text {
                             text: "No items selected";
-                            font-size: 12px;
+                            font-size: 12.5px;
                             font-weight: 700;
                             color: Theme.text;
                             horizontal-alignment: center;
                         }
                         Text {
-                            text: "Click any item on the floor plan (Ctrl+click to select multiple) or toggle items in the Room Items chips above to inspect and edit them side-by-side.";
-                            font-size: 10.5px;
+                            text: "Click any item on the floor plan (Ctrl+click or drag a box to multi-select), or pick chips above to edit positions, subwoofer alignment, pins, and dimensions.";
+                            font-size: 11px;
                             color: Theme.muted;
                             horizontal-alignment: center;
                             wrap: word-wrap;
@@ -416,7 +335,6 @@ export component PlannerPropertiesPanel inherits Rectangle {
                     }
                 }
 
-                // ---- Selected item property cards ----
                 for card in Planner.selected-cards: PlannerItemCard {
                     card: card;
                 }

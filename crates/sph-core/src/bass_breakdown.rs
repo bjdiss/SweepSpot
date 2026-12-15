@@ -192,12 +192,21 @@ pub fn smoothed_phase_diff_deg(
         pre_pa.push(spa);
         pre_pb.push(spb);
     }
-    let half = 2f64.powf(1.0 / (2.0 * frac));
+    let half = if frac.is_finite() && frac > 0.0 { Some(2f64.powf(1.0 / (2.0 * frac))) } else { None };
     let last = n - 1;
     grid.iter()
         .map(|&f| {
-            let i0 = (((f / half) / df).ceil() as usize).saturating_sub(lo_bin).min(last);
-            let i1 = (((f * half) / df).floor() as usize).saturating_sub(lo_bin).min(last).max(i0);
+            let (i0, i1) = match half {
+                Some(h) => {
+                    let a = (((f / h) / df).ceil() as usize).saturating_sub(lo_bin).min(last);
+                    let b = (((f * h) / df).floor() as usize).saturating_sub(lo_bin).min(last).max(a);
+                    (a, b)
+                }
+                None => {
+                    let idx = ((f / df).round().max(0.0) as usize).saturating_sub(lo_bin).min(last);
+                    (idx, idx)
+                }
+            };
             let pa = pre_pa[i1 + 1] - pre_pa[i0];
             let pb = pre_pb[i1 + 1] - pre_pb[i0];
             let max_p = pa.max(pb);

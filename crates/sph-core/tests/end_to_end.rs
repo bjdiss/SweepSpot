@@ -458,3 +458,73 @@ fn single_anchored_splices_non_ref_and_ref_moves_and_catches_mic_move() {
     let err = splice_anchored(&m3, &raw4, 1, 0).unwrap_err();
     assert!(matches!(err, SpliceError::AnchorChanged { .. }), "{err:?}");
 }
+
+#[test]
+fn default_plan_thd_captures_noise_gating_and_higher_harmonics_and_anchored_sub_timing() {
+    use sph_core::filters::Biquad;
+
+    let fs = 48_000.0;
+    // 1. Default 0.5 s pre-roll plan: clean linear recording must report noise_limited THD
+    //    (proving the k=7 noise window is no longer clipped off the front of the buffer).
+    let plan = MeasurementPlan::new(48_000, &[0], &PlanSettings::default()).unwrap();
+    let prog = plan.program();
+    let mut rec_linear: Vec<f32> = prog.signal.clone();
+    // Add tiny thermal noise (-90 dBFS).
+    let mut seed: u64 = 0x1234_5678;
+    for s in &mut rec_linear {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let u = ((seed >> 33) as f64 / (1u64 << 31) as f64) - 0.5;
+        *s += (u * 3e-5) as f32;
+    }
+    let m_clean = analyze(&rec_linear, fs, &plan, &AnalysisSettings::default()).unwrap();
+    assert!(!m_clean.thd.is_empty());
+    assert!(
+        m_clean.thd.iter().any(|t| t.noise_limited),
+        "clean linear sweep on default plan must have noise-floor reference active: {:?}",
+        m_clean.thd
+    );
+
+    // 2. Pure 5th-harmonic Chebyshev nonlinearity sin(5θ) = 16 sin^5(θ) - 20 sin^3(θ) + 5 sin(θ)
+    //    at 2% amplitude on the default 0.5 s pre-roll plan (zero 2nd/3rd/4th harmonics!):
+    //    k=5 lands at arrival - 0.644 s (negative lag) and must be recovered accurately.
+    let amp = sph_core::db_to_lin(PlanSettings::default().level_dbfs);
+    let rec_h5: Vec<f32> = prog
+        .signal
+        .iter()
+        .map(|&x| {
+            let v = x as f64;
+            let u = v / amp;
+            let h5 = 16.0 * u.powi(5) - 20.0 * u.powi(3) + 5.0 * u;
+            (v + 0.02 * amp * h5) as f32
+        })
+        .collect();
+    let m_h5 = analyze(&rec_h5, fs, &plan, &AnalysisSettings::default()).unwrap();
+    let p_1k = m_h5.thd.iter().find(|t| (t.freq_hz - 1000.0).abs() < 1.0).unwrap();
+    assert!(
+        !p_1k.noise_limited && (p_1k.percent - 2.0).abs() < 0.35,
+        "expected ~2.0% pure 5th-harmonic THD at 1 kHz, got {p_1k:?}"
+    );
+
+    // 3. single_anchored with a low-passed subwoofer (80 Hz LR4) must not lock onto HF noise.
+    let sub_plan = MeasurementPlan::single_anchored(48_000, 1, 0, &PlanSettings::default()).unwrap();
+    let sub_prog = sub_plan.program();
+    let ch0 = sub_prog.channel_signal(0);
+    let mut ch1 = sub_prog.channel_signal(1);
+    Biquad::lowpass(fs, 80.0, std::f64::consts::FRAC_1_SQRT_2).process(&mut ch1);
+    Biquad::lowpass(fs, 80.0, std::f64::consts::FRAC_1_SQRT_2).process(&mut ch1);
+    let shift = 240usize; // 5.0 ms sub delay relative to anchor
+    let mut rec_sub = vec![0.0f32; ch0.len() + shift];
+    for (i, &v) in ch0.iter().enumerate() {
+        rec_sub[i] += v as f32;
+    }
+    for (i, &v) in ch1.iter().enumerate() {
+        rec_sub[i + shift] += v as f32;
+    }
+    let m_sub = analyze(&rec_sub, fs, &sub_plan, &AnalysisSettings::default()).unwrap();
+    let sub_delay_ms = (m_sub.capture(1).unwrap().delay_s - m_sub.capture(0).unwrap().delay_s) * 1e3;
+    // LR4 80 Hz adds ~4.5 ms group delay at bass frequencies, so total delay should be near ~9-12 ms (not random ±20 ms noise!).
+    assert!(
+        (4.0..=16.0).contains(&sub_delay_ms),
+        "single_anchored subwoofer timing should track bass arrival, got {sub_delay_ms:.2} ms"
+    );
+}

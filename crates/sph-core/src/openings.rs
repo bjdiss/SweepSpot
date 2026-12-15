@@ -352,7 +352,7 @@ pub fn opening_material(o: &RoomObject) -> Option<&'static Material> {
 /// Bottom and top of a bay's glass at `(x, y)`, m: from its sill to [`crate::room::Bay::head_gap`]
 /// below the ceiling there; `None` without a bay or when that leaves no glass.
 pub fn bay_glass_z(room: RoomDims, x: f64, y: f64) -> Option<(f64, f64)> {
-    let b = room.bay?;
+    let b = room.bay_for_point(x, y)?;
     let top = room.ceiling_height_at(x, y) - b.head_gap;
     let sill = b.glass.sill.max(0.0);
     (top > sill + 0.05).then_some((sill, top))
@@ -363,15 +363,24 @@ pub fn bay_glass_at(room: RoomDims, seg: WallSegment, p: [f64; 3]) -> Option<&'s
     if !seg.bay {
         return None;
     }
-    let b = room.bay?;
+    let b = room.bay_for_point(p[0], p[1])?;
     let (z0, z1) = bay_glass_z(room, p[0], p[1])?;
     (p[2] >= z0 - 1e-6 && p[2] <= z1 + 1e-6).then(|| window_material(&b.glass))
 }
 
-/// Low-frequency absorption a bay's glass adds to the room at `f_hz`, above the wall it replaces.
+/// Low-frequency absorption a room's bay glass adds at `f_hz` (mean across active bays),
+/// above the wall it replaces.
 pub fn bay_glass_lf_alpha(room: RoomDims, f_hz: f64) -> f64 {
-    room.bay
-        .map_or(0.0, |b| (band_alpha(&window_material(&b.glass).alpha, f_hz) - band_alpha(&WALLS.alpha, f_hz)).max(0.0))
+    let bays = room.bays();
+    if bays.is_empty() {
+        return 0.0;
+    }
+    bays.iter().map(|b| bay_lf_alpha(b, f_hz)).sum::<f64>() / bays.len() as f64
+}
+
+/// Low-frequency absorption of a specific [`crate::room::Bay`]'s glass at `f_hz` above wall alpha.
+pub fn bay_lf_alpha(b: &crate::room::Bay, f_hz: f64) -> f64 {
+    (band_alpha(&window_material(&b.glass).alpha, f_hz) - band_alpha(&WALLS.alpha, f_hz)).max(0.0)
 }
 
 /// What a door or window on a wall adds to the room's absorption over the wall it replaces, per

@@ -1,0 +1,448 @@
+//! Higher-level Room planner item operations: wall-panel thickness switching, item duplication,
+//! unified reflection-marker panel toggling, cancel Auto-place, room reset, and canvas toasts.
+
+use super::{
+    commit_edit, item_count, object_index, object_item, pick_next_main_role, prepare_full_patch, request_heatmap,
+    schedule_save, shift_axis_locks_inserted, shift_axis_locks_removed, Controller,
+};
+use crate::{AppWindow, Planner};
+use slint::{ComponentHandle, SharedString, TimerMode};
+use sph_core::channels::Role;
+use sph_core::planner::{Layout, ObjectKind, PlannedSpeaker, RoomObject, Wall};
+use sph_core::room::RoomDims;
+use sph_core::treatment::{covers_wall_reflection, flush_walls, treatment_box};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+const TOAST_MS: u64 = 3800;
+
+/// Show a transient canvas toast that auto-dismisses after a few seconds.
+pub(super) fn show_toast(ctrl: &Rc<RefCell<Controller>>, kind: i32, text: impl Into<String>) {
+    let text = text.into();
+    if text.is_empty() {
+        return;
+    }
+    let ui = {
+        let c = ctrl.borrow();
+        let weak = Rc::downgrade(ctrl);
+        c.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(TOAST_MS), move || {
+            if let Some(ctrl) = weak.upgrade() {
+                dismiss_toast(&ctrl);
+            }
+        });
+        c.ui.upgrade()
+    };
+    if let Some(ui) = ui {
+        let p = ui.global::<Planner>();
+        p.set_toast_kind(kind);
+        p.set_toast_text(SharedString::from(text));
+    }
+}
+
+/// Immediately hide the active canvas toast.
+pub(super) fn dismiss_toast(ctrl: &Rc<RefCell<Controller>>) {
+    let ui = {
+        let c = ctrl.borrow();
+        c.toast_timer.stop();
+        c.ui.upgrade()
+    };
+    if let Some(ui) = ui {
+        ui.global::<Planner>().set_toast_text(SharedString::default());
+    }
+}
+
+/// Resize a wall panel's thickness while keeping any wall edge it touches flush.
+fn resize_panel_thickness(room: RoomDims, o: RoomObject, kind: ObjectKind, new_thick: f64) -> RoomObject {
+    let (lo, hi) = treatment_box(room, &o);
+    let [flush_l, flush_r, flush_f, flush_b] = flush_walls(room, lo, hi);
+    let (nx, ny, nw, nd) = if o.w <= o.d {
+        let x = if flush_r && !flush_l {
+            o.x + o.w - new_thick
+        } else if flush_l {
+            o.x
+        } else {
+            o.x + 0.5 * (o.w - new_thick)
+        };
+        (x, o.y, new_thick, o.d)
+    } else {
+        let y = if flush_b && !flush_f {
+            o.y + o.d - new_thick
+        } else if flush_f {
+            o.y
+        } else {
+            o.y + 0.5 * (o.d - new_thick)
+        };
+        (o.x, y, o.w, new_thick)
+    };
+    RoomObject { kind, x: nx, y: ny, w: nw, d: nd, ..o }.clamped(room)
+}
+
+/// Switch a wall panel between 5 cm (`0`), 10 cm (`1`), and 15 cm (`2`) thickness presets.
+pub(super) fn apply_panel_thickness(c: &mut Controller, idx: usize, thickness_idx: i32) -> bool {
+    let Some(k) = object_index(&c.layout, idx) else { return false };
+    let o = c.layout.objects[k];
+    if !o.kind.is_wall_panel() {
+        return false;
+    }
+    let (kind, thick) = match thickness_idx {
+        0 => (ObjectKind::Panel5, 0.05),
+        1 => (ObjectKind::Panel10, 0.10),
+        2 => (ObjectKind::Panel15, 0.15),
+        _ => return false,
+    };
+    let next = resize_panel_thickness(c.layout.room, o, kind, thick);
+    c.layout.objects[k] = next;
+    next != o
+}
+
+/// Place a duplicated room object cleanly, preserving custom dimensions and height.
+fn duplicate_object_in_layout(layout: &Layout, src: RoomObject) -> RoomObject {
+    let room = layout.room;
+    if src.kind.is_treatment() {
+        let placed = layout.new_object(src.kind);
+        let (lo, hi) = treatment_box(room, &placed);
+        let [flush_l, flush_r, flush_f, flush_b] = flush_walls(room, lo, hi);
+        let (nw, nd) = if src.kind.is_wall_panel() {
+            let span = src.w.max(src.d);
+            let thick = src.w.min(src.d);
+            if placed.w <= placed.d {
+                (thick, span)
+            } else {
+                (span, thick)
+            }
+        } else {
+            (src.w, src.d)
+        };
+        let nx = if flush_r && !flush_l {
+            placed.x + placed.w - nw
+        } else if flush_l {
+            placed.x
+        } else {
+            placed.x + 0.5 * (placed.w - nw)
+        };
+        let ny = if flush_b && !flush_f {
+            placed.y + placed.d - nd
+        } else if flush_f {
+            placed.y
+        } else {
+            placed.y + 0.5 * (placed.d - nd)
+        };
+        return RoomObject { x: nx, y: ny, w: nw, d: nd, ..src }.clamped(room);
+    }
+    let step = 0.25;
+    let dx = if src.x + src.w + step <= room.width { step } else { -step };
+    let dy = if src.y + src.d + step <= room.length { step } else { -step };
+    RoomObject { x: src.x + dx, y: src.y + dy, ..src }.clamped(room)
+}
+
+/// Duplicate the given item indices (speakers, subwoofers, furniture, treatment) as one undo step.
+pub(super) fn duplicate_items(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize>) {
+    let outcome = {
+        let mut c = ctrl.borrow_mut();
+        let count = item_count(&c.layout);
+        let mut valid: Vec<usize> = indices.into_iter().filter(|&i| i >= 1 && i < count).collect();
+        valid.sort_unstable();
+        valid.dedup();
+        if valid.is_empty() {
+            return;
+        }
+        let mut sp_sources = Vec::new();
+        let mut obj_sources = Vec::new();
+        for idx in valid {
+            if let Some(k) = object_index(&c.layout, idx) {
+                obj_sources.push(c.layout.objects[k]);
+            } else if let Some(sp) = c.layout.speakers.get(idx - 1) {
+                sp_sources.push(*sp);
+            }
+        }
+        if sp_sources.is_empty() && obj_sources.is_empty() {
+            return;
+        }
+        let opt_stopped = c.cancel_optimize();
+        c.stop_move_animation();
+        c.banner_tip = None;
+        c.ghost_curve.clear();
+        let prev = c.layout.clone();
+        let mut new_indices = Vec::new();
+        let mut single_label = String::new();
+
+        for sp in sp_sources {
+            let role = if sp.role.is_sub() { Role::Sub } else { pick_next_main_role(&c.layout.speakers) };
+            let mut pos = c.layout.spot_for_new(role);
+            pos.z = sp.pos.z;
+            let mut copy = PlannedSpeaker::new(role, pos);
+            copy.kind = sp.kind;
+            copy.woofer_z = sp.woofer_z;
+            copy.cabinet_m = sp.cabinet_m;
+            copy.sub_tune = sp.sub_tune;
+            copy.disabled = sp.disabled;
+            copy.toe_deg = sp.toe_deg;
+            copy.sub_facing = sp.sub_facing;
+            let new_item = 1 + c.layout.speakers.len();
+            c.layout.speakers.push(copy);
+            shift_axis_locks_inserted(&mut c.axis_locks, new_item);
+            c.selection.on_item_inserted(new_item);
+            for existing in &mut new_indices {
+                if *existing >= new_item {
+                    *existing += 1;
+                }
+            }
+            new_indices.push(new_item);
+            single_label = role.name().to_string();
+        }
+
+        for obj in obj_sources {
+            let copy = duplicate_object_in_layout(&c.layout, obj);
+            let k = c.layout.objects.len();
+            c.layout.objects.push(copy);
+            new_indices.push(object_item(&c.layout, k));
+            single_label = copy.display_name();
+        }
+
+        c.layout.clamp_into_room();
+        c.selection.clear();
+        for idx in &new_indices {
+            c.selection.toggle_item(*idx);
+        }
+        c.push_undo_step(prev);
+        c.run_analyze();
+        let mut patch = prepare_full_patch(&mut c, false);
+        if opt_stopped {
+            patch.optimizing = Some(false);
+        }
+        let msg = if new_indices.len() == 1 {
+            format!("Duplicated {single_label}.")
+        } else {
+            format!("Duplicated {} items.", new_indices.len())
+        };
+        (c.ui.upgrade(), patch, msg)
+    };
+    let (ui, patch, msg) = outcome;
+    if let Some(ui) = ui {
+        patch.apply(&ui);
+    }
+    request_heatmap(ctrl, false, true);
+    schedule_save(ctrl);
+    show_toast(ctrl, 0, msg);
+}
+
+/// Toggle an acoustic wall panel at a first-reflection point: removes a covering legacy panel or
+/// treatment object if present, otherwise places a real editable 10 cm (4") wall panel.
+pub(super) enum PanelToggle {
+    RemovedLegacy,
+    RemovedObject { obj_k: usize, name: String },
+    AddedObject { obj_k: usize, name: String },
+}
+
+pub(super) fn toggle_reflection_panel_in_layout(
+    layout: &mut Layout,
+    wall: Wall,
+    coord: Option<f64>,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> PanelToggle {
+    let room = layout.room;
+    let wall_coord = coord.unwrap_or(match wall {
+        Wall::Left | Wall::Front => 0.0,
+        Wall::Right => room.width,
+        Wall::Back => room.length,
+    });
+    let legacy_before = layout.panels.len();
+    layout.panels.retain(|p| !p.covers_on_coord(wall, coord, room, x, y));
+    if layout.panels.len() != legacy_before {
+        return PanelToggle::RemovedLegacy;
+    }
+    if let Some(obj_k) = covers_wall_reflection(room, &layout.objects, wall, wall_coord, x, y, z) {
+        let name = layout.objects[obj_k].display_name();
+        layout.objects.remove(obj_k);
+        return PanelToggle::RemovedObject { obj_k, name };
+    }
+    let kind = ObjectKind::Panel10;
+    let (def_w, def_d) = kind.default_size();
+    let span = def_w.max(def_d);
+    let thick = def_w.min(def_d);
+    let (px, py, pw, pd) = match wall {
+        Wall::Left => (wall_coord, y - 0.5 * span, thick, span),
+        Wall::Right => (wall_coord - thick, y - 0.5 * span, thick, span),
+        Wall::Front => (x - 0.5 * span, wall_coord, span, thick),
+        Wall::Back => (x - 0.5 * span, wall_coord - thick, span, thick),
+    };
+    let panel = RoomObject::sized(kind, px, py, pw, pd).clamped(room);
+    let obj_k = layout.objects.len();
+    layout.objects.push(panel);
+    PanelToggle::AddedObject { obj_k, name: kind.name().to_string() }
+}
+
+pub(super) fn toggle_reflection_panel(
+    ctrl: &Rc<RefCell<Controller>>,
+    wall: Wall,
+    coord: Option<f64>,
+    x: f64,
+    y: f64,
+    z: f64,
+) {
+    let mut toast_msg = String::new();
+    commit_edit(ctrl, None, |c| {
+        match toggle_reflection_panel_in_layout(&mut c.layout, wall, coord, x, y, z) {
+            PanelToggle::RemovedLegacy => {
+                toast_msg = "Removed wall panel.".to_string();
+            }
+            PanelToggle::RemovedObject { obj_k, name } => {
+                let item_idx = object_item(&c.layout, obj_k);
+                shift_axis_locks_removed(&mut c.axis_locks, item_idx);
+                c.selection.on_item_removed(item_idx);
+                toast_msg = format!("Removed {name}.");
+            }
+            PanelToggle::AddedObject { obj_k, name } => {
+                let item_idx = object_item(&c.layout, obj_k);
+                c.selection.select_single(item_idx);
+                toast_msg = format!("Placed {name} (adjust thickness in Props).");
+            }
+        }
+        true
+    });
+    if !toast_msg.is_empty() {
+        show_toast(ctrl, 1, toast_msg);
+    }
+}
+
+/// Cancel an in-progress Auto-place background optimization.
+pub(super) fn cancel_auto_place(ctrl: &Rc<RefCell<Controller>>) {
+    let (ui, stopped) = {
+        let mut c = ctrl.borrow_mut();
+        let stopped = c.cancel_optimize();
+        (c.ui.upgrade(), stopped)
+    };
+    if stopped {
+        if let Some(ui) = ui {
+            ui.global::<Planner>().set_optimizing(false);
+        }
+        show_toast(ctrl, 0, "Auto-place cancelled.");
+    }
+}
+
+/// Reset the room dimensions and layout to defaults (recorded as an undo step).
+pub(super) fn reset_room(ctrl: &Rc<RefCell<Controller>>) {
+    let mut did_reset = false;
+    commit_edit(ctrl, None, |c| {
+        let fresh = Layout { bass_shelf_db: c.layout.bass_shelf_db, ..Layout::default() };
+        if c.layout == fresh {
+            return false;
+        }
+        c.selection.clear();
+        c.axis_locks.clear();
+        c.last_bay = None;
+        c.last_bays = [None; 4];
+        c.sub_drag_start_layout = None;
+        c.layout = fresh;
+        c.sync_active_walls();
+        did_reset = true;
+        true
+    });
+    if did_reset {
+        show_toast(ctrl, 0, "Room reset to defaults (Ctrl+Z to undo).");
+    } else {
+        show_toast(ctrl, 0, "Room is already at default settings.");
+    }
+}
+
+pub(super) fn connect_item_ops_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
+    let p = ui.global::<Planner>();
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_item_panel_thickness_chosen(move |index, thickness_idx| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let Ok(idx) = usize::try_from(index) else { return };
+            commit_edit(&ctrl, None, move |c| apply_panel_thickness(c, idx, thickness_idx));
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_item_duplicate(move |index| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            if let Ok(idx) = usize::try_from(index) {
+                duplicate_items(&ctrl, vec![idx]);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_duplicate_selected(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let indices = ctrl.borrow().selection.items().to_vec();
+            duplicate_items(&ctrl, indices);
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_cancel_auto_place(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            cancel_auto_place(&ctrl);
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_reset_room(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            reset_room(&ctrl);
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_dismiss_toast(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            dismiss_toast(&ctrl);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sph_core::planner::LayoutPreset;
+
+    #[test]
+    fn panel_thickness_change_keeps_wall_edge_flush() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        // Right-wall 5 cm panel flush with x = 4.5.
+        let right_5 = RoomObject { h: 1.40, ..RoomObject::sized(ObjectKind::Panel5, 4.45, 2.0, 0.05, 0.60) };
+        let right_15 = resize_panel_thickness(room, right_5, ObjectKind::Panel15, 0.15);
+        assert_eq!(right_15.kind, ObjectKind::Panel15);
+        assert!((right_15.x + right_15.w - room.width).abs() < 1e-9, "right edge stays flush");
+        assert!((right_15.w - 0.15).abs() < 1e-9);
+        assert!((right_15.d - 0.60).abs() < 1e-9);
+        assert!((right_15.h - 1.40).abs() < 1e-9);
+
+        // Back-wall 10 cm panel flush with y = 6.0 -> shrunk to 5 cm stays flush at y = 6.0.
+        let back_10 = RoomObject::sized(ObjectKind::Panel10, 1.8, 5.90, 0.60, 0.10);
+        let back_5 = resize_panel_thickness(room, back_10, ObjectKind::Panel5, 0.05);
+        assert_eq!(back_5.kind, ObjectKind::Panel5);
+        assert!((back_5.y + back_5.d - room.length).abs() < 1e-9, "back edge stays flush");
+        assert!((back_5.d - 0.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn duplicating_custom_panel_preserves_dimensions_and_places_on_next_spot() {
+        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+        let mut p = lay.new_object(ObjectKind::Panel15);
+        p.h = 1.60;
+        if p.w <= p.d {
+            p.d = 0.80;
+        } else {
+            p.w = 0.80;
+        }
+        lay.objects.push(p);
+
+        let copy = duplicate_object_in_layout(&lay, p);
+        assert_eq!(copy.kind, ObjectKind::Panel15);
+        assert!((copy.h - 1.60).abs() < 1e-9);
+        assert!((copy.w.max(copy.d) - 0.80).abs() < 1e-9);
+        assert!((copy.w.min(copy.d) - 0.15).abs() < 1e-9);
+        assert!(
+            (copy.x - p.x).abs() > 0.1 || (copy.y - p.y).abs() > 0.1,
+            "duplicate placed at a different wall location"
+        );
+    }
+}

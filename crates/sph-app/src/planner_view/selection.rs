@@ -267,7 +267,7 @@ fn item_subtitle(layout: &Layout, idx: usize) -> String {
 
 fn stable_title(layout: &Layout, idx: usize, fallback: &str) -> String {
     if let Some(k) = object_index(layout, idx) {
-        layout.objects[k].kind.name().to_string()
+        layout.objects[k].display_name()
     } else {
         fallback.to_string()
     }
@@ -294,6 +294,16 @@ pub(super) fn build_selected_cards(
         let window = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.kind == ObjectKind::Window);
         let (is_sub, sub_delay_ms, sub_gain_db, sub_invert, sub_phase_deg, sub_hw) =
             sub_controls::sub_card_fields(layout, analysis, idx);
+        let (is_wall_panel, panel_thickness_index) = object_index(layout, idx)
+            .map(|k| {
+                let o = layout.objects[k];
+                if o.kind.is_wall_panel() {
+                    (true, o.panel_thickness_preset().unwrap_or(-1))
+                } else {
+                    (false, -1)
+                }
+            })
+            .unwrap_or((false, -1));
         let full_detail = if card.reference.is_empty() {
             card.detail.clone()
         } else if card.detail.is_empty() {
@@ -340,8 +350,16 @@ pub(super) fn build_selected_cards(
             kind_editable: card.kind_editable,
             kind_index: i32::from(card.tower),
             woofer_text: card.woofer.into(),
+            toe_auto: card.toe_auto,
+            toe_deg: card.toe_deg,
+            toe_text: card.toe_text.into(),
+            toe_label: card.toe_label.into(),
             height_text: card.height.into(),
+            is_wall_panel,
+            panel_thickness_index,
             is_sub,
+            sub_facing_auto: card.sub_facing_auto,
+            sub_facing_label: card.sub_facing_label.into(),
             sub_delay_ms,
             sub_gain_db,
             sub_invert,

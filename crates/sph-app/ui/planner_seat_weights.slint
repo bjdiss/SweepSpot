@@ -143,6 +143,7 @@ export component SeatWeightsCard inherits Rectangle {
 
         Segmented {
             small: true;
+            controlled: true;
             items: Planner.area-index == 1
                 ? ["Equal", "50/25/25", "60/20/20"]
                 : ["Equal", "40/20/10", "50/15/10"];

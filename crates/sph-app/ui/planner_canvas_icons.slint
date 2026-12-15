@@ -1,0 +1,446 @@
+// Floor-plan item icons (unrotated local orientation: front faces DOWN, +y).
+
+import { Theme } from "widgets.slint";
+
+export component SpeakerIcon inherits Rectangle {
+    in property <color> tint;
+    in property <bool> selected;
+    in property <bool> hovered;
+    in property <bool> dragging;
+    in property <angle> facing;
+
+    property <color> fill-color: root.tint == transparent ? Theme.accent : root.tint;
+    property <float> scale-factor: root.dragging ? 1.12 : root.hovered ? 1.08 : 1.0;
+    animate scale-factor { duration: 120ms; easing: ease-out; }
+
+    // Rotating + scaling container around center.
+    Rectangle {
+        transform-rotation: root.facing;
+        transform-scale: root.scale-factor;
+
+        // Subtle animated sound-wave ripples from the front baffle when selected or dragged.
+        if root.selected || root.dragging: Rectangle {
+            property <float> t1: Math.mod(animation-tick(), 1400ms) / 1400ms;
+            property <float> t2: Math.mod(animation-tick() + 700ms, 1400ms) / 1400ms;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - 2px;
+            width: parent.width * 1.45;
+            height: parent.height * 0.95;
+
+            Path {
+                viewbox-width: 40;
+                viewbox-height: 24;
+                stroke: root.fill-color;
+                stroke-width: 1.6px;
+                stroke-line-cap: round;
+                opacity: (1.0 - parent.t1) * 0.55;
+                commands: "M " + (14 - parent.t1 * 8) + " " + (2 + parent.t1 * 12)
+                    + " Q 20 " + (7 + parent.t1 * 16) + " "
+                    + (26 + parent.t1 * 8) + " " + (2 + parent.t1 * 12);
+            }
+
+            Path {
+                viewbox-width: 40;
+                viewbox-height: 24;
+                stroke: root.fill-color;
+                stroke-width: 1.4px;
+                stroke-line-cap: round;
+                opacity: (1.0 - parent.t2) * 0.45;
+                commands: "M " + (14 - parent.t2 * 8) + " " + (2 + parent.t2 * 12)
+                    + " Q 20 " + (7 + parent.t2 * 16) + " "
+                    + (26 + parent.t2 * 8) + " " + (2 + parent.t2 * 12);
+            }
+        }
+
+        // Selection halo ring.
+        if root.selected: Rectangle {
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: 9px;
+            border-width: 2px;
+            border-color: Theme.accent;
+            background: Theme.accent.with-alpha(0.12);
+        }
+
+        // Rounded speaker cabinet.
+        Rectangle {
+            border-radius: 6px;
+            background: @linear-gradient(180deg, root.fill-color.darker(0.12) 0%, root.fill-color 62%, root.fill-color.brighter(0.08) 100%);
+            border-width: 1.5px;
+            border-color: root.selected ? white.with-alpha(0.92) : white.with-alpha(0.32);
+            drop-shadow-blur: root.dragging ? 8px : root.hovered ? 10px : 6px;
+            drop-shadow-offset-y: root.dragging ? 4px : root.hovered ? 3px : 2px;
+            drop-shadow-color: Theme.dark ? #00000080 : #0f172a36;
+
+            // Woofer cone circle slightly toward the front baffle.
+            Rectangle {
+                property <length> d: Math.min(parent.width, parent.height) * 0.56;
+                x: (parent.width - self.d) / 2;
+                y: parent.height * 0.54 - self.d / 2;
+                width: self.d;
+                height: self.d;
+                border-radius: self.d / 2;
+                background: root.fill-color.darker(0.36);
+                border-width: 1px;
+                border-color: root.fill-color.darker(0.55);
+
+                Rectangle {
+                    property <length> cap: parent.width * 0.36;
+                    x: (parent.width - self.cap) / 2;
+                    y: (parent.height - self.cap) / 2;
+                    width: self.cap;
+                    height: self.cap;
+                    border-radius: self.cap / 2;
+                    background: root.fill-color.darker(0.55);
+                }
+            }
+
+            // Bright front baffle strip showing exact facing / toe-in direction.
+            Rectangle {
+                x: 4px;
+                y: parent.height - 4px;
+                width: parent.width - 8px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: white.with-alpha(0.82);
+            }
+        }
+    }
+}
+
+export component SubwooferIcon inherits Rectangle {
+    in property <color> tint;
+    in property <bool> selected;
+    in property <bool> hovered;
+    in property <bool> dragging;
+    in property <angle> facing;
+
+    property <color> fill-color: root.tint == transparent ? Theme.violet : root.tint;
+    property <float> scale-factor: root.dragging ? 1.12 : root.hovered ? 1.08 : 1.0;
+    animate scale-factor { duration: 120ms; easing: ease-out; }
+
+    Rectangle {
+        transform-rotation: root.facing;
+        transform-scale: root.scale-factor;
+
+        // Subtle omnidirectional bass ripple when selected or dragged.
+        if root.selected || root.dragging: Rectangle {
+            property <float> t: Math.mod(animation-tick(), 1500ms) / 1500ms;
+            property <length> pad: 4px + self.t * 16px;
+            x: -self.pad;
+            y: -self.pad;
+            width: parent.width + self.pad * 2;
+            height: parent.height + self.pad * 2;
+            border-radius: self.width / 2;
+            border-width: 1.5px;
+            border-color: root.fill-color;
+            opacity: (1.0 - self.t) * 0.5;
+        }
+
+        if root.selected: Rectangle {
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: 10px;
+            border-width: 2px;
+            border-color: Theme.accent;
+            background: Theme.accent.with-alpha(0.12);
+        }
+
+        // Square subwoofer cabinet.
+        Rectangle {
+            border-radius: 7px;
+            background: @linear-gradient(180deg, root.fill-color.darker(0.14) 0%, root.fill-color 100%);
+            border-width: 1.5px;
+            border-color: root.selected ? white.with-alpha(0.92) : white.with-alpha(0.30);
+            drop-shadow-blur: root.dragging ? 8px : root.hovered ? 10px : 7px;
+            drop-shadow-offset-y: root.dragging ? 4px : root.hovered ? 3px : 2px;
+            drop-shadow-color: Theme.dark ? #00000080 : #0f172a36;
+
+            // Large woofer surround + cone.
+            Rectangle {
+                property <length> d: parent.width * 0.72;
+                x: (parent.width - self.d) / 2;
+                y: (parent.height - self.d) / 2;
+                width: self.d;
+                height: self.d;
+                border-radius: self.d / 2;
+                background: root.fill-color.darker(0.35);
+                border-width: 2px;
+                border-color: root.fill-color.darker(0.55);
+
+                Rectangle {
+                    property <length> cap: parent.width * 0.40;
+                    x: (parent.width - self.cap) / 2;
+                    y: (parent.height - self.cap) / 2;
+                    width: self.cap;
+                    height: self.cap;
+                    border-radius: self.cap / 2;
+                    background: root.fill-color.darker(0.55);
+                }
+            }
+
+            // Subtle front baffle strip.
+            Rectangle {
+                x: 6px;
+                y: parent.height - 3.5px;
+                width: parent.width - 12px;
+                height: 2.5px;
+                border-radius: 1.25px;
+                background: white.with-alpha(0.65);
+            }
+        }
+    }
+}
+
+// Chair or sofa seen from above, backrest at the local top, facing local +y (down). `ears`
+// is how far the listener's ears (the reference point, where the mic goes) are from the back
+// edge; the middle seat is the main one.
+export component SeatIcon inherits Rectangle {
+    in property <color> tint;
+    in property <bool> selected;
+    in property <bool> hovered;
+    in property <bool> dragging;
+    in property <angle> facing;
+    in property <int> seats: 1;
+    in property <length> ears;
+
+    property <color> fill-color: root.tint == transparent ? Theme.green : root.tint;
+    property <float> scale-factor: root.dragging ? 1.06 : root.hovered ? 1.03 : 1.0;
+    animate scale-factor { duration: 120ms; easing: ease-out; }
+
+    Rectangle {
+        transform-rotation: root.facing;
+        transform-scale: root.scale-factor;
+
+        // Selection ring.
+        if root.selected: Rectangle {
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: 13px;
+            border-width: 2px;
+            border-color: Theme.accent;
+            background: Theme.accent.with-alpha(0.10);
+        }
+
+        body := Rectangle {
+            property <length> arm: root.seats == 1 ? Math.max(5px, self.width * 0.13) : Math.max(5px, self.width * 0.055);
+            property <length> back: Math.max(7px, root.ears * 0.62);
+            property <length> pitch: (self.width - 2 * self.arm) / root.seats;
+            border-radius: 9px;
+            background: Theme.card;
+            border-width: 1.5px;
+            border-color: root.fill-color.with-alpha(0.85);
+            drop-shadow-blur: root.dragging ? 8px : root.hovered ? 10px : 6px;
+            drop-shadow-offset-y: root.dragging ? 4px : root.hovered ? 3px : 2px;
+            drop-shadow-color: Theme.dark ? #00000075 : #0f172a2e;
+
+            // Soft seat fill tint.
+            Rectangle {
+                border-radius: parent.border-radius;
+                background: root.fill-color.with-alpha(Theme.dark ? 0.20 : 0.12);
+            }
+
+            // Backrest along the back edge.
+            Rectangle {
+                x: 2px;
+                y: 2px;
+                width: parent.width - 4px;
+                height: parent.back;
+                border-radius: 6px;
+                background: root.fill-color.with-alpha(0.70);
+            }
+
+            // Armrests.
+            Rectangle {
+                x: 2px;
+                y: 3px;
+                width: parent.arm;
+                height: parent.height - 6px;
+                border-radius: 4px;
+                background: root.fill-color.with-alpha(0.50);
+            }
+            Rectangle {
+                x: parent.width - self.width - 2px;
+                y: 3px;
+                width: parent.arm;
+                height: parent.height - 6px;
+                border-radius: 4px;
+                background: root.fill-color.with-alpha(0.50);
+            }
+
+            // Seat cushions, one per listener.
+            for k in root.seats: Rectangle {
+                x: parent.arm + k * parent.pitch + 1.5px;
+                y: parent.back + 3px;
+                width: parent.pitch - 3px;
+                height: parent.height - parent.back - 6px;
+                border-radius: 5px;
+                background: root.fill-color.with-alpha(k == (root.seats - 1) / 2 ? 0.30 : 0.16);
+            }
+
+            // Listeners' heads: the other seats faint, the main (middle) seat solid.
+            for k in root.seats: Rectangle {
+                property <bool> main: k == (root.seats - 1) / 2;
+                property <length> hd: Math.max(9px, Math.min(parent.pitch * 0.46, root.ears * 1.25));
+                x: parent.arm + (k + 0.5) * parent.pitch - self.hd / 2;
+                y: root.ears - self.hd / 2;
+                width: self.hd;
+                height: self.hd;
+                border-radius: self.hd / 2;
+                background: self.main ? root.fill-color : root.fill-color.with-alpha(0.35);
+                border-width: 1.5px;
+                border-color: Theme.card;
+            }
+        }
+
+        // The reference point: the main listener's ears, where the measurement mic goes.
+        Rectangle {
+            x: (parent.width - 9px) / 2;
+            y: root.ears - 9px / 2;
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
+            background: Theme.accent;
+            border-width: 2px;
+            border-color: Theme.card;
+        }
+    }
+}
+
+// Compact top-down head marker(s) centred directly on the listener's ears, facing local +y
+// (down). Works for 1, 3 or 5 listening positions spaced at `pitch` (0.55 m), ideal when
+// aligning the listener's head right at or over a desk.
+export component HeadIcon inherits Rectangle {
+    in property <color> tint;
+    in property <bool> selected;
+    in property <bool> hovered;
+    in property <bool> dragging;
+    in property <angle> facing;
+    in property <int> seats: 1;
+    in property <length> head-unit: 26px;
+    in property <length> pitch: 55px;
+
+    property <color> fill-color: root.tint == transparent ? Theme.green : root.tint;
+    property <float> scale-factor: root.dragging ? 1.08 : root.hovered ? 1.04 : 1.0;
+    animate scale-factor { duration: 120ms; easing: ease-out; }
+
+    Rectangle {
+        transform-rotation: root.facing;
+        transform-scale: root.scale-factor;
+
+        // Selection ring (circle for 1 head, capsule for 3 / 5 heads).
+        if root.selected: Rectangle {
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: (parent.height + 8px) / 2;
+            border-width: 2px;
+            border-color: Theme.accent;
+            background: Theme.accent.with-alpha(0.10);
+        }
+
+        // Subtle ear-line connecting multi-seat listening positions.
+        if root.seats > 1: Rectangle {
+            x: root.head-unit / 2;
+            y: parent.height / 2 - 1px;
+            width: Math.max(0px, parent.width - root.head-unit);
+            height: 2px;
+            border-radius: 1px;
+            background: root.fill-color.with-alpha(0.35);
+        }
+
+        // Listener heads: outer positions subtle, middle (main) position crisp and solid.
+        for k in root.seats: head := Rectangle {
+            property <bool> main: k == (root.seats - 1) / 2;
+            property <length> cx: root.head-unit / 2 + k * root.pitch;
+            property <length> cy: parent.height / 2;
+            property <length> hd: Math.min(root.head-unit, parent.height * 0.88);
+            property <length> cw: self.hd * 0.72;
+            property <length> ch: self.hd * 0.84;
+            property <length> ear-w: Math.max(3px, self.hd * 0.14);
+            property <length> ear-h: Math.max(6px, self.hd * 0.28);
+            property <length> nose-w: Math.max(7px, self.hd * 0.30);
+            property <length> nose-h: Math.max(4.5px, self.hd * 0.20);
+
+            // Left & right ears along the ear axis (y = cy).
+            Rectangle {
+                x: head.cx - head.cw / 2 - head.ear-w * 0.65;
+                y: head.cy - head.ear-h / 2;
+                width: head.ear-w;
+                height: head.ear-h;
+                border-radius: head.ear-w / 2;
+                background: head.main ? root.fill-color.with-alpha(0.90) : root.fill-color.with-alpha(0.42);
+            }
+            Rectangle {
+                x: head.cx + head.cw / 2 - head.ear-w * 0.35;
+                y: head.cy - head.ear-h / 2;
+                width: head.ear-w;
+                height: head.ear-h;
+                border-radius: head.ear-w / 2;
+                background: head.main ? root.fill-color.with-alpha(0.90) : root.fill-color.with-alpha(0.42);
+            }
+
+            // Facing pointer (nose) pointing toward local +y.
+            Path {
+                x: head.cx - head.nose-w / 2;
+                y: head.cy + head.ch / 2 - 2px;
+                width: head.nose-w;
+                height: head.nose-h;
+                viewbox-width: 10;
+                viewbox-height: 7;
+                fill: head.main ? root.fill-color : root.fill-color.with-alpha(0.45);
+                commands: "M 1.2 0 L 8.8 0 L 5 6.8 Z";
+            }
+
+            // Cranium oval.
+            Rectangle {
+                x: head.cx - head.cw / 2;
+                y: head.cy - head.ch / 2;
+                width: head.cw;
+                height: head.ch;
+                border-radius: head.cw / 2;
+                background: Theme.card;
+                border-width: head.main ? 1.8px : 1.3px;
+                border-color: head.main ? root.fill-color : root.fill-color.with-alpha(0.50);
+                drop-shadow-blur: head.main ? (root.dragging ? 8px : root.hovered ? 10px : 6px) : 0px;
+                drop-shadow-offset-y: head.main ? (root.dragging ? 4px : root.hovered ? 3px : 2px) : 0px;
+                drop-shadow-color: Theme.dark ? #00000075 : #0f172a2e;
+
+                // Soft head fill tint.
+                Rectangle {
+                    border-radius: parent.border-radius;
+                    background: root.fill-color.with-alpha(
+                        head.main
+                            ? (Theme.dark ? 0.32 : 0.22)
+                            : (Theme.dark ? 0.16 : 0.10)
+                    );
+                }
+            }
+        }
+
+        // The reference point: the main listener's ears, dead centre at (it.x, it.y).
+        Rectangle {
+            x: (parent.width - 9px) / 2;
+            y: (parent.height - 9px) / 2;
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
+            background: Theme.accent;
+            border-width: 2px;
+            border-color: Theme.card;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Floating overlays on the canvas
+// ---------------------------------------------------------------------------------------
+
+// Compact toggle chip for the top-down ceiling slope overlay (shown for sloped / gable rooms).

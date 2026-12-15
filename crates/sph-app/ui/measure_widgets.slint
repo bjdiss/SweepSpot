@@ -1,0 +1,565 @@
+// Measurement workspace UI widgets: SecondaryButton, NoteField, PositionRow, SpeakerPanel, OptionRow, CheckToggle.
+
+import { Theme, Icons, TipArea, InfoTip, ElideText, Card, Badge, Crown, Delta, ScoreRing, ScoreBar, HintLine, IconButton } from "widgets.slint";
+import { PositionItem, SpeakerCard, PartItem, HintItem } from "app_types.slint";
+
+export component SecondaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> active;
+    callback clicked();
+    height: 36px;
+    border-radius: 9px;
+    background: root.active ? Theme.red.with-alpha(0.12) : touch.has-hover && root.enabled ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: root.active ? Theme.red.with-alpha(0.6) : Theme.line-strong;
+    opacity: root.enabled ? 1 : 0.5;
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 10px;
+                height: 10px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                fill: root.active ? Theme.red : Theme.accent;
+                commands: root.active ? "M 1 1 L 9 1 L 9 9 L 1 9 Z" : "M 1.5 0.5 L 9.5 5 L 1.5 9.5 Z";
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 12.5px;
+            font-weight: 650;
+            color: root.active ? Theme.red : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Note field with a pencil and a quiet look until focused.
+export component NoteField inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <bool> enabled: true;
+    callback edited(string);
+    callback blurred();
+    height: 34px;
+    border-radius: 8px;
+    background: edit.has-focus ? Theme.card : Theme.sunken;
+    border-width: 1px;
+    border-color: edit.has-focus ? Theme.accent : Theme.line;
+    HorizontalLayout {
+        padding-left: 10px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 13px;
+                height: 13px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: Theme.faint;
+                stroke-width: 1.3px;
+                commands: "M 2.5 13.5 L 3.2 10.4 L 10.9 2.7 C 11.6 2 12.7 2 13.3 2.7 C 14 3.3 14 4.4 13.3 5.1 L 5.6 12.8 Z M 9.6 4 L 12 6.4";
+            }
+        }
+        FocusScope {
+            horizontal-stretch: 1;
+            min-width: 40px;
+            key-pressed(event) => {
+                if (event.text == Key.Escape && edit.has-focus) {
+                    edit.clear-focus();
+                    root.blurred();
+                    return accept;
+                }
+                return reject;
+            }
+            edit := TextInput {
+                x: 0;
+                width: parent.width - 10px;
+                height: parent.height;
+                text <=> root.text;
+                enabled: root.enabled;
+                single-line: true;
+                font-size: 12.5px;
+                color: Theme.text;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                vertical-alignment: center;
+                edited => { root.edited(self.text); }
+                accepted => {
+                    self.clear-focus();
+                    root.blurred();
+                }
+            }
+            if root.text == "": Text {
+                x: 0;
+                width: parent.width - 10px;
+                height: parent.height;
+                text: root.placeholder;
+                font-size: 12.5px;
+                font-italic: true;
+                color: Theme.faint;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    in property <int> focus-request;
+    changed focus-request => {
+        edit.focus();
+    }
+}
+
+export component PositionRow inherits Rectangle {
+    in property <PositionItem> item;
+    in property <bool> selected;
+    in property <bool> pinned;
+    in property <bool> can-delete;
+    // Columns of speaker chips (set by the list so every card has the same height).
+    in property <int> chip-cols: 3;
+    property <length> chip-w: Math.min(120px, (root.width - 22px - (Math.max(1, root.chip-cols) - 1) * 5px) / Math.max(1, root.chip-cols));
+    callback clicked();
+    callback toggle-compare();
+    callback stash();
+    callback delete();
+    private property <bool> confirm-delete: false;
+    height: 102px;
+    border-radius: 11px;
+    background: root.selected ? Theme.accent-soft : root.item.is-compared ? Theme.violet.with-alpha(Theme.dark ? 0.14 : 0.08) : touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: root.item.best || root.selected || root.item.is-compared ? 1.5px : 1px;
+    border-color: root.item.best ? Theme.gold.with-alpha(0.85) : root.selected ? Theme.accent.with-alpha(0.75) : root.item.is-compared ? Theme.violet.with-alpha(0.75) : Theme.line;
+    drop-shadow-blur: root.pinned ? 16px : 0px;
+    drop-shadow-offset-y: root.pinned ? 4px : 0px;
+    drop-shadow-color: Theme.gold.with-alpha(0.25);
+    animate background { duration: 120ms; }
+
+    touch := TipArea {
+        property <bool> cropped: note-lbl.preferred-width > note-lbl.width + 0.5px || meta-lbl.preferred-width > meta-lbl.width + 0.5px;
+        tip: self.cropped
+            ? (root.item.note != "" ? root.item.note : "Initial placement") + (root.item.meta != "" ? "\n" + root.item.meta : "")
+            : "";
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        alignment: start;
+        padding: 9px;
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    if root.item.best && !root.item.tied: VerticalLayout {
+                        alignment: center;
+                        Crown { }
+                    }
+                    Text {
+                        text: root.item.title;
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    if root.item.has-delta: Delta { value: root.item.delta; }
+                    if root.pinned: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "PINNED"; tint: Theme.gold; }
+                    }
+                    if root.item.tied: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "TIE"; tint: Theme.gold; }
+                    }
+                    if root.item.is-compared: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "VS"; tint: Theme.violet; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                note-lbl := Text {
+                    text: root.item.note != "" ? root.item.note : "Initial placement";
+                    font-size: 11.5px;
+                    font-italic: root.item.note-auto || root.item.note == "";
+                    color: root.item.note-auto || root.item.note == "" ? Theme.faint : Theme.muted;
+                    overflow: elide;
+                }
+                meta-lbl := Text {
+                    text: root.item.meta;
+                    font-size: 10.5px;
+                    color: root.item.meta-warn ? Theme.amber : Theme.faint;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ScoreRing {
+                    size: 42px;
+                    thickness: 5px;
+                    value: root.item.score;
+                    empty: !root.item.has-score;
+                }
+            }
+        }
+        // Speaker chips: a grid of `chip-cols` equal columns. Narrow chips show the change as an
+        // arrow only and mark the best placement with the gold outline alone.
+        Rectangle {
+            height: Math.max(20px, Math.ceil(root.item.chips.length / Math.max(1, root.chip-cols)) * 25px - 5px);
+            min-width: 0px;
+            clip: true;
+            for c[k] in root.item.chips: Rectangle {
+                x: Math.mod(k, Math.max(1, root.chip-cols)) * (root.chip-w + 5px);
+                y: Math.floor(k / Math.max(1, root.chip-cols)) * 25px;
+                width: root.chip-w;
+                height: 20px;
+                border-radius: 10px;
+                background: c.color.with-alpha(Theme.dark ? 0.2 : 0.1);
+                border-width: c.best ? 1px : 0px;
+                border-color: Theme.gold.with-alpha(0.85);
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: c.color;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: c.label + " " + Math.round(c.score);
+                        font-size: 11px;
+                        font-weight: 650;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if c.has-delta: Delta {
+                        value: c.delta;
+                        arrow-only: root.chip-w < 100px;
+                    }
+                    if c.best && root.chip-w >= 84px: VerticalLayout {
+                        alignment: center;
+                        Crown { width: 11px; height: 11px; }
+                    }
+                }
+                TipArea {
+                    tip: c.tip;
+                    clicked => { root.clicked(); }
+                }
+            }
+        }
+    }
+
+    // Floating quick actions on hover: Compare (VS), Stash (hide), Delete.
+    Rectangle {
+        visible: !root.pinned;
+        x: parent.width - self.width - 6px;
+        y: parent.height - self.height - 5px;
+        width: act-row.preferred-width;
+        height: 22px;
+        border-radius: 11px;
+        background: Theme.card.with-alpha(0.95);
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        opacity: touch.has-hover || cmp-touch.has-hover || stash-touch.has-hover || del-touch.has-hover || root.item.is-compared ? 1 : 0;
+        animate opacity { duration: 120ms; }
+        act-row := HorizontalLayout {
+            padding: 2px;
+            spacing: 2px;
+            // Compare (A/B) toggle.
+            Rectangle {
+                width: 24px;
+                height: 18px;
+                border-radius: 9px;
+                background: root.item.is-compared
+                    ? Theme.violet
+                    : (cmp-touch.has-hover ? Theme.violet.with-alpha(0.22) : transparent);
+                Text {
+                    text: "VS";
+                    font-size: 9px;
+                    font-weight: 800;
+                    color: root.item.is-compared ? white : (cmp-touch.has-hover ? Theme.violet : Theme.muted);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                cmp-touch := TipArea {
+                    tip: root.item.is-compared
+                        ? "Stop comparing with " + root.item.title
+                        : (root.selected
+                            ? "Select another position to compare against " + root.item.title
+                            : "Compare selected position against " + root.item.title + " (shows Δ response plot)");
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-compare(); }
+                }
+            }
+            // Stash (hide from list, recoverable).
+            Rectangle {
+                visible: root.can-delete;
+                width: root.can-delete ? 18px : 0px;
+                height: 18px;
+                border-radius: 9px;
+                background: stash-touch.has-hover ? Theme.amber.with-alpha(0.25) : transparent;
+                Path {
+                    width: 11px;
+                    height: 11px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: stash-touch.has-hover ? Theme.amber : Theme.muted;
+                    stroke-width: 1.5px;
+                    commands: "M 2 3 L 14 3 L 14 6 L 2 6 Z M 3.5 6 L 3.5 13 L 12.5 13 L 12.5 6 M 6.5 9 L 9.5 9";
+                }
+                stash-touch := TipArea {
+                    enabled: root.can-delete;
+                    tip: "Hide to stash (can be restored anytime)";
+                    mouse-cursor: pointer;
+                    clicked => { root.stash(); }
+                }
+            }
+            // Delete permanently (2-step inline confirm to prevent accidental clicks next to Stash).
+            Rectangle {
+                visible: root.can-delete;
+                width: !root.can-delete ? 0px : root.confirm-delete ? 52px : 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: root.confirm-delete ? Theme.red : (del-touch.has-hover ? Theme.red : transparent);
+                if root.confirm-delete: Text {
+                    text: "Delete?";
+                    font-size: 9.5px;
+                    font-weight: 800;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if !root.confirm-delete: Path {
+                    width: 8px;
+                    height: 8px;
+                    viewbox-width: 8;
+                    viewbox-height: 8;
+                    stroke: del-touch.has-hover ? white : Theme.muted;
+                    stroke-width: 1.4px;
+                    commands: "M 1 1 L 7 7 M 7 1 L 1 7";
+                }
+                del-touch := TipArea {
+                    enabled: root.can-delete;
+                    tip: root.confirm-delete ? "Click again to delete permanently" : "Delete this position permanently";
+                    mouse-cursor: pointer;
+                    changed has-hover => {
+                        if (!self.has-hover && root.confirm-delete) {
+                            root.confirm-delete = false;
+                        }
+                    }
+                    clicked => {
+                        if (root.confirm-delete) {
+                            root.confirm-delete = false;
+                            root.delete();
+                        } else {
+                            root.confirm-delete = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component SpeakerPanel inherits Card {
+    in property <SpeakerCard> card;
+    in property <bool> busy;
+    callback note-edited(int, string);
+    callback note-blurred();
+    callback select-position(int);
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 4px;
+                border-radius: 2px;
+                background: root.card.color;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    spacing: 7px;
+                    Text {
+                        text: root.card.name;
+                        font-size: 16px;
+                        font-weight: 750;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    if root.card.is-best: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "BEST"; tint: Theme.gold; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    if root.card.has-delta: Delta {
+                        value: root.card.delta;
+                        large: true;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        ElideText {
+                            text: root.card.delta-ref;
+                            font-size: 11.5px;
+                            text-color: Theme.muted;
+                        }
+                    }
+                }
+                if !root.card.is-best && root.card.best-text != "": HorizontalLayout {
+                    spacing: 5px;
+                    VerticalLayout {
+                        alignment: center;
+                        Crown { width: 12px; height: 12px; }
+                    }
+                    best-link := Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.card.best-text;
+                        font-size: 11.5px;
+                        color: best-touch.has-hover ? Theme.accent : Theme.muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        best-touch := TipArea {
+                            tip: root.card.best-text + " — click to view";
+                            mouse-cursor: pointer;
+                            clicked => { root.select-position(root.card.best-index); }
+                        }
+                    }
+                }
+            }
+            ScoreRing {
+                size: 68px;
+                thickness: 7px;
+                value: root.card.score;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+        VerticalLayout {
+            spacing: 9px;
+            for p in root.card.parts: ScoreBar {
+                compact: true;
+                label: p.label;
+                value: p.value;
+                available: p.available;
+                detail: p.detail;
+                tip: p.tip;
+            }
+        }
+        if root.card.facts != "": Text {
+            text: root.card.facts;
+            font-size: 11.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        for h in root.card.hints: HintLine {
+            kind: h.kind;
+            text: h.text;
+        }
+        NoteField {
+            text: root.card.note;
+            enabled: !root.busy;
+            placeholder: "Where is " + root.card.name + "? e.g. 40 cm from back wall, toe-in 10°";
+            edited(t) => { root.note-edited(root.card.channel, t); }
+            blurred => { root.note-blurred(); }
+        }
+    }
+}
+
+// "Why this score": the weighted parts of the placement score.
+
+export component OptionRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> tip;
+    spacing: 6px;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        InfoTip { text: root.tip; }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    @children
+}
+
+// A compact checkbox look that matches the theme.
+export component CheckToggle inherits HorizontalLayout {
+    in-out property <bool> checked;
+    in property <string> text;
+    callback toggled();
+    spacing: 6px;
+    VerticalLayout {
+        alignment: center;
+        box := Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            background: root.checked ? Theme.accent-fill : transparent;
+            border-width: 1.5px;
+            border-color: root.checked ? Theme.accent-fill : Theme.faint;
+            if root.checked: Path {
+                width: 11px;
+                height: 11px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                stroke: white;
+                stroke-width: 1.7px;
+                commands: "M 1.8 5.3 L 4.1 7.5 L 8.4 2.6";
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.checked = !root.checked;
+                    root.toggled();
+                }
+            }
+        }
+    }
+    Text {
+        text: root.text;
+        font-size: 12px;
+        color: Theme.text;
+        vertical-alignment: center;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.checked = !root.checked;
+                root.toggled();
+            }
+        }
+    }
+}
+
+// Range and smoothing of the graph (Response and Ringing: range; Response and System: smoothing).

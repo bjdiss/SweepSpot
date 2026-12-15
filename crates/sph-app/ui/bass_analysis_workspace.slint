@@ -1,0 +1,149 @@
+// Synchronized multi-plot frequency workspace for the Bass graphs page.
+
+import { ResponsePlot } from "plot.slint";
+import { BassStudio } from "bass_api.slint";
+import { Theme, Card, Overline, GhostButton } from "widgets.slint";
+
+export component BassAnalysisWorkspace inherits Rectangle {
+    horizontal-stretch: 1;
+    min-width: 320px;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        if !BassStudio.has-data: Card {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                padding: 32px;
+                Text {
+                    text: BassStudio.empty-title;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: BassStudio.empty-hint;
+                    font-size: 13px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if BassStudio.source-mode == 1: HorizontalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Switch to Room planner prediction";
+                        tint: Theme.accent;
+                        clicked => { BassStudio.source-changed(0); }
+                    }
+                }
+            }
+        }
+
+        if BassStudio.has-data: ResponsePlot {
+            vertical-stretch: 54;
+            min-height: 190px;
+            sync-group: true;
+            sync-channel: 1;
+            sync-id: 1;
+            curves: BassStudio.overlay-curves;
+            grid-commands: BassStudio.overlay-grid;
+            x-ticks: BassStudio.overlay-x-ticks;
+            y-ticks: BassStudio.overlay-y-ticks;
+            legend: BassStudio.overlay-legend;
+            log-f-min: BassStudio.overlay-log-f-min;
+            log-f-max: BassStudio.overlay-log-f-max;
+            y-top: BassStudio.overlay-y-top;
+            y-bottom: BassStudio.overlay-y-bottom;
+            y-unit: BassStudio.overlay-y-unit;
+            caption: BassStudio.overlay-caption;
+            show-heatmap: false;
+        }
+
+        if BassStudio.has-data && BassStudio.layout-mode == 0 && BassStudio.bottom-mode != 2: ResponsePlot {
+            vertical-stretch: 46;
+            min-height: 165px;
+            sync-group: true;
+            sync-channel: 1;
+            sync-id: 2;
+            curves: BassStudio.impact-curves;
+            grid-commands: BassStudio.impact-grid;
+            x-ticks: BassStudio.impact-x-ticks;
+            y-ticks: BassStudio.impact-y-ticks;
+            legend: BassStudio.impact-legend;
+            log-f-min: BassStudio.impact-log-f-min;
+            log-f-max: BassStudio.impact-log-f-max;
+            y-top: BassStudio.impact-y-top;
+            y-bottom: BassStudio.impact-y-bottom;
+            y-unit: BassStudio.impact-y-unit;
+            caption: BassStudio.impact-caption;
+            show-heatmap: false;
+        }
+
+        if BassStudio.has-data && BassStudio.layout-mode == 0 && BassStudio.bottom-mode == 2: ResponsePlot {
+            vertical-stretch: 46;
+            min-height: 165px;
+            sync-group: true;
+            sync-channel: 1;
+            sync-id: 3;
+            curves: BassStudio.phase-curves;
+            grid-commands: BassStudio.phase-grid;
+            x-ticks: BassStudio.phase-x-ticks;
+            y-ticks: BassStudio.phase-y-ticks;
+            legend: BassStudio.phase-legend;
+            log-f-min: BassStudio.phase-log-f-min;
+            log-f-max: BassStudio.phase-log-f-max;
+            y-top: BassStudio.phase-y-top;
+            y-bottom: BassStudio.phase-y-bottom;
+            y-unit: BassStudio.phase-y-unit;
+            caption: BassStudio.phase-caption;
+            show-heatmap: false;
+        }
+
+        if BassStudio.has-data && BassStudio.layout-mode == 1: HorizontalLayout {
+            vertical-stretch: 46;
+            spacing: 10px;
+
+            ResponsePlot {
+                horizontal-stretch: 55;
+                min-height: 165px;
+                sync-group: true;
+                sync-id: 2;
+                curves: BassStudio.impact-curves;
+                grid-commands: BassStudio.impact-grid;
+                x-ticks: BassStudio.impact-x-ticks;
+                y-ticks: BassStudio.impact-y-ticks;
+                legend: BassStudio.impact-legend;
+                log-f-min: BassStudio.impact-log-f-min;
+                log-f-max: BassStudio.impact-log-f-max;
+                y-top: BassStudio.impact-y-top;
+                y-bottom: BassStudio.impact-y-bottom;
+                y-unit: BassStudio.impact-y-unit;
+                caption: BassStudio.impact-caption;
+                show-heatmap: false;
+            }
+
+            ResponsePlot {
+                horizontal-stretch: 45;
+                min-height: 165px;
+                sync-group: true;
+                sync-id: 3;
+                curves: BassStudio.phase-curves;
+                grid-commands: BassStudio.phase-grid;
+                x-ticks: BassStudio.phase-x-ticks;
+                y-ticks: BassStudio.phase-y-ticks;
+                legend: BassStudio.phase-legend;
+                log-f-min: BassStudio.phase-log-f-min;
+                log-f-max: BassStudio.phase-log-f-max;
+                y-top: BassStudio.phase-y-top;
+                y-bottom: BassStudio.phase-y-bottom;
+                y-unit: BassStudio.phase-y-unit;
+                caption: BassStudio.phase-caption;
+                show-heatmap: false;
+            }
+        }
+    }
+}

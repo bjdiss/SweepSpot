@@ -130,7 +130,8 @@ fn seed_position_manual(pos: &mut Position) {
         for s in &sv.active_subs {
             map.insert(
                 s.channel,
-                SubTune { delay_ms: s.delay_ms, invert: s.invert, phase_deg: 0.0, gain_db: s.gain_db }.clamped(),
+                SubTune { delay_ms: s.delay_ms, invert: s.invert, phase_deg: s.phase_deg, gain_db: s.gain_db }
+                    .clamped(),
             );
         }
     }
@@ -140,17 +141,39 @@ fn seed_position_manual(pos: &mut Position) {
 
 /// Fast synchronous re-assessment of one modified position (no full take rebuild needed!).
 fn reassess_fast(ui: &AppWindow, shared: &Shared) {
+    reassess_pos(ui, shared, true);
+}
+
+fn reassess_pos(ui: &AppWindow, shared: &Shared, full: bool) {
     let mut st = shared.lock().unwrap();
     let opts = st.options();
     let cal = st.calibration.clone();
     let version = st.version;
     st.ranking = evaluate(&mut st.positions, cal.as_ref(), &opts, version);
-    st.room.cache_key = None;
-    st.touch();
-    view::push_positions(ui, &st);
-    view::push_results(ui, &st);
-    view::push_room(ui, &st);
-    crate::bass_view::refresh_with_state(ui, &st);
+    if full {
+        st.room.cache_key = None;
+        st.touch();
+    }
+    if ui.get_app_mode() == 1 {
+        if full {
+            view::push_positions(ui, &st);
+        }
+        view::push_results(ui, &st);
+        if full {
+            view::push_room(ui, &st);
+        }
+    } else if full {
+        view::push_positions(ui, &st);
+        view::push_results(ui, &st);
+        view::push_room(ui, &st);
+    }
+    if full {
+        crate::bass_view::refresh_with_state(ui, &st);
+    }
+    drop(st);
+    if full {
+        view::maybe_compute_room(ui, shared);
+    }
 }
 
 pub fn set_measure_xover_in_chain(ui: &AppWindow, shared: &Shared, in_chain: bool) {
@@ -268,12 +291,33 @@ pub fn set_measure_pos_auto_align(ui: &AppWindow, shared: &Shared, pos_id: usize
     }
 }
 
+pub fn edit_measure_pos_sub_live(
+    ui: &AppWindow,
+    shared: &Shared,
+    pos_id: usize,
+    channel: usize,
+    mutate: impl FnOnce(&mut SubTune),
+) {
+    edit_measure_pos_sub_inner(ui, shared, pos_id, channel, mutate, false);
+}
+
 pub fn edit_measure_pos_sub(
     ui: &AppWindow,
     shared: &Shared,
     pos_id: usize,
     channel: usize,
     mutate: impl FnOnce(&mut SubTune),
+) {
+    edit_measure_pos_sub_inner(ui, shared, pos_id, channel, mutate, true);
+}
+
+fn edit_measure_pos_sub_inner(
+    ui: &AppWindow,
+    shared: &Shared,
+    pos_id: usize,
+    channel: usize,
+    mutate: impl FnOnce(&mut SubTune),
+    full: bool,
 ) {
     let changed = {
         let mut st = shared.lock().unwrap();
@@ -288,13 +332,13 @@ pub fn edit_measure_pos_sub(
         *entry = entry.clamped();
         let diff = *entry != before
             || pos.eval.as_ref().and_then(|e| e.assessment.system.as_ref()).is_some_and(|sv| sv.alignment.is_some());
-        if diff {
+        if diff || full {
             pos.force_reassess();
         }
-        diff
+        diff || full
     };
     if changed {
-        reassess_fast(ui, shared);
+        reassess_pos(ui, shared, full);
     }
 }
 
@@ -303,7 +347,7 @@ pub fn wire_callbacks(ui: &AppWindow, shared: &Shared) {
         ($setter:ident, |$ui:ident, $sh:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
             let weak: Weak<AppWindow> = ui.as_weak();
             let sh = shared.clone();
-            ui.$setter(move |$($arg: $ty),*| {
+            ui.global::<crate::MeasureUi>().$setter(move |$($arg: $ty),*| {
                 let Some($ui) = weak.upgrade() else { return };
                 let $sh = &sh;
                 $body
@@ -331,9 +375,17 @@ pub fn wire_callbacks(ui: &AppWindow, shared: &Shared) {
     on_sh!(on_set_xover_filter_mode, |ui, sh, idx: i32| {
         set_measure_xover_filter_mode(&ui, sh, CrossoverFilterMode::from_index(idx));
     });
+    on_sh!(on_set_measure_sub_delay_live, |ui, sh, ch: i32, v: f32| {
+        let Some(pos_id) = sh.lock().unwrap().selected else { return };
+        edit_measure_pos_sub_live(&ui, sh, pos_id, ch as usize, |t| t.delay_ms = v as f64);
+    });
     on_sh!(on_set_measure_sub_delay, |ui, sh, ch: i32, v: f32| {
         let Some(pos_id) = sh.lock().unwrap().selected else { return };
         edit_measure_pos_sub(&ui, sh, pos_id, ch as usize, |t| t.delay_ms = v as f64);
+    });
+    on_sh!(on_set_measure_sub_gain_live, |ui, sh, ch: i32, v: f32| {
+        let Some(pos_id) = sh.lock().unwrap().selected else { return };
+        edit_measure_pos_sub_live(&ui, sh, pos_id, ch as usize, |t| t.gain_db = v as f64);
     });
     on_sh!(on_set_measure_sub_gain, |ui, sh, ch: i32, v: f32| {
         let Some(pos_id) = sh.lock().unwrap().selected else { return };

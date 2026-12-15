@@ -1,0 +1,339 @@
+// Live interactive canvas handles for L-shape cutouts and U-shape wall notches.
+
+import { Theme, Tip } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { PlannerFmt } from "planner_utils.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+export component PlannerCanvasCutoutHandles inherits Rectangle {
+    callback request-focus();
+    in property <length> ppm;
+    in property <length> floor-x;
+    in property <length> floor-y;
+
+    // ---- Live interactive cutout handles on the canvas (L-shape inner corner & U-shape notch) ----
+
+    // L-shape inner 270° corner handle (drag to resize cut_width & cut_length live!).
+    if Planner.shape-kind == 1 && Planner.has-cutout: l-cut-handle := Rectangle {
+        property <bool> left-cut: Planner.shape-orient == 0 || Planner.shape-orient == 2;
+        property <bool> top-cut: Planner.shape-orient == 0 || Planner.shape-orient == 1;
+        property <length> cx: root.floor-x + (self.left-cut ? Planner.cut-x1 : Planner.cut-x0) * root.ppm;
+        property <length> cy: root.floor-y + (self.top-cut ? Planner.cut-y1 : Planner.cut-y0) * root.ppm;
+        x: self.cx - 11px;
+        y: self.cy - 11px;
+        width: 22px;
+        height: 22px;
+
+        Rectangle {
+            x: 3px;
+            y: 3px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: CanvasState.resize-mode == 4 || lc-touch.has-hover ? Theme.amber : Theme.card;
+            border-width: 2px;
+            border-color: Theme.amber;
+            drop-shadow-blur: CanvasState.resize-mode == 4 || lc-touch.has-hover ? 10px : 4px;
+            drop-shadow-color: Theme.amber.with-alpha(0.45);
+            animate background { duration: 110ms; }
+
+            Rectangle {
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: CanvasState.resize-mode == 4 || lc-touch.has-hover ? white : Theme.amber;
+            }
+        }
+
+        lc-touch := TouchArea {
+            mouse-cursor: (l-cut-handle.left-cut == l-cut-handle.top-cut) ? nwse-resize : nesw-resize;
+
+            changed has-hover => {
+                if (self.has-hover && CanvasState.resize-mode == 0) {
+                    Tip.text = "Drag inner corner to resize L-shape cutout (snap 5 cm)";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.text == "Drag inner corner to resize L-shape cutout (snap 5 cm)") {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    CanvasState.resize-mode = 4;
+                    CanvasState.resize-start-cw = Planner.cut-w;
+                    CanvasState.resize-start-cl = Planner.cut-l;
+                    CanvasState.resize-last-cw = Planner.cut-w;
+                    CanvasState.resize-last-cl = Planner.cut-l;
+                    CanvasState.resize-start-ppm = Math.max(1px, root.ppm);
+                    CanvasState.resize-start-px-x = l-cut-handle.x + self.mouse-x;
+                    CanvasState.resize-start-px-y = l-cut-handle.y + self.mouse-y;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (CanvasState.resize-mode == 4) {
+                        CanvasState.resize-mode = 0;
+                        Planner.cutout-resize-done();
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && CanvasState.resize-mode == 4) {
+                    let dx = (l-cut-handle.x + self.mouse-x - CanvasState.resize-start-px-x) / CanvasState.resize-start-ppm;
+                    let dy = (l-cut-handle.y + self.mouse-y - CanvasState.resize-start-px-y) / CanvasState.resize-start-ppm;
+                    let sgn-x = l-cut-handle.left-cut ? 1.0 : -1.0;
+                    let sgn-y = l-cut-handle.top-cut ? 1.0 : -1.0;
+                    let mw = Math.max(0.8, Planner.main-x1 - Planner.main-x0);
+                    let ml = Math.max(0.8, Planner.main-y1 - Planner.main-y0);
+                    let cw = PlannerFmt.clamp(PlannerFmt.snap-resize(CanvasState.resize-start-cw + sgn-x * dx, Planner.imperial), 0.4, Math.max(0.4, mw - 0.8));
+                    let cl = PlannerFmt.clamp(PlannerFmt.snap-resize(CanvasState.resize-start-cl + sgn-y * dy, Planner.imperial), 0.4, Math.max(0.4, ml - 0.8));
+                    if (cw != CanvasState.resize-last-cw || cl != CanvasState.resize-last-cl) {
+                        CanvasState.resize-last-cw = cw;
+                        CanvasState.resize-last-cl = cl;
+                        Planner.cutout-resized(cw, cl, 0.0);
+                    }
+                }
+            }
+        }
+    }
+
+    // U-shape notch depth handle (on the inner back wall of the active U-notch).
+    if Planner.shape-kind == 2 && Planner.active-notch-enabled: u-depth-handle := Rectangle {
+        property <bool> fb: Planner.shape-orient == 0 || Planner.shape-orient == 1;
+        property <length> hx: root.floor-x + (self.fb
+            ? 0.5 * (Planner.cut-x0 + Planner.cut-x1)
+            : (Planner.shape-orient == 2 ? Planner.cut-x1 : Planner.cut-x0)) * root.ppm;
+        property <length> hy: root.floor-y + (self.fb
+            ? (Planner.shape-orient == 0 ? Planner.cut-y1 : Planner.cut-y0)
+            : 0.5 * (Planner.cut-y0 + Planner.cut-y1)) * root.ppm;
+        width: self.fb ? 42px : 18px;
+        height: self.fb ? 18px : 42px;
+        x: self.hx - self.width / 2;
+        y: self.hy - self.height / 2;
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: u-depth-handle.fb ? 28px : 6px;
+            height: u-depth-handle.fb ? 6px : 28px;
+            border-radius: 3px;
+            background: CanvasState.resize-mode == 5 || ud-touch.has-hover ? Theme.accent : Theme.card;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+            drop-shadow-blur: CanvasState.resize-mode == 5 || ud-touch.has-hover ? 8px : 3px;
+            drop-shadow-color: Theme.accent.with-alpha(0.45);
+        }
+
+        ud-touch := TouchArea {
+            mouse-cursor: u-depth-handle.fb ? ns-resize : ew-resize;
+
+            changed has-hover => {
+                if (self.has-hover && CanvasState.resize-mode == 0) {
+                    Tip.text = "Drag to adjust U-notch depth (snap 5 cm)";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.text == "Drag to adjust U-notch depth (snap 5 cm)") {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    CanvasState.resize-mode = 5;
+                    CanvasState.resize-start-cw = Planner.cut-w;
+                    CanvasState.resize-start-cl = Planner.cut-l;
+                    CanvasState.resize-last-cl = Planner.cut-l;
+                    CanvasState.resize-start-ppm = Math.max(1px, root.ppm);
+                    CanvasState.resize-start-px-x = u-depth-handle.x + self.mouse-x;
+                    CanvasState.resize-start-px-y = u-depth-handle.y + self.mouse-y;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (CanvasState.resize-mode == 5) {
+                        CanvasState.resize-mode = 0;
+                        Planner.cutout-resize-done();
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && CanvasState.resize-mode == 5) {
+                    let delta = u-depth-handle.fb
+                        ? (Planner.shape-orient == 0 ? 1.0 : -1.0) * ((u-depth-handle.y + self.mouse-y - CanvasState.resize-start-px-y) / CanvasState.resize-start-ppm)
+                        : (Planner.shape-orient == 2 ? 1.0 : -1.0) * ((u-depth-handle.x + self.mouse-x - CanvasState.resize-start-px-x) / CanvasState.resize-start-ppm);
+                    let perp = u-depth-handle.fb
+                        ? Math.max(0.8, Planner.main-y1 - Planner.main-y0)
+                        : Math.max(0.8, Planner.main-x1 - Planner.main-x0);
+                    let nd = PlannerFmt.clamp(PlannerFmt.snap-resize(CanvasState.resize-start-cl + delta, Planner.imperial), 0.4, Math.max(0.4, perp - 0.8));
+                    if (nd != CanvasState.resize-last-cl) {
+                        CanvasState.resize-last-cl = nd;
+                        Planner.cutout-resized(Planner.cut-w, nd, Planner.cut-offset);
+                    }
+                }
+            }
+        }
+    }
+
+    // U-shape notch width handle (on the right/bottom inner side wall of the active U-notch).
+    if Planner.shape-kind == 2 && Planner.active-notch-enabled: u-width-handle := Rectangle {
+        property <bool> fb: Planner.shape-orient == 0 || Planner.shape-orient == 1;
+        property <length> hx: root.floor-x + (self.fb ? Planner.cut-x1 : 0.5 * (Planner.cut-x0 + Planner.cut-x1)) * root.ppm;
+        property <length> hy: root.floor-y + (self.fb ? 0.5 * (Planner.cut-y0 + Planner.cut-y1) : Planner.cut-y1) * root.ppm;
+        width: self.fb ? 18px : 34px;
+        height: self.fb ? 34px : 18px;
+        x: self.hx - self.width / 2;
+        y: self.hy - self.height / 2;
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: u-width-handle.fb ? 6px : 22px;
+            height: u-width-handle.fb ? 22px : 6px;
+            border-radius: 3px;
+            background: CanvasState.resize-mode == 6 || uw-touch.has-hover ? Theme.amber : Theme.card;
+            border-width: 1.5px;
+            border-color: Theme.amber;
+            drop-shadow-blur: CanvasState.resize-mode == 6 || uw-touch.has-hover ? 8px : 3px;
+            drop-shadow-color: Theme.amber.with-alpha(0.45);
+        }
+
+        uw-touch := TouchArea {
+            mouse-cursor: u-width-handle.fb ? ew-resize : ns-resize;
+
+            changed has-hover => {
+                if (self.has-hover && CanvasState.resize-mode == 0) {
+                    Tip.text = "Drag to adjust U-notch width (snap 5 cm)";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.text == "Drag to adjust U-notch width (snap 5 cm)") {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    CanvasState.resize-mode = 6;
+                    CanvasState.resize-start-cw = Planner.cut-w;
+                    CanvasState.resize-last-cw = Planner.cut-w;
+                    CanvasState.resize-start-ppm = Math.max(1px, root.ppm);
+                    CanvasState.resize-start-px-x = u-width-handle.x + self.mouse-x;
+                    CanvasState.resize-start-px-y = u-width-handle.y + self.mouse-y;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (CanvasState.resize-mode == 6) {
+                        CanvasState.resize-mode = 0;
+                        Planner.cutout-resize-done();
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && CanvasState.resize-mode == 6) {
+                    let delta = u-width-handle.fb
+                        ? 2.0 * ((u-width-handle.x + self.mouse-x - CanvasState.resize-start-px-x) / CanvasState.resize-start-ppm)
+                        : 2.0 * ((u-width-handle.y + self.mouse-y - CanvasState.resize-start-px-y) / CanvasState.resize-start-ppm);
+                    let along = u-width-handle.fb
+                        ? Math.max(1.6, Planner.main-x1 - Planner.main-x0)
+                        : Math.max(1.6, Planner.main-y1 - Planner.main-y0);
+                    let nw = PlannerFmt.clamp(PlannerFmt.snap-resize(CanvasState.resize-start-cw + delta, Planner.imperial), 0.4, Math.max(0.4, along - 1.6));
+                    if (nw != CanvasState.resize-last-cw) {
+                        CanvasState.resize-last-cw = nw;
+                        Planner.cutout-resized(nw, Planner.cut-l, Planner.cut-offset);
+                    }
+                }
+            }
+        }
+    }
+
+    // U-shape notch offset handle (violet pill on the outer opening edge: drag to slide notch along wall).
+    if Planner.shape-kind == 2 && Planner.active-notch-enabled: u-offset-handle := Rectangle {
+        property <bool> fb: Planner.shape-orient == 0 || Planner.shape-orient == 1;
+        property <length> hx: root.floor-x + (self.fb
+            ? 0.5 * (Planner.cut-x0 + Planner.cut-x1)
+            : (Planner.shape-orient == 2 ? Planner.cut-x0 : Planner.cut-x1)) * root.ppm;
+        property <length> hy: root.floor-y + (self.fb
+            ? (Planner.shape-orient == 0 ? Planner.cut-y0 : Planner.cut-y1)
+            : 0.5 * (Planner.cut-y0 + Planner.cut-y1)) * root.ppm;
+        width: self.fb ? 34px : 18px;
+        height: self.fb ? 18px : 34px;
+        x: self.hx - self.width / 2;
+        y: self.hy - self.height / 2;
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: u-offset-handle.fb ? 22px : 7px;
+            height: u-offset-handle.fb ? 7px : 22px;
+            border-radius: 3.5px;
+            background: CanvasState.resize-mode == 7 || uo-touch.has-hover ? Theme.violet : Theme.card;
+            border-width: 1.5px;
+            border-color: Theme.violet;
+            drop-shadow-blur: CanvasState.resize-mode == 7 || uo-touch.has-hover ? 8px : 3px;
+            drop-shadow-color: Theme.violet.with-alpha(0.45);
+        }
+
+        uo-touch := TouchArea {
+            mouse-cursor: u-offset-handle.fb ? ew-resize : ns-resize;
+
+            changed has-hover => {
+                if (self.has-hover && CanvasState.resize-mode == 0) {
+                    Tip.text = "Drag to slide notch along the wall (snap 5 cm)";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.text == "Drag to slide notch along the wall (snap 5 cm)") {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    CanvasState.resize-mode = 7;
+                    CanvasState.resize-start-coff = Planner.cut-offset;
+                    CanvasState.resize-last-coff = Planner.cut-offset;
+                    CanvasState.resize-start-ppm = Math.max(1px, root.ppm);
+                    CanvasState.resize-start-px-x = u-offset-handle.x + self.mouse-x;
+                    CanvasState.resize-start-px-y = u-offset-handle.y + self.mouse-y;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (CanvasState.resize-mode == 7) {
+                        CanvasState.resize-mode = 0;
+                        Planner.cutout-resize-done();
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && CanvasState.resize-mode == 7) {
+                    let delta = u-offset-handle.fb
+                        ? ((u-offset-handle.x + self.mouse-x - CanvasState.resize-start-px-x) / CanvasState.resize-start-ppm)
+                        : ((u-offset-handle.y + self.mouse-y - CanvasState.resize-start-px-y) / CanvasState.resize-start-ppm);
+                    let along = u-offset-handle.fb
+                        ? Math.max(1.6, Planner.main-x1 - Planner.main-x0)
+                        : Math.max(1.6, Planner.main-y1 - Planner.main-y0);
+                    let max-off = Math.max(0.0, 0.5 * (along - Planner.cut-w) - 0.8);
+                    let noff = PlannerFmt.clamp(PlannerFmt.snap-resize(CanvasState.resize-start-coff + delta, Planner.imperial), -max-off, max-off);
+                    if (noff != CanvasState.resize-last-coff) {
+                        CanvasState.resize-last-coff = noff;
+                        Planner.cutout-resized(Planner.cut-w, Planner.cut-l, noff);
+                    }
+                }
+            }
+        }
+    }
+
+}

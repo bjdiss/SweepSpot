@@ -67,6 +67,19 @@ pub fn open_folder() {
     let _ = std::process::Command::new(program).arg(dir).spawn();
 }
 
+/// Open an external HTTPS URL in the user's default browser without opening any sockets in-process.
+pub fn open_url(url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
+    #[cfg(windows)]
+    let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
 /// Where earlier builds kept their files, most recent first (the first copy of a file wins).
 fn old_folders(exe_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = exe_dir.map(|d| d.join(OLD_PORTABLE_FOLDER)).into_iter().collect();

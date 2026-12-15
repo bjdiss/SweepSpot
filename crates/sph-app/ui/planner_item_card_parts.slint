@@ -1,0 +1,282 @@
+// Reusable property field/chip widgets and speaker/subwoofer orientation controls.
+
+import { Slider } from "std-widgets.slint";
+import { Theme, Icons, TipArea, InfoTip } from "widgets.slint";
+import { Planner, PlannerSelectedCard } from "planner_api.slint";
+
+export component PropField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> tip;
+    in property <string> value;
+    in property <bool> dimmed: false;
+    in property <bool> show-label: true;
+    in property <string> unit: Planner.length-unit;
+    out property <string> text <=> edit.text;
+    out property <bool> editing <=> edit.has-focus;
+    private property <bool> dirty;
+    callback commit();
+
+    spacing: 2px;
+    horizontal-stretch: 1;
+    min-width: 0px;
+
+    changed value => {
+        if (!edit.has-focus) {
+            edit.text = root.value;
+        }
+    }
+    init => { edit.text = root.value; }
+
+    if root.show-label: Text {
+        text: root.label;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        color: edit.has-focus ? Theme.accent : Theme.faint;
+        overflow: elide;
+    }
+
+    Rectangle {
+        height: 24px;
+        border-radius: 6px;
+        background: edit.has-focus ? Theme.card : Theme.sunken;
+        border-width: 1px;
+        border-color: edit.has-focus ? Theme.accent : Theme.line-strong;
+        opacity: root.dimmed ? 0.65 : 1.0;
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 5px;
+            spacing: 2px;
+
+            FocusScope {
+                horizontal-stretch: 1;
+                min-width: 20px;
+                key-pressed(event) => {
+                    if (event.text == Key.Escape && edit.has-focus) {
+                        root.dirty = false;
+                        edit.text = root.value;
+                        edit.clear-focus();
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                edit := TextInput {
+                    width: parent.width;
+                    height: parent.height;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent.with-alpha(0.35);
+                    edited => { root.dirty = true; }
+                    accepted => {
+                        root.dirty = false;
+                        self.clear-focus();
+                        root.commit();
+                        edit.text = root.value;
+                    }
+                }
+            }
+
+            if root.unit != "": Text {
+                text: root.unit;
+                font-size: 9.5px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+        }
+
+        TipArea {
+            tip: root.tip;
+            enabled: !edit.has-focus;
+            mouse-cursor: MouseCursor.text;
+            clicked => { edit.focus(); edit.select-all(); }
+        }
+    }
+
+    changed editing => {
+        if (!self.editing) {
+            if (root.dirty) {
+                root.dirty = false;
+                root.commit();
+            }
+            edit.text = root.value;
+        }
+    }
+}
+
+export component PropChip inherits Rectangle {
+    in property <string> label;
+    in property <string> trailing-icon;
+    in property <string> tip;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 23px;
+    border-radius: 6px;
+    background: root.active
+        ? Theme.accent-soft
+        : touch.pressed ? Theme.line-strong
+        : touch.has-hover ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.active
+        ? Theme.accent.with-alpha(0.75)
+        : touch.has-hover ? Theme.accent.with-alpha(0.50) : Theme.line-strong;
+    animate background, border-color { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
+        spacing: 3px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: 9.5px;
+            font-weight: root.active ? 700 : 600;
+            color: root.active ? Theme.accent : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.trailing-icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 10px;
+                height: 10px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.active ? Theme.accent : Theme.muted;
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.trailing-icon;
+            }
+        }
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+
+export component SpeakerOrientSection inherits VerticalLayout {
+    in property <PlannerSelectedCard> card;
+    spacing: 6px;
+
+    // Main speaker toe-in / toe-out (Auto aim at seat, 0° straight, or custom −30°..+60°).
+    if root.card.kind-editable: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: "TOE-IN";
+                font-size: 9px;
+                font-weight: 700;
+                letter-spacing: 0.3px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.card.toe-label;
+                font-size: 10px;
+                font-weight: 600;
+                color: root.card.toe-auto ? Theme.muted : Theme.accent;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "Horizontal speaker aiming.\n• Auto: aims directly at the listening seat.\n• 0°: straight ahead, parallel to the room walls.\n• Positive (+°): toe-in toward the centre line; negative (−°): toe-out.\nAffects mid/treble directivity, first-reflection levels, Clarity C50, and corner clearance (bass below 200 Hz is omnidirectional).";
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                label: "Auto";
+                active: root.card.toe-auto;
+                tip: "Aim directly at the listening seat (follows seat and speaker moves)";
+                clicked => { Planner.item-toe-auto(root.card.item-index); }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                label: "0°";
+                active: !root.card.toe-auto && Math.abs(root.card.toe-deg) < 0.5;
+                tip: "Straight ahead (0° toe, parallel to the room walls)";
+                clicked => { Planner.item-toe-changed(root.card.item-index, 0); }
+            }
+            toe-field := PropField {
+                horizontal-stretch: 1;
+                show-label: false;
+                unit: "°";
+                tip: "Exact toe angle in degrees (−30° out to +60° in; Enter to apply, or type \"auto\")";
+                value: root.card.toe-text;
+                commit => { Planner.item-toe-text-entered(root.card.item-index, toe-field.text); }
+            }
+        }
+        Slider {
+            height: 20px;
+            minimum: -30;
+            maximum: 60;
+            step: 1;
+            value: root.card.toe-deg;
+            changed(v) => { Planner.item-toe-live(root.card.item-index, Math.round(v)); }
+            released(v) => { Planner.item-toe-changed(root.card.item-index, Math.round(v)); }
+        }
+    }
+
+    // Subwoofer cabinet orientation (parallel to walls; auto-aligned to nearest wall).
+    if root.card.is-sub: VerticalLayout {
+        spacing: 4px;
+        opacity: root.card.disabled ? 0.62 : 1.0;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: "FACING";
+                font-size: 9px;
+                font-weight: 700;
+                letter-spacing: 0.3px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.card.sub-facing-label;
+                font-size: 10px;
+                font-weight: 600;
+                color: root.card.sub-facing-auto ? Theme.muted : Theme.accent;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "Subwoofer cabinet orientation.\nSubwoofers are omnidirectional below 120 Hz and sit parallel to the walls rather than aimed at the seat. Auto aligns with the nearest wall facing into the room; Rotate 90° picks another face.";
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                label: "Auto";
+                active: root.card.sub-facing-auto;
+                tip: "Align parallel to the nearest wall, facing into the room";
+                clicked => { Planner.item-sub-facing-auto(root.card.item-index); }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                label: "Rotate 90°";
+                tip: "Rotate the subwoofer 90° clockwise (Hotkey: R)";
+                clicked => { Planner.item-rotate(root.card.item-index); }
+            }
+        }
+    }
+}

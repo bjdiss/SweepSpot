@@ -1,0 +1,392 @@
+//! Interactive distance guides, reflection markers, and nearby placement suggestions.
+
+use super::*;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum MarkerAction {
+    None,
+    MoveItem {
+        item_idx: usize,
+        x: f64,
+        y: f64,
+    },
+    /// Put a panel over this reflection point, or take away the one covering it.
+    TogglePanel {
+        wall: Wall,
+        coord: Option<f64>,
+        x: f64,
+        y: f64,
+        z: f64,
+    },
+}
+
+/// Find the best cell within `SUGGEST_RADIUS_M` of `(ix, iy)` where the item can really go
+/// (`allowed`) if it improves quality by at least `SUGGEST_MIN_GAIN_PTS` score points.
+pub(super) fn find_near_suggestion(
+    hm: &Heatmap,
+    room: RoomDims,
+    ix: f64,
+    iy: f64,
+    allowed: impl Fn(f64, f64) -> bool,
+) -> Option<(f64, f64, i32)> {
+    if hm.nx == 0 || hm.ny == 0 || hm.values.len() < hm.nx * hm.ny {
+        return None;
+    }
+    let cur = sample_heatmap_at_m(hm, room.width, room.length, ix, iy).or(hm.current)?;
+    if !cur.is_finite() {
+        return None;
+    }
+    let dx_cell = room.width / hm.nx as f64;
+    let dy_cell = room.length / hm.ny as f64;
+    let mut best: Option<(f64, f64, f64)> = None;
+    for j in 0..hm.ny {
+        let cy = (j as f64 + 0.5) * dy_cell;
+        if (cy - iy).abs() > SUGGEST_RADIUS_M {
+            continue;
+        }
+        let row = j * hm.nx;
+        for i in 0..hm.nx {
+            let v = hm.values[row + i];
+            if !v.is_finite() {
+                continue;
+            }
+            let cx = (i as f64 + 0.5) * dx_cell;
+            let dist = (cx - ix).hypot(cy - iy);
+            if (0.05..=SUGGEST_RADIUS_M).contains(&dist) && best.is_none_or(|b| v > b.2) && allowed(cx, cy) {
+                best = Some((cx, cy, v));
+            }
+        }
+    }
+    let (bx, by, bv) = best?;
+    let gain = (bv - cur) * 100.0;
+    if gain >= SUGGEST_MIN_GAIN_PTS {
+        Some((bx, by, gain.round().max(SUGGEST_MIN_GAIN_PTS) as i32))
+    } else {
+        None
+    }
+}
+
+/// How far the wall-distance guides from `(ix, iy)` reach `[left, right, front, back]`, m: to
+/// the first wall each way. From the main room, a guide through a bay's opening stops at the main
+/// room's wall line across it (what the cards measure from). From inside the bay, every guide
+/// stops at the first wall or pane it meets.
+pub(super) fn wall_reach(room: RoomDims, ix: f64, iy: f64) -> [f64; 4] {
+    let [mx0, my0, mx1, my1] = room.main_box();
+    let in_bay = room.all_bays().into_iter().flatten().any(|b| match b.wall {
+        SlopeWall::Left => ix < mx0 - 1e-9,
+        SlopeWall::Right => ix > mx1 + 1e-9,
+        SlopeWall::Front => iy < my0 - 1e-9,
+        SlopeWall::Back => iy > my1 + 1e-9,
+    });
+    let walls = room.wall_segments();
+    let reach = |ux: f64, uy: f64, main_d: f64, fallback: f64| {
+        ray_hit_walls_2d(&walls, ix, iy, ux, uy)
+            .map_or(fallback, |(t, seg)| if seg.bay && !in_bay { main_d } else { t })
+    };
+    [
+        reach(-1.0, 0.0, ix - mx0, ix),
+        reach(1.0, 0.0, mx1 - ix, (room.width - ix).max(0.0)),
+        reach(0.0, -1.0, iy - my0, iy),
+        reach(0.0, 1.0, my1 - iy, (room.length - iy).max(0.0)),
+    ]
+}
+
+pub(super) fn build_guides_and_markers(
+    layout: &Layout,
+    analysis: &Analysis,
+    selected: Option<usize>,
+    show_reflections: bool,
+    active_map: Option<&Heatmap>,
+) -> (Vec<PlannerGuide>, Vec<PlannerMarker>, Vec<MarkerAction>) {
+    let mut guides = Vec::new();
+    let mut markers = Vec::new();
+    let mut actions = Vec::new();
+
+    add_stereo_and_reflection_guides(layout, analysis, show_reflections, &mut guides, &mut markers, &mut actions);
+    add_selected_and_map_guides(layout, selected, active_map, &mut guides, &mut markers, &mut actions);
+    (guides, markers, actions)
+}
+
+fn add_stereo_and_reflection_guides(
+    layout: &Layout,
+    analysis: &Analysis,
+    show_reflections: bool,
+    guides: &mut Vec<PlannerGuide>,
+    markers: &mut Vec<PlannerMarker>,
+    actions: &mut Vec<MarkerAction>,
+) {
+    // 1. Stereo triangle (guide kind 1): L–R angle, L–seat and R–seat distances.
+    let lr_pair = layout
+        .speakers
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.role == Role::Left)
+        .zip(layout.speakers.iter().enumerate().find(|(_, s)| s.role == Role::Right));
+    if let Some(((li, l), (ri, r))) = lr_pair {
+        let good = analysis.scores.image.is_some_and(|v| v >= 80.0);
+        let col = if good { color_rgb(QUALITY_HI) } else { color_rgb(QUALITY_MID) };
+        let red = color_rgb(QUALITY_LO);
+        let l_blocked = analysis.occluded.iter().any(|o| o.speaker == li);
+        let r_blocked = analysis.occluded.iter().any(|o| o.speaker == ri);
+        let angle_deg = analysis.stereo_angle_deg.unwrap_or_else(|| {
+            let a = (l.pos.x - layout.seat.x).atan2(layout.seat.y - l.pos.y);
+            let b = (r.pos.x - layout.seat.x).atan2(layout.seat.y - r.pos.y);
+            (b - a).abs().to_degrees()
+        });
+        guides.push(PlannerGuide {
+            x1: l.pos.x as f32,
+            y1: l.pos.y as f32,
+            x2: r.pos.x as f32,
+            y2: r.pos.y as f32,
+            label: format!("{angle_deg:.0}°").into(),
+            kind: 1,
+            color: col,
+        });
+        let l_dist = units::len(l.pos.dist(&layout.seat));
+        guides.push(PlannerGuide {
+            x1: l.pos.x as f32,
+            y1: l.pos.y as f32,
+            x2: layout.seat.x as f32,
+            y2: layout.seat.y as f32,
+            label: if l_blocked { format!("{l_dist} · blocked").into() } else { l_dist.into() },
+            kind: 1,
+            color: if l_blocked { red } else { col },
+        });
+        let r_dist = units::len(r.pos.dist(&layout.seat));
+        guides.push(PlannerGuide {
+            x1: r.pos.x as f32,
+            y1: r.pos.y as f32,
+            x2: layout.seat.x as f32,
+            y2: layout.seat.y as f32,
+            label: if r_blocked { format!("{r_dist} · blocked").into() } else { r_dist.into() },
+            kind: 1,
+            color: if r_blocked { red } else { col },
+        });
+    }
+
+    // 1b. Non-L/R main speakers blocked by a room wall (L/U cutout or notch).
+    for occ in &analysis.occluded {
+        if occ.by_object.is_some() {
+            continue;
+        }
+        if lr_pair.is_some_and(|((li, _), (ri, _))| occ.speaker == li || occ.speaker == ri) {
+            continue;
+        }
+        let Some(sp) = layout.speakers.get(occ.speaker) else { continue };
+        guides.push(PlannerGuide {
+            x1: sp.pos.x as f32,
+            y1: sp.pos.y as f32,
+            x2: layout.seat.x as f32,
+            y2: layout.seat.y as f32,
+            label: format!("{} blocked by a wall", sp.role.short()).into(),
+            kind: 2,
+            color: color_rgb(QUALITY_LO),
+        });
+    }
+
+    // 2. First-reflection paths (guide kind 2) and wall points (marker kind 0).
+    if show_reflections {
+        let walls = layout.room.wall_segments();
+        for refl in &analysis.reflections {
+            let Some(sp) = layout.speakers.get(refl.speaker) else { continue };
+            let col = speaker_color(&layout.speakers, refl.speaker);
+            let seg = reflection_segment(&walls, refl.wall, refl.x, refl.y);
+            // A panel cannot go on a bay's angled pane: that marker only shows the point.
+            let angled = seg.is_some_and(|s| !s.is_axis());
+            let off = if seg.is_some_and(|s| s.bay) {
+                "bay window".to_string()
+            } else {
+                format!("{} wall", wall_name(refl.wall))
+            };
+            guides.push(PlannerGuide {
+                x1: sp.pos.x as f32,
+                y1: sp.pos.y as f32,
+                x2: refl.x as f32,
+                y2: refl.y as f32,
+                label: SharedString::default(),
+                kind: 2,
+                color: col,
+            });
+            guides.push(PlannerGuide {
+                x1: refl.x as f32,
+                y1: refl.y as f32,
+                x2: layout.seat.x as f32,
+                y2: layout.seat.y as f32,
+                label: SharedString::default(),
+                kind: 2,
+                color: col,
+            });
+            markers.push(PlannerMarker {
+                x: refl.x as f32,
+                y: refl.y as f32,
+                kind: if angled { 4 } else { 0 },
+                label: format!("{} reflection off the {off}", sp.role.short()).into(),
+                color: col,
+                treated: refl.treated,
+            });
+            if angled {
+                actions.push(MarkerAction::None);
+                continue;
+            }
+            let panel_coord = if layout.room.is_rectangular() {
+                None
+            } else {
+                seg.filter(|s| s.is_inner && s.is_axis()).map(|s| s.coord())
+            };
+            let d_sp = (refl.x - sp.pos.x).hypot(refl.y - sp.pos.y);
+            let d_seat = (layout.seat.x - refl.x).hypot(layout.seat.y - refl.y);
+            let t = if d_sp + d_seat > 1e-6 { d_sp / (d_sp + d_seat) } else { 0.5 };
+            let bounce_z = sp.pos.z + t * (layout.seat.z - sp.pos.z);
+            actions.push(MarkerAction::TogglePanel {
+                wall: refl.wall,
+                coord: panel_coord,
+                x: refl.x,
+                y: refl.y,
+                z: bounce_z,
+            });
+        }
+        // Floor reflections, once there is an active rug to put under them.
+        if layout.objects.iter().any(|o| !o.disabled && o.kind == ObjectKind::Rug) {
+            for f in &analysis.floor_reflections {
+                let Some(sp) = layout.speakers.get(f.speaker) else { continue };
+                markers.push(PlannerMarker {
+                    x: f.x as f32,
+                    y: f.y as f32,
+                    kind: 3,
+                    label: format!("{} floor reflection", sp.role.short()).into(),
+                    color: speaker_color(&layout.speakers, f.speaker),
+                    treated: f.on_rug,
+                });
+                actions.push(MarkerAction::None);
+            }
+        }
+    }
+}
+
+fn add_selected_and_map_guides(
+    layout: &Layout,
+    selected: Option<usize>,
+    active_map: Option<&Heatmap>,
+    guides: &mut Vec<PlannerGuide>,
+    markers: &mut Vec<PlannerMarker>,
+    actions: &mut Vec<MarkerAction>,
+) {
+    // 3. Wall-distance guides (kind 0) for the selected item.
+    if let Some(idx) = selected {
+        let pos = if idx == 0 {
+            Some((layout.seat.x, layout.seat.y))
+        } else if let Some(k) = object_index(layout, idx) {
+            // An object: to its front-left corner (what its fields say).
+            layout.objects.get(k).map(|o| (o.x, o.y))
+        } else {
+            layout.speakers.get(idx - 1).map(|s| (s.pos.x, s.pos.y))
+        };
+        if let Some((ix, iy)) = pos {
+            let wall_col = Color::from_rgb_u8(100, 116, 139);
+            let [dl, dr, df, db] = wall_reach(layout.room, ix, iy);
+            // Nearest side wall (outer or inner).
+            if dl <= dr {
+                guides.push(PlannerGuide {
+                    x1: (ix - dl) as f32,
+                    y1: iy as f32,
+                    x2: ix as f32,
+                    y2: iy as f32,
+                    label: units::len(dl).into(),
+                    kind: 0,
+                    color: wall_col,
+                });
+            } else {
+                guides.push(PlannerGuide {
+                    x1: ix as f32,
+                    y1: iy as f32,
+                    x2: (ix + dr) as f32,
+                    y2: iy as f32,
+                    label: units::len(dr).into(),
+                    kind: 0,
+                    color: wall_col,
+                });
+            }
+            // Front wall (or inner wall ahead).
+            guides.push(PlannerGuide {
+                x1: ix as f32,
+                y1: (iy - df) as f32,
+                x2: ix as f32,
+                y2: iy as f32,
+                label: units::len(df).into(),
+                kind: 0,
+                color: wall_col,
+            });
+            // Seat: also back wall (or inner wall behind).
+            if idx == 0 {
+                guides.push(PlannerGuide {
+                    x1: ix as f32,
+                    y1: iy as f32,
+                    x2: ix as f32,
+                    y2: (iy + db) as f32,
+                    label: units::len(db).into(),
+                    kind: 0,
+                    color: wall_col,
+                });
+            }
+        }
+    }
+
+    // 4. Suggestion marker (kind 2) + arrow (guide kind 3) and Best spot marker (kind 1).
+    if let Some(hm) = active_map {
+        let mut suggestion_xy: Option<(f64, f64)> = None;
+        let suggest_target = match (selected, hm.kind) {
+            (Some(0), MapKind::Seat) => Some((0usize, layout.seat.x, layout.seat.y)),
+            (Some(sel), MapKind::Speaker { index, .. }) if sel == index + 1 => {
+                layout.speakers.get(index).map(|s| (sel, s.pos.x, s.pos.y))
+            }
+            _ => None,
+        };
+        if let Some((item_idx, ix, iy)) = suggest_target {
+            let mask = MapMask::new(layout, hm.kind);
+            let allowed = |x: f64, y: f64| mask.as_ref().is_none_or(|m| m.margin(x, y) >= 0.0);
+            if let Some((sx, sy, pts)) = find_near_suggestion(hm, layout.room, ix, iy, allowed) {
+                let green = color_rgb(QUALITY_HI);
+                guides.push(PlannerGuide {
+                    x1: ix as f32,
+                    y1: iy as f32,
+                    x2: sx as f32,
+                    y2: sy as f32,
+                    label: SharedString::default(),
+                    kind: 3,
+                    color: green,
+                });
+                markers.push(PlannerMarker {
+                    x: sx as f32,
+                    y: sy as f32,
+                    kind: 2,
+                    label: format!("Try here (+{pts})").into(),
+                    color: green,
+                    treated: false,
+                });
+                actions.push(MarkerAction::MoveItem { item_idx, x: sx, y: sy });
+                suggestion_xy = Some((sx, sy));
+            }
+        }
+
+        if let Some((bx, by)) = hm.best {
+            let best_meta = match hm.kind {
+                MapKind::Seat => Some((0usize, "Best seat")),
+                MapKind::Speaker { index, .. } if index < layout.speakers.len() => Some((index + 1, "Best spot")),
+                _ => None,
+            };
+            // Avoid overlapping labels if the suggestion sits on top of the global best spot.
+            let duplicates_suggestion = suggestion_xy.is_some_and(|(sx, sy)| (bx - sx).hypot(by - sy) < 0.15);
+            if let (Some((item_idx, label)), false) = (best_meta, duplicates_suggestion) {
+                markers.push(PlannerMarker {
+                    x: bx as f32,
+                    y: by as f32,
+                    kind: 1,
+                    label: label.into(),
+                    color: color_rgb(QUALITY_HI),
+                    treated: false,
+                });
+                actions.push(MarkerAction::MoveItem { item_idx, x: bx, y: by });
+            }
+        }
+    }
+}

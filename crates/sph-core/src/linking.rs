@@ -248,7 +248,9 @@ pub fn splice_anchored(
     out.input_rate = anchored.input_rate;
     out.reference_last = None;
     out.probes.clear();
-    out.thd = anchored.thd.clone();
+    if moved_channel == out.reference_channel {
+        out.thd = anchored.thd.clone();
+    }
     out.clock_drift_ppm = anchored.clock_drift_ppm;
     out.latency_s = anchored.latency_s;
     out.repeatability_db = anchored.repeatability_db;
@@ -335,5 +337,23 @@ mod tests {
         // Declared moved but identical.
         let l = link(&old, None, &old.clone(), None, &[1], &[], C);
         assert_eq!(l.unchanged_unexpectedly, vec![1]);
+    }
+
+    #[test]
+    fn splice_anchored_preserves_reference_thd_when_non_ref_moved() {
+        use crate::analysis::ThdPoint;
+        let mut prev = meas(vec![cap(0, 100.0, 1.0, 0.0), cap(1, 140.0, 1.0, 0.0)]);
+        prev.thd = vec![ThdPoint { freq_hz: 100.0, percent: 0.4, noise_limited: false }];
+
+        let mut anchored_r = meas(vec![cap(0, 100.0, 1.0, 0.0), cap(1, 180.0, 1.0, 0.001)]);
+        anchored_r.thd = vec![ThdPoint { freq_hz: 100.0, percent: 5.5, noise_limited: false }];
+        let sp_r = splice_anchored(&prev, &anchored_r, 1, 0).unwrap();
+        assert_eq!(sp_r.measurement.thd, prev.thd, "moving non-ref speaker must not overwrite reference THD");
+
+        let mut anchored_l = meas(vec![cap(1, 140.0, 1.0, 0.0), cap(0, 120.0, 1.0, 0.001)]);
+        anchored_l.reference_channel = 1;
+        anchored_l.thd = vec![ThdPoint { freq_hz: 100.0, percent: 1.2, noise_limited: false }];
+        let sp_l = splice_anchored(&prev, &anchored_l, 0, 1).unwrap();
+        assert_eq!(sp_l.measurement.thd, anchored_l.thd, "moving ref speaker should refresh reference THD");
     }
 }

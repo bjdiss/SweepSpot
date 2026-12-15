@@ -2,8 +2,10 @@
 // per-component overlay ("All"), and individual component isolation (L, R, Sub 1, Sub 2...)
 // right inside the planning step.
 
+import { ScrollView } from "std-widgets.slint";
 import { Theme, Card, Overline, InfoTip, TipArea } from "widgets.slint";
 import { Planner, PlannerBassComp } from "planner_api.slint";
+import { CollapsibleHeader } from "planner_utils.slint";
 import { PlotViewReset } from "plot_probe.slint";
 import { PlannerBassChart } from "planner_bass_chart.slint";
 
@@ -45,7 +47,7 @@ component ViewChip inherits Rectangle {
 
         Text {
             text: root.label;
-            font-size: 9.5px;
+            font-size: 10.5px;
             font-weight: root.active ? 750 : 600;
             color: root.active
                 ? (root.dot-color != transparent ? Theme.text : Theme.accent)
@@ -63,28 +65,27 @@ component ViewChip inherits Rectangle {
 }
 
 export component PlannerBassCard inherits Card {
+    in-out property <bool> collapsed: false;
+
     VerticalLayout {
         padding: 13px;
         spacing: 8px;
 
-        // Header row
+        // Header row (collapsible)
         HorizontalLayout {
-            spacing: 6px;
-            Overline {
-                text: "BASS AT YOUR SEAT";
-                vertical-alignment: center;
+            spacing: 5px;
+            CollapsibleHeader {
+                horizontal-stretch: 1;
+                title: "BASS AT SEAT";
+                info-tip: "Predicted bass response (20–250 Hz) from room modes, boundaries, and treatment, scored against your Harman preference curve (±3 dB).\n\nClick to pin a frequency, drag horizontally to average a band, scroll Y-axis to zoom.";
+                badge: root.collapsed ? Planner.target-curve-label : "";
+                badge-color: Theme.green;
+                collapsed <=> root.collapsed;
             }
-            VerticalLayout {
-                alignment: center;
-                InfoTip {
-                    text: "Predicted bass response (20–250 Hz) from the room modes, boundary loading, and any acoustic treatment placed on the plan, scored against your Harman preference curve (dashed green line ±3 dB).\n\nMultiple seats: this curve is the weighted power average across the seats you chose (equal by default, or weighted under Options → Seats). The subtle shaded ribbon shows the min–max spread across those seats.\n\nPer-component view: switch between Sum (combined), All (every speaker/sub overlaid), or click an individual speaker/sub chip (L, R, Sub…) to inspect and tune it separately as you drag it on the plan.";
-                }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            if Planner.target-curve-label != "": VerticalLayout {
+            if !root.collapsed && Planner.target-curve-label != "": VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    height: 17px;
+                    height: 18px;
                     width: tc-lbl.preferred-width + 10px;
                     border-radius: 5px;
                     background: Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11);
@@ -92,7 +93,7 @@ export component PlannerBassCard inherits Card {
                     border-color: Theme.green.with-alpha(0.35);
                     tc-lbl := Text {
                         text: Planner.target-curve-label;
-                        font-size: 9.5px;
+                        font-size: 10px;
                         font-weight: 700;
                         color: Theme.green;
                         horizontal-alignment: center;
@@ -100,7 +101,7 @@ export component PlannerBassCard inherits Card {
                     }
                 }
             }
-            VerticalLayout {
+            if !root.collapsed: VerticalLayout {
                 alignment: center;
                 PlotViewReset {
                     modified: bass-chart.y-modified;
@@ -111,52 +112,36 @@ export component PlannerBassCard inherits Card {
             }
         }
 
-        // Per-component selector bar (Sum / All / L / R / Sub ...)
-        if Planner.bass-components.length >= 2: VerticalLayout {
-            spacing: 4px;
+        // Scrollable single-line chip strip (never clips or overflows on 5.2 / 7.2 systems).
+        if !root.collapsed && Planner.bass-components.length >= 2: chip-scroll := ScrollView {
+            height: 26px;
+            content-width: chip-row.preferred-width;
+            content-height: 22px;
 
-            HorizontalLayout {
+            chip-row := HorizontalLayout {
+                height: 22px;
                 spacing: 4px;
                 alignment: start;
 
                 ViewChip {
                     label: "Sum";
                     active: Planner.bass-view-mode == 0;
-                    tip: "Show the combined coherent bass response of all speakers and subwoofers together";
+                    tip: "Show combined coherent bass response of all speakers and subwoofers";
                     clicked => { Planner.bass-view-changed(0); }
                 }
 
                 ViewChip {
                     label: "All";
                     active: Planner.bass-view-mode == 1;
-                    tip: "Overlay every individual speaker and subwoofer curve behind the combined Sum (selecting a speaker on the plan emphasizes its curve)";
+                    tip: "Overlay every individual speaker and subwoofer curve behind the combined Sum";
                     clicked => { Planner.bass-view-changed(1); }
                 }
 
                 for comp[idx] in Planner.bass-components: ViewChip {
-                    visible: idx < 3;
-                    max-width: self.visible ? 120px : 0px;
                     label: comp.short-label;
                     dot-color: comp.color;
                     active: Planner.bass-view-mode == idx + 2;
-                    tip: "Inspect " + comp.label + " alone (" + comp.rough-text + ") with the combined Sum dashed behind it. Drag on the plan to tune live.";
-                    clicked => {
-                        Planner.bass-view-changed(Planner.bass-view-mode == idx + 2 ? 0 : idx + 2);
-                    }
-                }
-            }
-
-            if Planner.bass-components.length > 3: HorizontalLayout {
-                spacing: 4px;
-                alignment: start;
-
-                for comp[idx] in Planner.bass-components: ViewChip {
-                    visible: idx >= 3;
-                    max-width: self.visible ? 120px : 0px;
-                    label: comp.short-label;
-                    dot-color: comp.color;
-                    active: Planner.bass-view-mode == idx + 2;
-                    tip: "Inspect " + comp.label + " alone (" + comp.rough-text + ") with the combined Sum dashed behind it. Drag on the plan to tune live.";
+                    tip: "Inspect " + comp.label + " alone (" + comp.rough-text + ") with combined Sum dashed behind it.";
                     clicked => {
                         Planner.bass-view-changed(Planner.bass-view-mode == idx + 2 ? 0 : idx + 2);
                     }
@@ -164,11 +149,15 @@ export component PlannerBassCard inherits Card {
             }
         }
 
-        // Live bass-response chart (20–250 Hz, ±15 dB default, 1000 × 300 view box).
-        bass-chart := PlannerBassChart { }
+        // Live bass-response chart (kept mounted so Y-zoom persists across collapse).
+        bass-chart := PlannerBassChart {
+            visible: !root.collapsed;
+            height: root.collapsed ? 0px : 132px;
+            clip: true;
+        }
 
         // Caption + area-weighting info + legend
-        VerticalLayout {
+        if !root.collapsed: VerticalLayout {
             spacing: 3px;
 
             if Planner.curve-caption != "" || Planner.curve-ghost-commands != "": HorizontalLayout {

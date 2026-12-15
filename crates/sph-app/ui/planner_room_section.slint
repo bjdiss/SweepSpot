@@ -1,0 +1,508 @@
+// Room geometry section (dimensions, L/U floor shape, Flat/Sloped/Gable/Attic ceiling)
+// extracted from planner_controls.slint for modularity.
+
+import { Theme, Segmented, InfoTip, CeilingDiagram, RoomShapeDiagram } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { CollapsibleHeader, PlannerToggle, GlazingDrapes } from "planner_utils.slint";
+import { DimField } from "planner_control_parts.slint";
+import { PlannerBaySection } from "planner_bay_section.slint";
+
+export component PlannerRoomSection inherits VerticalLayout {
+    in-out property <bool> collapsed: false;
+    spacing: 8px;
+
+    property <string> shape-tag: Planner.shape-kind == 1
+        ? " · L"
+        : Planner.shape-kind == 2
+            ? (Planner.notch-count > 1 ? (" · " + Planner.notch-count + " Notches") : " · U")
+            : "";
+    property <string> bay-tag: Planner.has-bay
+        ? (Planner.bay-count > 1 ? (" · " + Planner.bay-count + " Bays") : " · Bay")
+        : "";
+    property <string> ceil-tag: Planner.ceiling-kind == 1 ? " · Slope" : Planner.ceiling-kind == 2 ? " · Gable" : Planner.ceiling-kind == 3 ? " · Attic" : "";
+
+    function commit-ceiling(kind: int, dir: int, high-text: string) {
+        Planner.ceiling-changed(kind, dir, high-text);
+    }
+
+    function commit-shape(kind: int, orient: int, cw-text: string, cl-text: string) {
+        Planner.shape-changed(kind, orient, cw-text, cl-text);
+    }
+
+    CollapsibleHeader {
+        title: "ROOM";
+        info-tip: "Inside dimensions: width (left to right), length (front to back), floor shape (Rectangle, L-shape, or U-shape) and ceiling profile (Flat, Sloped, Gable, or Attic). Type values + Enter, or drag outer/inner walls on the plan.";
+        badge: root.collapsed ? (Planner.room-w-text + " × " + Planner.room-l-text + root.shape-tag + root.bay-tag + root.ceil-tag) : "";
+        collapsed <=> root.collapsed;
+    }
+
+    if !root.collapsed: VerticalLayout {
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            w-field := DimField {
+                horizontal-stretch: 1;
+                label: "WIDTH";
+                tip: "Inside distance from left wall to right wall (Enter to apply)";
+                value: Planner.room-w-text;
+                commit => { Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text); }
+            }
+            l-field := DimField {
+                horizontal-stretch: 1;
+                label: "LENGTH";
+                tip: "Inside distance from front wall to back wall (Enter to apply)";
+                value: Planner.room-l-text;
+                commit => { Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text); }
+            }
+            if Planner.ceiling-kind == 0: DimField {
+                horizontal-stretch: 1;
+                label: "HEIGHT";
+                tip: "Floor-to-ceiling height (Enter to apply)";
+                value: Planner.room-h-text;
+                commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
+            }
+        }
+
+        Segmented {
+            small: true;
+            controlled: true;
+            items: ["Rect", "L-Shape", "U-Shape"];
+            tips: [
+                "Standard rectangular room",
+                "L-shaped room: exact 2D finite-element room modes and non-convex 3D ray tracing",
+                "U-shaped room: exact 2D finite-element room modes and non-convex 3D ray tracing"
+            ];
+            current: Planner.shape-kind;
+            changed(i) => {
+                root.commit-shape(i, Planner.shape-orient, Planner.cut-w-text, Planner.cut-l-text);
+            }
+        }
+
+        if Planner.shape-kind != 0: shape-card := Rectangle {
+            border-radius: 9px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            private property <bool> cw-active;
+            private property <bool> cl-active;
+            private property <bool> off-active;
+            property <int> active-part:
+                self.cw-active ? 1
+                : self.cl-active ? 2
+                : self.off-active ? 3
+                : 0;
+            property <float> main-w: Math.max(0.5, Planner.main-x1 - Planner.main-x0);
+            property <float> main-l: Math.max(0.5, Planner.main-y1 - Planner.main-y0);
+            property <string> wall-name: Planner.shape-orient == 0 ? "Front"
+                : Planner.shape-orient == 1 ? "Back"
+                : Planner.shape-orient == 2 ? "Left"
+                : "Right";
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 7px;
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    Text {
+                        text: Planner.shape-kind == 1
+                            ? "L-SHAPE FLOOR"
+                            : Planner.notch-count > 1
+                                ? ("WALL NOTCHES (" + Planner.notch-count + ")")
+                                : "U-SHAPE FLOOR";
+                        font-size: 10px;
+                        font-weight: 800;
+                        letter-spacing: 0.5px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        InfoTip {
+                            text: Planner.shape-kind == 1
+                                ? "1. Enter outer Width & Length above.\n2. Click any corner on the diagram to pick the missing corner.\n3. Enter Cut Width / Length or drag the inner corner on the floor plan."
+                                : "1. Enter outer Width & Length above.\n2. Pick any wall (Front, Back, Left, Right) and toggle a notch on it — up to one per wall.\n3. Enter Notch Width, Depth, and Offset, or drag the handles on the plan.";
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if Planner.shape-area-label != "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 17px;
+                            width: shp-area.preferred-width + 10px;
+                            border-radius: 5px;
+                            background: Theme.accent-soft;
+                            border-width: 1px;
+                            border-color: Theme.accent.with-alpha(0.35);
+                            shp-area := Text {
+                                text: Planner.shape-area-label;
+                                font-size: 10px;
+                                font-weight: 750;
+                                color: Theme.accent;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                RoomShapeDiagram {
+                    shape-kind: Planner.shape-kind;
+                    shape-orient: Planner.shape-orient;
+                    room-w: shape-card.main-w;
+                    room-l: shape-card.main-l;
+                    cut-x0: (Planner.cut-x0 - Planner.main-x0) / shape-card.main-w;
+                    cut-y0: (Planner.cut-y0 - Planner.main-y0) / shape-card.main-l;
+                    cut-x1: (Planner.cut-x1 - Planner.main-x0) / shape-card.main-w;
+                    cut-y1: (Planner.cut-y1 - Planner.main-y0) / shape-card.main-l;
+                    cutouts: Planner.diagram-cutouts;
+                    active-walls: Planner.notch-walls;
+                    active-cutout: Planner.shape-kind == 1 || Planner.active-notch-enabled;
+                    cut-w-label: Planner.cut-w-text;
+                    cut-l-label: Planner.cut-l-text;
+                    highlight: shape-card.active-part;
+                    orient-picked(o) => {
+                        if (Planner.shape-kind == 1) {
+                            root.commit-shape(1, o, Planner.cut-w-text, Planner.cut-l-text);
+                        } else {
+                            Planner.notch-wall-selected(o);
+                        }
+                    }
+                }
+
+                if Planner.shape-kind == 1: HorizontalLayout {
+                    spacing: 5px;
+                    l-cw := DimField {
+                        horizontal-stretch: 1;
+                        label: "CUT W";
+                        dot-color: Theme.amber;
+                        tip: "Width of the missing corner along room width (Enter to apply, or drag inner corner)";
+                        value: Planner.cut-w-text;
+                        active-changed(a) => { shape-card.cw-active = a; }
+                        commit => {
+                            root.commit-shape(1, Planner.shape-orient, self.text, l-cl.text);
+                        }
+                    }
+                    l-cl := DimField {
+                        horizontal-stretch: 1;
+                        label: "CUT L";
+                        dot-color: Theme.accent;
+                        tip: "Length of the missing corner along room length (Enter to apply, or drag inner corner)";
+                        value: Planner.cut-l-text;
+                        active-changed(a) => { shape-card.cl-active = a; }
+                        commit => {
+                            root.commit-shape(1, Planner.shape-orient, l-cw.text, self.text);
+                        }
+                    }
+                }
+
+                if Planner.shape-kind == 1: VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: "CUTOUT CORNER";
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 0.4px;
+                        color: Theme.muted;
+                    }
+                    Segmented {
+                        small: true;
+                        controlled: true;
+                        items: ["FL", "FR", "BL", "BR"];
+                        tips: ["Cut out Front-left corner", "Cut out Front-right corner", "Cut out Back-left corner", "Cut out Back-right corner"];
+                        current: Planner.shape-orient;
+                        changed(i) => { root.commit-shape(1, i, Planner.cut-w-text, Planner.cut-l-text); }
+                    }
+                }
+
+                if Planner.shape-kind == 2: VerticalLayout {
+                    spacing: 5px;
+                    Text {
+                        text: "NOTCH ON WALL";
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 0.4px;
+                        color: Theme.muted;
+                    }
+                    Segmented {
+                        small: true;
+                        controlled: true;
+                        items: [
+                            Planner.notch-walls[0] ? "Front •" : "Front",
+                            Planner.notch-walls[1] ? "Back •" : "Back",
+                            Planner.notch-walls[2] ? "Left •" : "Left",
+                            Planner.notch-walls[3] ? "Right •" : "Right",
+                        ];
+                        tips: [
+                            "Select Front wall (• indicates an active notch)",
+                            "Select Back wall (• indicates an active notch)",
+                            "Select Left wall (• indicates an active notch)",
+                            "Select Right wall (• indicates an active notch)",
+                        ];
+                        current: Planner.shape-orient;
+                        changed(i) => { Planner.notch-wall-selected(i); }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Notch on " + shape-card.wall-name + " wall";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        PlannerToggle {
+                            checked: Planner.active-notch-enabled;
+                            self-toggle: false;
+                            tip: Planner.active-notch-enabled
+                                ? "Remove the notch from the " + shape-card.wall-name + " wall"
+                                : "Add a recessed notch to the " + shape-card.wall-name + " wall (up to one per wall)";
+                            toggled => { Planner.notch-wall-toggled(Planner.shape-orient, !Planner.active-notch-enabled); }
+                        }
+                    }
+                }
+
+                if Planner.shape-kind == 2 && Planner.active-notch-enabled: HorizontalLayout {
+                    spacing: 5px;
+                    u-cw := DimField {
+                        horizontal-stretch: 1;
+                        label: "NOTCH W";
+                        dot-color: Theme.amber;
+                        tip: "Width of the recessed notch parallel to its wall (Enter to apply, or drag notch wall)";
+                        value: Planner.cut-w-text;
+                        active-changed(a) => { shape-card.cw-active = a; }
+                        commit => {
+                            root.commit-shape(2, Planner.shape-orient, self.text, u-cl.text);
+                        }
+                    }
+                    u-cl := DimField {
+                        horizontal-stretch: 1;
+                        label: "NOTCH D";
+                        dot-color: Theme.accent;
+                        tip: "Depth the recessed notch cuts into the room (Enter to apply, or drag notch wall)";
+                        value: Planner.cut-l-text;
+                        active-changed(a) => { shape-card.cl-active = a; }
+                        commit => {
+                            root.commit-shape(2, Planner.shape-orient, u-cw.text, self.text);
+                        }
+                    }
+                    DimField {
+                        horizontal-stretch: 1;
+                        label: "OFFSET";
+                        dot-color: Theme.violet;
+                        tip: "Slide the notch along its wall from centre: + toward right (front/back wall) or back (side wall); 0 centres it (Enter to apply, or drag violet handle)";
+                        value: Planner.cut-offset-text;
+                        active-changed(a) => { shape-card.off-active = a; }
+                        commit => {
+                            Planner.notch-offset-entered(self.text);
+                        }
+                    }
+                }
+
+                if Planner.shape-hint != "": Text {
+                    text: Planner.shape-hint;
+                    font-size: 10.5px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+
+        PlannerBaySection {}
+
+        Segmented {
+            small: true;
+            controlled: true;
+            items: ["Flat", "Sloped", "Gable", "Attic"];
+            tips: [
+                "Flat horizontal ceiling",
+                "Single-slope (shed) ceiling rising from one wall to the opposite wall",
+                "Symmetric gable (cathedral) ceiling rising from two walls to a centre ridge",
+                "Double gable / attic ceiling: slopes inward from all four walls to a flat centre roof"
+            ];
+            current: Planner.ceiling-kind;
+            changed(i) => {
+                root.commit-ceiling(i, Planner.ceiling-dir, Planner.room-h-high-text);
+            }
+        }
+
+        if Planner.ceiling-kind != 0: ceiling-card := Rectangle {
+            border-radius: 9px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            private property <bool> ang-active;
+            private property <bool> run-active;
+            property <int> active-part:
+                (lo-h-field.editing || lo-h-field.hovered) ? 1
+                : (hi-h-field.editing || hi-h-field.hovered) ? 2
+                : self.ang-active ? 3
+                : self.run-active ? 4
+                : 0;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 7px;
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    Text {
+                        text: Planner.ceiling-kind == 1 ? "SLOPE PROFILE"
+                            : Planner.ceiling-kind == 2 ? "GABLE PROFILE"
+                            : "ATTIC (4-WAY GABLE)";
+                        font-size: 10px;
+                        font-weight: 800;
+                        letter-spacing: 0.5px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        InfoTip {
+                            text: Planner.ceiling-kind == 1
+                                ? "Measure low wall (amber) and high wall (blue), or low wall + roof pitch angle."
+                                : Planner.ceiling-kind == 2
+                                    ? "Measure eave wall (amber) and centre ridge peak (blue), or eave wall + pitch angle."
+                                    : "Enter knee-wall height (amber), flat centre height (blue), and pitch angle or slope run.";
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if Planner.ceiling-angle-label != "": Rectangle {
+                        height: 17px;
+                        width: hdr-ang.preferred-width + 10px;
+                        border-radius: 5px;
+                        background: Theme.green.with-alpha(Theme.dark ? 0.18 : 0.12);
+                        border-width: 1px;
+                        border-color: Theme.green.with-alpha(0.35);
+                        hdr-ang := Text {
+                            text: Planner.ceiling-angle-label;
+                            font-size: 10px;
+                            font-weight: 750;
+                            color: Theme.green;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                CeilingDiagram {
+                    ceiling-kind: Planner.ceiling-kind;
+                    ceiling-dir: Planner.ceiling-dir;
+                    low-h: Planner.room-h;
+                    high-h: Planner.room-h-high;
+                    flat-frac: Planner.ceiling-flat-frac;
+                    low-label: Planner.ceiling-low-label;
+                    high-label: Planner.ceiling-high-label;
+                    angle-label: Planner.ceiling-angle-label;
+                    run-label: Planner.ceiling-run-text;
+                    span-label: Planner.ceiling-span-label;
+                    highlight: ceiling-card.active-part;
+                }
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    lo-h-field := DimField {
+                        horizontal-stretch: 1;
+                        label: Planner.ceiling-kind == 1 ? "LOW" : "WALL";
+                        dot-color: Theme.amber;
+                        tip: Planner.ceiling-low-wall-tip;
+                        value: Planner.room-h-text;
+                        commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
+                    }
+                    hi-h-field := DimField {
+                        horizontal-stretch: 1;
+                        label: Planner.ceiling-kind == 1 ? "HIGH"
+                            : Planner.ceiling-kind == 2 ? "PEAK" : "FLAT TOP";
+                        dot-color: Theme.accent;
+                        tip: Planner.ceiling-high-wall-tip;
+                        value: Planner.room-h-high-text;
+                        commit => { root.commit-ceiling(Planner.ceiling-kind, Planner.ceiling-dir, self.text); }
+                    }
+                    if Planner.ceiling-kind != 3: DimField {
+                        horizontal-stretch: 1;
+                        label: "ANGLE";
+                        dot-color: Theme.green;
+                        unit-override: "°";
+                        tip: Planner.ceiling-pitch-tip;
+                        value: Planner.ceiling-angle-text;
+                        active-changed(a) => { ceiling-card.ang-active = a; }
+                        commit => { Planner.ceiling-angle-entered(self.text); }
+                    }
+                }
+
+                if Planner.ceiling-kind == 3: HorizontalLayout {
+                    spacing: 5px;
+                    DimField {
+                        horizontal-stretch: 1;
+                        label: "ANGLE";
+                        dot-color: Theme.green;
+                        unit-override: "°";
+                        tip: Planner.ceiling-pitch-tip;
+                        value: Planner.ceiling-angle-text;
+                        active-changed(a) => { ceiling-card.ang-active = a; }
+                        commit => { Planner.ceiling-angle-entered(self.text); }
+                    }
+                    DimField {
+                        horizontal-stretch: 1;
+                        label: "SLOPE RUN";
+                        dot-color: Theme.violet;
+                        tip: "Horizontal distance from each outer wall to where the flat centre ceiling begins (synced with Angle).";
+                        value: Planner.ceiling-run-text;
+                        active-changed(a) => { ceiling-card.run-active = a; }
+                        commit => { Planner.ceiling-run-entered(self.text); }
+                    }
+                }
+
+                if Planner.ceiling-measure-hint != "": Text {
+                    text: Planner.ceiling-measure-hint;
+                    font-size: 10.5px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+
+                if Planner.ceiling-kind == 1: VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: "SLOPES UP TOWARD";
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 0.4px;
+                        color: Theme.muted;
+                    }
+                    Segmented {
+                        small: true;
+                        controlled: true;
+                        items: ["Front", "Back", "Left", "Right"];
+                        tips: ["Highest at Front wall", "Highest at Back wall", "Highest at Left wall", "Highest at Right wall"];
+                        current: Planner.ceiling-dir;
+                        changed(i) => { root.commit-ceiling(1, i, Planner.room-h-high-text); }
+                    }
+                }
+
+                if Planner.ceiling-kind == 2: VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: "RIDGE RUNS";
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 0.4px;
+                        color: Theme.muted;
+                    }
+                    Segmented {
+                        small: true;
+                        controlled: true;
+                        items: ["Front–Back", "Left–Right"];
+                        tips: ["Ridge runs front-to-back", "Ridge runs left-to-right"];
+                        current: Planner.ceiling-dir;
+                        changed(i) => { root.commit-ceiling(2, i, Planner.room-h-high-text); }
+                    }
+                }
+            }
+        }
+    }
+}

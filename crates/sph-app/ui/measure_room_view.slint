@@ -1,0 +1,395 @@
+// Measurement-calibrated Room acoustics & bass map view inside the Results pane.
+
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { LegendItem } from "plot.slint";
+import { Theme, Card, Overline, Badge, ElideText, Segmented, GhostButton, InfoTip, TipArea } from "widgets.slint";
+import { RoomPlaceChip } from "app_types.slint";
+import { CheckToggle } from "measure_widgets.slint";
+
+export component MeasurementRoomView inherits HorizontalLayout {
+    in property <image> room-image;
+    in property <float> room-aspect: 0.75;
+    in property <string> room-summary;
+    in property <bool> room-entered;
+    in property <bool> room-has-ceiling-slope;
+    in property <string> room-ceiling-badge;
+    in-out property <bool> room-show-ceiling: true;
+    in property <[RoomPlaceChip]> place-chips;
+    in-out property <int> place-index: -1;
+    in property <[string]> map-options;
+    in-out property <int> map-index;
+    in property <string> room-fit-label;
+    in property <int> room-fit-kind; // 0 none, 1 good (green), 2 rough (amber), 3 weak (red)
+    in property <string> room-move-title;
+    in property <string> room-move-detail;
+    in property <string> room-text;
+    in property <bool> room-busy;
+    in property <[LegendItem]> room-legend;
+    callback import-planner-room();
+    callback open-room-planner();
+    callback room-show-ceiling-toggled(bool);
+    callback room-clicked(float, float);
+    callback place-changed(int);
+    callback map-changed(int);
+    spacing: 14px;
+
+    // Left: top-down bass prediction map.
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 6px;
+        area := Rectangle {
+            vertical-stretch: 1;
+            min-height: 150px;
+            min-width: 160px;
+            property <length> iw: Math.min(self.width, (self.height - 16px) * root.room-aspect);
+            property <length> ih: self.iw / root.room-aspect;
+            Text {
+                x: (parent.width - parent.iw) / 2;
+                y: 0px;
+                width: parent.iw;
+                height: 14px;
+                text: "FRONT WALL";
+                font-size: 9.5px;
+                font-weight: 800;
+                letter-spacing: 1px;
+                color: Theme.faint;
+                horizontal-alignment: center;
+            }
+            img := Image {
+                x: (parent.width - parent.iw) / 2;
+                y: 16px;
+                width: parent.iw;
+                height: parent.ih;
+                source: root.room-image;
+                image-fit: fill;
+                TouchArea {
+                    mouse-cursor: root.place-index >= 0 ? crosshair : default;
+                    clicked => {
+                        if (root.place-index >= 0) {
+                            root.room-clicked(self.mouse-x / self.width, self.mouse-y / self.height);
+                        }
+                    }
+                }
+            }
+            if root.room-has-ceiling-slope: Rectangle {
+                x: img.x + img.width - self.width - 6px;
+                y: img.y + 6px;
+                width: rv-sl-row.preferred-width;
+                height: 22px;
+                border-radius: 6px;
+                background: root.room-show-ceiling ? Theme.card.with-alpha(0.94) : Theme.sunken.with-alpha(0.90);
+                border-width: 1px;
+                border-color: root.room-show-ceiling ? Theme.accent.with-alpha(0.70) : Theme.line-strong;
+                rv-sl-row := HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    spacing: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: root.room-show-ceiling ? Theme.accent : Theme.faint;
+                        }
+                    }
+                    Text {
+                        text: root.room-ceiling-badge;
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: root.room-show-ceiling ? Theme.accent : Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+                TipArea {
+                    tip: root.room-show-ceiling
+                        ? "Hide ceiling slope contours on the room map"
+                        : "Show ceiling slope contours on the room map";
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.room-show-ceiling = !root.room-show-ceiling;
+                        root.room-show-ceiling-toggled(root.room-show-ceiling);
+                    }
+                }
+            }
+            if root.room-busy: Rectangle {
+                x: img.x + 8px;
+                y: img.y + 8px;
+                width: busy-text.preferred-width + 16px;
+                height: 24px;
+                border-radius: 12px;
+                background: Theme.card.with-alpha(0.92);
+                busy-text := Text {
+                    text: "Fitting room model…";
+                    font-size: 11.5px;
+                    color: Theme.text;
+                }
+            }
+            if root.place-index >= 0: Rectangle {
+                x: img.x + 8px;
+                y: img.y + img.height - 30px;
+                width: pl-hint.preferred-width + 16px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.accent-fill.with-alpha(0.92);
+                pl-hint := Text {
+                    text: "Click on the map to move marker";
+                    font-size: 10.5px;
+                    font-weight: 650;
+                    color: white;
+                }
+            }
+        }
+        // Clear color scale bar beneath the map.
+        HorizontalLayout {
+            alignment: center;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 10px; height: 10px; border-radius: 3px; background: Theme.green.with-alpha(0.75); }
+                }
+                Text { text: "Smoother bass"; font-size: 10.5px; color: Theme.muted; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 10px; height: 10px; border-radius: 3px; background: Theme.red.with-alpha(0.75); }
+                }
+                Text { text: "Rougher bass"; font-size: 10.5px; color: Theme.muted; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 10px; height: 10px; border-radius: 5px; border-width: 1.5px; border-color: Theme.text; background: transparent; }
+                }
+                Text { text: "Suggested spot"; font-size: 10.5px; color: Theme.muted; vertical-alignment: center; }
+            }
+        }
+    }
+
+    // Right: clean advisor & 1-click planner sync.
+    side := ScrollView {
+        width: 268px;
+        content-width: self.visible-width;
+        content-height: side-col.preferred-height;
+        side-col := VerticalLayout {
+            width: side.visible-width - 10px;
+            spacing: 10px;
+            alignment: start;
+
+            // ---- Room layout (synced from Room Planner) ----
+            Rectangle {
+                border-radius: 9px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: root.room-entered ? Theme.line : Theme.accent.with-alpha(0.5);
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 7px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Overline { text: "ROOM LAYOUT"; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            InfoTip {
+                                text: "Copies your room dimensions, L/U shape, ceiling slope, seat and speakers from the Room Planner in one click, then fits the acoustic model to this microphone measurement to predict where to move a speaker next.";
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Text {
+                        text: root.room-entered
+                            ? root.room-summary
+                            : "No room layout linked to this session yet. Copy your room from the Room Planner in one click.";
+                        font-size: 11.5px;
+                        color: root.room-entered ? Theme.text : Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        // Primary 1-click Copy from Room Planner button.
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            border-radius: 7px;
+                            background: !root.room-entered
+                                ? (imp-touch.has-hover ? Theme.accent-fill.darker(0.08) : Theme.accent-fill)
+                                : (imp-touch.has-hover ? Theme.card-hover : Theme.card);
+                            border-width: root.room-entered ? 1px : 0px;
+                            border-color: Theme.line-strong;
+                            Text {
+                                text: root.room-entered ? "Sync from Room Planner" : "Copy from Room Planner";
+                                font-size: 11.5px;
+                                font-weight: 700;
+                                color: !root.room-entered ? white : Theme.accent;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            imp-touch := TipArea {
+                                tip: "Copy room size, shape, ceiling, seat and speakers from the Room Planner tab";
+                                mouse-cursor: pointer;
+                                clicked => { root.import-planner-room(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            GhostButton {
+                                text: "Edit…";
+                                tip: "Open Room Planner to edit room shape, ceiling, or furniture";
+                                clicked => { root.open-room-planner(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Predict moving ----
+            if root.room-entered && root.map-options.length > 0: VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Predict moving";
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.room-fit-label != "": VerticalLayout {
+                        alignment: center;
+                        Badge {
+                            text: root.room-fit-label;
+                            tint: root.room-fit-kind == 1 ? Theme.green : root.room-fit-kind == 2 ? Theme.amber : Theme.red;
+                        }
+                    }
+                }
+                ComboBox {
+                    model: root.map-options;
+                    current-index <=> root.map-index;
+                    selected => { root.map-changed(self.current-index); }
+                }
+            }
+
+            // ---- Suggested next move callout ----
+            if root.room-move-title != "": Rectangle {
+                border-radius: 9px;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.45);
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+                    Text {
+                        text: root.room-move-title;
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if root.room-move-detail != "": Text {
+                        text: root.room-move-detail;
+                        font-size: 11px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.room-text != "": Text {
+                text: root.room-text;
+                font-size: 11px;
+                wrap: word-wrap;
+                color: Theme.muted;
+            }
+
+            // ---- Optional marker nudge on map ----
+            if root.room-entered && root.place-chips.length > 0: VerticalLayout {
+                spacing: 5px;
+                Text {
+                    text: "Adjust measured position on map";
+                    font-size: 11px;
+                    color: Theme.muted;
+                }
+                Rectangle {
+                    height: Math.ceil(root.place-chips.length / 3) * 28px - 4px;
+                    for pc[k] in root.place-chips: Rectangle {
+                        x: Math.mod(k, 3) * (parent.width / 3);
+                        y: Math.floor(k / 3) * 28px;
+                        width: parent.width / 3 - 4px;
+                        height: 24px;
+                        border-radius: 12px;
+                        property <bool> active: root.place-index == pc.index;
+                        background: self.active ? Theme.accent-soft : (pt.has-hover ? Theme.card-hover : Theme.card);
+                        border-width: 1px;
+                        border-color: self.active ? Theme.accent : Theme.line-strong;
+                        HorizontalLayout {
+                            padding-left: 7px;
+                            padding-right: 7px;
+                            spacing: 4px;
+                            alignment: center;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: pc.color;
+                                }
+                            }
+                            Text {
+                                text: pc.label;
+                                font-size: 10.5px;
+                                font-weight: active ? 700 : 500;
+                                color: active ? Theme.accent : Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        pt := TipArea {
+                            tip: active
+                                ? "Click the room map to place " + pc.label + " (click again to cancel)"
+                                : "Click then pick where " + pc.label + " sits on the room map";
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.place-changed(active ? -1 : pc.index);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Legend / Stereo angle ----
+            for l in root.room-legend: HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: l.color;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    ElideText {
+                        text: l.label;
+                        tip: l.tip != "" ? l.tip : l.label;
+                        always-tip: l.tip != "";
+                        font-size: 11px;
+                        text-color: Theme.muted;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The graph: Response / System / Ringing / Room tabs, their options, the plot(s) and notes.
+// It fills the bottom part of the results area, below the scores, and never scrolls away.

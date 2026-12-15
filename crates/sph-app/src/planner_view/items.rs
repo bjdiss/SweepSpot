@@ -1,0 +1,481 @@
+//! Canvas item builders, movement/interpolation, map orientation, and score rows.
+
+use super::*;
+
+/// Ease-out cubic interpolation curve (`0..=1` → `0..=1`).
+pub(super) fn ease_out_cubic(t: f64) -> f64 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
+
+/// Linearly interpolate seat and speaker positions between two layouts with matching speakers.
+pub(super) fn lerp_layout(from: &Layout, to: &Layout, t: f64) -> Layout {
+    let mut out = to.clone();
+    let mix = |a: f64, b: f64| a + (b - a) * t;
+    out.seat = Point3::new(mix(from.seat.x, to.seat.x), mix(from.seat.y, to.seat.y), mix(from.seat.z, to.seat.z));
+    for (sp, (a, b)) in out.speakers.iter_mut().zip(from.speakers.iter().zip(&to.speakers)) {
+        sp.pos = Point3::new(mix(a.pos.x, b.pos.x), mix(a.pos.y, b.pos.y), mix(a.pos.z, b.pos.z));
+    }
+    out
+}
+
+/// Clamp `(x, y)` inside `room` with `WALL_MARGIN_M` from every outer or inner wall.
+pub(super) fn clamp_xy(room: RoomDims, x: f64, y: f64) -> (f64, f64) {
+    let p = room.clamp(Point3::new(x, y, 0.5 * room.max_height()), WALL_MARGIN_M);
+    (p.x, p.y)
+}
+
+/// Number of items on the plan: the seat, the speakers, then the objects.
+pub(super) fn item_count(layout: &Layout) -> usize {
+    1 + layout.speakers.len() + layout.objects.len()
+}
+
+/// The object behind item `item_idx`, if it is one.
+pub(super) fn object_index(layout: &Layout, item_idx: usize) -> Option<usize> {
+    item_idx.checked_sub(1 + layout.speakers.len()).filter(|&k| k < layout.objects.len())
+}
+
+/// Item index of object `k`.
+pub(super) fn object_item(layout: &Layout, k: usize) -> usize {
+    1 + layout.speakers.len() + k
+}
+
+/// Move item `item_idx` (0 = seat, >= 1 = speaker) to `(x, y)` and mirror its partner when
+/// enabled (about the mirror axis as it was before the move: through the seat along the way it
+/// faces, so a pair dragged behind or level with the seat stays symmetric).
+pub(super) fn apply_item_move(layout: &mut Layout, item_idx: usize, x: f64, y: f64, mirror_lock: bool) {
+    if let Some(k) = object_index(layout, item_idx) {
+        // An object: (x, y) is its centre; all of it stays inside the room.
+        let o = layout.objects[k];
+        let moved = RoomObject { x: x - 0.5 * o.w, y: y - 0.5 * o.d, ..o };
+        layout.objects[k] = moved.clamped(layout.room);
+        return;
+    }
+    if item_idx == 0 {
+        let (nx, ny) = clamp_xy(layout.room, x, y);
+        layout.seat.x = nx;
+        layout.seat.y = ny;
+        // Moving the seat can rotate auto-aimed speakers; pull any newly wall-clipping cabinet back inside.
+        let axis = layout.mirror_axis();
+        let room = layout.room;
+        let seat = layout.seat;
+        for sp in &mut layout.speakers {
+            sp.pos = clamp_speaker_pos(room, seat, axis, sp, 0.0);
+        }
+        return;
+    }
+    let sp_idx = item_idx - 1;
+    if sp_idx >= layout.speakers.len() {
+        return;
+    }
+    let axis = layout.mirror_axis();
+    let partner = if mirror_lock { layout.mirror_of(sp_idx) } else { None };
+    let mut probe = layout.speakers[sp_idx];
+    probe.pos.x = x;
+    probe.pos.y = y;
+    let clamped = clamp_speaker_pos(layout.room, layout.seat, axis, &probe, 0.0);
+    let mirrored = layout.mirror_point(clamped);
+    layout.speakers[sp_idx].pos.x = clamped.x;
+    layout.speakers[sp_idx].pos.y = clamped.y;
+    if let Some(partner) = partner {
+        let mut partner_probe = layout.speakers[partner];
+        partner_probe.pos.x = mirrored.x;
+        partner_probe.pos.y = mirrored.y;
+        let mc = clamp_speaker_pos(layout.room, layout.seat, axis, &partner_probe, 0.0);
+        layout.speakers[partner].pos.x = mc.x;
+        layout.speakers[partner].pos.y = mc.y;
+    }
+}
+
+/// The mirror axis clipped to the room `(x1, y1, x2, y2)`, the anchor the seat faces, and a
+/// label for it.
+pub(super) struct Orientation {
+    pub(super) axis: (f32, f32, f32, f32),
+    pub(super) anchor: Anchor,
+    pub(super) label: String,
+}
+
+pub(super) fn orientation_of(layout: &Layout) -> Orientation {
+    let room = layout.room;
+    let s = layout.seat;
+    let a = layout.mirror_axis();
+    // Distance from the seat to the nearest room wall (outer or inner) going along `u`.
+    let reach = |u: (f64, f64)| -> f64 { room.ray_hit_wall_2d(s.x, s.y, u.0, u.1).map_or(0.0, |(t, _)| t.max(0.0)) };
+    let fwd = reach(a);
+    let back = reach((-a.0, -a.1));
+    let anchor = layout.anchor();
+    let has_pair = layout.speakers.iter().any(|sp| sp.role == Role::Left)
+        && layout.speakers.iter().any(|sp| sp.role == Role::Right);
+    let label = if has_pair {
+        format!("Seat faces the speakers, toward the {}", anchor.name())
+    } else {
+        format!("Seat faces the {}", anchor.name())
+    };
+    Orientation {
+        axis: (
+            (s.x - a.0 * back) as f32,
+            (s.y - a.1 * back) as f32,
+            (s.x + a.0 * fwd) as f32,
+            (s.y + a.1 * fwd) as f32,
+        ),
+        anchor,
+        label,
+    }
+}
+
+/// Which `MapKind` corresponds to the current UI mode, selection, mirror lock and frequency.
+pub(super) fn effective_map_kind(
+    layout: &Layout,
+    map_mode: i32,
+    selected: Option<usize>,
+    mirror_lock: bool,
+    map_freq: f64,
+) -> Option<MapKind> {
+    match map_mode {
+        0 => Some(MapKind::Seat),
+        1 => {
+            let sp_idx = selected
+                .and_then(|s| s.checked_sub(1))
+                .filter(|&i| i < layout.speakers.len())
+                .or_else(|| layout.speakers.iter().position(|s| !s.role.is_sub()))
+                .or_else(|| (!layout.speakers.is_empty()).then_some(0))?;
+            Some(MapKind::Speaker { index: sp_idx, mirror: mirror_lock })
+        }
+        2 => Some(MapKind::Frequency { hz: map_freq.clamp(20.0, 200.0) }),
+        MAP_CLARITY => layout.speakers.iter().any(|s| !s.role.is_sub()).then_some(MapKind::Clarity),
+        _ => None,
+    }
+}
+
+/// Whether dragging `item_idx` invalidates a heatmap of `kind`.
+///
+/// The Seat map does not depend on where the seat sits, the Speaker map of speaker `i` does
+/// not depend on where `i` (or its mirrored partner) sits, and the Frequency map (pressure at
+/// ear height) does not depend on where the seat sits horizontally. Treatment, doors and
+/// windows change the bass damping, so every map depends on them.
+pub(super) fn heatmap_depends_on_item(kind: MapKind, item_idx: usize, layout: &Layout) -> bool {
+    if let Some(k) = object_index(layout, item_idx) {
+        if layout.objects.get(k).is_some_and(|o| o.kind.is_treatment() || o.kind.is_opening()) {
+            return true;
+        }
+        return !matches!(kind, MapKind::Frequency { .. });
+    }
+    match kind {
+        // The speakers aim at the seat, so everything counts.
+        MapKind::Clarity => true,
+        MapKind::Seat => item_idx != 0,
+        MapKind::Speaker { index, mirror } => {
+            if item_idx == 0 {
+                true
+            } else {
+                let sp = item_idx - 1;
+                sp != index && !(mirror && layout.mirror_of(index) == Some(sp))
+            }
+        }
+        MapKind::Frequency { .. } => {
+            if item_idx != 0 {
+                true
+            } else {
+                let has_sub = layout.speakers.iter().any(PlannedSpeaker::is_active_sub);
+                has_sub
+                    && (layout.sub_use_delay
+                        || layout.auto_align_subs
+                        || layout.auto_crossover
+                        || layout.speakers.iter().any(|s| s.is_active_sub() && s.sub_facing.is_none()))
+            }
+        }
+    }
+}
+
+pub(super) fn map_caption(kind: Option<MapKind>, layout: &Layout) -> String {
+    match kind {
+        None => String::new(),
+        Some(MapKind::Seat) => "Where you would sit best".to_string(),
+        Some(MapKind::Speaker { index, mirror }) => {
+            let name = speaker_name(&layout.speakers, index);
+            let subject = if name.starts_with("Subwoofer ") { name } else { format!("the {name}") };
+            let partner = mirror.then(|| layout.mirror_of(index)).flatten();
+            match partner.and_then(|p| layout.speakers.get(p)) {
+                Some(other) => format!("Where {subject} sounds best ({} follows, mirrored)", other.role.name()),
+                None => format!("Where {subject} sounds best"),
+            }
+        }
+        Some(MapKind::Frequency { hz }) => format!("Bass at {hz:.0} Hz: red = loud, blue = quiet"),
+        Some(MapKind::Clarity) => "Clarity if you sat here (C50, mids)".to_string(),
+    }
+}
+
+pub(super) fn item_locks(locks: &HashMap<usize, (bool, bool)>, idx: usize) -> (bool, bool) {
+    locks.get(&idx).copied().unwrap_or((false, false))
+}
+
+#[cfg(test)]
+pub(super) fn build_items(layout: &Layout, selected: Option<usize>) -> Vec<PlannerItem> {
+    let sel = selected.map(SelectionState::single).unwrap_or_default();
+    build_items_with_locks(layout, &sel, &HashMap::new())
+}
+
+pub(super) fn build_items_with_locks(
+    layout: &Layout,
+    selection: &SelectionState,
+    axis_locks: &HashMap<usize, (bool, bool)>,
+) -> Vec<PlannerItem> {
+    let mut items = Vec::with_capacity(1 + layout.speakers.len() + layout.objects.len());
+    let (seat_lx, seat_ly) = item_locks(axis_locks, 0);
+    items.push(PlannerItem {
+        kind: 0,
+        label: SharedString::default(),
+        name: if layout.seat_style.is_head() { "Head position" } else { "Listening seat" }.into(),
+        color: seat_color(),
+        x: layout.seat.x as f32,
+        y: layout.seat.y as f32,
+        angle: {
+            let f = layout.facing();
+            facing_angle_deg(0.0, 0.0, f.0, f.1)
+        },
+        selected: selection.contains(0),
+        mirrored: false,
+        pinned: layout.seat_pinned,
+        depth: 0.0,
+        width: 0.0,
+        disabled: false,
+        lock_x: seat_lx,
+        lock_y: seat_ly,
+        // Door and window fields: only read for doors and windows.
+        ..Default::default()
+    });
+    for (i, sp) in layout.speakers.iter().enumerate() {
+        let (lx, ly) = item_locks(axis_locks, i + 1);
+        let dir = layout.speaker_dir_xy(i);
+        items.push(PlannerItem {
+            kind: if sp.role.is_sub() { 2 } else { 1 },
+            label: sp.role.short().into(),
+            name: speaker_name(&layout.speakers, i).into(),
+            color: speaker_color(&layout.speakers, i),
+            x: sp.pos.x as f32,
+            y: sp.pos.y as f32,
+            angle: facing_angle_deg(0.0, 0.0, dir.0, dir.1),
+            selected: selection.contains(i + 1),
+            mirrored: layout.mirror_of(i).is_some(),
+            pinned: sp.pinned,
+            depth: sp.depth() as f32,
+            width: 0.0,
+            disabled: sp.disabled,
+            lock_x: lx,
+            lock_y: ly,
+            ..Default::default()
+        });
+    }
+    for (k, o) in layout.objects.iter().enumerate() {
+        let idx = object_item(layout, k);
+        let (lx, ly) = item_locks(axis_locks, idx);
+        let (cx, cy) = o.centre();
+        // A door's corner at its hinge (its own setting); everything else, the nearer corner.
+        let (right, bottom) = if o.kind == ObjectKind::Door {
+            sph_core::openings::door_hinge(layout.room, o)
+        } else {
+            (cx > layout.room.width * 0.5, cy > layout.room.length * 0.5)
+        };
+        let angle = match (right, bottom) {
+            (false, false) => 0.0,
+            (true, false) => 90.0,
+            (true, true) => 180.0,
+            (false, true) => 270.0,
+        };
+        let name = if o.disabled { format!("{} (disabled)", o.display_name()) } else { o.display_name() };
+        // Wall beyond each end of a door's doorway, for its folded leaves; off a wall, no limit.
+        let fold = sph_core::openings::wall_beyond_doorway(layout.room, o).unwrap_or((100.0, 100.0));
+        let color = if o.kind.is_treatment() {
+            Color::from_rgb_u8(16, 185, 129)
+        } else if o.kind == ObjectKind::Rug {
+            Color::from_rgb_u8(217, 119, 6)
+        } else {
+            Color::from_rgb_u8(100, 116, 139)
+        };
+        items.push(PlannerItem {
+            kind: match o.kind {
+                ObjectKind::Rug => 4,
+                ObjectKind::Door => 5,
+                ObjectKind::Soffit => 6,
+                ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 7,
+                ObjectKind::Window => 8,
+                _ => 3,
+            },
+            label: o.short_label().into(),
+            name: name.into(),
+            color,
+            x: cx as f32,
+            y: cy as f32,
+            angle,
+            selected: selection.contains(idx),
+            mirrored: false,
+            pinned: false,
+            depth: o.d as f32,
+            width: o.w as f32,
+            disabled: o.disabled,
+            open: o.kind == ObjectKind::Door && o.open,
+            side_wall: o.kind == ObjectKind::Door && sph_core::openings::leaf_on_side_wall(layout.room, o),
+            // Left, right, front, back as 0 to 3 (their order in `Wall`).
+            door_wall: match o.kind {
+                ObjectKind::Door => sph_core::openings::door_wall(layout.room, o),
+                ObjectKind::Window => sph_core::openings::window_wall(layout.room, o),
+                _ => None,
+            }
+            .map_or(-1, |w| w as i32),
+            double_door: o.kind == ObjectKind::Door && o.double_door,
+            fold_low: fold.0 as f32,
+            fold_high: fold.1 as f32,
+            double_glazed: o.window.double,
+            drapes: o.window.drapes as i32,
+            drapes_closed: o.window.drapes_closed,
+            lock_x: lx,
+            lock_y: ly,
+        });
+    }
+    items
+}
+
+/// What a door or window on a wall adds to the room's absorption over the wall it replaces, in
+/// words ("Compared with the wall it replaces, it adds as much absorption in the mids as 0.31 m²
+/// of open window, and 0.16 m² more at 125 Hz."); "" for anything else or one not on a wall.
+pub(super) fn opening_absorption_text(room: RoomDims, o: &RoomObject) -> String {
+    let area_text = |a: f64| {
+        if units::imperial() {
+            format!("{:.1} sq ft", a * 10.764)
+        } else {
+            format!("{a:.2} m²")
+        }
+    };
+    let Some(a) = sph_core::openings::opening_absorption(room, o) else { return String::new() };
+    let (mids, bass) = (0.5 * (a[2] + a[3]), a[0]);
+    let mids_text = if mids >= 0.005 {
+        format!("adds as much absorption in the mids as {} of open window", area_text(mids))
+    } else if mids <= -0.005 {
+        format!("reflects the mids a little better ({} less absorption)", area_text(-mids))
+    } else {
+        "absorbs the mids about the same".to_string()
+    };
+    let bass_text = if bass.abs() >= 0.005 {
+        format!(", and {} {} at 125 Hz", area_text(bass.abs()), if bass > 0.0 { "more" } else { "less" })
+    } else {
+        String::new()
+    };
+    format!("Compared with the wall it replaces, it {mids_text}{bass_text}.")
+}
+
+pub(super) fn pick_worst_boundary(boundaries: &[Boundary]) -> Option<&Boundary> {
+    // The deepest dip in the bass a main speaker puts into the room.
+    boundaries.iter().min_by(|a, b| a.dip_db.total_cmp(&b.dip_db))
+}
+
+pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerScore> {
+    let sc = &analysis.scores;
+    let mut rows = Vec::with_capacity(4);
+
+    let shelf = layout.bass_shelf_db.clamp(0.0, 10.0);
+    let band_label = if layout.speakers.iter().any(|s| s.role.is_sub()) { "30–200 Hz" } else { "50–200 Hz" };
+    rows.push(PlannerScore {
+        label: "Bass at seat".into(),
+        value: sc.bass.clamp(0.0, 100.0) as f32,
+        available: true,
+        detail: format!("±{:.1} dB vs +{shelf:.0} dB curve", sc.rough_db).into(),
+        tip: format!(
+            "How closely the predicted bass at the seat follows your Harman +{shelf:.0} dB preference curve over \
+             {band_label} (1/6-octave smoothed, after the room EQ you plan). Lower ±dB means smoother bass matching \
+             your preferred bass shelf."
+        )
+        .into(),
+    });
+
+    if layout.area > 0 {
+        let val = sc.consistency.unwrap_or(0.0);
+        let detail = if sc.consistency.is_some() {
+            let seats = if layout.area == 1 { "the 3 seats" } else { "the 5 seats" };
+            if val >= 80.0 {
+                format!("Even across {seats}")
+            } else if val >= 60.0 {
+                format!("Moderate shift across {seats}")
+            } else {
+                format!("Varies strongly across {seats}")
+            }
+        } else {
+            "Not available".to_string()
+        };
+        rows.push(PlannerScore {
+            label: "Seat-to-seat".into(),
+            value: val.clamp(0.0, 100.0) as f32,
+            available: sc.consistency.is_some(),
+            detail: detail.into(),
+            tip: "How much the bass differs from seat to seat: the spread of the response across the seats (Welti & Devantier's mean spatial variance). Higher is more even.".into(),
+        });
+    }
+
+    let image_detail = if sc.image.is_some() {
+        let mut parts = Vec::new();
+        let occ_reason = |by_object: Option<usize>| match by_object {
+            None => "wall".to_string(),
+            Some(k) => {
+                layout.objects.get(k).map_or_else(|| "furniture".to_string(), |o| o.display_name().to_lowercase())
+            }
+        };
+        let li = layout.speakers.iter().position(|s| s.role == Role::Left);
+        let ri = layout.speakers.iter().position(|s| s.role == Role::Right);
+        let l_occ = li.and_then(|i| analysis.occluded.iter().find(|o| o.speaker == i));
+        let r_occ = ri.and_then(|i| analysis.occluded.iter().find(|o| o.speaker == i));
+        match (l_occ, r_occ) {
+            (Some(lo), Some(ro)) => {
+                let lr = occ_reason(lo.by_object);
+                let rr = occ_reason(ro.by_object);
+                if lr == rr {
+                    parts.push(format!("Left and Right blocked by {lr}"));
+                } else {
+                    parts.push("Left and Right blocked".to_string());
+                }
+            }
+            (Some(lo), None) => parts.push(format!("Left blocked by {}", occ_reason(lo.by_object))),
+            (None, Some(ro)) => parts.push(format!("Right blocked by {}", occ_reason(ro.by_object))),
+            (None, None) => {}
+        }
+        if let Some(ang) = analysis.stereo_angle_deg {
+            parts.push(format!("{ang:.0}°"));
+        }
+        if l_occ.is_none() && r_occ.is_none() {
+            if let Some(diff) = analysis.distance_diff_m {
+                if diff < 0.005 {
+                    parts.push("equal distances".to_string());
+                } else {
+                    parts.push(format!("distances equal within {}", units::short(diff)));
+                }
+            }
+        }
+        parts.join(" · ")
+    } else {
+        "Add Left and Right speakers".to_string()
+    };
+    rows.push(PlannerScore {
+        label: "Stereo image".into(),
+        value: sc.image.unwrap_or(0.0).clamp(0.0, 100.0) as f32,
+        available: sc.image.is_some(),
+        detail: image_detail.into(),
+        tip: "Stereo angle at the seat (60° ideal, ITU-R BS.775), equal distances to the ears (±1 cm ideal), equal \
+              side-wall gaps, and clear line of sight to both speakers."
+            .into(),
+    });
+
+    let boundary_detail = match pick_worst_boundary(&analysis.boundaries) {
+        Some(b) => {
+            let floor = analysis.boundaries.iter().map(|b| b.floor_hz).fold(f64::INFINITY, f64::min);
+            format!("dip {} dB at {:.0} Hz · floor bounce {:.0} Hz", signed_db(b.dip_db), b.dip_hz, floor)
+        }
+        None => "No main speakers".to_string(),
+    };
+    rows.push(PlannerScore {
+        label: "Wall & floor bounce".into(),
+        value: sc.boundary.clamp(0.0, 100.0) as f32,
+        available: !analysis.boundaries.is_empty(),
+        detail: boundary_detail.into(),
+        tip: "Speaker-boundary interference (Allison effect): the floor and the two nearest walls reflect each woofer's output back at it and cancel it at some frequencies. Similar distances to the three stack the cancellations into one deep dip; different distances spread it out. The floor bounce on the way to your ears counts for a quarter.".into(),
+    });
+
+    rows
+}

@@ -1,0 +1,158 @@
+// Three-column Measure workspace with hands-free keyboard shortcuts.
+
+import { MeasureUi } from "measure_api.slint";
+import { SetupColumn } from "measure_setup_col.slint";
+import { PositionsColumn } from "measure_positions_col.slint";
+import { ResultsColumn } from "measure_results_col.slint";
+
+export component MeasureWorkspace inherits Rectangle {
+    in property <int> app-mode: 1;
+    property <bool> compact: root.width < 1360px;
+    property <length> setup-w: root.compact ? 296px : 318px;
+    property <length> positions-w: root.compact ? 256px : 300px;
+
+    public function scroll-positions-to(i: int) {
+        pos-col.scroll-positions-to(i);
+    }
+    public function focus-shortcuts() {
+        measure-focus.focus();
+    }
+
+    measure-focus := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        visible: root.app-mode == 1;
+        enabled: root.app-mode == 1;
+
+        key-pressed(event) => {
+            if (root.app-mode != 1) {
+                return reject;
+            }
+            if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
+                return reject;
+            }
+            if (event.text == " ") {
+                if (MeasureUi.measuring || MeasureUi.countdown-remaining > 0) {
+                    MeasureUi.cancel();
+                } else if (MeasureUi.noise-playing) {
+                    MeasureUi.check-level();
+                } else if (!MeasureUi.busy) {
+                    MeasureUi.measure();
+                }
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                if (MeasureUi.measuring || MeasureUi.countdown-remaining > 0) {
+                    MeasureUi.cancel();
+                    return accept;
+                }
+                if (MeasureUi.noise-playing) {
+                    MeasureUi.check-level();
+                    return accept;
+                }
+                if (MeasureUi.stereo-sub-pending && !MeasureUi.busy) {
+                    MeasureUi.cancel-stereo-sub-pass();
+                    return accept;
+                }
+                if (MeasureUi.place-index >= 0) {
+                    MeasureUi.place-changed(-1);
+                    return accept;
+                }
+                if (MeasureUi.compare-active) {
+                    MeasureUi.clear-compare();
+                    return accept;
+                }
+                return reject;
+            }
+            if (!MeasureUi.busy && !MeasureUi.measuring) {
+                if (event.text == "0" || event.text == ")") {
+                    MeasureUi.moved-shortcut(0, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "1" || event.text == "!") {
+                    MeasureUi.moved-shortcut(1, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "2" || event.text == "@") {
+                    MeasureUi.moved-shortcut(2, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "3" || event.text == "#") {
+                    MeasureUi.moved-shortcut(3, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "4" || event.text == "$") {
+                    MeasureUi.moved-shortcut(4, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "5" || event.text == "%") {
+                    MeasureUi.moved-shortcut(5, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "6" || event.text == "^") {
+                    MeasureUi.moved-shortcut(6, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "7" || event.text == "&") {
+                    MeasureUi.moved-shortcut(7, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "8" || event.text == "*") {
+                    MeasureUi.moved-shortcut(8, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "9" || event.text == "(") {
+                    MeasureUi.moved-shortcut(9, event.modifiers.shift);
+                    return accept;
+                } else if (event.text == "n" || event.text == "N") {
+                    MeasureUi.pending-note-focus-request += 1;
+                    return accept;
+                } else if ((event.text == "r" || event.text == "R") && MeasureUi.can-repeat && !MeasureUi.noise-playing) {
+                    MeasureUi.repeat-position();
+                    return accept;
+                } else if ((event.text == "t" || event.text == "T") && !MeasureUi.reanalysing && MeasureUi.speakers.length > 0) {
+                    MeasureUi.check-level();
+                    return accept;
+                } else if ((event.text == "h" || event.text == "H") && MeasureUi.selected-position >= 0 && MeasureUi.selected-position < MeasureUi.positions.length) {
+                    MeasureUi.stash-position(MeasureUi.positions[MeasureUi.selected-position].id);
+                    return accept;
+                }
+            }
+            if (event.text == Key.UpArrow || event.text == "k" || event.text == "K") {
+                MeasureUi.step-position(-1);
+                return accept;
+            } else if (event.text == Key.DownArrow || event.text == "j" || event.text == "J") {
+                MeasureUi.step-position(1);
+                return accept;
+            } else if ((event.text == "c" || event.text == "C") && MeasureUi.selected-position >= 0 && MeasureUi.selected-position < MeasureUi.positions.length) {
+                if (MeasureUi.compare-active) {
+                    MeasureUi.swap-compare();
+                } else {
+                    MeasureUi.toggle-compare(MeasureUi.positions[MeasureUi.selected-position].id);
+                }
+                return accept;
+            } else if ((event.text == "d" || event.text == "D") && MeasureUi.compare-active && MeasureUi.graph-tab <= 1) {
+                MeasureUi.compare-mode = Math.mod(MeasureUi.compare-mode + 1, 3);
+                MeasureUi.view-changed();
+                return accept;
+            }
+            return reject;
+        }
+
+        HorizontalLayout {
+            x: 0px;
+            width: parent.width;
+            height: parent.height;
+
+            SetupColumn {
+                width: root.setup-w;
+                compact: root.compact;
+                request-focus => { measure-focus.focus(); }
+            }
+
+            pos-col := PositionsColumn {
+                width: root.positions-w;
+                request-focus => { measure-focus.focus(); }
+            }
+
+            ResultsColumn {
+                horizontal-stretch: 1;
+                compact: root.compact;
+                request-focus => { measure-focus.focus(); }
+            }
+        }
+    }
+}

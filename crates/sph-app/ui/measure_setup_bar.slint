@@ -1,0 +1,355 @@
+// Always-visible Measure action bar below the Setup scroll pane.
+
+import { Theme, Icons, Overline, Badge, Segmented, GhostButton, PrimaryButton, BigButton, InfoTip, TipArea } from "widgets.slint";
+import { MeasureUi } from "measure_api.slint";
+import { NoteField, SecondaryButton, OptionRow } from "measure_widgets.slint";
+
+export component MeasureActionBar inherits VerticalLayout {
+    callback request-focus();
+    vertical-stretch: 0;
+
+    // ---- Measure (always visible, below the scrolling setup) ----
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+    VerticalLayout {
+            padding: 14px;
+            padding-top: 12px;
+            vertical-stretch: 0;
+            spacing: 8px;
+            if (MeasureUi.sequence-active || MeasureUi.stereo-sub-prompt != "") && !MeasureUi.measuring: Rectangle {
+                border-radius: 10px;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.5);
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: MeasureUi.stereo-sub-prompt != "" ? MeasureUi.stereo-sub-prompt : MeasureUi.sequence-prompt;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        color: Theme.text;
+                    }
+                }
+            }
+            if MeasureUi.stereo-tune-available && !MeasureUi.measuring && MeasureUi.countdown-remaining == 0: VerticalLayout {
+                spacing: 6px;
+                OptionRow {
+                    label: "Move";
+                    tip: "Choose whether you are moving both speakers together (recommended for symmetric stereo) or tuning one speaker at a time.\n\n• Both (key 0): measures both speakers (~8 s), auto-detects what moved, and scores full stereo image.\n• Left (key 1) / Right (key 2): fast chirp-anchored sweep (~6 s) on that speaker only — keeps the unmoved speaker as a timing anchor and ranks on the moving speaker without penalising L/R symmetry.";
+                    Segmented {
+                        small: true;
+                        width: 186px;
+                        items: ["Both · 0", "Left · 1", "Right · 2"];
+                        tips: [
+                            "Measure both speakers (~8 s, full stereo image)",
+                            "Tune Left only (~6 s fast sweep, anchored on Right)",
+                            "Tune Right only (~6 s fast sweep, anchored on Left)",
+                        ];
+                        current <=> MeasureUi.stereo-tune-index;
+                        changed(i) => {
+                            MeasureUi.stereo-tune-changed(i);
+                            root.request-focus();
+                        }
+                    }
+                }
+                if MeasureUi.stereo-tune-banner != "": Rectangle {
+                    border-radius: 8px;
+                    background: Theme.accent-soft;
+                    border-width: 1px;
+                    border-color: Theme.accent.with-alpha(0.4);
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: MeasureUi.stereo-tune-banner;
+                            font-size: 11px;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            GhostButton {
+                                text: "Done → Both";
+                                tint: Theme.accent;
+                                enabled: !MeasureUi.busy;
+                                clicked => {
+                                    MeasureUi.finish-stereo-tune();
+                                    root.request-focus();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !MeasureUi.stereo-tune-available && MeasureUi.moved-chips.length > 0 && !MeasureUi.measuring && MeasureUi.countdown-remaining == 0: VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "What did you move?";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        InfoTip {
+                            text: "Optional but valuable. Tick the speakers you moved since the last position (or press 1–9 for a speaker, Shift+1–9 to add, 0 for all). The ones you did not move serve as a fixed anchor: if they change, the mic moved, and the moved speakers' displacement is measured to the millimetre. In the demo, ticking moves the simulated speakers.";
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    // Quick "All [0]" toggle pill.
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 20px;
+                            width: all-row.preferred-width;
+                            border-radius: 10px;
+                            background: MeasureUi.moved-all-checked ? Theme.accent-soft : (all-touch.has-hover ? Theme.card-hover : Theme.card);
+                            border-width: 1px;
+                            border-color: MeasureUi.moved-all-checked ? Theme.accent : Theme.line-strong;
+                            all-row := HorizontalLayout {
+                                padding-left: 7px;
+                                padding-right: 7px;
+                                spacing: 3px;
+                                alignment: center;
+                                if MeasureUi.moved-all-checked: VerticalLayout {
+                                    alignment: center;
+                                    Path {
+                                        width: 10px;
+                                        height: 10px;
+                                        viewbox-width: 16;
+                                        viewbox-height: 16;
+                                        stroke: Theme.accent;
+                                        stroke-width: 2px;
+                                        stroke-line-cap: round;
+                                        stroke-line-join: round;
+                                        commands: Icons.check;
+                                    }
+                                }
+                                Text {
+                                    text: "All · 0";
+                                    font-size: 10px;
+                                    font-weight: MeasureUi.moved-all-checked ? 700 : 500;
+                                    color: MeasureUi.moved-all-checked ? Theme.accent : Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            all-touch := TipArea {
+                                tip: "Mark all speakers as moved (shortcut: 0)";
+                                mouse-cursor: pointer;
+                                enabled: !MeasureUi.busy;
+                                clicked => {
+                                    MeasureUi.moved-shortcut(0, false);
+                                    root.request-focus();
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: Math.ceil(MeasureUi.moved-chips.length / 4) * 30px - 4px;
+                    for m[k] in MeasureUi.moved-chips: Rectangle {
+                        x: Math.mod(k, 4) * (parent.width / 4);
+                        y: Math.floor(k / 4) * 30px;
+                        width: parent.width / 4 - 5px;
+                        height: 26px;
+                        border-radius: 13px;
+                        background: m.checked ? m.color.with-alpha(Theme.dark ? 0.3 : 0.16) : mt.has-hover ? Theme.card-hover : Theme.card;
+                        border-width: 1px;
+                        border-color: m.checked ? m.color : Theme.line-strong;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 3px;
+                            padding-left: 5px;
+                            padding-right: 5px;
+                            if m.checked: VerticalLayout {
+                                alignment: center;
+                                Path {
+                                    width: 10px;
+                                    height: 10px;
+                                    viewbox-width: 16;
+                                    viewbox-height: 16;
+                                    stroke: m.color;
+                                    stroke-width: 2px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    commands: Icons.check;
+                                }
+                            }
+                            Text {
+                                text: m.name;
+                                font-size: 11px;
+                                font-weight: m.checked ? 700 : 500;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if k < 9: Text {
+                                text: "" + (k + 1);
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                color: Theme.faint;
+                                vertical-alignment: center;
+                            }
+                        }
+                        mt := TipArea {
+                            tip: "Toggle " + m.name + " as moved (key " + (k + 1) + " selects only " + m.name + ", Shift+" + (k + 1) + " toggles)";
+                            mouse-cursor: pointer;
+                            enabled: !MeasureUi.busy;
+                            clicked => {
+                                MeasureUi.moved-toggled(m.role-index);
+                                root.request-focus();
+                            }
+                        }
+                    }
+                }
+            }
+            // Hands-free walk-away countdown before a sweep starts.
+            if !MeasureUi.measuring && MeasureUi.countdown-remaining == 0: OptionRow {
+                label: "Countdown";
+                tip: "Optional delay before playback starts so you can step out of the acoustic path after pressing Measure (Space).";
+                Segmented {
+                    small: true;
+                    width: 136px;
+                    items: ["Off", "3 s", "5 s"];
+                    tips: ["Start immediately", "Wait 3 seconds before sweeping", "Wait 5 seconds before sweeping"];
+                    current <=> MeasureUi.countdown-index;
+                    changed(i) => {
+                        MeasureUi.countdown-changed(i);
+                        root.request-focus();
+                    }
+                }
+            }
+            // Inline pre-measurement quick note (no popup): saved onto the new position automatically.
+            if !MeasureUi.measuring && MeasureUi.countdown-remaining == 0 && !MeasureUi.sequence-active: NoteField {
+                focus-request: MeasureUi.pending-note-focus-request;
+                text <=> MeasureUi.pending-note;
+                enabled: !MeasureUi.busy;
+                placeholder: "Optional note (auto-labeled if blank, press N)…";
+                edited(t) => { MeasureUi.pending-note-edited(t); }
+                blurred => { root.request-focus(); }
+            }
+            BigButton {
+                text: MeasureUi.countdown-remaining > 0
+                    ? "Starting in " + MeasureUi.countdown-remaining + " s… step back"
+                    : MeasureUi.measuring
+                        ? "Measuring… keep the room quiet"
+                        : MeasureUi.reanalysing
+                            ? "Re-analysing…"
+                            : MeasureUi.measure-title;
+                subtext: MeasureUi.countdown-remaining > 0
+                    ? "Press Space or Esc to cancel"
+                    : MeasureUi.measuring
+                        ? Math.round(MeasureUi.progress * 100) + "%"
+                        : MeasureUi.measure-detail;
+                enabled: (!MeasureUi.busy || MeasureUi.measuring || MeasureUi.countdown-remaining > 0) && !MeasureUi.noise-playing;
+                running: MeasureUi.measuring || MeasureUi.countdown-remaining > 0;
+                progress: MeasureUi.countdown-remaining > 0 ? 0.0 : MeasureUi.progress;
+                clicked => {
+                    root.request-focus();
+                    if (MeasureUi.countdown-remaining > 0) {
+                        MeasureUi.cancel();
+                    } else if (!MeasureUi.measuring) {
+                        MeasureUi.measure();
+                    }
+                }
+            }
+            if MeasureUi.measuring || MeasureUi.countdown-remaining > 0: HorizontalLayout {
+                alignment: center;
+                GhostButton {
+                    text: "Cancel (Space / Esc)";
+                    clicked => {
+                        MeasureUi.cancel();
+                        root.request-focus();
+                    }
+                }
+            }
+            if !MeasureUi.measuring && MeasureUi.countdown-remaining == 0 && (MeasureUi.sequence-active || MeasureUi.stereo-sub-pending || MeasureUi.can-repeat || MeasureUi.can-verify-area || MeasureUi.can-rank-finalists): VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    if MeasureUi.stereo-sub-pending: GhostButton {
+                        text: "Cancel 2-pass";
+                        enabled: !MeasureUi.busy;
+                        clicked => { MeasureUi.cancel-stereo-sub-pass(); root.request-focus(); }
+                    }
+                    if MeasureUi.sequence-active: GhostButton {
+                        text: "Skip remaining points";
+                        enabled: !MeasureUi.busy;
+                        clicked => { MeasureUi.skip-points(); root.request-focus(); }
+                    }
+                    if MeasureUi.can-repeat: GhostButton {
+                        text: MeasureUi.repeat-label;
+                        tint: Theme.accent;
+                        enabled: !MeasureUi.busy && !MeasureUi.noise-playing;
+                        clicked => { MeasureUi.repeat-position(); root.request-focus(); }
+                    }
+                    if MeasureUi.can-verify-area: GhostButton {
+                        text: "Verify 3 pts";
+                        tint: Theme.accent;
+                        enabled: !MeasureUi.busy && !MeasureUi.noise-playing;
+                        clicked => { MeasureUi.verify-area(); root.request-focus(); }
+                    }
+                    if MeasureUi.can-repeat || MeasureUi.can-verify-area: VerticalLayout {
+                        alignment: center;
+                        InfoTip {
+                            text: "Repeat (key R): re-measures the selected position to average out noise and break ties.\n\nVerify 3 pts: adds left/right-of-seat mic points to the selected position so you can check bass consistency across your listening area on your finalists without slowing down earlier exploration.";
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if MeasureUi.can-rank-finalists: HorizontalLayout {
+                    spacing: 6px;
+                    GhostButton {
+                        text: MeasureUi.rank-finalists-label;
+                        tint: Theme.green;
+                        enabled: !MeasureUi.busy && !MeasureUi.noise-playing;
+                        clicked => { MeasureUi.rank-finalists(); root.request-focus(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        InfoTip {
+                            text: "Stashes earlier 1-point exploratory positions (recoverable anytime) so your multi-point finalists rank against each other across all shared listening-area points.";
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+            // Quiet keyboard-shortcuts reference strip.
+            HorizontalLayout {
+                spacing: 5px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: MeasureUi.simple-stereo
+                        ? "Space: measure · 0/1/2: Both/L/R · N: note · R: repeat"
+                        : "Space: measure/cancel · 1–9/0: moved · N: note · ↑↓: browse";
+                    font-size: 10px;
+                    color: Theme.faint;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip {
+                        text: "Keyboard shortcuts (when not typing in a text box):\n• Space — Start measurement / Cancel running sweep / Stop test noise\n• Esc — Cancel sweep, test noise, or clear comparison\n• 1–9 — Select moved speaker (e.g. 1 = L, 2 = R); Shift+1–9 toggles multiple\n• 0 — Select / clear All speakers moved\n• N — Type quick note for next position (Enter or Esc returns to shortcuts)\n• R — Repeat selected position\n• T — Play / stop test noise\n• ↑ / ↓ (or K / J) — Browse positions\n• C — Compare / swap A↔B · D — Cycle Overlay / Δ Diff / Split\n• H — Hide (stash) selected position";
+                    }
+                }
+            }
+            if MeasureUi.status-text != "": Text {
+                text: MeasureUi.status-text;
+                wrap: word-wrap;
+                font-size: 12px;
+                color: MeasureUi.status-color;
+            }
+        }
+}

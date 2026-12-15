@@ -46,6 +46,8 @@ export global BassStudio {
     in property <bool> has-subs: false;
     in property <bool> can-align: false;
     in-out property <bool> use-aligned: true;
+    in property <bool> show-sub-delay-toggle: false;
+    in-out property <bool> sub-use-delay: true;
     in property <bool> xover-show-in-chain: false;
     in property <bool> xover-in-chain: false;
     in property <bool> xover-auto: false;
@@ -82,9 +84,11 @@ export global BassStudio {
     in property <color> focused-color: #3b82f6;
     in property <bool> focused-enabled: true;
     in property <bool> focused-is-sub: false;
+    in property <bool> focused-use-continuous-phase: false;
     in-out property <float> focused-gain-db: 0;
     in-out property <float> focused-delay-ms: 0;
     in-out property <bool> focused-invert: false;
+    in-out property <float> focused-phase-deg: 0;
     in property <string> focused-base-info: "";
     in property <string> focused-hw-readout: "";
 
@@ -136,6 +140,8 @@ export global BassStudio {
     callback set-xover-text(string);
     callback set-xover-filter-mode(int);
     callback align-toggled(bool);
+    callback set-sub-use-delay(bool);
+    callback open-source-tab();
     callback range-changed(int);
     callback display-changed();
     callback bottom-mode-changed(int);
@@ -143,8 +149,13 @@ export global BassStudio {
     callback toggle-component(int);
     callback solo-component(int);
     callback focus-component(int);
+    callback set-focused-gain-live(float);
     callback set-focused-gain(float);
+    callback set-focused-delay-live(float);
     callback set-focused-delay(float);
+    callback set-focused-phase-live(float);
+    callback set-focused-phase(float);
+    callback set-focused-phase-text(string);
     callback toggle-focused-invert();
     callback reset-focused();
     callback reset-all();

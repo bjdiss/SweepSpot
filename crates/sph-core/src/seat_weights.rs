@@ -183,7 +183,10 @@ pub fn weighted_spread_db<const N: usize>(
         w_sum += wi;
         w_sq += wi * wi;
     }
-    let inv_w = if w_sum > 1e-12 { 1.0 / w_sum } else { 1.0 };
+    if w_sum <= 1e-12 {
+        return None;
+    }
+    let inv_w = 1.0 / w_sum;
     let denom = 1.0 - w_sq * inv_w * inv_w;
     if denom <= 1e-6 {
         return None;
@@ -293,5 +296,10 @@ mod tests {
         // Legacy layout JSON without seat_weights defaults cleanly to equal weights.
         let legacy: Layout = serde_json::from_str(r#"{"area": 1}"#).unwrap();
         assert!(is_equal(legacy.seat_weights, legacy.area));
+    }
+
+    #[test]
+    fn weighted_spread_returns_none_for_all_zero_weights() {
+        assert_eq!(weighted_spread_db(&[[1.0, 2.0], [5.0, 6.0]], &[0.0, 0.0], 0..2), None);
     }
 }

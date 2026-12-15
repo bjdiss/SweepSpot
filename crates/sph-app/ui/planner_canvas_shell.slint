@@ -1,0 +1,477 @@
+// Room rulers, L/U cutout masks, bay window shell, scale bar, and drag constraint HUD.
+
+import { Theme, Icons } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { PlannerFmt } from "planner_utils.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+export component PlannerCanvasRulers inherits Rectangle {
+    in property <float> rw;
+    in property <float> rl;
+    in property <length> wall-t;
+    in property <length> ppm;
+    in property <length> floor-x;
+    in property <length> floor-y;
+    in property <length> floor-w;
+    in property <length> floor-h;
+    in property <float> unit-m;
+    in property <string> unit-suffix;
+    in property <int> ruler-x-lead;
+    in property <int> ruler-y-lead;
+    in property <bool> ruler-x-exact;
+    in property <bool> ruler-y-exact;
+    in property <int> ruler-step;
+
+    // ---- "FRONT WALL" architectural label ----
+    Text {
+        x: root.floor-x;
+        y: root.floor-y - root.wall-t - 34px;
+        width: root.floor-w;
+        text: "FRONT WALL";
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: 1.5px;
+        color: Theme.faint;
+        horizontal-alignment: center;
+    }
+
+    // ---- Top ruler: 0 at the main room's left wall (negative into a left bay) ----
+    for m in 50: Rectangle {
+        // Tick `i` units from the main room's left wall.
+        property <int> i: m - root.ruler-x-lead;
+        property <float> at-m: Planner.main-x0 + self.i * root.unit-m;
+        // A tick in a right bay too close to the exact-width label is left out.
+        visible: self.at-m >= -0.0001 && self.at-m <= root.rw + 0.0001 && Math.mod(Math.abs(self.i), root.ruler-step) == 0
+            && !(root.ruler-x-exact && self.at-m > Planner.main-x1 && (self.at-m - Planner.main-x1) * root.ppm < 44px);
+        x: root.floor-x + self.at-m * root.ppm - 14px;
+        y: root.floor-y - root.wall-t - 18px;
+        width: 28px;
+        height: 18px;
+
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            text: parent.i == 0 ? "0" : parent.i + root.unit-suffix;
+            font-size: 9.5px;
+            font-weight: 500;
+            color: Theme.faint;
+            horizontal-alignment: center;
+        }
+
+        Rectangle {
+            x: parent.width / 2 - 0.5px;
+            y: 13px;
+            width: 1px;
+            height: 5px;
+            background: Theme.line-strong;
+        }
+    }
+
+    // The main room's exact width at its right wall, if not already on a whole unit.
+    if root.ruler-x-exact: Text {
+        x: root.floor-x + Planner.main-x1 * root.ppm - 22px;
+        y: root.floor-y - root.wall-t - 18px;
+        width: 56px;
+        text: Planner.imperial ? Planner.room-w-text : PlannerFmt.fmt1(Planner.main-x1 - Planner.main-x0) + "m";
+        font-size: 9.5px;
+        font-weight: 600;
+        color: Theme.muted;
+        horizontal-alignment: center;
+    }
+
+    // ---- Left ruler: 0 at the main room's front wall (negative into a front bay) ----
+    for m in 50: Rectangle {
+        // Tick `i` units from the main room's front wall.
+        property <int> i: m - root.ruler-y-lead;
+        property <float> at-m: Planner.main-y0 + self.i * root.unit-m;
+        // A tick in a back bay too close to the exact-length label is left out.
+        visible: self.at-m >= -0.0001 && self.at-m <= root.rl + 0.0001 && Math.mod(Math.abs(self.i), root.ruler-step) == 0
+            && !(root.ruler-y-exact && self.at-m > Planner.main-y1 && (self.at-m - Planner.main-y1) * root.ppm < 16px);
+        x: root.floor-x - root.wall-t - 36px;
+        y: root.floor-y + self.at-m * root.ppm - 7px;
+        width: 36px;
+        height: 14px;
+
+        Text {
+            x: 0;
+            y: 0;
+            width: 28px;
+            height: parent.height;
+            text: parent.i == 0 ? "0" : parent.i + root.unit-suffix;
+            font-size: 9.5px;
+            font-weight: 500;
+            color: Theme.faint;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            x: 31px;
+            y: parent.height / 2 - 0.5px;
+            width: 5px;
+            height: 1px;
+            background: Theme.line-strong;
+        }
+    }
+
+    if root.ruler-y-exact: Text {
+        x: root.floor-x - root.wall-t - 52px;
+        y: root.floor-y + Planner.main-y1 * root.ppm - 7px;
+        width: 46px;
+        text: Planner.imperial ? Planner.room-l-text : PlannerFmt.fmt1(Planner.main-y1 - Planner.main-y0) + "m";
+        font-size: 9.5px;
+        font-weight: 600;
+        color: Theme.muted;
+        horizontal-alignment: right;
+    }
+
+}
+
+export component PlannerCanvasCutoutsAndBays inherits Rectangle {
+    callback request-focus();
+    in property <float> rw;
+    in property <float> rl;
+    in property <length> wall-t;
+    in property <length> ppm;
+    clip: false;
+
+    // ---- Non-rectangular (L-shape / U-shape / multi-notch) cutout masks & architectural inner walls ----
+    // Carves every cutout cleanly out of the outer bounding box (gridlines, ceiling overlay,
+    // and outer wall) and draws matching thick architectural inner walls around each cutout.
+    for cut in Planner.cutout-rects: cutout-mask := Rectangle {
+        // Sides of the main room (without a bay) the cutout reaches.
+        property <bool> touch-l: cut.pad-l;
+        property <bool> touch-r: cut.pad-r;
+        property <bool> touch-t: cut.pad-t;
+        property <bool> touch-b: cut.pad-b;
+        property <length> pad-l: self.touch-l ? root.wall-t + 6px : 0px;
+        property <length> pad-r: self.touch-r ? root.wall-t + 6px : 0px;
+        property <length> pad-t: self.touch-t ? root.wall-t + 6px : 0px;
+        property <length> pad-b: self.touch-b ? root.wall-t + 6px : 0px;
+        property <length> rx0: cut.x0 * root.ppm;
+        property <length> ry0: cut.y0 * root.ppm;
+        property <length> rw-px: (cut.x1 - cut.x0) * root.ppm;
+        property <length> rh-px: (cut.y1 - cut.y0) * root.ppm;
+
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+
+        // Open canvas void covering the missing corner/notch (extends past outer wall on open sides).
+        Rectangle {
+            x: cutout-mask.rx0 - cutout-mask.pad-l;
+            y: cutout-mask.ry0 - cutout-mask.pad-t;
+            width: cutout-mask.rw-px + cutout-mask.pad-l + cutout-mask.pad-r;
+            height: cutout-mask.rh-px + cutout-mask.pad-t + cutout-mask.pad-b;
+            background: Theme.window;
+
+            // Clicking inside the cutout void still deselects cleanly.
+            TouchArea {
+                clicked => {
+                    root.request-focus();
+                    Planner.background-clicked();
+                }
+            }
+        }
+
+        // Faint dashed bounding-box outline inside the void so overall W × L remains legible.
+        Rectangle {
+            x: cutout-mask.rx0;
+            y: cutout-mask.ry0;
+            width: cutout-mask.rw-px;
+            height: cutout-mask.rh-px;
+            border-width: 0px;
+
+            Path {
+                width: 100%;
+                height: 100%;
+                viewbox-width: Math.max(1, parent.width / 1px);
+                viewbox-height: Math.max(1, parent.height / 1px);
+                fit: fill;
+                stroke: Theme.line-strong.with-alpha(0.65);
+                stroke-width: 1px;
+                stroke-dash-array: [4px, 4px];
+                MoveTo { x: 0; y: 0; }
+                LineTo { x: parent.width / 1px; y: 0; }
+                LineTo { x: parent.width / 1px; y: parent.height / 1px; }
+                LineTo { x: 0; y: parent.height / 1px; }
+                Close { }
+            }
+
+            // Subtle dimension label inside the cutout void.
+            if parent.width > 56px && parent.height > 30px: Text {
+                text: Planner.shape-kind == 1 ? "Cutout" : "Notch";
+                font-size: 9.5px;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+                color: Theme.faint.with-alpha(0.75);
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Thick architectural inner walls bordering the cutout (matching the outer walls).
+        // Left inner edge (when cutout does not touch left outer wall).
+        if !cutout-mask.touch-l: Rectangle {
+            x: cutout-mask.rx0;
+            y: cutout-mask.ry0 - (cutout-mask.touch-t ? root.wall-t : 0px);
+            width: root.wall-t;
+            height: cutout-mask.rh-px + (cutout-mask.touch-t ? root.wall-t : 0px) + (cutout-mask.touch-b ? root.wall-t : 0px);
+            background: Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42);
+            border-width: 1px;
+            border-color: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+        }
+        // Right inner edge (when cutout does not touch right outer wall).
+        if !cutout-mask.touch-r: Rectangle {
+            x: cutout-mask.rx0 + cutout-mask.rw-px - root.wall-t;
+            y: cutout-mask.ry0 - (cutout-mask.touch-t ? root.wall-t : 0px);
+            width: root.wall-t;
+            height: cutout-mask.rh-px + (cutout-mask.touch-t ? root.wall-t : 0px) + (cutout-mask.touch-b ? root.wall-t : 0px);
+            background: Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42);
+            border-width: 1px;
+            border-color: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+        }
+        // Top inner edge (when cutout does not touch front outer wall).
+        if !cutout-mask.touch-t: Rectangle {
+            x: cutout-mask.rx0 - (cutout-mask.touch-l ? root.wall-t : 0px);
+            y: cutout-mask.ry0;
+            width: cutout-mask.rw-px + (cutout-mask.touch-l ? root.wall-t : 0px) + (cutout-mask.touch-r ? root.wall-t : 0px);
+            height: root.wall-t;
+            background: Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42);
+            border-width: 1px;
+            border-color: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+        }
+        // Bottom inner edge (when cutout does not touch back outer wall).
+        if !cutout-mask.touch-b: Rectangle {
+            x: cutout-mask.rx0 - (cutout-mask.touch-l ? root.wall-t : 0px);
+            y: cutout-mask.ry0 + cutout-mask.rh-px - root.wall-t;
+            width: cutout-mask.rw-px + (cutout-mask.touch-l ? root.wall-t : 0px) + (cutout-mask.touch-r ? root.wall-t : 0px);
+            height: root.wall-t;
+            background: Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42);
+            border-width: 1px;
+            border-color: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+        }
+    }
+
+    // ---- Bay window: blank the box beside it, hide the outer wall there, draw its walls and glass ----
+    if Planner.has-bay: bay-layer := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        property <length> pad: root.wall-t + 6px;
+        property <float> vw: Math.max(0.01, root.rw);
+        property <float> vh: Math.max(0.01, root.rl);
+
+        for w in Planner.bay-wings: Path {
+            width: bay-layer.width;
+            height: bay-layer.height;
+            viewbox-width: bay-layer.vw;
+            viewbox-height: bay-layer.vh;
+            fit: fill;
+            fill: Theme.window;
+            MoveTo { x: w.ax; y: w.ay; }
+            LineTo { x: w.bx; y: w.by; }
+            LineTo { x: w.cx; y: w.cy; }
+            LineTo { x: w.dx; y: w.dy; }
+            Close { }
+        }
+        for c in Planner.bay-covers: Rectangle {
+            x: c.x0 * root.ppm - (c.pad-l ? bay-layer.pad : 0px);
+            y: c.y0 * root.ppm - (c.pad-t ? bay-layer.pad : 0px);
+            width: (c.x1 - c.x0) * root.ppm + (c.pad-l ? bay-layer.pad : 0px) + (c.pad-r ? bay-layer.pad : 0px);
+            height: (c.y1 - c.y0) * root.ppm + (c.pad-t ? bay-layer.pad : 0px) + (c.pad-b ? bay-layer.pad : 0px);
+            background: Theme.window;
+        }
+        // What is left of the main room's wall on the bay's line, drawn like the outer walls:
+        // outside the floor, as thick, on into the corner where it meets another wall (an
+        // outer wall or an L / U cutout's), and cut along the glass where it meets the bay.
+        for l in Planner.bay-lines: wall := Path {
+            property <bool> horiz: Math.abs(l.y1 - l.y0) < 0.0001;
+            // Along the wall (px) and the wall's line across it (px).
+            property <float> ppx: root.ppm / 1px;
+            property <float> lo: (self.horiz ? Math.min(l.x0, l.x1) : Math.min(l.y0, l.y1)) * self.ppx;
+            property <float> hi: (self.horiz ? Math.max(l.x0, l.x1) : Math.max(l.y0, l.y1)) * self.ppx;
+            property <float> line: (self.horiz ? l.y0 : l.x0) * self.ppx;
+            property <float> t: root.wall-t / 1px;
+            // Outside the main room is toward this bay: -t for front/left, +t for back/right.
+            property <float> out: l.out-sign * self.t;
+            // Corners in (along, across): inner face from lo to hi, outer face beyond it.
+            property <float> a1: self.lo - l.lo-in * self.t;
+            property <float> a2: self.hi + l.hi-in * self.t;
+            property <float> a3: self.hi + l.hi-out * self.t;
+            property <float> a4: self.lo - l.lo-out * self.t;
+            property <float> b-out: self.line + self.out;
+            visible: !l.glass;
+            width: bay-layer.width;
+            height: bay-layer.height;
+            viewbox-width: bay-layer.width / 1px;
+            viewbox-height: bay-layer.height / 1px;
+            fit: fill;
+            fill: Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42);
+            stroke: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+            stroke-width: 1px;
+            MoveTo { x: wall.horiz ? wall.a1 : wall.line; y: wall.horiz ? wall.line : wall.a1; }
+            LineTo { x: wall.horiz ? wall.a2 : wall.line; y: wall.horiz ? wall.line : wall.a2; }
+            LineTo { x: wall.horiz ? wall.a3 : wall.b-out; y: wall.horiz ? wall.b-out : wall.a3; }
+            LineTo { x: wall.horiz ? wall.a4 : wall.b-out; y: wall.horiz ? wall.b-out : wall.a4; }
+            Close { }
+        }
+        // The bay's glass panes.
+        for l in Planner.bay-lines: Path {
+            width: bay-layer.width;
+            height: bay-layer.height;
+            viewbox-width: bay-layer.vw;
+            viewbox-height: bay-layer.vh;
+            fit: fill;
+            visible: l.glass;
+            stroke: Theme.accent.with-alpha(0.85);
+            stroke-width: 5px;
+            MoveTo { x: l.x0; y: l.y0; }
+            LineTo { x: l.x1; y: l.y1; }
+        }
+        // Glass: a light line down the middle of each pane; drapes as a solid line when closed.
+        for l in Planner.bay-lines: Path {
+            width: bay-layer.width;
+            height: bay-layer.height;
+            viewbox-width: bay-layer.vw;
+            viewbox-height: bay-layer.vh;
+            fit: fill;
+            visible: l.glass && (l.drapes == 0 || l.drapes-closed);
+            stroke: l.drapes == 0 ? Theme.card : Theme.violet.with-alpha(l.drapes == 2 ? 0.95 : 0.6);
+            stroke-width: l.drapes == 0 ? 1.2px : 2px;
+            MoveTo { x: l.x0; y: l.y0; }
+            LineTo { x: l.x1; y: l.y1; }
+        }
+        // Open drapes: dashed.
+        for l in Planner.bay-lines: Path {
+            width: bay-layer.width;
+            height: bay-layer.height;
+            viewbox-width: bay-layer.vw;
+            viewbox-height: bay-layer.vh;
+            fit: fill;
+            visible: l.glass && l.drapes != 0 && !l.drapes-closed;
+            stroke: Theme.violet.with-alpha(l.drapes == 2 ? 0.95 : 0.6);
+            stroke-width: 2px;
+            stroke-dash-array: [3px, 3px];
+            MoveTo { x: l.x0; y: l.y0; }
+            LineTo { x: l.x1; y: l.y1; }
+        }
+    }
+
+}
+
+export component PlannerCanvasScaleAndHud inherits Rectangle {
+    in property <length> ppm;
+    in property <length> pad-bottom;
+    in property <length> map-bar-right;
+
+    // ---- Architectural scale bar ("1 m") in top-right ----
+    scale-bar := Rectangle {
+        visible: self.width + 26px < root.width - root.map-bar-right;
+        property <float> meters: Planner.imperial
+            ? (root.ppm > 200px ? 0.3048 : 0.9144)
+            : (root.ppm > 200px ? 0.5 : 1.0);
+        property <length> bar-w: self.meters * root.ppm;
+        x: root.width - self.width - 16px;
+        y: 20px;
+        width: Math.max(40px, self.bar-w);
+        height: 20px;
+
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.bar-w;
+            text: Planner.imperial
+                ? (parent.meters < 0.5 ? "1 ft" : "3 ft")
+                : (parent.meters == 0.5 ? "0.5 m" : "1 m");
+            font-size: 9.5px;
+            font-weight: 650;
+            color: Theme.faint;
+            horizontal-alignment: center;
+        }
+
+        // Bracket bar: left tick, bottom bar, right tick.
+        Rectangle {
+            x: 0px;
+            y: 13px;
+            width: 1.5px;
+            height: 6px;
+            background: Theme.muted;
+        }
+        Rectangle {
+            x: 0px;
+            y: 17.5px;
+            width: parent.bar-w;
+            height: 1.5px;
+            background: Theme.muted;
+        }
+        Rectangle {
+            x: parent.bar-w - 1.5px;
+            y: 13px;
+            width: 1.5px;
+            height: 6px;
+            background: Theme.muted;
+        }
+    }
+
+    // ---- Floating drag constraint / snap HUD pill ----
+    if CanvasState.drag-moved: drag-hud := Rectangle {
+        property <bool> constrained: CanvasState.active-drag-axis > 0 || CanvasState.snapped-center-x || CanvasState.snapped-center-y;
+        property <string> hud-text: CanvasState.active-drag-axis == 3
+            ? "X & Y locked (unlock in Properties or press X / Y)"
+            : (CanvasState.active-drag-axis == 1 ? "Horizontal line" : CanvasState.active-drag-axis == 2 ? "Vertical line" : "")
+                + (CanvasState.active-drag-axis > 0 && (CanvasState.snapped-center-x || CanvasState.snapped-center-y) ? " · " : "")
+                + (CanvasState.snapped-center-x && CanvasState.snapped-center-y
+                    ? "Room centre"
+                    : CanvasState.snapped-center-x
+                        ? "Horizontal centre"
+                        : CanvasState.snapped-center-y
+                            ? "Vertical centre"
+                            : CanvasState.active-drag-axis == 0
+                                ? "Shift: lock line · X/Y: axis · Alt: free move"
+                                : "");
+        x: (root.width - self.width) / 2;
+        y: root.height - root.pad-bottom - 16px;
+        width: hud-row.preferred-width;
+        height: 22px;
+        border-radius: 11px;
+        background: self.constrained ? Theme.accent-fill : Theme.card.with-alpha(0.92);
+        border-width: 1px;
+        border-color: self.constrained ? Theme.accent-fill : Theme.line-strong;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
+
+        hud-row := HorizontalLayout {
+            padding-left: 9px;
+            padding-right: 9px;
+            spacing: 5px;
+            alignment: center;
+            if CanvasState.active-drag-axis == 1 || CanvasState.active-drag-axis == 2: VerticalLayout {
+                alignment: center;
+                Path {
+                    width: 11px;
+                    height: 11px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: white;
+                    stroke-width: 1.8px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: CanvasState.active-drag-axis == 1 ? Icons.arrows-h : Icons.arrows-v;
+                }
+            }
+            Text {
+                text: drag-hud.hud-text;
+                font-size: 10.5px;
+                font-weight: drag-hud.constrained ? 700 : 550;
+                color: drag-hud.constrained ? white : Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+}

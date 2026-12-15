@@ -6,8 +6,157 @@ use crate::insights::bass_grid;
 use crate::response::{log_grid, Spectrum};
 use crate::score::{bass_low_edge_hz, bass_roughness};
 use crate::sub_config::CrossoverFilterMode;
-use crate::sum::{align_subs, MemberCfg, Prepared, SubSetting, Xover};
+use crate::sum::{align_subs_calibrated, Alignment, MemberCfg, Prepared, SubSetting, Xover};
 use std::collections::BTreeMap;
+
+struct ResolvedSystemCfg {
+    alignment: Option<Alignment>,
+    base: Vec<MemberCfg>,
+    cfg: Vec<MemberCfg>,
+    has_manual_delta: bool,
+    active_subs: Vec<SubSetting>,
+}
+
+fn resolve_system_cfg(
+    prepared: &[(usize, &TakeInput, Prepared)],
+    members: &[usize],
+    mains: &[usize],
+    subs: &[usize],
+    fc: Option<f64>,
+    opts: &AssessOptions,
+) -> ResolvedSystemCfg {
+    let base: Vec<MemberCfg> = members
+        .iter()
+        .map(|ch| {
+            let is_sub = subs.contains(ch);
+            let xover = match (fc, is_sub, opts.crossover_mode) {
+                (Some(f), true, _) => Xover::LowPass(f),
+                (Some(f), false, CrossoverFilterMode::Lr24Both) => Xover::HighPass(f),
+                (Some(_), false, CrossoverFilterMode::MainsFullRange) | (None, _, _) => Xover::None,
+            };
+            MemberCfg { xover, ..Default::default() }
+        })
+        .collect();
+    let is_sub: Vec<bool> = members.iter().map(|ch| subs.contains(ch)).collect();
+    let align_fc = fc.or(opts.align_crossover_hz).unwrap_or(80.0);
+    let alignment = if opts.align_subs && !subs.is_empty() && !mains.is_empty() {
+        let pts: Vec<&Prepared> = prepared.iter().map(|(_, _, p)| p).collect();
+        let cals: Vec<Option<&crate::calibration::Calibration>> =
+            prepared.iter().map(|(_, t, _)| t.calibration).collect();
+        align_subs_calibrated(&pts, &cals, &base, &is_sub, align_fc, &opts.target)
+    } else {
+        None
+    };
+    let (cfg, has_manual_delta) = if let Some(a) = &alignment {
+        (a.cfg.clone(), false)
+    } else {
+        let mut manual_cfg = base.clone();
+        let mut changed = false;
+        for (k, ch) in members.iter().enumerate() {
+            if is_sub[k] {
+                if let Some(tune) = opts.manual_subs.get(ch).map(|t| t.clamped()) {
+                    if !tune.is_zero() {
+                        manual_cfg[k].delay_ms = tune.delay_ms;
+                        manual_cfg[k].invert = tune.invert;
+                        manual_cfg[k].phase_deg = tune.phase_deg;
+                        manual_cfg[k].gain_db = tune.gain_db;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        (manual_cfg, changed)
+    };
+    let active_subs: Vec<SubSetting> = members
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| is_sub[*k])
+        .map(|(k, &ch)| SubSetting {
+            channel: ch,
+            delay_ms: cfg[k].delay_ms,
+            invert: cfg[k].invert,
+            phase_deg: cfg[k].phase_deg,
+            gain_db: cfg[k].gain_db,
+        })
+        .collect();
+    ResolvedSystemCfg { alignment, base, cfg, has_manual_delta, active_subs }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_system_notes(
+    takes: &[TakeInput],
+    members: &[usize],
+    mains: &[usize],
+    subs: &[usize],
+    dgrid: &[f64],
+    curve_db: &[f64],
+    power_sum_db: &[f64],
+    band: (f64, f64),
+    roughness_db: f64,
+    alignment: Option<&Alignment>,
+    opts: &AssessOptions,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    if members.len() >= 2 {
+        let gain: Vec<(f64, f64)> = dgrid
+            .iter()
+            .zip(curve_db.iter().zip(power_sum_db))
+            .filter(|(f, _)| **f >= band.0 && **f <= 200.0)
+            .map(|(f, (a, b))| (*f, a - b))
+            .collect();
+        if let Some(&(f, g)) = gain.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
+            if g <= -6.0 {
+                notes.push(format!(
+                    "At {f:.0} Hz the speakers cancel each other: together they are {:.0} dB below what they \
+                     give separately. That is a dip no EQ can fill — moving one of them changes it.",
+                    -g
+                ));
+            }
+        }
+        if mains.len() == 2 && subs.is_empty() && opts.shared_sub {
+            notes.push(
+                "Stereo-fed subwoofer (combined): this coherent sum is what you hear on mono bass. \
+                 Move the subwoofer or adjust its phase/gain knobs and compare positions, or switch \
+                 Setup → Shared sub (2.1) to \u{201c}Separate (2 passes)\u{201d} to isolate and align it."
+                    .to_string(),
+            );
+        } else if mains.len() == 2 && subs.is_empty() {
+            let lr_alone: Vec<f64> =
+                mains.iter().filter_map(|ch| takes[0].report.speaker(*ch).map(|s| s.bass_rough_db)).collect();
+            if let Some(alone) = mean(lr_alone.iter().copied()) {
+                if roughness_db + 1.0 < alone {
+                    notes.push(format!(
+                        "Playing together, left and right smooth each other's bass: ±{roughness_db:.1} dB \
+                         together vs ±{alone:.1} dB each alone (interference cancels some room modes)."
+                    ));
+                } else if roughness_db > alone + 1.0 {
+                    notes.push(format!(
+                        "Playing together, left and right make the bass rougher: ±{roughness_db:.1} dB together \
+                         vs ±{alone:.1} dB each alone. Their distances to the room boundaries differ in a way that \
+                         makes them fight; mirror-symmetric placement usually helps."
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(a) = alignment {
+        for s in &a.subs {
+            let label =
+                takes[0].report.speaker(s.channel).map_or_else(|| format!("Ch {}", s.channel + 1), |r| r.label.clone());
+            notes.push(format!(
+                "{label}: delay {:+.2} ms{}, level {:+.1} dB. Crossover region ±{:.1} → ±{:.1} dB, summation {:+.1} → {:+.1} dB.",
+                s.delay_ms,
+                if s.invert { ", polarity inverted" } else { "" },
+                s.gain_db,
+                a.rms_before_db,
+                a.rms_after_db,
+                a.efficiency_before_db,
+                a.efficiency_after_db
+            ));
+        }
+    }
+    notes
+}
 
 pub(super) fn system_view(
     takes: &[TakeInput],
@@ -25,56 +174,8 @@ pub(super) fn system_view(
         return None;
     }
     let fc = opts.crossover_hz.filter(|_| !subs.is_empty());
-    let base: Vec<MemberCfg> = members
-        .iter()
-        .map(|ch| {
-            let is_sub = subs.contains(ch);
-            let xover = match (fc, is_sub, opts.crossover_mode) {
-                (Some(f), true, _) => Xover::LowPass(f),
-                (Some(f), false, CrossoverFilterMode::Lr24Both) => Xover::HighPass(f),
-                (Some(_), false, CrossoverFilterMode::MainsFullRange) | (None, _, _) => Xover::None,
-            };
-            MemberCfg { xover, ..Default::default() }
-        })
-        .collect();
-    let is_sub: Vec<bool> = members.iter().map(|ch| subs.contains(ch)).collect();
-    let align_fc = fc.or(opts.align_crossover_hz).unwrap_or(80.0);
-    let alignment = if opts.align_subs && !subs.is_empty() && !mains.is_empty() {
-        let pts: Vec<&Prepared> = prepared.iter().map(|(_, _, p)| p).collect();
-        align_subs(&pts, &base, &is_sub, align_fc, &opts.target)
-    } else {
-        None
-    };
-    let (cfg, has_manual_delta) = if let Some(a) = &alignment {
-        (a.cfg.clone(), false)
-    } else {
-        let mut manual_cfg = base.clone();
-        let mut changed = false;
-        for (k, ch) in members.iter().enumerate() {
-            if is_sub[k] {
-                if let Some(tune) = opts.manual_subs.get(ch).map(|t| t.clamped()) {
-                    if !tune.is_zero() {
-                        manual_cfg[k].delay_ms = tune.delay_ms;
-                        manual_cfg[k].invert = tune.invert;
-                        manual_cfg[k].gain_db = tune.gain_db;
-                        changed = true;
-                    }
-                }
-            }
-        }
-        (manual_cfg, changed)
-    };
-    let active_subs: Vec<SubSetting> = members
-        .iter()
-        .enumerate()
-        .filter(|(k, _)| is_sub[*k])
-        .map(|(k, &ch)| SubSetting {
-            channel: ch,
-            delay_ms: cfg[k].delay_ms,
-            invert: cfg[k].invert,
-            gain_db: cfg[k].gain_db,
-        })
-        .collect();
+    let ResolvedSystemCfg { alignment, base, cfg, has_manual_delta, active_subs } =
+        resolve_system_cfg(&prepared, &members, mains, subs, fc, opts);
 
     let bgrid = bass_grid();
     let report_grid = &takes[0].report.grid;
@@ -134,9 +235,16 @@ pub(super) fn system_view(
         by_point.values().map(|v| power_avg(&v.iter().map(|t| &t.display).collect::<Vec<_>>())).collect();
     let area_bass = power_avg(&point_bass.iter().collect::<Vec<_>>());
     let curve_db = power_avg(&point_display.iter().collect::<Vec<_>>());
-    let curve_as_measured_db =
-        per.iter().map(|t| t.display_measured.as_ref()).collect::<Option<Vec<_>>>().map(|v| power_avg(&v));
-    let power_sum_db = power_avg(&per.iter().map(|t| &t.power_sum).collect::<Vec<_>>());
+    let point_measured: Option<Vec<Vec<f64>>> = by_point
+        .values()
+        .map(|v| {
+            v.iter().map(|t| t.display_measured.as_ref()).collect::<Option<Vec<_>>>().map(|curves| power_avg(&curves))
+        })
+        .collect();
+    let curve_as_measured_db = point_measured.as_ref().map(|pts| power_avg(&pts.iter().collect::<Vec<_>>()));
+    let point_power_sum: Vec<Vec<f64>> =
+        by_point.values().map(|v| power_avg(&v.iter().map(|t| &t.power_sum).collect::<Vec<_>>())).collect();
+    let power_sum_db = power_avg(&point_power_sum.iter().collect::<Vec<_>>());
     let spread_db = (point_display.len() >= 2).then(|| {
         let lo = (0..dgrid.len()).map(|i| point_display.iter().map(|c| c[i]).fold(f64::INFINITY, f64::min)).collect();
         let hi =
@@ -195,65 +303,19 @@ pub(super) fn system_view(
             .map(|r| Ringing { decay_ms: decays.iter().map(|d| d.decay_ms).sum::<f64>() / decays.len() as f64, ..*r })
     };
 
-    let mut notes = Vec::new();
-    if members.len() >= 2 {
-        let gain: Vec<(f64, f64)> = dgrid
-            .iter()
-            .zip(curve_db.iter().zip(&power_sum_db))
-            .filter(|(f, _)| **f >= band.0 && **f <= 200.0)
-            .map(|(f, (a, b))| (*f, a - b))
-            .collect();
-        if let Some(&(f, g)) = gain.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
-            if g <= -6.0 {
-                notes.push(format!(
-                    "At {f:.0} Hz the speakers cancel each other: together they are {:.0} dB below what they \
-                     give separately. That is a dip no EQ can fill — moving one of them changes it.",
-                    -g
-                ));
-            }
-        }
-        if mains.len() == 2 && subs.is_empty() && opts.shared_sub {
-            notes.push(
-                "Stereo-fed subwoofer (combined): this coherent sum is what you hear on mono bass. \
-                 Move the subwoofer or adjust its phase/gain knobs and compare positions, or switch \
-                 Setup → Shared sub (2.1) to \u{201c}Separate (2 passes)\u{201d} to isolate and align it."
-                    .to_string(),
-            );
-        } else if mains.len() == 2 && subs.is_empty() {
-            let lr_alone: Vec<f64> =
-                mains.iter().filter_map(|ch| takes[0].report.speaker(*ch).map(|s| s.bass_rough_db)).collect();
-            if let Some(alone) = mean(lr_alone.iter().copied()) {
-                if roughness_db + 1.0 < alone {
-                    notes.push(format!(
-                        "Playing together, left and right smooth each other's bass: ±{roughness_db:.1} dB \
-                         together vs ±{alone:.1} dB each alone (interference cancels some room modes)."
-                    ));
-                } else if roughness_db > alone + 1.0 {
-                    notes.push(format!(
-                        "Playing together, left and right make the bass rougher: ±{roughness_db:.1} dB together \
-                         vs ±{alone:.1} dB each alone. Their distances to the room boundaries differ in a way that \
-                         makes them fight; mirror-symmetric placement usually helps."
-                    ));
-                }
-            }
-        }
-    }
-    if let Some(a) = &alignment {
-        for s in &a.subs {
-            let label =
-                takes[0].report.speaker(s.channel).map_or_else(|| format!("Ch {}", s.channel + 1), |r| r.label.clone());
-            notes.push(format!(
-                "{label}: delay {:+.2} ms{}, level {:+.1} dB. Crossover region ±{:.1} → ±{:.1} dB, summation {:+.1} → {:+.1} dB.",
-                s.delay_ms,
-                if s.invert { ", polarity inverted" } else { "" },
-                s.gain_db,
-                a.rms_before_db,
-                a.rms_after_db,
-                a.efficiency_before_db,
-                a.efficiency_after_db
-            ));
-        }
-    }
+    let notes = build_system_notes(
+        takes,
+        &members,
+        mains,
+        subs,
+        &dgrid,
+        &curve_db,
+        &power_sum_db,
+        band,
+        roughness_db,
+        alignment.as_ref(),
+        opts,
+    );
 
     let mut label = members
         .iter()

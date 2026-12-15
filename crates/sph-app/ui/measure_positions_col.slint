@@ -1,0 +1,351 @@
+// Middle Positions column for Measure mode (ranked list, pinned best bar, stash tray).
+
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, Crown, Segmented, ScoreRing, ElideText, GhostButton, IconButton, InfoTip, TipArea } from "widgets.slint";
+import { MeasureUi } from "measure_api.slint";
+import { PositionRow } from "measure_widgets.slint";
+
+export component PositionsColumn inherits Rectangle {
+    callback request-focus();
+    property <length> chip-area-w: list-area.width - 8px - 22px - 6px;
+    property <int> chip-rows: MeasureUi.chip-max <= 0 ? 1 : Math.ceil(MeasureUi.chip-max / Math.max(1, Math.floor((root.chip-area-w + 5px) / 65px)));
+    property <int> chip-cols: MeasureUi.chip-max <= 0 ? 1 : Math.ceil(MeasureUi.chip-max / root.chip-rows);
+    property <length> row-h: 102px + (root.chip-rows - 1) * 25px;
+    property <length> pitch: root.row-h + 8px;
+    property <bool> best-above: MeasureUi.best-index >= 0 && MeasureUi.positions.length > 1 && MeasureUi.best-index * root.pitch + plist.content-y < -4px;
+    property <bool> best-below: MeasureUi.best-index >= 0 && MeasureUi.positions.length > 1 && !root.best-above && MeasureUi.best-index * root.pitch + root.row-h + plist.content-y > plist.visible-height + 4px;
+
+    public function scroll-positions-to(i: int) {
+        if (i * root.pitch + plist.content-y < 0) {
+            plist.content-y = -i * root.pitch;
+        } else if (i * root.pitch + root.row-h + plist.content-y > plist.visible-height) {
+            plist.content-y = Math.min(0px, plist.visible-height - i * root.pitch - root.row-h - 6px);
+        }
+    }
+
+    background: Theme.panel;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.line;
+    }
+    VerticalLayout {
+        padding: 14px;
+        padding-right: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 6px;
+            Overline {
+                text: "POSITIONS" + (MeasureUi.positions.length > 0 ? "  ·  " + MeasureUi.positions.length : "");
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "Every measurement is a position, newest at the bottom, saved automatically. Ring: placement score (0–100) with its uncertainty (±) and the probability it is the best; TIE: too close to call. Chips: each speaker's own score and its change since it was last measured (▲ better, ▼ worse). The crown marks the best position; it stays pinned in view. Click a position for its details.";
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            IconButton {
+                // Folder.
+                icon: "M 1.5 12.5 L 1.5 3.5 L 6 3.5 L 7.5 5 L 14.5 5 L 14.5 12.5 Z";
+                tip: "Open a session (.sphs)";
+                enabled: !MeasureUi.busy;
+                clicked => { MeasureUi.open-session(); }
+            }
+            if MeasureUi.positions.length > 0 || MeasureUi.stashed-positions.length > 0: IconButton {
+                // Floppy disk.
+                icon: "M 2.5 2.5 L 11.5 2.5 L 13.5 4.5 L 13.5 13.5 L 2.5 13.5 Z M 5 2.5 L 5 6 L 10.5 6 L 10.5 2.5 M 5 13.5 L 5 9.5 L 11 9.5 L 11 13.5";
+                tip: "Save the session as a file (.sphs)";
+                enabled: !MeasureUi.busy;
+                clicked => { MeasureUi.save-session(); }
+            }
+            if MeasureUi.positions.length > 0 || MeasureUi.stashed-positions.length > 0: IconButton {
+                // New document.
+                icon: "M 3.5 1.5 L 9.5 1.5 L 12.5 4.5 L 12.5 14.5 L 3.5 14.5 Z M 9.5 1.5 L 9.5 4.5 L 12.5 4.5 M 8 7.5 L 8 12 M 5.75 9.75 L 10.25 9.75";
+                tip: "Start a new session";
+                enabled: !MeasureUi.busy;
+                clicked => { MeasureUi.new-session(); }
+            }
+        }
+        if MeasureUi.session-label != "": HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                ElideText {
+                    text: MeasureUi.session-label;
+                    font-size: 11px;
+                    text-color: Theme.faint;
+                }
+            }
+            GhostButton {
+                text: "Export CSV…";
+                clicked => { MeasureUi.export-csv(); }
+            }
+        }
+        if MeasureUi.focus-options.length > 2: HorizontalLayout {
+            spacing: 6px;
+            if MeasureUi.focus-options.length <= 4: Segmented {
+                horizontal-stretch: 1;
+                small: true;
+                items: MeasureUi.focus-options;
+                current <=> MeasureUi.focus-index;
+                changed(i) => { MeasureUi.focus-changed(i); }
+            }
+            if MeasureUi.focus-options.length > 4: ComboBox {
+                horizontal-stretch: 1;
+                model: MeasureUi.focus-options;
+                current-index <=> MeasureUi.focus-index;
+                selected => { MeasureUi.focus-changed(self.current-index); }
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "Rank by the whole position (all speakers + left/right symmetry) or by one speaker. Speakers are measured one at a time, so the best place for Left can come from a different position than the best place for Right.";
+                }
+            }
+        }
+
+        list-area := Rectangle {
+            vertical-stretch: 1;
+            plist := ScrollView {
+                width: 100%;
+                height: 100%;
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: MeasureUi.positions.length * root.pitch;
+                for p[i] in MeasureUi.positions: PositionRow {
+                    x: 0;
+                    y: i * root.pitch;
+                    width: plist.visible-width - 8px;
+                    height: root.row-h;
+                    chip-cols: root.chip-cols;
+                    item: p;
+                    selected: i == MeasureUi.selected-position;
+                    can-delete: !MeasureUi.busy;
+                    clicked => { MeasureUi.select-position(p.id); root.request-focus(); }
+                    toggle-compare => { MeasureUi.toggle-compare(p.id); root.request-focus(); }
+                    stash => { MeasureUi.stash-position(p.id); root.request-focus(); }
+                    delete => { MeasureUi.delete-position(p.id); root.request-focus(); }
+                }
+                if MeasureUi.positions.length == 0: VerticalLayout {
+                    width: plist.visible-width - 8px;
+                    padding-top: 40px;
+                    spacing: 10px;
+                    alignment: start;
+                    HorizontalLayout {
+                        alignment: center;
+                        ScoreRing {
+                            size: 64px;
+                            thickness: 6px;
+                            empty: true;
+                        }
+                    }
+                    Text {
+                        text: MeasureUi.stashed-positions.length > 0 ? "All positions are stashed" : "No positions yet";
+                        font-size: 14px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: MeasureUi.stashed-positions.length > 0
+                            ? "Restore any position from the Stash below, or take a new measurement."
+                            : "Each measurement appears here with its score.";
+                        font-size: 12px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            // The best position, pinned over the list while it is scrolled out of view.
+            if root.best-above: Rectangle {
+                y: 0;
+                height: root.row-h + 14px;
+                width: parent.width - 8px;
+                x: 0;
+                background: @linear-gradient(180deg, Theme.panel 0%, Theme.panel 85%, Theme.panel.with-alpha(0) 100%);
+                PositionRow {
+                    y: 0;
+                    width: parent.width;
+                    height: root.row-h;
+                    chip-cols: root.chip-cols;
+                    item: MeasureUi.positions[MeasureUi.best-index];
+                    selected: MeasureUi.best-index == MeasureUi.selected-position;
+                    pinned: true;
+                    clicked => {
+                        MeasureUi.select-position(MeasureUi.positions[MeasureUi.best-index].id);
+                        root.scroll-positions-to(MeasureUi.best-index);
+                        root.request-focus();
+                    }
+                }
+            }
+            if root.best-below: Rectangle {
+                y: parent.height - self.height;
+                height: root.row-h + 14px;
+                width: parent.width - 8px;
+                x: 0;
+                background: @linear-gradient(0deg, Theme.panel 0%, Theme.panel 85%, Theme.panel.with-alpha(0) 100%);
+                PositionRow {
+                    y: 14px;
+                    width: parent.width;
+                    height: root.row-h;
+                    chip-cols: root.chip-cols;
+                    item: MeasureUi.positions[MeasureUi.best-index];
+                    selected: MeasureUi.best-index == MeasureUi.selected-position;
+                    pinned: true;
+                    clicked => {
+                        MeasureUi.select-position(MeasureUi.positions[MeasureUi.best-index].id);
+                        root.scroll-positions-to(MeasureUi.best-index);
+                        root.request-focus();
+                    }
+                }
+            }
+        }
+
+        // ---- Collapsible Stash (hidden positions, recoverable anytime) ----
+        if MeasureUi.stashed-positions.length > 0: Rectangle {
+            border-radius: 10px;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            height: 22px;
+                            HorizontalLayout {
+                                spacing: 5px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Path {
+                                        width: 12px;
+                                        height: 12px;
+                                        viewbox-width: 16;
+                                        viewbox-height: 16;
+                                        stroke: Theme.muted;
+                                        stroke-width: 1.8px;
+                                        stroke-line-cap: round;
+                                        stroke-line-join: round;
+                                        commands: MeasureUi.stash-expanded ? Icons.chevron-down : Icons.chevron-right;
+                                    }
+                                }
+                                Text {
+                                    text: "Stash  ·  " + MeasureUi.stashed-positions.length + " hidden";
+                                    font-size: 11.5px;
+                                    font-weight: 700;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { MeasureUi.stash-expanded = !MeasureUi.stash-expanded; }
+                            }
+                        }
+                    }
+                    if MeasureUi.stash-expanded && MeasureUi.stashed-positions.length > 1: VerticalLayout {
+                        alignment: center;
+                        GhostButton {
+                            text: "Restore all";
+                            tint: Theme.accent;
+                            enabled: !MeasureUi.busy;
+                            clicked => { MeasureUi.unstash-all(); root.request-focus(); }
+                        }
+                    }
+                }
+                if MeasureUi.stash-expanded: stash-scroll := ScrollView {
+                    height: Math.min(168px, MeasureUi.stashed-positions.length * 42px);
+                    content-width: self.visible-width;
+                    content-height: stash-col.preferred-height;
+                    stash-col := VerticalLayout {
+                        width: stash-scroll.visible-width - 4px;
+                        spacing: 4px;
+                        for s in MeasureUi.stashed-positions: Rectangle {
+                            height: 38px;
+                            border-radius: 7px;
+                            background: Theme.card;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 6px;
+                                spacing: 6px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    HorizontalLayout {
+                                        spacing: 5px;
+                                        Text {
+                                            text: s.title;
+                                            font-size: 11.5px;
+                                            font-weight: 650;
+                                            color: Theme.text;
+                                            vertical-alignment: center;
+                                        }
+                                        if s.has-score: Text {
+                                            text: Math.round(s.score) + " pts";
+                                            font-size: 10.5px;
+                                            font-weight: 700;
+                                            color: Theme.score-color(s.score);
+                                            vertical-alignment: center;
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    if s.note != "": ElideText {
+                                        text: s.note;
+                                        font-size: 10px;
+                                        text-color: Theme.muted;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    GhostButton {
+                                        text: "Restore";
+                                        tint: Theme.accent;
+                                        enabled: !MeasureUi.busy;
+                                        clicked => { MeasureUi.unstash-position(s.id); root.request-focus(); }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 18px;
+                                        height: 18px;
+                                        border-radius: 9px;
+                                        background: sd-touch.has-hover ? Theme.red : transparent;
+                                        Path {
+                                            width: 8px;
+                                            height: 8px;
+                                            viewbox-width: 8;
+                                            viewbox-height: 8;
+                                            stroke: sd-touch.has-hover ? white : Theme.muted;
+                                            stroke-width: 1.3px;
+                                            commands: "M 1 1 L 7 7 M 7 1 L 1 7";
+                                        }
+                                        sd-touch := TipArea {
+                                            tip: "Delete permanently";
+                                            mouse-cursor: pointer;
+                                            enabled: !MeasureUi.busy;
+                                            clicked => { MeasureUi.delete-position(s.id); root.request-focus(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

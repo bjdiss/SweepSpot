@@ -3,7 +3,7 @@
 
 use super::speaker_color;
 use crate::{Planner, PlannerBassComp, PlannerMode, PlannerSeatWeight, PlannerTip};
-use slint::{Color, ModelRc, VecModel};
+use slint::Color;
 use sph_core::planner::{Analysis, Layout, ObjectKind, RoomObject, TipKind};
 use sph_core::room::RoomDims;
 use sph_core::{acoustics, seat_weights, treatment};
@@ -233,14 +233,14 @@ pub(super) fn apply_bass_view(p: &Planner<'_>, patch: BassViewPatch) {
     p.set_curve_commands(patch.curve_commands.into());
     p.set_curve_color(patch.curve_color);
     p.set_curve_label(patch.curve_label.into());
-    p.set_curve_samples(ModelRc::new(VecModel::from(patch.curve_samples)));
-    p.set_target_curve_samples(ModelRc::new(VecModel::from(patch.target_curve_samples)));
+    super::sync_model(p.get_curve_samples(), |m| p.set_curve_samples(m), patch.curve_samples);
+    super::sync_model(p.get_target_curve_samples(), |m| p.set_target_curve_samples(m), patch.target_curve_samples);
     p.set_curve_sum_ref_commands(patch.curve_sum_ref_commands.into());
-    p.set_curve_sum_ref_samples(ModelRc::new(VecModel::from(patch.curve_sum_ref_samples)));
+    super::sync_model(p.get_curve_sum_ref_samples(), |m| p.set_curve_sum_ref_samples(m), patch.curve_sum_ref_samples);
     p.set_curve_spread_commands(patch.curve_spread_commands.into());
     p.set_curve_caption(patch.curve_caption.into());
     p.set_bass_area_badge(patch.bass_area_badge.into());
-    p.set_bass_components(ModelRc::new(VecModel::from(patch.components)));
+    super::sync_model(p.get_bass_components(), |m| p.set_bass_components(m), patch.components);
 }
 
 pub(super) struct SeatWeightsPatch {
@@ -269,7 +269,7 @@ pub(super) fn build_seat_weights(layout: &Layout) -> SeatWeightsPatch {
 
 pub(super) fn apply_seat_weights(p: &Planner<'_>, patch: SeatWeightsPatch) {
     p.set_seat_weight_preset(patch.preset);
-    p.set_seat_weights(ModelRc::new(VecModel::from(patch.rows)));
+    super::sync_model(p.get_seat_weights(), |m| p.set_seat_weights(m), patch.rows);
 }
 
 /// Parse a user-typed percentage string (e.g. `"50"`, `"50%"`, `"25.5"`) into `0..=100`.

@@ -115,250 +115,7 @@ pub fn room_image(
     }
     // Architectural ceiling slope / gable overlay when enabled.
     if show_ceiling && !room.is_flat() {
-        let r = room.normalized();
-        let lo = r.min_height();
-        let hi = r.max_height();
-        let dh = (hi - lo).max(1e-6);
-        let shade_col = if dark { (0, 0, 0) } else { (30, 41, 59) };
-        let amber = (245, 158, 11);
-        let accent = if dark { (106, 168, 255) } else { (37, 99, 235) };
-        let contour_col = if dark { (226, 232, 240) } else { (30, 41, 59) };
-        let shade_max = if map.is_some() { 0.14 } else { 0.22 };
-
-        // Full-room elevation shading + < 2.0 m headroom tint.
-        for y in 0..h {
-            let fy = y as f64 / h.max(1) as f64;
-            for x in 0..w {
-                let fx = x as f64 / w.max(1) as f64;
-                // Normalized height 0 (low) .. 1 (high).
-                let t = match r.ceiling {
-                    Ceiling::Flat => 1.0,
-                    Ceiling::Slanted { high_wall, .. } => match high_wall {
-                        SlopeWall::Back => fy,
-                        SlopeWall::Front => 1.0 - fy,
-                        SlopeWall::Right => fx,
-                        SlopeWall::Left => 1.0 - fx,
-                    },
-                    Ceiling::Gable { ridge, .. } => {
-                        let u = match ridge {
-                            RidgeAxis::FrontToBack => fx,
-                            RidgeAxis::LeftToRight => fy,
-                        };
-                        1.0 - (2.0 * u - 1.0).abs()
-                    }
-                    Ceiling::DoubleGable { .. } => {
-                        ((r.ceiling_height_at(fx * r.width, fy * r.length) - lo) / dh).clamp(0.0, 1.0)
-                    }
-                };
-                blend(&mut px[y * w + x], shade_col, (1.0 - t) * shade_max);
-                let h_here = lo + dh * t;
-                if h_here < 2.0 {
-                    blend(&mut px[y * w + x], amber, if map.is_some() { 0.08 } else { 0.13 });
-                }
-            }
-        }
-
-        // Iso-height dashed contour lines.
-        let step = if dh <= 0.9 {
-            0.25
-        } else if dh <= 2.8 {
-            0.5
-        } else {
-            1.0
-        };
-        let first_k = (lo / step).floor() as i64 + 1;
-        let last_k = (hi / step).ceil() as i64 - 1;
-        let draw_h_line = |px: &mut [Rgba8Pixel], yy: usize, col: (u8, u8, u8), alpha: f64| {
-            if yy < h {
-                for x in 0..w {
-                    if (x / 5) % 2 == 0 {
-                        blend(&mut px[yy * w + x], col, alpha);
-                    }
-                }
-            }
-        };
-        let draw_v_line = |px: &mut [Rgba8Pixel], xx: usize, col: (u8, u8, u8), alpha: f64| {
-            if xx < w {
-                for y in 0..h {
-                    if (y / 5) % 2 == 0 {
-                        blend(&mut px[y * w + xx], col, alpha);
-                    }
-                }
-            }
-        };
-        for k in first_k..=last_k {
-            let hc = k as f64 * step;
-            let t = (hc - lo) / dh;
-            if !(0.08..=0.92).contains(&t) {
-                continue;
-            }
-            let is_hr = (hc - 2.0).abs() < 0.04;
-            let col = if is_hr { amber } else { contour_col };
-            let alpha = if is_hr { 0.80 } else { 0.36 };
-            match r.ceiling {
-                Ceiling::Flat => {}
-                Ceiling::Slanted { high_wall, .. } => match high_wall {
-                    SlopeWall::Back => draw_h_line(px, (t * h as f64).round() as usize, col, alpha),
-                    SlopeWall::Front => draw_h_line(px, ((1.0 - t) * h as f64).round() as usize, col, alpha),
-                    SlopeWall::Right => draw_v_line(px, (t * w as f64).round() as usize, col, alpha),
-                    SlopeWall::Left => draw_v_line(px, ((1.0 - t) * w as f64).round() as usize, col, alpha),
-                },
-                Ceiling::Gable { ridge, .. } => match ridge {
-                    RidgeAxis::FrontToBack => {
-                        draw_v_line(px, (0.5 * t * w as f64).round() as usize, col, alpha);
-                        draw_v_line(px, ((1.0 - 0.5 * t) * w as f64).round() as usize, col, alpha);
-                    }
-                    RidgeAxis::LeftToRight => {
-                        draw_h_line(px, (0.5 * t * h as f64).round() as usize, col, alpha);
-                        draw_h_line(px, ((1.0 - 0.5 * t) * h as f64).round() as usize, col, alpha);
-                    }
-                },
-                Ceiling::DoubleGable { slope_run, .. } => {
-                    let d = t * slope_run.min(0.5 * r.width.min(r.length));
-                    let x0 = ((d / r.width) * w as f64).round() as usize;
-                    let x1 = (((r.width - d) / r.width) * w as f64).round() as usize;
-                    let y0 = ((d / r.length) * h as f64).round() as usize;
-                    let y1 = (((r.length - d) / r.length) * h as f64).round() as usize;
-                    let (x0, x1) = (x0.min(w - 1), x1.min(w - 1));
-                    let (y0, y1) = (y0.min(h - 1), y1.min(h - 1));
-                    for x in x0..=x1 {
-                        if (x / 5) % 2 == 0 {
-                            blend(&mut px[y0 * w + x], col, alpha);
-                            blend(&mut px[y1 * w + x], col, alpha);
-                        }
-                    }
-                    for y in y0..=y1 {
-                        if (y / 5) % 2 == 0 {
-                            blend(&mut px[y * w + x0], col, alpha);
-                            blend(&mut px[y * w + x1], col, alpha);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Color-coded edge bars (amber = low/eave wall, blue = high wall / gable ridge).
-        match r.ceiling {
-            Ceiling::Flat => {}
-            Ceiling::Slanted { high_wall, .. } => {
-                let bar_h = |px: &mut [Rgba8Pixel], y0: usize, col: (u8, u8, u8)| {
-                    for dy in 0..3 {
-                        let y = (y0 + dy).min(h - 1);
-                        for x in 0..w {
-                            blend(&mut px[y * w + x], col, 0.85);
-                        }
-                    }
-                };
-                let bar_v = |px: &mut [Rgba8Pixel], x0: usize, col: (u8, u8, u8)| {
-                    for dx in 0..3 {
-                        let x = (x0 + dx).min(w - 1);
-                        for y in 0..h {
-                            blend(&mut px[y * w + x], col, 0.85);
-                        }
-                    }
-                };
-                match high_wall {
-                    SlopeWall::Back => {
-                        bar_h(px, 3, amber);
-                        bar_h(px, h.saturating_sub(6), accent);
-                    }
-                    SlopeWall::Front => {
-                        bar_h(px, 3, accent);
-                        bar_h(px, h.saturating_sub(6), amber);
-                    }
-                    SlopeWall::Right => {
-                        bar_v(px, 2, amber);
-                        bar_v(px, w.saturating_sub(5), accent);
-                    }
-                    SlopeWall::Left => {
-                        bar_v(px, 2, accent);
-                        bar_v(px, w.saturating_sub(5), amber);
-                    }
-                }
-            }
-            Ceiling::Gable { ridge, .. } => match ridge {
-                RidgeAxis::FrontToBack => {
-                    let cx = w / 2;
-                    for y in 0..h {
-                        if (y / 7) % 2 == 0 {
-                            blend(&mut px[y * w + cx], accent, 0.85);
-                            if cx + 1 < w {
-                                blend(&mut px[y * w + cx + 1], accent, 0.85);
-                            }
-                        }
-                        for dx in 0..3 {
-                            blend(&mut px[y * w + (2 + dx).min(w - 1)], amber, 0.78);
-                            blend(&mut px[y * w + w.saturating_sub(5 - dx)], amber, 0.78);
-                        }
-                    }
-                }
-                RidgeAxis::LeftToRight => {
-                    let cy = h / 2;
-                    for x in 0..w {
-                        if (x / 7) % 2 == 0 {
-                            blend(&mut px[cy * w + x], accent, 0.85);
-                            if cy + 1 < h {
-                                blend(&mut px[(cy + 1) * w + x], accent, 0.85);
-                            }
-                        }
-                        for dy in 0..3 {
-                            blend(&mut px[(3 + dy).min(h - 1) * w + x], amber, 0.78);
-                            blend(&mut px[h.saturating_sub(6 - dy) * w + x], amber, 0.78);
-                        }
-                    }
-                }
-            },
-            Ceiling::DoubleGable { slope_run, .. } => {
-                // Amber eave frame on all four outer walls.
-                for x in 0..w {
-                    for dy in 0..3 {
-                        blend(&mut px[(3 + dy).min(h - 1) * w + x], amber, 0.75);
-                        blend(&mut px[h.saturating_sub(6 - dy) * w + x], amber, 0.75);
-                    }
-                }
-                for y in 0..h {
-                    for dx in 0..3 {
-                        blend(&mut px[y * w + (2 + dx).min(w - 1)], amber, 0.75);
-                        blend(&mut px[y * w + w.saturating_sub(5 - dx)], amber, 0.75);
-                    }
-                }
-                // Dashed central flat roof deck + 4 diagonal hip ridges.
-                let run = slope_run.min(0.5 * r.width.min(r.length));
-                let x0 = ((run / r.width) * w as f64).round() as usize;
-                let x1 = (((r.width - run) / r.width) * w as f64).round() as usize;
-                let y0 = ((run / r.length) * h as f64).round() as usize;
-                let y1 = (((r.length - run) / r.length) * h as f64).round() as usize;
-                let (x0, x1) = (x0.min(w - 1), x1.min(w - 1));
-                let (y0, y1) = (y0.min(h - 1), y1.min(h - 1));
-                for x in x0..=x1 {
-                    if (x / 6) % 2 == 0 {
-                        blend(&mut px[y0 * w + x], accent, 0.85);
-                        blend(&mut px[y1 * w + x], accent, 0.85);
-                    }
-                }
-                for y in y0..=y1 {
-                    if (y / 6) % 2 == 0 {
-                        blend(&mut px[y * w + x0], accent, 0.85);
-                        blend(&mut px[y * w + x1], accent, 0.85);
-                    }
-                }
-                let draw_diag = |px: &mut [Rgba8Pixel], ax: usize, ay: usize, bx: usize, by: usize| {
-                    let steps = ax.abs_diff(bx).max(ay.abs_diff(by)).max(1);
-                    for s in 0..=steps {
-                        let t = s as f64 / steps as f64;
-                        let xx = (ax as f64 + (bx as f64 - ax as f64) * t).round() as usize;
-                        let yy = (ay as f64 + (by as f64 - ay as f64) * t).round() as usize;
-                        if xx < w && yy < h {
-                            blend(&mut px[yy * w + xx], accent, 0.65);
-                        }
-                    }
-                };
-                draw_diag(px, 0, 0, x0, y0);
-                draw_diag(px, w - 1, 0, x1, y0);
-                draw_diag(px, 0, h - 1, x0, y1);
-                draw_diag(px, w - 1, h - 1, x1, y1);
-            }
-        }
+        draw_ceiling_overlay(px, w, h, room, map.is_some(), dark);
     }
     // Outer walls.
     for x in 0..w {
@@ -374,8 +131,8 @@ pub fn room_image(
         }
     }
     let void_bg = if dark { (22u8, 25u8, 30u8) } else { (248u8, 250u8, 252u8) };
-    // A bay window: the box beside it is outside the room.
-    if room.bay.is_some() {
+    // Bay window(s): everything outside the room footprint is background.
+    if room.has_any_bay() {
         for y in 0..h {
             for x in 0..w {
                 let (mx, my) = ((x as f64 + 0.5) / w as f64 * room.width, (y as f64 + 0.5) / h as f64 * room.length);
@@ -385,8 +142,249 @@ pub fn room_image(
             }
         }
     }
-    // Non-rectangular (L-shape / U-shape) cutout void + architectural inner walls.
-    if let Some([cx0, cy0, cx1, cy1]) = room.cutout_rect() {
+    draw_cutouts(px, w, h, room, ink, void_bg);
+    Image::from_rgba8(buf)
+}
+
+fn draw_ceiling_overlay(px: &mut [Rgba8Pixel], w: usize, h: usize, room: &RoomDims, has_map: bool, dark: bool) {
+    let r = room.normalized();
+    let [mx0, my0, mx1, my1] = r.main_box();
+    let mw = (mx1 - mx0).max(1e-6);
+    let ml = (my1 - my0).max(1e-6);
+    let px_x = |xm: f64| ((xm / r.width) * w as f64).round().clamp(0.0, (w - 1) as f64) as usize;
+    let px_y = |ym: f64| ((ym / r.length) * h as f64).round().clamp(0.0, (h - 1) as f64) as usize;
+    let main_px = [px_x(mx0), px_y(my0), px_x(mx1), px_y(my1)];
+    let [bx0, by0, bx1, by1] = main_px;
+
+    let lo = r.min_height();
+    let hi = r.max_height();
+    let dh = (hi - lo).max(1e-6);
+    let shade_col = if dark { (0, 0, 0) } else { (30, 41, 59) };
+    let amber = (245, 158, 11);
+    let accent = if dark { (106, 168, 255) } else { (37, 99, 235) };
+    let contour_col = if dark { (226, 232, 240) } else { (30, 41, 59) };
+    let shade_max = if has_map { 0.14 } else { 0.22 };
+
+    // Full-room elevation shading + < 2.0 m headroom tint using true bay-aware ceiling height.
+    for y in 0..h {
+        let ym = (y as f64 + 0.5) / h.max(1) as f64 * r.length;
+        for x in 0..w {
+            let xm = (x as f64 + 0.5) / w.max(1) as f64 * r.width;
+            let h_here = r.ceiling_height_at(xm, ym);
+            let t = ((h_here - lo) / dh).clamp(0.0, 1.0);
+            blend(&mut px[y * w + x], shade_col, (1.0 - t) * shade_max);
+            if h_here < 2.0 {
+                blend(&mut px[y * w + x], amber, if has_map { 0.08 } else { 0.13 });
+            }
+        }
+    }
+
+    // Iso-height dashed contour lines over the main-room ceiling extent.
+    let step = if dh <= 0.9 {
+        0.25
+    } else if dh <= 2.8 {
+        0.5
+    } else {
+        1.0
+    };
+    let first_k = (lo / step).floor() as i64 + 1;
+    let last_k = (hi / step).ceil() as i64 - 1;
+    let draw_h_line = |px: &mut [Rgba8Pixel], yy: usize, col: (u8, u8, u8), alpha: f64| {
+        if yy < h {
+            for x in bx0..=bx1 {
+                if (x / 5) % 2 == 0 {
+                    blend(&mut px[yy * w + x], col, alpha);
+                }
+            }
+        }
+    };
+    let draw_v_line = |px: &mut [Rgba8Pixel], xx: usize, col: (u8, u8, u8), alpha: f64| {
+        if xx < w {
+            for y in by0..=by1 {
+                if (y / 5) % 2 == 0 {
+                    blend(&mut px[y * w + xx], col, alpha);
+                }
+            }
+        }
+    };
+    for k in first_k..=last_k {
+        let hc = k as f64 * step;
+        let t = (hc - lo) / dh;
+        if !(0.08..=0.92).contains(&t) {
+            continue;
+        }
+        let is_hr = (hc - 2.0).abs() < 0.04;
+        let col = if is_hr { amber } else { contour_col };
+        let alpha = if is_hr { 0.80 } else { 0.36 };
+        match r.ceiling {
+            Ceiling::Flat => {}
+            Ceiling::Slanted { high_wall, .. } => match high_wall {
+                SlopeWall::Back => draw_h_line(px, px_y(my0 + t * ml), col, alpha),
+                SlopeWall::Front => draw_h_line(px, px_y(my0 + (1.0 - t) * ml), col, alpha),
+                SlopeWall::Right => draw_v_line(px, px_x(mx0 + t * mw), col, alpha),
+                SlopeWall::Left => draw_v_line(px, px_x(mx0 + (1.0 - t) * mw), col, alpha),
+            },
+            Ceiling::Gable { ridge, .. } => match ridge {
+                RidgeAxis::FrontToBack => {
+                    draw_v_line(px, px_x(mx0 + 0.5 * t * mw), col, alpha);
+                    draw_v_line(px, px_x(mx1 - 0.5 * t * mw), col, alpha);
+                }
+                RidgeAxis::LeftToRight => {
+                    draw_h_line(px, px_y(my0 + 0.5 * t * ml), col, alpha);
+                    draw_h_line(px, px_y(my1 - 0.5 * t * ml), col, alpha);
+                }
+            },
+            Ceiling::DoubleGable { slope_run, .. } => {
+                let d = t * slope_run.min(0.5 * mw.min(ml));
+                let (x0, x1) = (px_x(mx0 + d), px_x(mx1 - d));
+                let (y0, y1) = (px_y(my0 + d), px_y(my1 - d));
+                for x in x0..=x1 {
+                    if (x / 5) % 2 == 0 {
+                        blend(&mut px[y0 * w + x], col, alpha);
+                        blend(&mut px[y1 * w + x], col, alpha);
+                    }
+                }
+                for y in y0..=y1 {
+                    if (y / 5) % 2 == 0 {
+                        blend(&mut px[y * w + x0], col, alpha);
+                        blend(&mut px[y * w + x1], col, alpha);
+                    }
+                }
+            }
+        }
+    }
+
+    draw_ceiling_bars(px, w, h, &r, [mx0, my0, mx1, my1], main_px, amber, accent);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_ceiling_bars(
+    px: &mut [Rgba8Pixel],
+    w: usize,
+    h: usize,
+    r: &RoomDims,
+    main_m: [f64; 4],
+    main_px: [usize; 4],
+    amber: (u8, u8, u8),
+    accent: (u8, u8, u8),
+) {
+    let [mx0, my0, mx1, my1] = main_m;
+    let [bx0, by0, bx1, by1] = main_px;
+    let mw = (mx1 - mx0).max(1e-6);
+    let ml = (my1 - my0).max(1e-6);
+    let px_x = |xm: f64| ((xm / r.width) * w as f64).round().clamp(0.0, (w - 1) as f64) as usize;
+    let px_y = |ym: f64| ((ym / r.length) * h as f64).round().clamp(0.0, (h - 1) as f64) as usize;
+
+    let bar_h = |px: &mut [Rgba8Pixel], y0: usize, col: (u8, u8, u8), alpha: f64| {
+        for dy in 0..3 {
+            let y = (y0 + dy).min(h - 1);
+            for x in bx0..=bx1 {
+                blend(&mut px[y * w + x], col, alpha);
+            }
+        }
+    };
+    let bar_v = |px: &mut [Rgba8Pixel], x0: usize, col: (u8, u8, u8), alpha: f64| {
+        for dx in 0..3 {
+            let x = (x0 + dx).min(w - 1);
+            for y in by0..=by1 {
+                blend(&mut px[y * w + x], col, alpha);
+            }
+        }
+    };
+    let top_y = (by0 + 3).min(h - 1);
+    let bot_y = by1.saturating_sub(5);
+    let left_x = (bx0 + 2).min(w - 1);
+    let right_x = bx1.saturating_sub(4);
+    match r.ceiling {
+        Ceiling::Flat => {}
+        Ceiling::Slanted { high_wall, .. } => match high_wall {
+            SlopeWall::Back => {
+                bar_h(px, top_y, amber, 0.85);
+                bar_h(px, bot_y, accent, 0.85);
+            }
+            SlopeWall::Front => {
+                bar_h(px, top_y, accent, 0.85);
+                bar_h(px, bot_y, amber, 0.85);
+            }
+            SlopeWall::Right => {
+                bar_v(px, left_x, amber, 0.85);
+                bar_v(px, right_x, accent, 0.85);
+            }
+            SlopeWall::Left => {
+                bar_v(px, left_x, accent, 0.85);
+                bar_v(px, right_x, amber, 0.85);
+            }
+        },
+        Ceiling::Gable { ridge, .. } => match ridge {
+            RidgeAxis::FrontToBack => {
+                let cx = px_x(0.5 * (mx0 + mx1));
+                for y in by0..=by1 {
+                    if (y / 7) % 2 == 0 {
+                        blend(&mut px[y * w + cx], accent, 0.85);
+                        if cx + 1 < w {
+                            blend(&mut px[y * w + cx + 1], accent, 0.85);
+                        }
+                    }
+                }
+                bar_v(px, left_x, amber, 0.78);
+                bar_v(px, right_x, amber, 0.78);
+            }
+            RidgeAxis::LeftToRight => {
+                let cy = px_y(0.5 * (my0 + my1));
+                for x in bx0..=bx1 {
+                    if (x / 7) % 2 == 0 {
+                        blend(&mut px[cy * w + x], accent, 0.85);
+                        if cy + 1 < h {
+                            blend(&mut px[(cy + 1) * w + x], accent, 0.85);
+                        }
+                    }
+                }
+                bar_h(px, top_y, amber, 0.78);
+                bar_h(px, bot_y, amber, 0.78);
+            }
+        },
+        Ceiling::DoubleGable { slope_run, .. } => {
+            bar_h(px, top_y, amber, 0.75);
+            bar_h(px, bot_y, amber, 0.75);
+            bar_v(px, left_x, amber, 0.75);
+            bar_v(px, right_x, amber, 0.75);
+            let run = slope_run.min(0.5 * mw.min(ml));
+            let (x0, x1) = (px_x(mx0 + run), px_x(mx1 - run));
+            let (y0, y1) = (px_y(my0 + run), px_y(my1 - run));
+            for x in x0..=x1 {
+                if (x / 6) % 2 == 0 {
+                    blend(&mut px[y0 * w + x], accent, 0.85);
+                    blend(&mut px[y1 * w + x], accent, 0.85);
+                }
+            }
+            for y in y0..=y1 {
+                if (y / 6) % 2 == 0 {
+                    blend(&mut px[y * w + x0], accent, 0.85);
+                    blend(&mut px[y * w + x1], accent, 0.85);
+                }
+            }
+            let draw_diag = |px: &mut [Rgba8Pixel], ax: usize, ay: usize, bx: usize, by: usize| {
+                let steps = ax.abs_diff(bx).max(ay.abs_diff(by)).max(1);
+                for s in 0..=steps {
+                    let t = s as f64 / steps as f64;
+                    let xx = (ax as f64 + (bx as f64 - ax as f64) * t).round() as usize;
+                    let yy = (ay as f64 + (by as f64 - ay as f64) * t).round() as usize;
+                    if xx < w && yy < h {
+                        blend(&mut px[yy * w + xx], accent, 0.65);
+                    }
+                }
+            };
+            draw_diag(px, bx0, by0, x0, y0);
+            draw_diag(px, bx1, by0, x1, y0);
+            draw_diag(px, bx0, by1, x0, y1);
+            draw_diag(px, bx1, by1, x1, y1);
+        }
+    }
+}
+
+fn draw_cutouts(px: &mut [Rgba8Pixel], w: usize, h: usize, room: &RoomDims, ink: (u8, u8, u8), void_bg: (u8, u8, u8)) {
+    // Non-rectangular (L-shape / U-shape / multi-notch) cutout voids + architectural inner walls.
+    for [cx0, cy0, cx1, cy1] in room.cutout_rects() {
         let px0 = ((cx0 / room.width) * w as f64).round().clamp(0.0, w as f64) as usize;
         let py0 = ((cy0 / room.length) * h as f64).round().clamp(0.0, h as f64) as usize;
         let px1 = ((cx1 / room.width) * w as f64).round().clamp(0.0, w as f64) as usize;
@@ -459,5 +457,4 @@ pub fn room_image(
             }
         }
     }
-    Image::from_rgba8(buf)
 }

@@ -33,6 +33,29 @@ export struct LegendItem {
     tip: string,
 }
 
+export global PlotSync {
+    in-out property <int> active-channel: -1;
+    in-out property <float> domain-min: 0.0;
+    in-out property <float> domain-max: 0.0;
+    in-out property <bool> hovering: false;
+    in-out property <int> hover-owner: -1;
+    in-out property <float> hover-u: 0.5;
+    in-out property <bool> pinned: false;
+    in-out property <float> pinned-u: 0.5;
+    in-out property <bool> range-active: false;
+    in-out property <bool> range-pinned: false;
+    in-out property <float> range-u0: 0.0;
+    in-out property <float> range-u1: 0.0;
+
+    public function clear() {
+        root.hovering = false;
+        root.hover-owner = -1;
+        root.pinned = false;
+        root.range-active = false;
+        root.range-pinned = false;
+    }
+}
+
 export global PlotProbe {
     pure callback range-mean([float], float, float, bool) -> float;
     pure callback y-ticks(float, float, string) -> [AxisTick];
@@ -296,8 +319,8 @@ export component ProbeCard inherits Rectangle {
                         background: Math.abs(dval) <= 3.0
                             ? Theme.green.with-alpha(Theme.dark ? 0.22 : 0.14)
                             : Math.abs(dval) <= 6.0
-                                ? #f59e0b.with-alpha(Theme.dark ? 0.22 : 0.15)
-                                : #ef4444.with-alpha(Theme.dark ? 0.22 : 0.14);
+                                ? Theme.amber.with-alpha(Theme.dark ? 0.22 : 0.15)
+                                : Theme.red.with-alpha(Theme.dark ? 0.22 : 0.14);
 
                         d-txt := Text {
                             text: "Δ " + PlotProbe.fmt-delta(dval) + (c.delta-ref != "" ? " vs " + c.delta-ref : "");
@@ -306,8 +329,8 @@ export component ProbeCard inherits Rectangle {
                             color: Math.abs(dval) <= 3.0
                                 ? Theme.green
                                 : Math.abs(dval) <= 6.0
-                                    ? #d97706
-                                    : #ef4444;
+                                    ? Theme.amber
+                                    : Theme.red;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
@@ -367,7 +390,35 @@ export component PlotViewReset inherits Rectangle {
         width: 100%;
         height: 100%;
         mouse-cursor: pointer;
-        tip: "Reset level scale (click, 0 / R, or double-click Y-axis)\nPan dB: ↑ / ↓ (Shift: 1 dB) · drag Y-axis · Shift+Scroll\nZoom dB: + / − · scroll Y-axis · Ctrl+Scroll\nProbe: Click to pin (← / → nudge) · Drag for avg · Right-click clear";
+        tip: "Reset level scale (click, Ctrl+0, or double-click Y-axis)\nPan dB: drag Y-axis · Shift+↑/↓ · Shift+Scroll\nZoom dB: + / − buttons · scroll Y-axis · Ctrl+Scroll\nProbe: Click to pin (← / → nudge) · Drag for avg · Right-click clear";
+        clicked => { root.clicked(); }
+    }
+}
+
+component PlotZoomBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    callback clicked();
+
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: ta.pressed ? Theme.line-strong : ta.has-hover ? Theme.card-hover : transparent;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.line-strong : Theme.line;
+
+    Text {
+        text: root.text;
+        font-size: 11px;
+        font-weight: 700;
+        color: ta.has-hover ? Theme.text : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -422,6 +473,8 @@ export component PlotHeader inherits Rectangle {
     in property <bool> y-modified;
     in property <float> eff-span;
     in property <string> y-unit;
+    callback zoom-in();
+    callback zoom-out();
     callback reset-y();
 
     height: root.two-row ? 40px : 20px;
@@ -437,12 +490,23 @@ export component PlotHeader inherits Rectangle {
             ElideText {
                 text: root.caption;
                 font-size: 12px;
-                text-color: Palette.foreground.with-alpha(0.72);
+                text-color: Theme.muted;
             }
         }
         for item in root.legend: LegendChip { item: item; }
-        if root.y-zoomable: VerticalLayout {
+        if root.y-zoomable: HorizontalLayout {
+            spacing: 3px;
             alignment: center;
+            PlotZoomBtn {
+                text: "−";
+                tip: "Zoom out level scale (− or scroll Y-axis)";
+                clicked => { root.zoom-out(); }
+            }
+            PlotZoomBtn {
+                text: "+";
+                tip: "Zoom in level scale (+ or scroll Y-axis)";
+                clicked => { root.zoom-in(); }
+            }
             PlotViewReset {
                 modified: root.y-modified;
                 span-db: root.eff-span;
@@ -466,11 +530,22 @@ export component PlotHeader inherits Rectangle {
                 ElideText {
                     text: root.caption;
                     font-size: 11.5px;
-                    text-color: Palette.foreground.with-alpha(0.72);
+                    text-color: Theme.muted;
                 }
             }
-            if root.y-zoomable: VerticalLayout {
+            if root.y-zoomable: HorizontalLayout {
+                spacing: 3px;
                 alignment: center;
+                PlotZoomBtn {
+                    text: "−";
+                    tip: "Zoom out level scale (− or scroll Y-axis)";
+                    clicked => { root.zoom-out(); }
+                }
+                PlotZoomBtn {
+                    text: "+";
+                    tip: "Zoom in level scale (+ or scroll Y-axis)";
+                    clicked => { root.zoom-in(); }
+                }
                 PlotViewReset {
                     modified: root.y-modified;
                     span-db: root.eff-span;

@@ -1,0 +1,487 @@
+// Results breakdown strip, graph toolbar controls, and GraphCard container.
+
+import { ComboBox } from "std-widgets.slint";
+import { ResponsePlot, Curve, AxisTick, LegendItem } from "plot.slint";
+import { Theme, Icons, Card, Overline, Segmented, GhostButton, InfoTip, TipArea, ScoreBar, ElideText, Delta } from "widgets.slint";
+import { CompareDeltaChip, RoomPlaceChip, PartItem } from "app_types.slint";
+import { CheckToggle } from "measure_widgets.slint";
+import { MeasurementRoomView } from "measure_room_view.slint";
+
+export component WhyScore inherits VerticalLayout {
+    in property <[PartItem]> parts;
+    spacing: 10px;
+    alignment: start;
+    HorizontalLayout {
+        spacing: 6px;
+        Overline {
+            text: "WHY THIS SCORE";
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            InfoTip {
+                text: "The placement score (0–100) decides which position is best. It combines everything a speaker's position changes, each rated 0–100 and weighted (percentages on the right). Hover the (i) of each part for what it measures. With several speakers, the parts are averaged over the main speakers; each speaker's own breakdown is in its card below.";
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    for p in root.parts: ScoreBar {
+        label: p.label;
+        value: p.value;
+        available: p.available;
+        detail: p.detail;
+        tip: p.tip;
+        weight: p.weight;
+    }
+}
+
+// A labelled option row: label, (i) tip, then the control(s) on the right.
+
+export component GraphViewControls inherits HorizontalLayout {
+    in property <int> graph-tab;
+    in-out property <int> view-index;
+    in-out property <int> smoothing-index;
+    callback view-changed();
+    spacing: 8px;
+    if root.graph-tab == 0 || root.graph-tab == 2: ComboBox {
+        width: 150px;
+        model: ["Full range", "Bass (20–500 Hz)"];
+        current-index <=> root.view-index;
+        selected => { root.view-changed(); }
+    }
+    if root.graph-tab <= 1: ComboBox {
+        width: 118px;
+        model: ["1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave"];
+        current-index <=> root.smoothing-index;
+        selected => { root.view-changed(); }
+    }
+    if root.graph-tab <= 1: VerticalLayout {
+        alignment: center;
+        InfoTip {
+            text: "Fractional-octave smoothing: each point is averaged over a band this wide around its frequency. 1/3 octave shows the tonal balance; 1/12–1/24 octave shows narrow peaks and dips. Scores use their own fixed smoothing.";
+        }
+    }
+}
+
+// The options of the current graph tab (target / compare / delta mode, or speaker / normalize / delay line).
+export component GraphOptions inherits HorizontalLayout {
+    in property <int> graph-tab;
+    in-out property <int> target-mode;
+    in property <[string]> compare-options;
+    in-out property <int> compare-index;
+    in property <bool> compare-active;
+    in-out property <int> compare-mode; // 0 overlay, 1 delta, 2 split
+    in property <[string]> compare-channels;
+    in-out property <int> compare-channel;
+    in property <[string]> tf-speakers;
+    in-out property <int> tf-speaker;
+    in-out property <bool> tf-normalize;
+    in-out property <bool> tf-gd-line;
+    callback compare-selected(int);
+    callback view-changed();
+    spacing: 8px;
+    alignment: start;
+    if root.graph-tab <= 1: ComboBox {
+        width: 146px;
+        model: ["No target", "Preference curve", "Preferred range"];
+        current-index <=> root.target-mode;
+        selected => { root.view-changed(); }
+    }
+    if root.graph-tab <= 1 && root.compare-options.length > 1: ComboBox {
+        width: 192px;
+        model: root.compare-options;
+        current-index <=> root.compare-index;
+        selected => { root.compare-selected(self.current-index); }
+    }
+    if root.graph-tab <= 1 && root.compare-active: VerticalLayout {
+        alignment: center;
+        Segmented {
+            small: true;
+            height: 30px;
+            items: ["Overlay", "Δ Diff", "Split"];
+            tips: [
+                "Overlay both responses (selected solid, compared dashed)",
+                "Show only the dB difference (Selected − Compared) around 0 dB",
+                "Show overlaid responses on top and Δ difference plot underneath",
+            ];
+            current <=> root.compare-mode;
+            changed => { root.view-changed(); }
+        }
+    }
+    if root.graph-tab == 0 && root.compare-active && root.compare-channels.length > 2: ComboBox {
+        width: 98px;
+        model: root.compare-channels;
+        current-index <=> root.compare-channel;
+        selected => { root.view-changed(); }
+    }
+    if root.graph-tab <= 1: VerticalLayout {
+        alignment: center;
+        InfoTip {
+            text: "Compare any two positions: pick a baseline here or click VS on any position card.\n\nOverlay draws the selected position solid and the compared position dashed. Δ Diff plots Selected minus Compared around 0 dB so you immediately see how many dB louder (+) or quieter (−) each frequency became. Split shows both together.";
+        }
+    }
+    if root.graph-tab == 2: ComboBox {
+        width: 120px;
+        model: root.tf-speakers;
+        current-index <=> root.tf-speaker;
+        selected => { root.view-changed(); }
+    }
+    if root.graph-tab == 2: VerticalLayout {
+        alignment: center;
+        CheckToggle {
+            text: "Normalize each frequency";
+            checked <=> root.tf-normalize;
+            toggled => { root.view-changed(); }
+        }
+    }
+    if root.graph-tab == 2: VerticalLayout {
+        alignment: center;
+        CheckToggle {
+            text: "Arrival line";
+            checked <=> root.tf-gd-line;
+            toggled => { root.view-changed(); }
+        }
+    }
+    if root.graph-tab == 2: VerticalLayout {
+        alignment: center;
+        InfoTip {
+            text: "Normalize each frequency: scales every frequency to its own peak, so decay is comparable across the spectrum.\n\nArrival line: the group delay, when each frequency first arrives.";
+        }
+    }
+}
+
+// Streamlined measurement-calibrated room advisor: imports room geometry in one click from
+// the Room Planner and fits the modal bass model to the active microphone measurement.
+
+export component GraphCard inherits Card {
+    // 1: tabs, options and range on one row (wide card); 2: options on a second row;
+    // 3: range on a second row and options on a third (narrow card).
+    in property <int> rows: 1;
+
+    in-out property <int> graph-tab;
+    in-out property <int> view-index;
+    in-out property <int> smoothing-index;
+    in-out property <int> target-mode;
+    in property <[string]> compare-options;
+    in-out property <int> compare-index;
+    in property <bool> compare-active;
+    in-out property <int> compare-mode; // 0 overlay, 1 delta, 2 split
+    in property <[string]> compare-channels;
+    in-out property <int> compare-channel;
+    in property <string> compare-a-title;
+    in property <string> compare-b-title;
+    in property <float> compare-score-delta;
+    in property <[CompareDeltaChip]> compare-deltas;
+    in property <[string]> tf-speakers;
+    in-out property <int> tf-speaker;
+    in-out property <bool> tf-normalize;
+    in-out property <bool> tf-gd-line;
+    in property <[string]> timing-notes;
+
+    in property <[Curve]> curves;
+    in property <string> grid-commands;
+    in property <[AxisTick]> x-ticks;
+    in property <[AxisTick]> y-ticks;
+    in property <[LegendItem]> legend;
+    in property <float> log-f-min;
+    in property <float> log-f-max;
+    in property <float> y-top;
+    in property <float> y-bottom;
+    in property <string> y-unit;
+    in property <string> caption;
+    in property <image> heatmap;
+    in property <bool> show-heatmap;
+
+    // Delta plot (Selected − Compared) shown in Δ Diff or Split mode.
+    in property <[Curve]> delta-curves;
+    in property <string> delta-grid-commands;
+    in property <[AxisTick]> delta-x-ticks;
+    in property <[AxisTick]> delta-y-ticks;
+    in property <[LegendItem]> delta-legend;
+    in property <float> delta-log-f-min;
+    in property <float> delta-log-f-max;
+    in property <float> delta-y-top;
+    in property <float> delta-y-bottom;
+    in property <string> delta-y-unit;
+    in property <string> delta-caption;
+
+    // Streamlined Room advisor properties.
+    in property <image> room-image;
+    in property <float> room-aspect;
+    in property <string> room-summary;
+    in property <bool> room-entered;
+    in property <bool> room-has-ceiling-slope;
+    in property <string> room-ceiling-badge;
+    in-out property <bool> room-show-ceiling: true;
+    in property <[RoomPlaceChip]> place-chips;
+    in-out property <int> place-index: -1;
+    in property <[string]> map-options;
+    in-out property <int> map-index;
+    in property <string> room-fit-label;
+    in property <int> room-fit-kind;
+    in property <string> room-move-title;
+    in property <string> room-move-detail;
+    in property <string> room-text;
+    in property <bool> room-busy;
+    in property <[LegendItem]> room-legend;
+    callback import-planner-room();
+    callback open-room-planner();
+    callback room-show-ceiling-toggled(bool);
+    callback room-clicked(float, float);
+    callback place-changed(int);
+    callback map-changed(int);
+
+    callback compare-selected(int);
+    callback swap-compare();
+    callback clear-compare();
+    callback view-changed();
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Segmented {
+                    horizontal-stretch: 0;
+                    items: ["Response", "System", "Ringing", "Room"];
+                    tips: [
+                        "Frequency response of each speaker at the listening position",
+                        "Bass of all speakers added together as you hear it, with the crossover",
+                        "Time–frequency view (spectrogram): which frequencies keep ringing",
+                        "Measurement-calibrated room bass map: copy your room from Room Planner and see where to move a speaker next",
+                    ];
+                    current <=> root.graph-tab;
+                    changed => { root.view-changed(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: root.graph-tab == 0
+                        ? "Frequency response at the listening position, per speaker. Compare any two positions using the Compare menu or the VS button on a position card to see overlaid curves and their exact dB delta."
+                        : root.graph-tab == 1
+                        ? "The bass as you hear it: every speaker that plays bass, added together with its real timing and your crossover (blue), averaged over the mic points. Compare any two positions to see exactly where bass got smoother, louder or quieter."
+                        : root.graph-tab == 2
+                        ? "Ringing: energy over time (up) and frequency (across) for one speaker. Read it bottom-up: bright streaks above the arrival line are room modes that keep sounding after the note stops."
+                        : "Measurement-calibrated room map: copies your layout from the Room Planner in one click, fits the modal model to this measurement, and predicts where moving a speaker makes bass smoother (green) or rougher (red).";
+                }
+            }
+            if root.rows == 1: GraphOptions {
+                graph-tab: root.graph-tab;
+                target-mode <=> root.target-mode;
+                compare-options: root.compare-options;
+                compare-index <=> root.compare-index;
+                compare-active: root.compare-active;
+                compare-mode <=> root.compare-mode;
+                compare-channels: root.compare-channels;
+                compare-channel <=> root.compare-channel;
+                tf-speakers: root.tf-speakers;
+                tf-speaker <=> root.tf-speaker;
+                tf-normalize <=> root.tf-normalize;
+                tf-gd-line <=> root.tf-gd-line;
+                compare-selected(i) => { root.compare-selected(i); }
+                view-changed => { root.view-changed(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.rows <= 2: GraphViewControls {
+                graph-tab: root.graph-tab;
+                view-index <=> root.view-index;
+                smoothing-index <=> root.smoothing-index;
+                view-changed => { root.view-changed(); }
+            }
+        }
+        if root.rows == 3 && root.graph-tab <= 2: HorizontalLayout {
+            GraphViewControls {
+                graph-tab: root.graph-tab;
+                view-index <=> root.view-index;
+                smoothing-index <=> root.smoothing-index;
+                view-changed => { root.view-changed(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if root.rows >= 2 && root.graph-tab != 3: HorizontalLayout {
+            GraphOptions {
+                graph-tab: root.graph-tab;
+                target-mode <=> root.target-mode;
+                compare-options: root.compare-options;
+                compare-index <=> root.compare-index;
+                compare-active: root.compare-active;
+                compare-mode <=> root.compare-mode;
+                compare-channels: root.compare-channels;
+                compare-channel <=> root.compare-channel;
+                tf-speakers: root.tf-speakers;
+                tf-speaker <=> root.tf-speaker;
+                tf-normalize <=> root.tf-normalize;
+                tf-gd-line <=> root.tf-gd-line;
+                compare-selected(i) => { root.compare-selected(i); }
+                view-changed => { root.view-changed(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        // Comparison summary strip: A vs B score delta + component deltas + Swap / Clear.
+        if root.graph-tab <= 1 && root.compare-active: Rectangle {
+            height: 32px;
+            border-radius: 7px;
+            background: Theme.violet.with-alpha(Theme.dark ? 0.14 : 0.08);
+            border-width: 1px;
+            border-color: Theme.violet.with-alpha(0.35);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 7px;
+                VerticalLayout {
+                    alignment: center;
+                    max-width: 140px;
+                    ElideText {
+                        text: root.compare-a-title;
+                        tip: "Selected (A): " + root.compare-a-title;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        text-color: Theme.accent;
+                    }
+                }
+                Text {
+                    text: "vs";
+                    font-size: 11px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    max-width: 140px;
+                    ElideText {
+                        text: root.compare-b-title;
+                        tip: "Compared baseline (B): " + root.compare-b-title;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        text-color: Theme.violet;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Delta {
+                        value: root.compare-score-delta;
+                        suffix: " pts";
+                    }
+                }
+                for d in root.compare-deltas: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 22px;
+                        width: d-row.preferred-width;
+                        border-radius: 5px;
+                        background: Theme.card.with-alpha(0.75);
+                        d-row := HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 4px;
+                            Text {
+                                text: d.label;
+                                font-size: 10.5px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            Delta { value: d.delta; }
+                        }
+                        TipArea { tip: d.tip; }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Swap";
+                        trailing-icon: Icons.swap;
+                        tip: "Swap selected (A) and compared (B) positions (key C)";
+                        tint: Theme.violet;
+                        clicked => { root.swap-compare(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Off";
+                        tip: "Exit comparison mode (Esc)";
+                        clicked => { root.clear-compare(); }
+                    }
+                }
+            }
+        }
+        // Plot area: Overlay, Δ Diff only, or Split (Overlay + Δ Diff with synced crosshairs).
+        if root.graph-tab != 3 && !(root.graph-tab <= 1 && root.compare-active && root.compare-mode == 1): ResponsePlot {
+            vertical-stretch: (root.graph-tab <= 1 && root.compare-active && root.compare-mode == 2) ? 55 : 100;
+            min-height: (root.graph-tab <= 1 && root.compare-active && root.compare-mode == 2) ? 135px : 165px;
+            sync-group: root.graph-tab <= 1 && root.compare-active && root.compare-mode == 2;
+            sync-channel: 2;
+            sync-id: 10;
+            curves: root.curves;
+            grid-commands: root.grid-commands;
+            x-ticks: root.x-ticks;
+            y-ticks: root.y-ticks;
+            legend: root.legend;
+            log-f-min: root.log-f-min;
+            log-f-max: root.log-f-max;
+            y-top: root.y-top;
+            y-bottom: root.y-bottom;
+            y-unit: root.y-unit;
+            caption: root.caption;
+            heatmap: root.heatmap;
+            show-heatmap: root.show-heatmap;
+        }
+        if root.graph-tab <= 1 && root.compare-active && (root.compare-mode == 1 || root.compare-mode == 2): ResponsePlot {
+            vertical-stretch: root.compare-mode == 2 ? 45 : 100;
+            min-height: root.compare-mode == 2 ? 125px : 165px;
+            sync-group: root.compare-mode == 2;
+            sync-channel: 2;
+            sync-id: 11;
+            curves: root.delta-curves;
+            grid-commands: root.delta-grid-commands;
+            x-ticks: root.delta-x-ticks;
+            y-ticks: root.delta-y-ticks;
+            legend: root.delta-legend;
+            log-f-min: root.delta-log-f-min;
+            log-f-max: root.delta-log-f-max;
+            y-top: root.delta-y-top;
+            y-bottom: root.delta-y-bottom;
+            y-unit: root.delta-y-unit;
+            caption: root.delta-caption;
+            show-heatmap: false;
+        }
+        if root.graph-tab == 3: MeasurementRoomView {
+            vertical-stretch: 1;
+            room-image: root.room-image;
+            room-aspect: root.room-aspect;
+            room-summary: root.room-summary;
+            room-entered: root.room-entered;
+            room-has-ceiling-slope: root.room-has-ceiling-slope;
+            room-ceiling-badge: root.room-ceiling-badge;
+            room-show-ceiling <=> root.room-show-ceiling;
+            place-chips: root.place-chips;
+            place-index <=> root.place-index;
+            map-options: root.map-options;
+            map-index <=> root.map-index;
+            room-fit-label: root.room-fit-label;
+            room-fit-kind: root.room-fit-kind;
+            room-move-title: root.room-move-title;
+            room-move-detail: root.room-move-detail;
+            room-text: root.room-text;
+            room-busy: root.room-busy;
+            room-legend: root.room-legend;
+            import-planner-room => { root.import-planner-room(); }
+            open-room-planner => { root.open-room-planner(); }
+            room-show-ceiling-toggled(s) => { root.room-show-ceiling-toggled(s); }
+            room-clicked(x, y) => { root.room-clicked(x, y); }
+            place-changed(i) => { root.place-changed(i); }
+            map-changed(i) => { root.map-changed(i); }
+        }
+        for a in root.timing-notes: Text {
+            text: a;
+            wrap: word-wrap;
+            font-size: 11.5px;
+            color: Theme.muted;
+        }
+    }
+}
+

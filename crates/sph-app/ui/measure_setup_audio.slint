@@ -1,0 +1,501 @@
+// Setup column audio cards: Microphone & SPL meter, Speakers, and Level check.
+
+import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, Segmented, HintLine, LevelMeter, SpeakerToggle, StepHeader, GhostButton, IconButton, InfoTip, TipArea, ElideText } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { MeasureUi } from "measure_api.slint";
+import { SecondaryButton, OptionRow } from "measure_widgets.slint";
+
+export component SetupAudioSection inherits VerticalLayout {
+    in property <bool> compact: false;
+    callback request-focus();
+    spacing: 12px;
+
+    // ---- Microphone ----
+    if !MeasureUi.setup-collapsed: Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            StepHeader {
+                number: 1;
+                title: "Microphone";
+                done: MeasureUi.mic-ok;
+                tip: "Put the mic at your listening position, at ear height, pointing at the ceiling. The live meter below shows what it hears right now, so you can see that it is working before you measure.";
+            }
+            ComboBox {
+                model: MeasureUi.input-devices;
+                current-index <=> MeasureUi.input-index;
+                enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
+                selected => { MeasureUi.input-selected(self.current-index); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 3px;
+                    border-radius: 1.5px;
+                    background: MeasureUi.calibration-loaded ? Theme.green : Theme.line-strong;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: MeasureUi.calibration-loaded ? "Calibrated" : "Calibration (optional)";
+                            font-size: 12px;
+                            font-weight: 650;
+                            color: MeasureUi.calibration-loaded ? Theme.green : Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            InfoTip {
+                                text: "A calibration file corrects the microphone's own frequency response. For a miniDSP UMIK-1/UMIK-2, download it from miniDSP with your mic's serial number and pick the 90° file (mic pointing at the ceiling). It also contains the mic's sensitivity, which lets the meter show real dB SPL. Without it, comparing positions still works.";
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        GhostButton {
+                            text: MeasureUi.calibration-loaded ? "Change…" : "Load…";
+                            tint: Theme.accent;
+                            enabled: !MeasureUi.busy;
+                            clicked => { MeasureUi.load-calibration(); }
+                        }
+                        if MeasureUi.calibration-loaded: GhostButton {
+                            text: "Remove";
+                            enabled: !MeasureUi.busy;
+                            clicked => { MeasureUi.clear-calibration(); }
+                        }
+                    }
+                    ElideText {
+                        text: MeasureUi.calibration-label;
+                        font-size: 11px;
+                        text-color: Theme.muted;
+                    }
+                }
+            }
+
+            // Live meter
+            Rectangle {
+                border-radius: 10px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: MeasureUi.meter-clip ? Theme.red.with-alpha(0.7) : Theme.line;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 7px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                border-radius: 3.5px;
+                                background: MeasureUi.meter-active ? Theme.green : Theme.faint;
+                            }
+                        }
+                        Text {
+                            text: MeasureUi.meter-active ? "LIVE INPUT" : "INPUT";
+                            font-size: 10px;
+                            font-weight: 800;
+                            letter-spacing: 0.8px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            InfoTip {
+                                text: "What the microphone hears right now. The bar is the RMS level in dBFS (0 = digital full scale), the thin line is the recent peak. The dot on the right turns red if the signal clips and stays red until you click it.\n\nWith a calibrated UMIK, the readout shows dB SPL. Click 'SPL options' for Z/A/C weighting or manual SPL calibration.";
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        GhostButton {
+                            text: "SPL";
+                            trailing-icon: MeasureUi.show-spl-options || MeasureUi.spl-editing ? Icons.chevron-up : Icons.chevron-down;
+                            clicked => { MeasureUi.show-spl-options = !MeasureUi.show-spl-options; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: MeasureUi.meter-readout;
+                            font-size: 26px;
+                            font-weight: 750;
+                            color: MeasureUi.meter-clip ? Theme.red : Theme.text;
+                            vertical-alignment: bottom;
+                        }
+                        VerticalLayout {
+                            alignment: end;
+                            padding-bottom: 4px;
+                            Text {
+                                text: MeasureUi.meter-unit;
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                color: Theme.muted;
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    LevelMeter {
+                        level-db: MeasureUi.meter-level-db;
+                        hold-db: MeasureUi.meter-hold-db;
+                        clipped: MeasureUi.meter-clip;
+                        active: MeasureUi.meter-active;
+                        show-zone: MeasureUi.noise-playing;
+                        reset-clip => { MeasureUi.reset-clip(); }
+                    }
+                    if (MeasureUi.show-spl-options || MeasureUi.spl-editing) && (MeasureUi.meter-has-spl || MeasureUi.spl-editing): HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Weighting";
+                            font-size: 11px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Segmented {
+                            small: true;
+                            width: 96px;
+                            items: ["Z", "A", "C"];
+                            tips: [
+                                "Z-weighting: unweighted (flat)",
+                                "A-weighting: follows hearing at low levels; used for background noise",
+                                "C-weighting: nearly flat; used for setting speaker levels",
+                            ];
+                            current <=> MeasureUi.meter-weighting;
+                            changed(i) => { MeasureUi.weighting-changed(i); }
+                        }
+                    }
+                    if MeasureUi.show-spl-options && !MeasureUi.spl-editing: HorizontalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: MeasureUi.spl-user-calibrated ? "Your reference" : "";
+                            font-size: 11px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        if MeasureUi.spl-user-calibrated: GhostButton {
+                            text: "Reset";
+                            enabled: !MeasureUi.busy;
+                            clicked => { MeasureUi.reset-spl-calibration(); }
+                        }
+                        GhostButton {
+                            text: "Calibrate SPL…";
+                            tint: Theme.accent;
+                            enabled: MeasureUi.spl-can-calibrate && !MeasureUi.busy;
+                            clicked => { MeasureUi.spl-editing = true; }
+                        }
+                    }
+                    if MeasureUi.spl-editing: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Reference meter reading (" + (MeasureUi.meter-weighting == 1 ? "A" : MeasureUi.meter-weighting == 2 ? "C" : "Z") + ", slow)";
+                                font-size: 11.5px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                InfoTip {
+                                    text: "Put a trusted SPL meter (or phone app) next to the mic, set it to the same weighting and slow (1 s) averaging, and type what it reads. Background noise or test noise both work. Saved per microphone.";
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            spl-ref := LineEdit {
+                                width: 74px;
+                                placeholder-text: "e.g. 42.5";
+                                accepted(t) => {
+                                    MeasureUi.calibrate-spl(t);
+                                    MeasureUi.spl-editing = false;
+                                    root.request-focus();
+                                }
+                            }
+                            Text {
+                                text: "dB SPL";
+                                font-size: 12px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                GhostButton {
+                                    text: "Cancel";
+                                    clicked => { MeasureUi.spl-editing = false; }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                GhostButton {
+                                    text: "Set";
+                                    tint: Theme.accent;
+                                    clicked => {
+                                        MeasureUi.calibrate-spl(spl-ref.text);
+                                        MeasureUi.spl-editing = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if MeasureUi.meter-status != "" && MeasureUi.meter-status-kind >= 2: Text {
+                        text: MeasureUi.meter-status;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        color: MeasureUi.meter-status-kind == 3 ? Theme.red : Theme.amber;
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Speakers ----
+    if !MeasureUi.setup-collapsed: Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            StepHeader {
+                number: 2;
+                title: "Speakers";
+                done: MeasureUi.speakers.length > 0;
+                tip: "Choose the output your speakers are connected to. Each speaker is measured separately in one run and combined coherently to judge the bass as you actually hear it.\n\nFor 2-channel stereo, Left & Right are configured automatically. Expand 'Customize / Sub…' if you have a shared 2.1 subwoofer or want to change channel roles.";
+            }
+            ComboBox {
+                model: MeasureUi.output-devices;
+                current-index <=> MeasureUi.output-index;
+                enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
+                selected => { MeasureUi.output-selected(self.current-index); }
+            }
+            if MeasureUi.simple-stereo && !MeasureUi.show-channel-details: HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.green;
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Stereo · Left & Right";
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                GhostButton {
+                    text: "Sub / channels";
+                    trailing-icon: Icons.chevron-down;
+                    enabled: !MeasureUi.busy;
+                    clicked => { MeasureUi.show-channel-details = true; }
+                }
+            }
+            if !MeasureUi.simple-stereo || MeasureUi.show-channel-details: VerticalLayout {
+                spacing: 8px;
+                for sp[i] in MeasureUi.speakers: HorizontalLayout {
+                    spacing: 6px;
+                    SpeakerToggle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: sp.name;
+                        tint: sp.color;
+                        checked: sp.checked;
+                        is-ref: sp.is-ref;
+                        enabled: !MeasureUi.busy;
+                        toggled => { MeasureUi.speaker-toggled(i, !sp.checked); }
+                    }
+                    ComboBox {
+                        width: root.compact ? 100px : 108px;
+                        model: MeasureUi.role-names;
+                        current-index: sp.role-index;
+                        enabled: !MeasureUi.busy;
+                        selected => { MeasureUi.role-changed(i, self.current-index); }
+                    }
+                    Rectangle {
+                        width: 44px;
+                        if !sp.is-ref && sp.role-index != 3: GhostButton {
+                            text: "REF";
+                            tip: "Make " + sp.name + " the timing reference speaker";
+                            enabled: !MeasureUi.busy;
+                            clicked => { MeasureUi.set-reference(i); }
+                        }
+                    }
+                }
+                if MeasureUi.can-stereo-sub: OptionRow {
+                    label: "Shared sub (2.1)";
+                    tip: "Use this when a subwoofer is fed automatically from the stereo Left/Right output (e.g. a sub with stereo line-in or speaker-level inputs and its own crossover, a 2.1 integrated amp, or an AVR fed 2.0 stereo) with no separate subwoofer output channel.\n\n• Combined (1 pass): fast single sweep — scores the true summed 2.1 bass, fixes per-speaker bass hints and lets you mark the sub as moved.\n• Separate (2 passes): Step 1 measures mains with the sub off/down, Step 2 with the sub on; SweepSpot subtracts them to isolate the subwoofer curve, optimise its phase/polarity/level and enable the Room bass map (sub-only moves later reuse Step 1 automatically).";
+                    ComboBox {
+                        width: root.compact ? 132px : 142px;
+                        model: ["None", "Combined (1 pass)", "Separate (2 passes)"];
+                        current-index <=> MeasureUi.stereo-sub-index;
+                        enabled: !MeasureUi.busy;
+                        selected => { MeasureUi.stereo-sub-changed(self.current-index); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "REF speaker distance";
+                        font-size: 12px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        InfoTip {
+                            text: "Optional. Measure with a tape the straight-line distance from the microphone tip to the front of the REF speaker (its tweeter). Only needed if you want absolute distances in the Receiver table; comparing positions and L/R symmetry work without it.";
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    LineEdit {
+                        width: 82px;
+                        text <=> MeasureUi.ref-distance;
+                        placeholder-text: Planner.imperial ? "e.g. 8' 0\"" : "e.g. 2.45";
+                        enabled: !MeasureUi.busy;
+                        edited(t) => { MeasureUi.ref-distance-edited(t); }
+                        accepted(t) => {
+                            MeasureUi.ref-distance-accepted(t);
+                            root.request-focus();
+                        }
+                    }
+                    Text {
+                        text: Planner.length-unit;
+                        font-size: 12px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+                if MeasureUi.simple-stereo: HorizontalLayout {
+                    Rectangle { horizontal-stretch: 1; }
+                    GhostButton {
+                        text: "Hide channel details";
+                        trailing-icon: Icons.chevron-up;
+                        clicked => { MeasureUi.show-channel-details = false; }
+                    }
+                }
+            }
+            for w in MeasureUi.setup-warnings: HintLine {
+                kind: w.kind;
+                text: w.text;
+            }
+        }
+    }
+
+    // ---- Level ----
+    if !MeasureUi.setup-collapsed: Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            StepHeader {
+                number: 3;
+                title: "Set the volume";
+                done: MeasureUi.level-ok;
+                tip: "Play test noise and turn your amplifier's volume knob until the meter sits in the green zone, roughly as loud as you normally listen (about 75–85 dB SPL). In stereo, the noise alternates Left ↔ Right so you also confirm both speakers work.";
+            }
+            SecondaryButton {
+                text: MeasureUi.noise-playing
+                    ? "Stop test noise"
+                    : (MeasureUi.simple-stereo
+                        ? "Test speakers & volume (L ↔ R)"
+                        : "Play test noise on " + MeasureUi.noise-speaker);
+                active: MeasureUi.noise-playing;
+                enabled: !MeasureUi.measuring && !MeasureUi.reanalysing && MeasureUi.countdown-remaining == 0 && MeasureUi.speakers.length > 0;
+                clicked => { MeasureUi.check-level(); }
+            }
+            if MeasureUi.level-verdict != "": HorizontalLayout {
+                spacing: 7px;
+                VerticalLayout {
+                    alignment: start;
+                    padding-top: 4px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: MeasureUi.level-verdict-kind == 3 ? Theme.red : MeasureUi.level-verdict-kind == 2 ? Theme.amber : MeasureUi.level-verdict-kind == 1 ? Theme.green : Theme.muted;
+                    }
+                }
+                Text {
+                    text: MeasureUi.level-verdict;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    color: Theme.text;
+                }
+            }
+            HorizontalLayout {
+                Rectangle { horizontal-stretch: 1; }
+                GhostButton {
+                    text: MeasureUi.show-level-options ? "Hide level & chain tools" : "Level & chain tools";
+                    trailing-icon: MeasureUi.show-level-options ? Icons.chevron-up : Icons.chevron-down;
+                    clicked => { MeasureUi.show-level-options = !MeasureUi.show-level-options; }
+                }
+            }
+            if MeasureUi.show-level-options: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Test signal";
+                        font-size: 12px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        InfoTip {
+                            text: "Digital level of the sweeps and the test noise. Leave it at about −15 dBFS and set the loudness with your amplifier's volume knob instead. Lower it only if your speakers or amplifier distort.";
+                        }
+                    }
+                    Slider {
+                        horizontal-stretch: 1;
+                        minimum: -40;
+                        maximum: -3;
+                        step: 1;
+                        value <=> MeasureUi.level-db;
+                        enabled: !MeasureUi.busy;
+                        released(v) => { MeasureUi.level-changed(v); }
+                    }
+                    Text {
+                        text: Math.round(MeasureUi.level-db) + " dBFS";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        min-width: 56px;
+                        horizontal-alignment: right;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    GhostButton {
+                        text: "Check signal chain";
+                        tint: Theme.accent;
+                        enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
+                        clicked => { MeasureUi.check-chain(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        InfoTip {
+                            text: "Plays the same sweep at three levels (0, −10, −20 dB) on the reference speaker and checks that the response is identical apart from the level. Catches Dynamic EQ, loudness compensation, AGC, compression, and distortion (~15 s).";
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+            for h in MeasureUi.chain-hints: HintLine {
+                kind: h.kind;
+                text: h.text;
+            }
+        }
+    }
+
+}

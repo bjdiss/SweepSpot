@@ -1,0 +1,87 @@
+// Shared interactive drag, marquee, context-menu, and wall/cutout resize state for PlannerCanvas.
+
+import { Planner } from "planner_api.slint";
+
+export global CanvasState {
+    in-out property <bool> marquee-active: false;
+    in-out property <bool> marquee-moved: false;
+    in-out property <length> marquee-x0: 0px;
+    in-out property <length> marquee-y0: 0px;
+    in-out property <length> marquee-x1: 0px;
+    in-out property <length> marquee-y1: 0px;
+
+    in-out property <bool> ctx-open: false;
+    in-out property <int> ctx-item-index: -1;
+    in-out property <length> ctx-x: 0px;
+    in-out property <length> ctx-y: 0px;
+
+    in-out property <int> drag-index: -1;
+    in-out property <bool> drag-pressed: false;
+    in-out property <bool> drag-moved: false;
+    in-out property <float> drag-start-x: 0;
+    in-out property <float> drag-start-y: 0;
+    in-out property <float> drag-x: 0;
+    in-out property <float> drag-y: 0;
+    // Active constraint during drag: 0 free, 1 horizontal line (Y fixed), 2 vertical line (X fixed), 3 both locked.
+    in-out property <int> active-drag-axis: 0;
+    in-out property <bool> snapped-center-x: false;
+    in-out property <bool> snapped-center-y: false;
+    in-out property <length> press-off-x: 0px;
+    in-out property <length> press-off-y: 0px;
+    in-out property <length> press-start-px-x: 0px;
+    in-out property <length> press-start-px-y: 0px;
+    in-out property <int> hovered-index: -1;
+
+    // 0 none, 1 right wall, 2 back wall, 3 corner, 4 L inner corner, 5 U depth, 6 U width, 7 U offset.
+    in-out property <int> resize-mode: 0;
+    in-out property <float> resize-start-w: 4.5;
+    in-out property <float> resize-start-l: 6.0;
+    in-out property <float> resize-last-w: 4.5;
+    in-out property <float> resize-last-l: 6.0;
+    in-out property <float> resize-cand-w: 4.5;
+    in-out property <float> resize-cand-l: 6.0;
+    in-out property <float> resize-start-cw: 1.5;
+    in-out property <float> resize-start-cl: 1.5;
+    in-out property <float> resize-last-cw: 1.5;
+    in-out property <float> resize-last-cl: 1.5;
+    in-out property <float> resize-start-coff: 0.0;
+    in-out property <float> resize-last-coff: 0.0;
+    in-out property <length> resize-start-ppm: 80px;
+    in-out property <length> resize-start-px-x: 0px;
+    in-out property <length> resize-start-px-y: 0px;
+    in-out property <float> resize-bay-w: 0;
+    in-out property <float> resize-bay-l: 0;
+
+    public function apply-drag-constraints(
+        raw-x: float,
+        raw-y: float,
+        lock-x: bool,
+        lock-y: bool,
+        ppm: length,
+        shift-held: bool,
+        alt-held: bool,
+        drag-axis-override: int,
+    ) {
+        let axis = (lock-x && lock-y) ? 3
+            : (lock-x || drag-axis-override == 2) ? 2
+            : (lock-y || drag-axis-override == 1) ? 1
+            : shift-held
+                ? (Math.abs(raw-x - self.drag-start-x) >= Math.abs(raw-y - self.drag-start-y) ? 1 : 2)
+                : 0;
+        self.active-drag-axis = axis;
+
+        let cx = (axis == 2 || axis == 3) ? self.drag-start-x : raw-x;
+        let cy = (axis == 1 || axis == 3) ? self.drag-start-y : raw-y;
+
+        let snap-tol = Math.min(0.12, 10px / Math.max(12px, ppm));
+        let mid-x = (Planner.main-x0 + Planner.main-x1) * 0.5;
+        let mid-y = (Planner.main-y0 + Planner.main-y1) * 0.5;
+        let snap-x = !alt-held && axis != 2 && axis != 3 && Math.abs(cx - mid-x) <= snap-tol;
+        let snap-y = !alt-held && axis != 1 && axis != 3 && Math.abs(cy - mid-y) <= snap-tol;
+
+        self.snapped-center-x = snap-x;
+        self.snapped-center-y = snap-y;
+        self.drag-x = snap-x ? mid-x : cx;
+        self.drag-y = snap-y ? mid-y : cy;
+    }
+}

@@ -1,13 +1,8 @@
 // Custom window title bar (the window uses `no-frame: true`, so there is no OS title bar).
-//
-// Dragging the bar moves the window (Windows snap layouts still work, as the move is done by
-// the OS), double-clicking it maximizes/restores, and the buttons on the right replace the
-// native minimize / maximize / close buttons.
+// Balances brand + preferences on the left and help + captions on the right around the centered mode switcher.
 
-import { Palette } from "std-widgets.slint";
-import { Theme, TipArea, AppMark } from "widgets.slint";
+import { Theme, Icons, Tip, TipArea, AppMark } from "widgets.slint";
 
-// One of the three caption buttons (minimize, maximize/restore, close).
 component CaptionButton inherits Rectangle {
     in property <string> icon-commands;
     in property <bool> danger;
@@ -15,8 +10,8 @@ component CaptionButton inherits Rectangle {
 
     width: 46px;
     background: touch.pressed
-        ? (root.danger ? #b22a1c : Palette.foreground.with-alpha(0.12))
-        : touch.has-hover ? (root.danger ? #c42b1c : Palette.foreground.with-alpha(0.08)) : transparent;
+        ? (root.danger ? #b22a1c : Theme.text.with-alpha(0.12))
+        : touch.has-hover ? (root.danger ? #c42b1c : Theme.text.with-alpha(0.08)) : transparent;
     animate background { duration: 90ms; }
 
     Path {
@@ -25,7 +20,7 @@ component CaptionButton inherits Rectangle {
         viewbox-width: 10;
         viewbox-height: 10;
         commands: root.icon-commands;
-        stroke: root.danger && touch.has-hover ? white : Palette.foreground;
+        stroke: root.danger && touch.has-hover ? white : Theme.text;
         stroke-width: 1px;
     }
 
@@ -34,24 +29,23 @@ component CaptionButton inherits Rectangle {
     }
 }
 
-// A small flat button for the title bar: optional icon + label.
 component BarButton inherits Rectangle {
     in property <string> text;
     in property <string> tip;
-    in property <string> icon-stroke; // stroked icon, 16 × 16 view box
-    in property <string> icon-fill;   // filled icon, 16 × 16 view box
+    in property <string> icon-stroke;
+    in property <string> icon-fill;
     callback clicked();
 
     height: 26px;
     width: layout.preferred-width;
     border-radius: 5px;
-    background: touch.pressed ? Palette.foreground.with-alpha(0.12) : touch.has-hover ? Palette.foreground.with-alpha(0.07) : transparent;
+    background: touch.pressed ? Theme.text.with-alpha(0.12) : touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
     animate background { duration: 90ms; }
 
     layout := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 9px;
-        spacing: 6px;
+        padding-left: 7px;
+        padding-right: root.text != "" ? 8px : 7px;
+        spacing: 5px;
         if root.icon-stroke != "" || root.icon-fill != "": Rectangle {
             width: 14px;
             Path {
@@ -60,8 +54,10 @@ component BarButton inherits Rectangle {
                 viewbox-width: 16;
                 viewbox-height: 16;
                 commands: root.icon-stroke;
-                stroke: Palette.foreground;
-                stroke-width: 1.3px;
+                stroke: Theme.text;
+                stroke-width: 1.35px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
             }
             Path {
                 width: 14px;
@@ -69,35 +65,39 @@ component BarButton inherits Rectangle {
                 viewbox-width: 16;
                 viewbox-height: 16;
                 commands: root.icon-fill;
-                fill: Palette.foreground;
+                fill: Theme.text;
             }
         }
-        Text {
+        if root.text != "": Text {
             text: root.text;
             font-size: 12px;
             vertical-alignment: center;
-            color: Palette.foreground;
+            color: Theme.text;
             opacity: 0.85;
         }
     }
 
     touch := TipArea {
         tip: root.tip;
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
 
 export component TitleBar inherits Rectangle {
     in property <string> title;
-    in property <string> version; // e.g. "v0.1.0", shown muted after the title
+    in property <string> version;
     in property <bool> maximized;
     in property <int> theme-mode; // 0 system, 1 light, 2 dark
     // 0 room planner, 1 measure, 2 bass graphs.
     in-out property <int> mode;
+    // Optional horizontal center to align the mode switcher with the toolbar underneath (0px = window center).
+    in property <length> align-center-x: 0px;
+    in property <bool> imperial;
     callback mode-changed(int);
     callback cycle-theme();
-    in property <bool> imperial; // lengths in feet and inches
     callback toggle-units();
+    callback show-shortcuts();
     callback about();
     callback minimize();
     callback toggle-maximize();
@@ -106,8 +106,6 @@ export component TitleBar inherits Rectangle {
     height: 36px;
     background: Theme.panel;
 
-    // Full-bar drag & double-click surface behind all interactive controls so both
-    // the left and right empty regions of the title bar move and maximize/restore.
     WindowMoveArea {
         width: 100%;
         height: 100%;
@@ -116,24 +114,27 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    // Bottom separator.
     Rectangle {
         y: parent.height - 1px;
         height: 1px;
-        background: Palette.border;
-        opacity: 0.6;
+        background: Theme.line-strong;
     }
 
-    HorizontalLayout {
-        // Non-interactive brand area stretches across the free bar; pointer events
-        // pass through to the full-bar WindowMoveArea / double-click TouchArea behind it.
+    // ---- Left slot: brand + preferences (units, theme) ----
+    left-slot := HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: self.preferred-width;
+        height: parent.height;
+        alignment: start;
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 8px;
+
         HorizontalLayout {
-            horizontal-stretch: 1;
             alignment: start;
-            padding-left: 12px;
-            spacing: 9px;
-            // App mark: the exe icon (assets/icon-small.svg), drawn natively so it is
-            // crisp at any scale.
+            spacing: 8px;
+
             VerticalLayout {
                 alignment: center;
                 AppMark { size: 18px; }
@@ -141,30 +142,47 @@ export component TitleBar inherits Rectangle {
             Text {
                 text: root.title;
                 font-size: 12px;
-                font-weight: 600;
+                font-weight: 650;
                 vertical-alignment: center;
-                color: Palette.foreground;
-                opacity: 0.9;
+                color: Theme.text;
+                overflow: elide;
             }
-            Text {
+            if root.width >= 1220px: Text {
                 text: root.version;
                 font-size: 11px;
                 vertical-alignment: center;
-                color: Palette.foreground;
-                opacity: 0.5;
+                color: Theme.faint;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 1px;
+                height: 14px;
+                background: Theme.line-strong;
             }
         }
 
         HorizontalLayout {
-            horizontal-stretch: 0;
-            alignment: end;
+            alignment: start;
             spacing: 2px;
-            padding-right: 8px;
+
             VerticalLayout {
                 alignment: center;
                 BarButton {
-                    text: root.theme-mode == 2 ? "Dark" : root.theme-mode == 1 ? "Light" : "System";
-                    // Moon / sun / half-filled circle.
+                    text: root.imperial ? "ft · in" : "Metric";
+                    icon-stroke: "M 1.5 5 L 14.5 5 L 14.5 11 L 1.5 11 Z M 4 5 L 4 7.5 M 6.5 5 L 6.5 8.5 M 9 5 L 9 7.5 M 11.5 5 L 11.5 8.5";
+                    tip: "Length units: metres, or feet and inches. Click to switch.";
+                    clicked => { root.toggle-units(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                BarButton {
+                    text: root.width >= 1120px
+                        ? (root.theme-mode == 2 ? "Dark" : root.theme-mode == 1 ? "Light" : "System")
+                        : "";
                     icon-stroke: root.theme-mode == 2
                         ? "M 13.5 10 A 6 6 0 1 1 6 2.5 A 4.6 4.6 0 0 0 13.5 10 Z"
                         : root.theme-mode == 1
@@ -175,21 +193,38 @@ export component TitleBar inherits Rectangle {
                     clicked => { root.cycle-theme(); }
                 }
             }
+        }
+    }
+
+    // ---- Right slot: help utilities + window captions ----
+    right-slot := HorizontalLayout {
+        x: parent.width - self.width;
+        y: 0px;
+        width: self.preferred-width;
+        height: parent.height;
+        alignment: end;
+        spacing: 0px;
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 2px;
+            padding-left: 8px;
+            padding-right: 6px;
+
             VerticalLayout {
                 alignment: center;
                 BarButton {
-                    // Metric / imperial for every length in the app (values are kept in metres).
-                    text: root.imperial ? "ft · in" : "Metric";
-                    // Ruler.
-                    icon-stroke: "M 1.5 5 L 14.5 5 L 14.5 11 L 1.5 11 Z M 4 5 L 4 7.5 M 6.5 5 L 6.5 8.5 M 9 5 L 9 7.5 M 11.5 5 L 11.5 8.5";
-                    tip: "Length units: metres, or feet and inches. Click to switch.";
-                    clicked => { root.toggle-units(); }
+                    text: root.width >= 1120px ? "Shortcuts" : "";
+                    icon-stroke: Icons.keyboard;
+                    tip: "Keyboard shortcuts & gestures (?)";
+                    clicked => { root.show-shortcuts(); }
                 }
             }
             VerticalLayout {
                 alignment: center;
                 BarButton {
                     text: "About";
+                    tip: "About SweepSpot & data folder";
                     clicked => { root.about(); }
                 }
             }
@@ -212,34 +247,35 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    // Mode switch, centred on the bar: plan the room, or measure it.
+    // ---- Mode switch: aligned with align-center-x (or window center), clamped clear of left/right slots ----
     mode-switch := Rectangle {
-        x: (parent.width - self.width) / 2;
+        property <length> target-cx: root.align-center-x > 0px ? root.align-center-x : root.width / 2;
+        property <length> min-x: left-slot.width + 8px;
+        property <length> max-x: Math.max(self.min-x, root.width - right-slot.width - 8px - self.width);
+        x: Math.max(self.min-x, Math.min(self.max-x, self.target-cx - self.width / 2));
         y: (parent.height - self.height) / 2;
         width: mode-row.preferred-width;
         height: 26px;
         border-radius: 8px;
-        background: Palette.foreground.with-alpha(0.06);
-        // Absorb clicks on the pill padding so missing a tab by a pixel does not
-        // start a window drag or double-click maximize.
+        background: Theme.text.with-alpha(0.06);
         TouchArea {}
         mode-row := HorizontalLayout {
             padding: 2px;
             spacing: 2px;
             for m[i] in [
-                { label: "Room planner", icon: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 5 6 L 5 6.01 M 11 6 L 11 6.01 M 8 10.5 L 8 10.51", tip: "Plan the layout on a floor plan with predicted acoustics. No microphone needed." },
-                { label: "Measure", icon: "M 1 9 C 3 9 3.5 4 5.5 4 C 7.5 4 7.5 12 9.5 12 C 11.5 12 12 7 15 7", tip: "Measure positions with a microphone and compare them." },
-                { label: "Bass graphs", icon: "M 1.5 12.5 L 14.5 12.5 M 2 10.5 C 4.5 5 7 5 9 8.5 C 10.5 11 12.5 4.5 14.5 4.5 M 2 7 C 4.5 11.5 7 11 9.5 6.5 C 11.5 3.5 13 7.5 14.5 9", tip: "Large frequency plots showing how each speaker and subwoofer sums or cancels in the bass." },
+                { label: "Room planner", icon: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 5 6 L 5 6.01 M 11 6 L 11 6.01 M 8 10.5 L 8 10.51", tip: "Room planner (Ctrl+1): plan the layout on a floor plan with predicted acoustics. No microphone needed." },
+                { label: "Measure", icon: "M 1 9 C 3 9 3.5 4 5.5 4 C 7.5 4 7.5 12 9.5 12 C 11.5 12 12 7 15 7", tip: "Measure (Ctrl+2): measure positions with a microphone and compare them." },
+                { label: "Bass graphs", icon: "M 1.5 12.5 L 14.5 12.5 M 2 10.5 C 4.5 5 7 5 9 8.5 C 10.5 11 12.5 4.5 14.5 4.5 M 2 7 C 4.5 11.5 7 11 9.5 6.5 C 11.5 3.5 13 7.5 14.5 9", tip: "Bass graphs (Ctrl+3): large frequency plots showing how each speaker and subwoofer sums or cancels in the bass." },
             ]: Rectangle {
-                width: mode-label.preferred-width + 36px;
+                width: mode-label.preferred-width + 34px;
                 border-radius: 6px;
-                background: root.mode == i ? Theme.card : mode-touch.has-hover ? Palette.foreground.with-alpha(0.07) : transparent;
+                background: root.mode == i ? Theme.card : mode-touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
                 drop-shadow-blur: root.mode == i ? 4px : 0px;
                 drop-shadow-color: #00000026;
                 animate background { duration: 120ms; }
                 HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
+                    padding-left: 9px;
+                    padding-right: 9px;
                     spacing: 6px;
                     alignment: center;
                     VerticalLayout {
@@ -250,7 +286,7 @@ export component TitleBar inherits Rectangle {
                             viewbox-width: 16;
                             viewbox-height: 16;
                             commands: m.icon;
-                            stroke: root.mode == i ? Theme.accent : Palette.foreground.with-alpha(0.6);
+                            stroke: root.mode == i ? Theme.accent : Theme.muted;
                             stroke-width: 1.6px;
                             stroke-line-cap: round;
                         }
@@ -259,14 +295,16 @@ export component TitleBar inherits Rectangle {
                         text: m.label;
                         font-size: 12px;
                         font-weight: root.mode == i ? 650 : 500;
-                        color: root.mode == i ? Palette.foreground : Palette.foreground.with-alpha(0.7);
+                        color: root.mode == i ? Theme.text : Theme.muted;
                         vertical-alignment: center;
                     }
                 }
                 mode-touch := TipArea {
                     tip: m.tip;
+                    mouse-cursor: pointer;
                     clicked => {
                         if (root.mode != i) {
+                            Tip.dismiss();
                             root.mode = i;
                             root.mode-changed(i);
                         }

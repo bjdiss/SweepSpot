@@ -104,7 +104,9 @@ export component MeasureSubCard inherits Rectangle {
     in property <[string]> summary-lines: [];
     in property <[MeasureSubRow]> rows: [];
 
+    callback delay-live(int, float);
     callback delay-changed(int, float);
+    callback gain-live(int, float);
     callback gain-changed(int, float);
     callback invert-toggled(int, bool);
     callback auto-clicked();
@@ -159,13 +161,17 @@ export component MeasureSubCard inherits Rectangle {
             label: row.label;
             dot-color: row.color;
             is-auto: root.is-auto;
-            show-auto-btn: true;
+            show-mode-badge: false;
+            show-auto-btn: false;
+            has-live-callbacks: true;
             delay-ms: row.delay-ms;
             gain-db: row.gain-db;
             invert: row.invert;
             hardware-readout: row.hardware-readout;
             extra-note: row.extra-note;
+            delay-live(v) => { root.delay-live(row.channel, v); }
             delay-changed(v) => { root.delay-changed(row.channel, v); }
+            gain-live(v) => { root.gain-live(row.channel, v); }
             gain-changed(v) => { root.gain-changed(row.channel, v); }
             invert-toggled(v) => { root.invert-toggled(row.channel, v); }
             auto-clicked => { root.auto-clicked(); }

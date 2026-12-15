@@ -1,0 +1,110 @@
+// Shared Slint data structs for the measurement workspace and AppWindow API.
+
+export struct SpeakerItem {
+    name: string,
+    checked: bool,
+    is-ref: bool,
+    color: color,
+    // Role (index into role-names); for the "moved" chips: the output channel.
+    role-index: int,
+}
+
+export struct ChipItem {
+    label: string,
+    color: color,
+    score: float,
+    has-delta: bool,
+    delta: float,
+    best: bool,
+    tip: string,
+}
+
+export struct PositionItem {
+    // Actual index in Rust's State::positions (stays stable across stashing).
+    id: int,
+    title: string,
+    note: string,
+    // True when `note` was generated automatically from acoustic linking rather than typed.
+    note-auto: bool,
+    score: float,
+    has-score: bool,
+    has-delta: bool,
+    delta: float,
+    best: bool,
+    // Statistically tied with the best.
+    tied: bool,
+    // Pinned as the comparison baseline (B) in A vs B comparison.
+    is-compared: bool,
+    // "±1.2 · 64% best · 3 takes".
+    meta: string,
+    meta-warn: bool,
+    chips: [ChipItem],
+}
+
+export struct StashedItem {
+    id: int,
+    title: string,
+    note: string,
+    score: float,
+    has-score: bool,
+}
+
+export struct CompareDeltaChip {
+    label: string,
+    delta: float,
+    tip: string,
+}
+
+export struct RoomPlaceChip {
+    label: string,
+    color: color,
+    index: int,
+}
+
+export struct PartItem {
+    label: string,
+    value: float,
+    available: bool,
+    detail: string,
+    tip: string,
+    weight: float,
+}
+
+export struct HintItem {
+    kind: int,
+    text: string,
+}
+
+export struct SpeakerCard {
+    channel: int,
+    name: string,
+    color: color,
+    score: float,
+    has-delta: bool,
+    delta: float,
+    delta-ref: string,
+    is-best: bool,
+    best-text: string,
+    best-index: int,
+    parts: [PartItem],
+    facts: string,
+    hints: [HintItem],
+    note: string,
+}
+
+export struct SettingRow {
+    label: string,
+    color: color,
+    distance: string,
+    delay: string,
+    trim: string,
+}
+
+export struct BestPick {
+    label: string,
+    color: color,
+    position: string,
+    index: int,
+    score: float,
+}
+

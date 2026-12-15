@@ -275,12 +275,93 @@ impl Settings {
 
     pub fn save(&self) {
         let Some(path) = Self::path() else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, json);
+            enqueue_save(path, json);
         }
+    }
+}
+
+struct PendingSave {
+    latest: Option<(PathBuf, String)>,
+    deadline: std::time::Instant,
+    flush: bool,
+    writing: bool,
+}
+
+fn save_queue() -> &'static (std::sync::Mutex<PendingSave>, std::sync::Condvar) {
+    static QUEUE: std::sync::OnceLock<(std::sync::Mutex<PendingSave>, std::sync::Condvar)> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| {
+        (
+            std::sync::Mutex::new(PendingSave {
+                latest: None,
+                deadline: std::time::Instant::now(),
+                flush: false,
+                writing: false,
+            }),
+            std::sync::Condvar::new(),
+        )
+    })
+}
+
+fn ensure_saver_thread() {
+    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new().name("settings-save".into()).spawn(|| {
+            let (lock, cv) = save_queue();
+            loop {
+                let job = {
+                    let mut st = lock.lock().unwrap();
+                    loop {
+                        if st.latest.is_some() {
+                            let now = std::time::Instant::now();
+                            if st.flush || now >= st.deadline {
+                                st.writing = true;
+                                st.flush = false;
+                                break st.latest.take();
+                            }
+                            let wait = st.deadline.saturating_duration_since(now);
+                            let (guard, _) = cv.wait_timeout(st, wait).unwrap();
+                            st = guard;
+                        } else {
+                            st.flush = false;
+                            st = cv.wait(st).unwrap();
+                        }
+                    }
+                };
+                if let Some((path, json)) = job {
+                    if let Some(dir) = path.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    let _ = std::fs::write(path, json);
+                }
+                let mut st = lock.lock().unwrap();
+                st.writing = false;
+                cv.notify_all();
+            }
+        });
+    });
+}
+
+fn enqueue_save(path: PathBuf, json: String) {
+    ensure_saver_thread();
+    let (lock, cv) = save_queue();
+    let mut st = lock.lock().unwrap();
+    st.latest = Some((path, json));
+    st.deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    cv.notify_all();
+}
+
+/// Flush any debounced `settings.json` write synchronously before exit.
+pub fn flush_saves() {
+    let (lock, cv) = save_queue();
+    let mut st = lock.lock().unwrap();
+    if st.latest.is_none() && !st.writing {
+        return;
+    }
+    st.flush = true;
+    cv.notify_all();
+    while st.latest.is_some() || st.writing {
+        st = cv.wait(st).unwrap();
     }
 }
 

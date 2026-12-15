@@ -54,6 +54,7 @@ pub mod stereo_sub;
 pub mod sub_config;
 pub mod sum;
 pub mod sweep;
+pub mod threads;
 pub mod timing;
 pub mod treatment;
 pub mod units;

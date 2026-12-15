@@ -3,6 +3,7 @@
 use crate::{storage, AppWindow};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
 pub fn setup(ui: &AppWindow) {
     ui.set_version_label(format!("v{VERSION}").into());
@@ -17,4 +18,5 @@ pub fn setup(ui: &AppWindow) {
     ui.set_about_version(format!("Version {VERSION}").into());
     ui.set_about_storage(where_text.into());
     ui.on_open_data_folder(storage::open_folder);
+    ui.on_open_github(|| storage::open_url(REPOSITORY_URL));
 }

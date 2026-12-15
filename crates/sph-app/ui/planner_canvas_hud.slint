@@ -1,0 +1,464 @@
+// Canvas HUD overlays for the Room planner:
+// - CanvasZoomBar: bottom-right zoom controls + view-layer toggles (Mirror, Rays)
+// - CanvasQuickSelectionBar: quick contextual bar when items are selected while viewing Analysis
+// - CanvasContextMenu: right-click quick actions menu for any floor-plan item
+
+import { Theme, Icons, TipArea } from "widgets.slint";
+import { Planner, PlannerItem, RoomView } from "planner_api.slint";
+
+component HudPillBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> active: false;
+    in property <bool> compact;
+    in property <color> active-color: Theme.accent;
+    callback clicked();
+
+    height: 24px;
+    width: lbl.preferred-width + (root.compact ? 9px : 14px);
+    border-radius: 6px;
+    background: root.active
+        ? root.active-color.with-alpha(Theme.dark ? 0.24 : 0.14)
+        : (ta.has-hover ? Theme.card-hover : Theme.sunken);
+    border-width: 1px;
+    border-color: root.active ? root.active-color.with-alpha(0.65) : Theme.line;
+    animate background, border-color { duration: 100ms; }
+
+    lbl := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: 11px;
+        font-weight: root.active ? 700 : 550;
+        color: root.active ? root.active-color : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CanvasFloat inherits Rectangle {
+    height: 32px;
+    border-radius: 9px;
+    background: Theme.card.with-alpha(0.94);
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
+}
+
+export component CanvasViewBar inherits CanvasFloat {
+    callback request-focus();
+    in property <bool> compact;
+    width: row.preferred-width;
+    row := HorizontalLayout {
+        padding: 4px;
+        spacing: root.compact ? 2px : 4px;
+        alignment: center;
+        for label[i] in ["Plan", "3D", "Side"]: HudPillBtn {
+            text: label;
+            compact: root.compact;
+            active: RoomView.mode == i;
+            tip: i == 0 ? "Precision floor plan" : i == 1
+                ? "Drag to orbit · Right-drag to pan · Shift-drag for height"
+                : "Side elevation · Drag to change depth and height";
+            clicked => {
+                root.request-focus();
+                if i != 0 && Planner.show-intro {
+                    Planner.show-intro = false;
+                    Planner.intro-dismissed();
+                }
+                RoomView.mode = i;
+                RoomView.view-changed();
+            }
+        }
+    }
+}
+
+component PlanLayers inherits HorizontalLayout {
+    spacing: 4px;
+    HudPillBtn {
+        text: "Mirror";
+        active: Planner.mirror-lock;
+        tip: "Mirror L/R: moving Left moves Right symmetrically about the listening axis";
+        clicked => {
+            Planner.mirror-lock = !Planner.mirror-lock;
+            Planner.options-changed();
+        }
+    }
+
+    HudPillBtn {
+        text: "Rays";
+        active: Planner.show-reflections;
+        tip: "Show first-reflection rays & clickable wall panel markers";
+        clicked => {
+            Planner.show-reflections = !Planner.show-reflections;
+            Planner.options-changed();
+        }
+    }
+}
+
+export component CanvasLayersBar inherits CanvasFloat {
+    width: row.preferred-width;
+    row := PlanLayers { padding: 4px; }
+}
+
+export component CanvasZoomBar inherits CanvasFloat {
+    in property <float> zoom: 1.0;
+    in property <bool> show-layers: true;
+    callback zoom-in();
+    callback zoom-out();
+    callback reset-view();
+
+    width: row.preferred-width;
+    row := HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        alignment: center;
+        if root.show-layers: PlanLayers { }
+        if root.show-layers: VerticalLayout {
+            alignment: center;
+            Rectangle { width: 1px; height: 16px; background: Theme.line-strong; }
+        }
+        HudPillBtn {
+            text: "−";
+            tip: "Zoom out (or scroll wheel)";
+            clicked => { root.zoom-out(); }
+        }
+
+        HudPillBtn {
+            text: Math.round(root.zoom * 100) + "%";
+            active: Math.abs(root.zoom - 1.0) > 0.02;
+            tip: "Click (or press 0) to fit room to canvas";
+            clicked => { root.reset-view(); }
+        }
+
+        HudPillBtn {
+            text: "+";
+            tip: "Zoom in (or scroll wheel · Middle/Alt-drag to pan)";
+            clicked => { root.zoom-in(); }
+        }
+    }
+}
+
+export component CanvasQuickSelectionBar inherits Rectangle {
+    in property <bool> compact;
+    width: row.preferred-width;
+    height: 32px;
+    border-radius: 9px;
+    background: Theme.card.with-alpha(0.95);
+    border-width: 1px;
+    border-color: Theme.accent.with-alpha(0.45);
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.dark ? #00000055 : #0f172a1a;
+
+    row := HorizontalLayout {
+        padding-left: root.compact ? 4px : 10px;
+        padding-right: 4px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 6px;
+        alignment: center;
+
+        if !root.compact: Text {
+            text: Planner.selected-count > 1
+                ? (Planner.selected-count + " selected")
+                : (Planner.selected-title != "" ? Planner.selected-title : "Selected");
+            font-size: 11.5px;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+
+        if Planner.selected-rotatable: VerticalLayout {
+            alignment: center;
+            HudPillBtn {
+                text: "Rotate";
+                tip: "Rotate 90° (R)";
+                clicked => { Planner.rotate-selected(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            HudPillBtn {
+                text: "Props ↗";
+                active: true;
+                tip: "Open Properties inspector for the selected item(s) (or double-click item)";
+                clicked => {
+                    Planner.inspector-open = true;
+                    Planner.inspector-tab = 1;
+                }
+            }
+        }
+    }
+}
+
+export component CanvasToast inherits Rectangle {
+    in property <string> text;
+    in property <int> kind: 0; // 0 info, 1 good, 2 warning
+    in property <length> max-w: 420px;
+    callback dismissed();
+
+    property <color> tint: root.kind == 1 ? Theme.green : root.kind == 2 ? Theme.amber : Theme.accent;
+
+    width: Math.min(root.max-w, toast-row.preferred-width);
+    height: toast-row.preferred-height;
+    border-radius: 9px;
+    background: Theme.card.with-alpha(0.96);
+    border-width: 1px;
+    border-color: self.tint.with-alpha(0.50);
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.dark ? #00000066 : #0f172a24;
+
+    toast-row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 7px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                background: root.tint.with-alpha(0.20);
+
+                if root.kind == 0: Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "i";
+                    font-size: 10px;
+                    font-weight: 800;
+                    color: root.tint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if root.kind == 1: Path {
+                    width: 9px;
+                    height: 9px;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    stroke: root.tint;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: "M 2.2 6.4 L 4.8 9.0 L 9.8 3.2";
+                }
+                if root.kind == 2: Path {
+                    width: 9px;
+                    height: 9px;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    stroke: root.tint;
+                    stroke-width: 1.9px;
+                    stroke-line-cap: round;
+                    commands: "M 6 2.5 L 6 6.8 M 6 9.3 L 6 9.6";
+                }
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: Theme.text;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 8px;
+                height: 8px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: dismiss-ta.has-hover ? Theme.text : Theme.faint;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                commands: Icons.close;
+            }
+        }
+    }
+
+    dismiss-ta := TipArea {
+        tip: "Click to dismiss";
+        mouse-cursor: pointer;
+        clicked => { root.dismissed(); }
+    }
+}
+
+component CtxMenuRow inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 6px;
+    background: ta.has-hover
+        ? (root.danger ? Theme.red.with-alpha(0.16) : Theme.accent-soft)
+        : transparent;
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 12px;
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 550;
+            color: root.danger ? Theme.red : Theme.text;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        if root.shortcut != "": Text {
+            text: root.shortcut;
+            font-size: 10.5px;
+            font-weight: 600;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CanvasContextMenu inherits Rectangle {
+    in property <int> item-index: -1;
+    in property <PlannerItem> item;
+    in property <length> anchor-x;
+    in property <length> anchor-y;
+    in property <length> canvas-w;
+    in property <length> canvas-h;
+    callback close();
+
+    property <length> menu-w: 196px;
+    property <length> menu-h: col.preferred-height;
+    x: Math.max(8px, Math.min(root.anchor-x, root.canvas-w - self.menu-w - 8px));
+    y: Math.max(8px, Math.min(root.anchor-y, root.canvas-h - self.menu-h - 8px));
+    width: self.menu-w;
+    height: self.menu-h;
+    border-radius: 10px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+
+    TouchArea {}
+
+    col := VerticalLayout {
+        padding: 5px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 3px;
+            padding-bottom: 4px;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: root.item.color == transparent ? Theme.accent : root.item.color;
+                }
+            }
+            Text {
+                text: root.item.name != "" ? root.item.name : "Item";
+                font-size: 11.5px;
+                font-weight: 700;
+                color: Theme.text;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.line; }
+
+        CtxMenuRow {
+            label: "Edit properties…";
+            shortcut: "Dbl-click";
+            clicked => {
+                Planner.item-focus(root.item-index);
+                Planner.inspector-open = true;
+                Planner.inspector-tab = 1;
+                root.close();
+            }
+        }
+
+        CtxMenuRow {
+            label: "Center horizontally";
+            clicked => { Planner.item-center(root.item-index, 0); root.close(); }
+        }
+
+        CtxMenuRow {
+            label: "Center vertically";
+            clicked => { Planner.item-center(root.item-index, 1); root.close(); }
+        }
+
+        if root.item.kind >= 2: CtxMenuRow {
+            label: "Rotate 90°";
+            shortcut: "R";
+            clicked => { Planner.item-rotate(root.item-index); root.close(); }
+        }
+
+        CtxMenuRow {
+            label: root.item.lock-x ? "Unlock X axis" : "Lock X axis";
+            shortcut: "X";
+            clicked => { Planner.item-toggle-axis-lock(root.item-index, 0); root.close(); }
+        }
+
+        CtxMenuRow {
+            label: root.item.lock-y ? "Unlock Y axis" : "Lock Y axis";
+            shortcut: "Y";
+            clicked => { Planner.item-toggle-axis-lock(root.item-index, 1); root.close(); }
+        }
+
+        if root.item.kind < 3: CtxMenuRow {
+            label: root.item.pinned ? "Unpin from Auto-place" : "Pin in place";
+            clicked => { Planner.item-toggle-pin(root.item-index); root.close(); }
+        }
+
+        if root.item.kind == 2 || root.item.kind >= 3: CtxMenuRow {
+            label: root.item.disabled ? "Re-enable" : "Disable";
+            shortcut: "D";
+            clicked => { Planner.item-toggle-disable(root.item-index); root.close(); }
+        }
+
+        if root.item.kind > 0: Rectangle { height: 1px; background: Theme.line; }
+
+        if root.item.kind > 0: CtxMenuRow {
+            label: "Duplicate";
+            shortcut: "Ctrl+D";
+            clicked => { Planner.item-duplicate(root.item-index); root.close(); }
+        }
+
+        if root.item.kind > 0: CtxMenuRow {
+            label: "Remove";
+            shortcut: "Del";
+            danger: true;
+            clicked => { Planner.item-remove(root.item-index); root.close(); }
+        }
+    }
+}

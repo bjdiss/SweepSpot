@@ -1,0 +1,205 @@
+//! Top-level layout analysis combining modal bass, SBIR, stereo image, reflections, and tips.
+
+use super::*;
+use std::f64::consts::PI;
+
+/// True if [`analyze`] can run without first solving for the room's modes: the room is a box
+/// with a flat ceiling and no bay/notch, or its modes were solved before and are still cached.
+/// Otherwise the first [`analyze`] for this room shape and size solves them; [`prepare_analyze`]
+/// does that part (and warms the cached [`RoomKernel`]) on a worker thread.
+pub fn analyze_ready(layout: &Layout) -> bool {
+    ModalModel::is_ready(safe_room(safe_room(layout.room)), MODAL_MAX_HZ, SPEED_OF_SOUND)
+}
+
+/// Solve and cache the room modes (and [`RoomKernel`]) [`analyze`] needs for `layout`, so that
+/// [`analyze_ready`] returns true for this room shape and size.
+pub fn prepare_analyze(layout: &Layout) {
+    let grid = BassGrid::new();
+    let _ = RoomKernel::for_layout(safe_room(layout.room), layout, &grid);
+}
+
+/// Analyse a layout. Called on discrete edits and drag release.
+pub fn analyze(layout: &Layout) -> Analysis {
+    analyze_inner(layout, SubEvalMode::FullAuto, None)
+}
+
+/// Fast live-drag analysis: reuses the cached `RoomKernel`, uses fast subwoofer alignment, and
+/// holds the current crossover frequency (`crossover_hint_hz`) instead of re-searching the full
+/// auto-crossover grid on every pointer move.
+pub fn analyze_drag(layout: &Layout, crossover_hint_hz: Option<f64>) -> Analysis {
+    analyze_inner(layout, SubEvalMode::AlignFast, crossover_hint_hz)
+}
+
+fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Option<f64>) -> Analysis {
+    let room = safe_room(layout.room);
+    let seat = room.clamp(layout.seat, 0.05);
+    let grid = BassGrid::new();
+    let kernel = RoomKernel::for_layout(room, layout, &grid);
+
+    let (pts_arr, n_pts) = layout_points(room, layout);
+    let pts = &pts_arr[..n_pts];
+    let target_db = grid.target_curve(layout.bass_shelf_db);
+
+    let sub_res = planner_sub::eval_bass_for_layout_with_hint(
+        &kernel,
+        layout,
+        pts,
+        &target_db,
+        &grid,
+        eval_mode,
+        crossover_hint_hz,
+    );
+    let (bass_01, rough_db, consistency_01, area_db) =
+        (sub_res.bass_01, sub_res.rough_db, sub_res.consistency_01, sub_res.area_db);
+    let eff_xo = sub_res.effective_crossover_hz;
+
+    // Normalise curve so its mean over 40–160 Hz is 0 dB.
+    let nr = grid.norm_range.clone();
+    let norm_mean = if layout.speakers.is_empty() || nr.is_empty() {
+        0.0
+    } else {
+        area_db[nr.clone()].iter().sum::<f64>() / (nr.end - nr.start) as f64
+    };
+    let curve: Vec<(f64, f64)> = grid
+        .out
+        .iter()
+        .zip(&area_db)
+        .map(|(&f, &db)| (f, if layout.speakers.is_empty() { 0.0 } else { db - norm_mean }))
+        .collect();
+    let seat_spread = (!layout.speakers.is_empty()).then_some(sub_res.seat_spread_raw).flatten().map(|(lo, hi)| {
+        let lo_v = grid.out.iter().zip(&lo).map(|(&f, &db)| (f, db - norm_mean)).collect();
+        let hi_v = grid.out.iter().zip(&hi).map(|(&f, &db)| (f, db - norm_mean)).collect();
+        (lo_v, hi_v)
+    });
+    let bass_components = planner_bass::compute_planner_components(
+        &kernel,
+        layout,
+        pts,
+        eff_xo,
+        &sub_res.alignments,
+        &target_db,
+        norm_mean,
+        &grid,
+    );
+    let target_curve: Vec<(f64, f64)> = grid.out.iter().zip(&target_db).map(|(&f, &db)| (f, db)).collect();
+
+    let obstacles = direct_obstacles(room, &layout.objects);
+    let lr_eval = find_lr(&layout.speakers)
+        .map(|(li, ri)| image_from_lr(room, seat, layout.speakers[li].pos, layout.speakers[ri].pos, &obstacles));
+    let image_01 = lr_eval.map(|(q, _, _)| q);
+    let stereo_angle_deg = lr_eval.map(|(_, a, _)| a);
+    let distance_diff_m = lr_eval.map(|(_, _, d)| d);
+    let los_01 = direct_los_factor(room, seat, &layout.speakers, |i| layout.speakers[i].pos, &obstacles);
+
+    let occluded: Vec<OccludedSpeaker> = layout
+        .speakers
+        .iter()
+        .enumerate()
+        .filter(|(_, sp)| !sp.role.is_sub())
+        .filter_map(|(idx, sp)| {
+            let (_, occ) = eval_direct_path(room, sp.pos, seat, &obstacles);
+            occ.map(|(by_object, loss_db)| OccludedSpeaker { speaker: idx, by_object, loss_db })
+        })
+        .collect();
+
+    let reflections = compute_reflections(room, seat, &layout.speakers, &layout.panels, &layout.objects, &obstacles);
+    let floor_reflections = compute_floor_reflections(room, seat, &layout.speakers, &layout.objects);
+
+    let b_lo = effective_boundary_lo_hz(layout, eff_xo);
+    let mut boundaries = Vec::new();
+    let mut bq_sum = 0.0;
+    for (idx, sp) in layout.speakers.iter().enumerate() {
+        if !sp.role.is_sub() {
+            let (wall, distance_m) = nearest_wall(room, sp.pos);
+            let (side, end, floor_m) = loading_surfaces(room, sp.pos, sp.bass_z());
+            let power = boundary_power_from(side.1, end.1, floor_m, b_lo);
+            bq_sum += boundary_q_with(power.quality, sp.bass_pos(), seat);
+            let floor_hz = floor_bounce_hz(sp.bass_pos(), seat);
+            boundaries.push(Boundary {
+                speaker: idx,
+                wall,
+                distance_m,
+                side,
+                end,
+                floor_m,
+                dip_hz: power.dip_hz,
+                dip_db: power.dip_db,
+                ripple_db: power.ripple_db,
+                floor_hz,
+            });
+        }
+    }
+    let boundary_01 = (!boundaries.is_empty()).then(|| bq_sum / boundaries.len() as f64);
+
+    let scores = if layout.speakers.is_empty() {
+        Scores::default()
+    } else {
+        Scores {
+            overall: combine_overall(bass_01, consistency_01, image_01, boundary_01, los_01),
+            bass: bass_01 * 100.0,
+            consistency: consistency_01.map(|c| c * 100.0),
+            image: image_01.map(|i| i * 100.0),
+            boundary: boundary_01.map_or(100.0, |b| b * 100.0),
+            rough_db,
+        }
+    };
+
+    let modes: Vec<RoomMode> = kernel
+        .model
+        .lowest_mode_indices(8)
+        .into_iter()
+        .map(|mi| {
+            let m = kernel.model.modes[mi];
+            let hz = m.omega / (2.0 * PI);
+            RoomMode {
+                hz,
+                n: m.n,
+                label: kernel.model.mode_label(mi),
+                at_seat: kernel.model.mode_strength_at(mi, &seat),
+                t60_s: kernel.model.mode_t60_at(mi),
+            }
+        })
+        .collect();
+
+    let tips = build_tips(
+        layout,
+        room,
+        eff_xo,
+        &scores,
+        &curve,
+        &target_curve,
+        stereo_angle_deg,
+        distance_diff_m,
+        &boundaries,
+        &reflections,
+        &floor_reflections,
+        &occluded,
+    );
+
+    let eff_rt60 = crate::treatment::effective_lf_rt60(&kernel.model);
+    let schroeder_hz = 2000.0 * (eff_rt60 / room.volume()).sqrt();
+    Analysis {
+        scores,
+        curve,
+        bass_components,
+        seat_spread,
+        target_curve,
+        stereo_angle_deg,
+        distance_diff_m,
+        reflections,
+        floor_reflections,
+        occluded,
+        boundaries,
+        modes,
+        schroeder_hz,
+        effective_crossover_hz: eff_xo,
+        sub_alignments: sub_res.alignments,
+        sub_align_rms_before_db: sub_res.rms_before_db,
+        sub_align_eff_before_db: sub_res.efficiency_before_db,
+        sub_align_eff_after_db: sub_res.efficiency_after_db,
+        tips,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public API: heatmap

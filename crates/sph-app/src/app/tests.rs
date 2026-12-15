@@ -1,0 +1,335 @@
+use super::*;
+use crate::model::Take;
+use crate::session::TakeKind;
+use sph_audio::MeterReading;
+use sph_core::analysis::{analyze, AnalysisSettings};
+use sph_core::plan::{MeasurementPlan, PlanSettings};
+use sph_core::room::{Point3, RoomDims};
+
+fn reading(db: f64, peak_db: f64, frames: usize) -> MeterReading {
+    let ms = 10f64.powf(db / 10.0);
+    let peak = 10f64.powf(peak_db / 20.0) as f32;
+    MeterReading { frames, mean_square: ms, weighted_mean_square: ms, peak, clipped: 0, sample_rate: 48_000.0 }
+}
+
+#[test]
+fn meter_grace_prevents_breathing_on_empty_ticks() {
+    let mut m = MeterUi::default();
+    let steady = reading(-40.0, -37.0, 2048);
+    let empty = MeterReading::default();
+
+    m.update(steady, 0.033, false);
+    assert!((m.level_db - (-40.0)).abs() < 1e-6);
+    assert!((m.hold_db - (-37.0)).abs() < 1e-3);
+
+    // Three empty 33 ms ticks (0.099 s < 0.12 s grace): no decay at all.
+    for _ in 0..3 {
+        m.update(empty, 0.033, false);
+        assert!((m.level_db - (-40.0)).abs() < 1e-6);
+        assert!((m.hold_db - (-37.0)).abs() < 1e-3);
+        assert!(m.no_data_for < METER_INACTIVE_S);
+    }
+
+    // Next callback arrives: still steady, no_data_for resets.
+    m.update(steady, 0.033, false);
+    assert!((m.level_db - (-40.0)).abs() < 1e-6);
+    assert_eq!(m.no_data_for, 0.0);
+}
+
+#[test]
+fn meter_decays_after_grace_and_clamps_to_floor() {
+    let mut m = MeterUi::default();
+    m.update(reading(-30.0, -24.0, 1024), 0.033, false);
+
+    // Advance 0.15 s of empty ticks (0.03 s past the 0.12 s grace threshold).
+    for _ in 0..5 {
+        m.update(MeterReading::default(), 0.03, false);
+    }
+    assert!((m.no_data_for - 0.15).abs() < 1e-9);
+    assert!((m.level_db - (-30.0 - 24.0 * 0.03)).abs() < 1e-6);
+    assert!((m.hold_db - (-24.0 - 20.0 * 0.03)).abs() < 1e-3);
+    assert!(m.no_data_for < METER_INACTIVE_S);
+
+    // Prolonged silence clamps cleanly at METER_FLOOR_DB and crosses inactive threshold.
+    for _ in 0..300 {
+        m.update(MeterReading::default(), 0.033, false);
+    }
+    assert_eq!(m.level_db, METER_FLOOR_DB);
+    assert_eq!(m.hold_db, METER_FLOOR_DB);
+    assert!(m.no_data_for >= METER_INACTIVE_S);
+}
+
+#[test]
+fn meter_preserves_time_constants_with_interleaved_empty_ticks() {
+    let mut continuous = MeterUi::default();
+    let mut interleaved = MeterUi::default();
+
+    // Start at -20 dB, then step down to -60 dB and compare 1 s later.
+    let loud = reading(-20.0, -14.0, 1024);
+    let quiet = reading(-60.0, -54.0, 1024);
+    continuous.update(loud, 0.033, false);
+    interleaved.update(loud, 0.033, false);
+
+    for i in 0..30 {
+        continuous.update(quiet, 0.033, false);
+        if i % 2 == 0 {
+            interleaved.update(MeterReading::default(), 0.033, false);
+        } else {
+            interleaved.update(quiet, 0.033, false);
+        }
+    }
+    assert!((continuous.level_db - interleaved.level_db).abs() < 0.2);
+    assert!((continuous.hold_age - interleaved.hold_age).abs() < 1e-9);
+    assert!((ms_to_db(continuous.readout_ms) - ms_to_db(interleaved.readout_ms)).abs() < 0.5);
+    assert!((ms_to_db(continuous.spl_ms) - ms_to_db(interleaved.spl_ms)).abs() < 0.5);
+}
+
+#[test]
+fn meter_clip_and_noise_peak_preserved() {
+    let mut m = MeterUi::default();
+    let mut r = reading(-10.0, -0.05, 1024);
+    r.clipped = 3;
+    m.update(r, 0.033, true);
+    assert!(m.clip);
+    assert!(m.noise_peak > 0.99);
+}
+
+#[test]
+fn geometry_from_planner_maps_roles_room_and_seat() {
+    use sph_core::planner::{Layout, PlannedSpeaker};
+    use sph_core::room::{CutoutCorner, Footprint, SlopeWall};
+
+    let mut st = State {
+        settings: Settings::default(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        input: 0,
+        output: 0,
+        output_channels: 3,
+        enabled: vec![true, true, true],
+        roles: vec![Role::Left, Role::Right, Role::Sub],
+        reference: Some(0),
+        calibration: None,
+        positions: Vec::new(),
+        ranking: Ranking::default(),
+        selected: None,
+        compare: None,
+        pending_note: String::new(),
+        next_position: 1,
+        busy: false,
+        reanalysing: false,
+        reanalyse_again: false,
+        version: 1,
+        cancel: Arc::new(AtomicBool::new(false)),
+        autorun: 0,
+        focus: None,
+        meter: Arc::new(InputMeter::new()),
+        monitor: None,
+        meter_ui: MeterUi::default(),
+        noise_playing: false,
+        level_ok: false,
+        moved: BTreeSet::new(),
+        stereo_tune: StereoTuneMode::Both,
+        countdown: None,
+        sequence: None,
+        pending_mains: None,
+        mains_baseline: None,
+        paused: None,
+        geometry: None,
+        chain: None,
+        room: RoomUi::default(),
+        autosave_due: None,
+        session_path: None,
+        demo_session: false,
+    };
+    let room = RoomDims::slanted(5.2, 6.4, 2.3, 3.1, SlopeWall::Back).with_footprint(Footprint::LShape {
+        corner: CutoutCorner::BackRight,
+        cut_width: 1.5,
+        cut_length: 2.0,
+    });
+    let layout = Layout {
+        room,
+        seat: Point3::new(2.4, 3.8, 1.05),
+        speakers: vec![
+            PlannedSpeaker::new(Role::Left, Point3::new(1.1, 0.9, 1.0)),
+            PlannedSpeaker::new(Role::Right, Point3::new(3.7, 0.9, 1.0)),
+            PlannedSpeaker::new(Role::Sub, Point3::new(0.6, 0.5, 0.35)),
+        ],
+        ..Layout::default()
+    };
+    let g = geometry_from_planner(&st, &layout);
+    assert_eq!(g.room, room);
+    assert!((g.listener.x - 2.4).abs() < 1e-6);
+    assert!((g.speakers[&0].x - 1.1).abs() < 1e-6);
+    assert!((g.speakers[&1].x - 3.7).abs() < 1e-6);
+    assert!((g.speakers[&2].x - 0.6).abs() < 1e-6);
+    // Verify moved_chip_channels works as expected.
+    st.enabled = vec![true, true, false];
+    assert!(st.moved_chip_channels().is_empty()); // no active positions yet
+}
+
+#[test]
+fn simple_stereo_tune_channels_and_next_move_guidance() {
+    use sph_core::sim::{simulate_recording, SimRoom};
+
+    let mut st = State {
+        settings: Settings::default(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        input: 0,
+        output: 0,
+        output_channels: 2,
+        enabled: vec![true, true],
+        roles: vec![Role::Left, Role::Right],
+        reference: Some(0),
+        calibration: None,
+        positions: Vec::new(),
+        ranking: Ranking::default(),
+        selected: None,
+        compare: None,
+        pending_note: String::new(),
+        next_position: 1,
+        busy: false,
+        reanalysing: false,
+        reanalyse_again: false,
+        version: 1,
+        cancel: Arc::new(AtomicBool::new(false)),
+        autorun: 0,
+        focus: None,
+        meter: Arc::new(InputMeter::new()),
+        monitor: None,
+        meter_ui: MeterUi::default(),
+        noise_playing: false,
+        level_ok: false,
+        moved: BTreeSet::new(),
+        stereo_tune: StereoTuneMode::Both,
+        countdown: None,
+        sequence: None,
+        pending_mains: None,
+        mains_baseline: None,
+        paused: None,
+        geometry: None,
+        chain: None,
+        room: RoomUi::default(),
+        autosave_due: None,
+        session_path: None,
+        demo_session: false,
+    };
+    assert!(st.is_simple_stereo());
+    assert_eq!(st.stereo_tune_channels(), None);
+    st.stereo_tune = StereoTuneMode::Left;
+    assert_eq!(st.stereo_tune_channels(), Some((0, 1)));
+    st.stereo_tune = StereoTuneMode::Right;
+    assert_eq!(st.stereo_tune_channels(), Some((1, 0)));
+
+    // Simulate a stereo pair where Right is 12 cm farther than Left.
+    let mut room = SimRoom::typical(2, 121);
+    let d0 = room.speakers[0].pos.dist(&room.mic);
+    let p1 = room.speakers[1].pos;
+    let l1 = p1.dist(&room.mic);
+    let scale = (d0 + 0.12) / l1;
+    room.speakers[1].pos = Point3::new(
+        room.mic.x + (p1.x - room.mic.x) * scale,
+        room.mic.y + (p1.y - room.mic.y) * scale,
+        room.mic.z + (p1.z - room.mic.z) * scale,
+    );
+    let plan = MeasurementPlan::new(48_000, &[0, 1], &PlanSettings::default()).unwrap();
+    let meas =
+        analyze(&simulate_recording(&plan.program(), &room), room.input_rate, &plan, &AnalysisSettings::default())
+            .unwrap();
+    let opts = st.options();
+    let take = Take::new(
+        TakeData {
+            measurement: meas,
+            kind: TakeKind::New,
+            point: 0,
+            channel_count: 2,
+            roles: vec![Role::Left, Role::Right],
+            moved: None,
+            ref_distance_m: None,
+            geometry: None,
+            stereo_sub: StereoSubKind::None,
+            stereo_sub_crossover_hz: None,
+            provenance: Provenance::default(),
+        },
+        None,
+        &opts,
+    );
+    st.positions.push(Position::new("Position 1".into(), take));
+    reevaluate(&mut st);
+
+    // In single-speaker tune mode, Next Move prioritizes the tune-mode action.
+    let nm_tune = view::compute_next_move(&st, 0, 0);
+    assert_eq!(nm_tune.action, 3);
+    assert!(nm_tune.title.contains("Right"), "{}", nm_tune.title);
+
+    // Back in Both mode, Next Move gives a plain physical distance nudge for the 12 cm asymmetry.
+    st.stereo_tune = StereoTuneMode::Both;
+    let nm_both = view::compute_next_move(&st, 0, 0);
+    assert!(nm_both.title.contains("Nudge Right") && nm_both.title.contains("closer"), "{}", nm_both.title);
+}
+
+#[test]
+fn geometry_from_planner_skips_disabled_subwoofer() {
+    use sph_core::planner::{Layout, LayoutPreset};
+    use sph_core::room::RoomDims;
+
+    let room = RoomDims::new(4.5, 6.0, 2.6);
+    let mut layout = Layout::preset(room, LayoutPreset::StereoTwoSubs);
+    let subs: Vec<usize> =
+        layout.speakers.iter().enumerate().filter(|(_, s)| s.role.is_sub()).map(|(i, _)| i).collect();
+    layout.speakers[subs[0]].pos = Point3::new(0.5, 0.5, 0.25);
+    layout.speakers[subs[0]].disabled = true;
+    layout.speakers[subs[1]].pos = Point3::new(3.8, 5.2, 0.25);
+    layout.speakers[subs[1]].disabled = false;
+
+    let st = State {
+        settings: Settings::default(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        input: 0,
+        output: 0,
+        output_channels: 3,
+        enabled: vec![true, true, true],
+        roles: vec![Role::Left, Role::Right, Role::Sub],
+        reference: Some(0),
+        calibration: None,
+        positions: Vec::new(),
+        ranking: Ranking::default(),
+        selected: None,
+        compare: None,
+        pending_note: String::new(),
+        next_position: 1,
+        busy: false,
+        reanalysing: false,
+        reanalyse_again: false,
+        version: 1,
+        cancel: Arc::new(AtomicBool::new(false)),
+        autorun: 0,
+        focus: None,
+        meter: Arc::new(InputMeter::new()),
+        monitor: None,
+        meter_ui: MeterUi::default(),
+        noise_playing: false,
+        level_ok: false,
+        moved: BTreeSet::new(),
+        stereo_tune: StereoTuneMode::Both,
+        countdown: None,
+        sequence: None,
+        pending_mains: None,
+        mains_baseline: None,
+        paused: None,
+        geometry: None,
+        chain: None,
+        room: RoomUi::default(),
+        autosave_due: None,
+        session_path: None,
+        demo_session: false,
+    };
+    let geom = super::devices::geometry_from_planner(&st, &layout);
+    let sub_pos = geom.speakers[&2];
+    assert!(
+        (sub_pos.x - 3.8).abs() < 0.35 && (sub_pos.y - 5.2).abs() < 0.35,
+        "geometry_from_planner must pick active Sub 2, not disabled Sub 1: {sub_pos:?}"
+    );
+}

@@ -173,12 +173,16 @@ pub fn time_frequency_map(
         let lo = ((fc - 4.0 * sigma) / df).floor().max(1.0) as usize;
         let hi = (((fc + 4.0 * sigma) / df).ceil() as usize).min(h.len() - 1);
         buf.iter_mut().for_each(|c| *c = Complex64::new(0.0, 0.0));
+        let mut w_sum = 0.0;
         for (k, slot) in buf.iter_mut().enumerate().take(hi + 1).skip(lo) {
             let x = (k as f64 * df - fc) / sigma;
-            *slot = h[k] * (2.0 * (-0.5 * x * x).exp());
+            let w = 2.0 * (-0.5 * x * x).exp();
+            *slot = h[k] * w;
+            w_sum += w;
         }
         ifft_complex(&mut buf);
-        let scale = 1.0 / n as f64;
+        // Normalize by the filter's spectral weight sum so a flat unit impulse peaks at 0 dB across all frequencies.
+        let scale = if w_sum > 0.0 { 1.0 / w_sum } else { 0.0 };
         for (ti, &t) in times_ms.iter().enumerate() {
             let pos = peak_in_ir + t / 1000.0 * fs;
             let i0 = pos.floor();
@@ -412,6 +416,20 @@ mod tests {
                 }
             });
             assert!(map.times_ms[ti].abs() <= 0.5, "{f} Hz peaks at {} ms", map.times_ms[ti]);
+        }
+    }
+
+    #[test]
+    fn constant_q_tf_map_is_flat_for_unit_impulse_across_audio_band() {
+        let fs = 48_000.0;
+        let mut ir = vec![0.0; 48_000];
+        ir[4_000] = 1.0;
+        let freqs = log_grid(20.0, 20_000.0, 48);
+        let map = time_frequency_map(&ir, 4_000.0, fs, &freqs, -5.0, 5.0, 41, 6.0);
+        let t0_idx = map.times_ms.iter().enumerate().min_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap().0;
+        for (fi, &f) in freqs.iter().enumerate() {
+            let db = map.at(t0_idx, fi);
+            assert!(db.abs() < 0.5, "unit impulse at {f:.1} Hz should peak near 0 dB, got {db:.2} dB");
         }
     }
 }

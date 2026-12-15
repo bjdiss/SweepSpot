@@ -57,7 +57,7 @@ export component BassProbeCard inherits Rectangle {
                     background: Theme.accent-soft;
                     p-avg := Text {
                         text: "avg";
-                        font-size: 8.5px;
+                        font-size: 9px;
                         font-weight: 700;
                         color: Theme.accent;
                         horizontal-alignment: center;
@@ -72,8 +72,8 @@ export component BassProbeCard inherits Rectangle {
                 background: Math.abs(root.delta-db) <= 3.0
                     ? Theme.green.with-alpha(Theme.dark ? 0.22 : 0.14)
                     : Math.abs(root.delta-db) <= 6.0
-                        ? #f59e0b.with-alpha(Theme.dark ? 0.22 : 0.15)
-                        : #ef4444.with-alpha(Theme.dark ? 0.22 : 0.14);
+                        ? Theme.amber.with-alpha(Theme.dark ? 0.22 : 0.15)
+                        : Theme.red.with-alpha(Theme.dark ? 0.22 : 0.14);
 
                 pd-txt := Text {
                     text: "Δ " + PlotProbe.fmt-delta(root.delta-db);
@@ -82,8 +82,8 @@ export component BassProbeCard inherits Rectangle {
                     color: Math.abs(root.delta-db) <= 3.0
                         ? Theme.green
                         : Math.abs(root.delta-db) <= 6.0
-                            ? #d97706
-                            : #ef4444;
+                            ? Theme.amber
+                            : Theme.red;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -109,20 +109,26 @@ export component BassProbeCard inherits Rectangle {
                     clicked => { root.clear(); }
                 }
             }
+            if !root.locked && !root.range-active && root.area-width >= 195px: Text {
+                text: "click / drag";
+                font-size: 9px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
         }
 
         if root.has-sim: HorizontalLayout {
             spacing: 5px;
             Text {
                 text: Planner.curve-label + " " + PlannerFmt.fmt-db(root.sim-val);
-                font-size: 9.5px;
+                font-size: 10px;
                 font-weight: 650;
                 color: root.primary-color;
                 vertical-alignment: center;
             }
             if root.has-tgt: Text {
                 text: "· Ref " + PlannerFmt.fmt-db(root.tgt-val);
-                font-size: 9.5px;
+                font-size: 10px;
                 font-weight: 550;
                 color: Theme.muted;
                 vertical-alignment: center;
@@ -140,7 +146,7 @@ export component BassAxisPill inherits Rectangle {
     callback clear();
 
     width: pf-pill.preferred-width + (root.locked ? 16px : 8px);
-    height: 16px;
+    height: 17px;
     border-radius: 3.5px;
     background: (root.locked || root.range-active) ? Theme.accent : Theme.card;
     border-width: 1px;
@@ -155,7 +161,7 @@ export component BassAxisPill inherits Rectangle {
             text: root.range-active
                 ? PlotProbe.fmt-range(root.range-f0, root.range-f1)
                 : Math.round(root.probe-f) + " Hz";
-            font-size: 9px;
+            font-size: 9.5px;
             font-weight: 700;
             color: (root.locked || root.range-active) ? #ffffff : Theme.text;
             vertical-alignment: center;

@@ -1,0 +1,147 @@
+// About SweepSpot modal overlay (rendered in the main window so tooltips align accurately).
+
+import { AboutSlint } from "std-widgets.slint";
+import { Theme, Icons, Tip, AppMark, GhostButton } from "widgets.slint";
+
+export component AboutOverlay inherits Rectangle {
+    in property <string> version;
+    in property <string> storage;
+    callback open-data-folder();
+    callback open-github();
+    callback close();
+
+    background: Theme.window.with-alpha(Theme.dark ? 0.62 : 0.45);
+
+    TouchArea {
+        clicked => {
+            Tip.dismiss();
+            root.close();
+        }
+    }
+
+    Rectangle {
+        width: Math.min(420px, parent.width - 32px);
+        height: about-layout.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.card;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.dark ? #00000070 : #0f172a2e;
+
+        // Absorb clicks on card interior.
+        TouchArea {}
+
+        about-layout := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                AppMark { size: 44px; }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: "SweepSpot";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: root.version;
+                        font-size: 12px;
+                        color: Theme.muted;
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: about-close.has-hover ? Theme.line : transparent;
+                        Path {
+                            width: 11px;
+                            height: 11px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: about-close.has-hover ? Theme.text : Theme.muted;
+                            stroke-width: 1.7px;
+                            stroke-line-cap: round;
+                            commands: Icons.close;
+                        }
+                        about-close := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                Tip.dismiss();
+                                root.close();
+                            }
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "Find the sweet spot for your speakers and your seat. Plan the layout on a floor plan, then measure the candidate positions with a USB measurement microphone (e.g. miniDSP UMIK-1) and compare them: bass smoothness, preference curve, reflections, distances and levels.";
+                wrap: word-wrap;
+                font-size: 12px;
+                color: Theme.text;
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+            Text {
+                text: root.storage;
+                wrap: word-wrap;
+                font-size: 11px;
+                color: Theme.muted;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                GhostButton {
+                    text: "Open data folder";
+                    tint: Theme.accent;
+                    clicked => { root.open-data-folder(); }
+                }
+                GhostButton {
+                    text: "GitHub ↗";
+                    tip: "Open github.com/edgesff/SweepSpot in your browser";
+                    tint: Theme.accent;
+                    clicked => { root.open-github(); }
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Licensed under PolyForm Noncommercial 1.0.0.\nRequired Notice: Copyright 2026 edgesff";
+                    wrap: word-wrap;
+                    font-size: 10.5px;
+                    color: Theme.faint;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: gh-lbl.preferred-width;
+                        height: gh-lbl.preferred-height;
+                        gh-lbl := Text {
+                            text: "https://github.com/edgesff/SweepSpot";
+                            font-size: 10.5px;
+                            color: gh-ta.has-hover ? Theme.accent : Theme.muted;
+                        }
+                        gh-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-github(); }
+                        }
+                    }
+                }
+            }
+            // Slint's badge grows to fill whatever room it gets: keep it modest.
+            AboutSlint { height: 110px; }
+        }
+    }
+}

@@ -1,0 +1,188 @@
+// Interactive proportional mini floor-plan diagram for L-shaped and U-shaped rooms.
+
+import { Theme, TipArea } from "theme.slint";
+import { BayRect } from "planner_api.slint";
+
+export component RoomShapeDiagram inherits Rectangle {
+    // 1 = L-shape, 2 = U-shape.
+    in property <int> shape-kind: 1;
+    // L: 0 FL, 1 FR, 2 BL, 3 BR. U: 0 Front, 1 Back, 2 Left, 3 Right.
+    in property <int> shape-orient: 3;
+    in property <float> room-w: 4.5;
+    in property <float> room-l: 6.0;
+    in property <float> cut-x0: 0.55;
+    in property <float> cut-y0: 0.55;
+    in property <float> cut-x1: 1.0;
+    in property <float> cut-y1: 1.0;
+    in property <[BayRect]> cutouts;
+    in property <[bool]> active-walls: [false, false, false, false];
+    in property <bool> active-cutout: true;
+    in property <string> cut-w-label;
+    in property <string> cut-l-label;
+    // Highlighted field: 0 none, 1 cut-width / notch-width (amber), 2 cut-length / notch-depth (blue), 3 offset (violet).
+    in property <int> highlight: 0;
+    callback orient-picked(int);
+
+    height: 112px;
+    border-radius: 8px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line;
+    clip: true;
+
+    property <float> aspect: Math.max(0.35, Math.min(2.6, Math.max(0.5, root.room-w) / Math.max(0.5, root.room-l)));
+    property <length> max-bw: root.width - 36px;
+    property <length> max-bh: root.height - 30px;
+    property <length> bw: Math.min(root.max-bw, root.max-bh * root.aspect);
+    property <length> bh: root.bw / root.aspect;
+    property <length> bx: (root.width - root.bw) / 2;
+    property <length> by: (root.height - root.bh) / 2 + 3px;
+
+    property <length> cx0: root.bx + root.cut-x0 * root.bw;
+    property <length> cy0: root.by + root.cut-y0 * root.bh;
+    property <length> cw: (root.cut-x1 - root.cut-x0) * root.bw;
+    property <length> ch: (root.cut-y1 - root.cut-y0) * root.bh;
+
+    Text {
+        x: 0;
+        y: 3px;
+        width: parent.width;
+        text: "FRONT";
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 0.8px;
+        color: Theme.faint;
+        horizontal-alignment: center;
+    }
+
+    Rectangle {
+        x: root.bx;
+        y: root.by;
+        width: root.bw;
+        height: root.bh;
+        border-radius: 3px;
+        background: Theme.accent.with-alpha(Theme.dark ? 0.20 : 0.14);
+        border-width: 1.5px;
+        border-color: Theme.accent.with-alpha(0.75);
+    }
+
+    for cut in root.cutouts: Rectangle {
+        x: root.bx + cut.x0 * root.bw;
+        y: root.by + cut.y0 * root.bh;
+        width: (cut.x1 - cut.x0) * root.bw;
+        height: (cut.y1 - cut.y0) * root.bh;
+        background: Theme.sunken;
+        border-width: 1.2px;
+        border-color: Theme.muted.with-alpha(0.55);
+
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: Math.max(1, parent.width / 1px);
+            viewbox-height: Math.max(1, parent.height / 1px);
+            fit: fill;
+            stroke: Theme.line-strong;
+            stroke-width: 1px;
+            stroke-dash-array: [3px, 3px];
+            MoveTo { x: 2; y: 2; }
+            LineTo { x: Math.max(2, parent.width / 1px - 2); y: Math.max(2, parent.height / 1px - 2); }
+            MoveTo { x: Math.max(2, parent.width / 1px - 2); y: 2; }
+            LineTo { x: 2; y: Math.max(2, parent.height / 1px - 2); }
+        }
+    }
+
+    if root.active-cutout: Rectangle {
+        property <bool> is-u-lr: root.shape-kind == 2 && (root.shape-orient == 2 || root.shape-orient == 3);
+        property <bool> active: self.is-u-lr ? root.highlight == 2 : root.highlight == 1;
+        x: root.cx0;
+        y: root.cut-y0 > 0.01 ? root.cy0 - 1px : root.cy0 + root.ch - 1px;
+        width: root.cw;
+        height: self.active ? 3px : 2px;
+        background: root.highlight == 3 && !self.is-u-lr ? Theme.violet : self.is-u-lr ? Theme.accent : Theme.amber;
+    }
+
+    if root.active-cutout: Rectangle {
+        property <bool> is-u-lr: root.shape-kind == 2 && (root.shape-orient == 2 || root.shape-orient == 3);
+        property <bool> active: self.is-u-lr ? root.highlight == 1 : root.highlight == 2;
+        x: root.cut-x0 > 0.01 ? root.cx0 - 1px : root.cx0 + root.cw - 1px;
+        y: root.cy0;
+        width: self.active ? 3px : 2px;
+        height: root.ch;
+        background: root.highlight == 3 && self.is-u-lr ? Theme.violet : self.is-u-lr ? Theme.amber : Theme.accent;
+    }
+
+    if root.shape-kind == 1: Rectangle {
+        width: 100%;
+        height: 100%;
+        for c[i] in [
+            { fx: 0.0, fy: 0.0, tip: "Cut out Front-left corner" },
+            { fx: 1.0, fy: 0.0, tip: "Cut out Front-right corner" },
+            { fx: 0.0, fy: 1.0, tip: "Cut out Back-left corner" },
+            { fx: 1.0, fy: 1.0, tip: "Cut out Back-right corner" },
+        ]: Rectangle {
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            x: root.bx + c.fx * root.bw - self.width / 2;
+            y: root.by + c.fy * root.bh - self.height / 2;
+            background: root.shape-orient == i
+                ? Theme.amber
+                : ct.has-hover ? Theme.accent-soft : Theme.card;
+            border-width: 1.5px;
+            border-color: root.shape-orient == i ? Theme.amber : ct.has-hover ? Theme.accent : Theme.line-strong;
+            animate background, border-color { duration: 100ms; }
+
+            Rectangle {
+                width: 4px;
+                height: 4px;
+                border-radius: 2px;
+                background: root.shape-orient == i ? Theme.on-amber : Theme.faint;
+            }
+
+            ct := TipArea {
+                tip: c.tip;
+                mouse-cursor: pointer;
+                clicked => { root.orient-picked(i); }
+            }
+        }
+    }
+
+    if root.shape-kind == 2: Rectangle {
+        width: 100%;
+        height: 100%;
+        for s[i] in [
+            { fx: 0.5, fy: 0.0, horiz: true, name: "Front" },
+            { fx: 0.5, fy: 1.0, horiz: true, name: "Back" },
+            { fx: 0.0, fy: 0.5, horiz: false, name: "Left" },
+            { fx: 1.0, fy: 0.5, horiz: false, name: "Right" },
+        ]: Rectangle {
+            property <bool> has-notch: root.active-walls[i];
+            property <bool> selected: root.shape-orient == i;
+            width: s.horiz ? 20px : 11px;
+            height: s.horiz ? 11px : 20px;
+            border-radius: 5.5px;
+            x: root.bx + s.fx * root.bw - self.width / 2;
+            y: root.by + s.fy * root.bh - self.height / 2;
+            background: self.selected && self.has-notch
+                ? Theme.amber
+                : self.has-notch
+                    ? Theme.amber.with-alpha(0.55)
+                    : self.selected
+                        ? Theme.accent-soft
+                        : st.has-hover ? Theme.accent-soft : Theme.card;
+            border-width: self.selected ? 2px : 1.5px;
+            border-color: self.selected
+                ? (self.has-notch ? Theme.amber : Theme.accent)
+                : self.has-notch
+                    ? Theme.amber
+                    : st.has-hover ? Theme.accent : Theme.line-strong;
+            animate background, border-color { duration: 100ms; }
+
+            st := TipArea {
+                tip: parent.has-notch ? ("Edit notch on " + s.name + " wall") : ("Select " + s.name + " wall to add a notch");
+                mouse-cursor: pointer;
+                clicked => { root.orient-picked(i); }
+            }
+        }
+    }
+}

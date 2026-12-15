@@ -6,6 +6,7 @@ slint::include_modules!();
 mod app;
 mod bass_view;
 mod build_info;
+mod file_dialog;
 mod measure_sub;
 mod model;
 mod planner_view;
@@ -22,6 +23,9 @@ fn main() -> Result<(), slint::PlatformError> {
         "--demo" => Some(2),
         _ => a.strip_prefix("--demo=").and_then(|n| n.parse::<u32>().ok()),
     });
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg-wgpu".into()).select()?;
+    }
     let ui = AppWindow::new()?;
     plot::setup_probe(&ui);
     center_on_screen(&ui);
@@ -32,7 +36,9 @@ fn main() -> Result<(), slint::PlatformError> {
     build_info::setup(&ui);
     #[cfg(windows)]
     let _icons = window_icons::apply_when_shown(&ui);
-    ui.run()
+    let res = ui.run();
+    settings::flush_saves();
+    res
 }
 
 /// Gives the window the exe's own icon (assets/app.ico, embedded by build.rs) for the taskbar

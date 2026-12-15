@@ -1,174 +1,242 @@
-// Room planner view: interactive top-view floor plan, controls rail, and acoustic inspector.
-// Reads the `Planner` global (`planner_api.slint`) and invokes its callbacks.
+// Room planner view: spacious 3-pane studio layout (collapsible resizable Left Rail |
+// Center Interactive Canvas | collapsible resizable Right Tabbed Inspector), plus optional
+// pinned side-by-side Properties split on wide screens and unified keyboard shortcut routing.
 
 import { Theme } from "widgets.slint";
-import { Planner } from "planner_api.slint";
+import { CanvasViewBar } from "planner_canvas_hud.slint";
+import { SpatialCanvas } from "spatial_view.slint";
+import { Planner, RoomView } from "planner_api.slint";
 import { PlannerControls } from "planner_controls.slint";
 import { PlannerPropertiesPanel } from "planner_properties.slint";
 import { PlannerCanvas } from "planner_canvas.slint";
 import { PlannerInspector } from "planner_inspector.slint";
 
+component VerticalSplitter inherits Rectangle {
+    in property <bool> active: true;
+    callback dragged(length);
+
+    width: root.active ? 5px : 1px;
+    background: transparent;
+    horizontal-stretch: 0;
+
+    Rectangle {
+        x: parent.width / 2 - 0.5px;
+        width: (ta.has-hover || ta.pressed) && root.active ? 2px : 1px;
+        background: (ta.has-hover || ta.pressed) && root.active ? Theme.accent : Theme.line;
+        animate background { duration: 100ms; }
+    }
+
+    ta := TouchArea {
+        enabled: root.active;
+        mouse-cursor: root.active ? col-resize : default;
+        moved => {
+            if (self.pressed) {
+                root.dragged(self.mouse-x - self.pressed-x);
+            }
+        }
+    }
+}
+
 export component RoomPlanner inherits Rectangle {
     background: Theme.window;
-    // Narrower side panels on smaller windows so the floor plan keeps generous breathing room.
-    property <bool> compact: root.width < 1380px;
 
-    HorizontalLayout {
-        // ---- Left controls rail ----
-        PlannerControls {
-            horizontal-stretch: 0;
-            compact: root.compact;
-        }
+    property <bool> wide-enough-for-split: root.width >= 1360px;
+    property <bool> show-pinned-split: self.wide-enough-for-split && Planner.properties-pinned-split;
 
-        Rectangle {
-            width: 1px;
-            background: Theme.line;
-            horizontal-stretch: 0;
-        }
+    // Clamped widths guarantee the canvas always keeps generous room at every window size.
+    property <length> eff-left-w: Planner.eff-left-width(root.width);
+    property <length> eff-right-w: Planner.eff-right-width(root.width);
 
-        // ---- Docked Selection Properties panel (to the right of left controls rail) ----
-        PlannerPropertiesPanel {
-            horizontal-stretch: 0;
-            compact: root.compact;
-        }
+    // Root FocusScope so planner shortcuts work consistently (TextInputs naturally intercept while editing).
+    planner-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
 
-        Rectangle {
-            width: 1px;
-            background: Theme.line;
-            horizontal-stretch: 0;
-        }
-
-        // ---- Interactive canvas + keyboard shortcuts ----
-        canvas-focus := FocusScope {
-            horizontal-stretch: 1;
-            min-width: 280px;
-
-            focus-changed-event => {
-                if (!self.has-focus) {
-                    canvas.shift-held = false;
-                    canvas.alt-held = false;
-                    canvas.ctrl-held = false;
-                }
+        focus-changed-event => {
+            if (!self.has-focus) {
+                canvas.shift-held = false;
+                canvas.alt-held = false;
+                canvas.ctrl-held = false;
             }
+        }
 
-            key-pressed(event) => {
-                canvas.shift-held = event.modifiers.shift || event.text == Key.Shift;
-                canvas.alt-held = event.modifiers.alt || event.text == Key.Alt;
-                canvas.ctrl-held = event.modifiers.control || event.text == Key.Control;
+        key-pressed(event) => {
+            canvas.shift-held = event.modifiers.shift || event.text == Key.Shift;
+            canvas.alt-held = event.modifiers.alt || event.text == Key.Alt;
+            canvas.ctrl-held = event.modifiers.control || event.text == Key.Control;
 
-                if (event.text == Key.Shift || event.text == Key.Alt || event.text == Key.Control) {
-                    return reject;
-                }
-
-                if (event.modifiers.control && (event.text == "a" || event.text == "A")) {
-                    Planner.select-all-items();
-                    return accept;
-                } else if (event.text == Key.Delete || event.text == Key.Backspace) {
-                    if (Planner.selected-count > 0) {
-                        Planner.remove-selected();
-                        return accept;
-                    }
-                } else if (event.text == Key.Escape) {
-                    if (Planner.show-intro) {
-                        Planner.show-intro = false;
-                        Planner.intro-dismissed();
-                        return accept;
-                    }
-                    if (canvas.drag-axis-override != 0) {
-                        canvas.drag-axis-override = 0;
-                        return accept;
-                    }
-                    if (Planner.selected-count > 0 || Planner.selected >= 0) {
-                        Planner.background-clicked();
-                        return accept;
-                    }
-                } else if (event.modifiers.control && (event.text == "z" || event.text == "Z")) {
-                    if (event.modifiers.shift) {
-                        if (Planner.can-redo) {
-                            Planner.redo();
-                        }
-                    } else {
-                        if (Planner.can-undo) {
-                            Planner.undo();
-                        }
-                    }
-                    return accept;
-                } else if (event.modifiers.control && (event.text == "y" || event.text == "Y")) {
-                    if (Planner.can-redo) {
-                        Planner.redo();
-                    }
-                    return accept;
-                } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "x" || event.text == "X")) {
-                    if (canvas.is-dragging) {
-                        canvas.drag-axis-override = canvas.drag-axis-override == 1 ? 0 : 1;
-                        return accept;
-                    } else if (Planner.selected-count > 0) {
-                        Planner.toggle-axis-lock(0);
-                        return accept;
-                    }
-                } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "y" || event.text == "Y")) {
-                    if (canvas.is-dragging) {
-                        canvas.drag-axis-override = canvas.drag-axis-override == 2 ? 0 : 2;
-                        return accept;
-                    } else if (Planner.selected-count > 0) {
-                        Planner.toggle-axis-lock(1);
-                        return accept;
-                    }
-                } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "r" || event.text == "R")) {
-                    if (Planner.selected-count > 0) {
-                        Planner.rotate-selected();
-                        return accept;
-                    }
-                } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "d" || event.text == "D")) {
-                    if (Planner.selected-count > 0) {
-                        Planner.toggle-disable-selected();
-                        return accept;
-                    }
-                } else if (!event.modifiers.control && Planner.selected-count > 0
-                    && (event.text == Key.LeftArrow || event.text == Key.RightArrow
-                        || event.text == Key.UpArrow || event.text == Key.DownArrow))
-                {
-                    let step = Planner.imperial
-                        ? (event.modifiers.shift ? 0.0762 : 0.0127)
-                        : (event.modifiers.shift ? 0.10 : 0.01);
-                    if (event.text == Key.LeftArrow) {
-                        Planner.nudge-selected(-step, 0);
-                    } else if (event.text == Key.RightArrow) {
-                        Planner.nudge-selected(step, 0);
-                    } else if (event.text == Key.UpArrow) {
-                        Planner.nudge-selected(0, -step);
-                    } else {
-                        Planner.nudge-selected(0, step);
-                    }
-                    return accept;
-                }
+            if (event.text == Key.Shift || event.text == Key.Alt || event.text == Key.Control) {
                 return reject;
             }
 
-            key-released(event) => {
-                canvas.shift-held = event.modifiers.shift && event.text != Key.Shift;
-                canvas.alt-held = event.modifiers.alt && event.text != Key.Alt;
-                canvas.ctrl-held = event.modifiers.control && event.text != Key.Control;
-                return reject;
+            if (event.modifiers.control && (event.text == "a" || event.text == "A")) {
+                Planner.select-all-items();
+                return accept;
+            } else if (event.modifiers.control && !event.modifiers.alt && (event.text == "d" || event.text == "D")) {
+                if (Planner.selected-count > 0) {
+                    Planner.duplicate-selected();
+                    return accept;
+                }
+            } else if (event.text == Key.Delete || event.text == Key.Backspace) {
+                if (Planner.selected-count > 0) {
+                    Planner.remove-selected();
+                    return accept;
+                }
+            } else if (event.text == Key.Escape) {
+                if (Planner.optimizing) {
+                    Planner.cancel-auto-place();
+                    return accept;
+                }
+                if (canvas.context-menu-open) {
+                    canvas.close-context-menu();
+                    return accept;
+                }
+                if (Planner.show-intro) {
+                    Planner.show-intro = false;
+                    Planner.intro-dismissed();
+                    return accept;
+                }
+                if (canvas.drag-axis-override != 0) {
+                    canvas.drag-axis-override = 0;
+                    return accept;
+                }
+                if (Planner.selected-count > 0 || Planner.selected >= 0) {
+                    Planner.background-clicked();
+                    return accept;
+                }
+            } else if (event.modifiers.control && (event.text == "z" || event.text == "Z")) {
+                if (event.modifiers.shift) {
+                    if (Planner.can-redo) { Planner.redo(); }
+                } else {
+                    if (Planner.can-undo) { Planner.undo(); }
+                }
+                return accept;
+            } else if (event.modifiers.control && (event.text == "y" || event.text == "Y")) {
+                if (Planner.can-redo) { Planner.redo(); }
+                return accept;
+            } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "0")) {
+                if RoomView.mode == 0 { canvas.reset-view(); } else { RoomView.camera(0); }
+                return accept;
+            } else if (!event.modifiers.control && !event.modifiers.alt && event.text == "[") {
+                Planner.controls-open = !Planner.controls-open;
+                return accept;
+            } else if (!event.modifiers.control && !event.modifiers.alt && event.text == "]") {
+                Planner.inspector-open = !Planner.inspector-open;
+                return accept;
+            } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "x" || event.text == "X")) {
+                if (canvas.is-dragging) {
+                    canvas.drag-axis-override = canvas.drag-axis-override == 1 ? 0 : 1;
+                    return accept;
+                } else if (Planner.selected-count > 0) {
+                    Planner.toggle-axis-lock(0);
+                    return accept;
+                }
+            } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "y" || event.text == "Y")) {
+                if (canvas.is-dragging) {
+                    canvas.drag-axis-override = canvas.drag-axis-override == 2 ? 0 : 2;
+                    return accept;
+                } else if (Planner.selected-count > 0) {
+                    Planner.toggle-axis-lock(1);
+                    return accept;
+                }
+            } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "r" || event.text == "R")) {
+                if (Planner.selected-count > 0) {
+                    Planner.rotate-selected();
+                    return accept;
+                }
+            } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "d" || event.text == "D")) {
+                if (Planner.selected-count > 0) {
+                    Planner.toggle-disable-selected();
+                    return accept;
+                }
+            } else if (!event.modifiers.control && Planner.selected-count > 0
+                && (event.text == Key.LeftArrow || event.text == Key.RightArrow
+                    || event.text == Key.UpArrow || event.text == Key.DownArrow))
+            {
+                let step = Planner.imperial
+                    ? (event.modifiers.shift ? 0.0762 : 0.0127)
+                    : (event.modifiers.shift ? 0.10 : 0.01);
+                if (event.text == Key.LeftArrow) {
+                    Planner.nudge-selected(-step, 0);
+                } else if (event.text == Key.RightArrow) {
+                    Planner.nudge-selected(step, 0);
+                } else if (event.text == Key.UpArrow) {
+                    Planner.nudge-selected(0, -step);
+                } else {
+                    Planner.nudge-selected(0, step);
+                }
+                return accept;
             }
-
-            canvas := PlannerCanvas {
-                width: parent.width;
-                height: parent.height;
-                request-focus => { canvas-focus.focus(); }
-            }
+            return reject;
         }
 
-        Rectangle {
-            width: 1px;
-            background: Theme.line;
-            horizontal-stretch: 0;
+        key-released(event) => {
+            canvas.shift-held = event.modifiers.shift && event.text != Key.Shift;
+            canvas.alt-held = event.modifiers.alt && event.text != Key.Alt;
+            canvas.ctrl-held = event.modifiers.control && event.text != Key.Control;
+            return reject;
         }
 
-        // ---- Right acoustic inspector ----
-        PlannerInspector {
-            horizontal-stretch: 0;
-            compact: root.compact;
+        HorizontalLayout {
+            // ---- 1. Collapsible, resizable Left Controls rail ----
+            PlannerControls {
+                horizontal-stretch: 0;
+                panel-width: root.eff-left-w;
+            }
+
+            VerticalSplitter {
+                active: Planner.controls-open;
+                dragged(dx) => {
+                    Planner.left-rail-w = Math.max(220px, Math.min(340px, Planner.left-rail-w + dx));
+                }
+            }
+
+            // ---- 2. Interactive Floor Plan Canvas ----
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 320px;
+                clip: true;
+                canvas := PlannerCanvas {
+                    visible: RoomView.mode == 0;
+                    request-focus => { planner-focus.focus(); }
+                }
+                if RoomView.mode != 0: SpatialCanvas {
+                    request-focus => { planner-focus.focus(); }
+                }
+                if !canvas.context-menu-open || RoomView.mode != 0: CanvasViewBar {
+                    compact: parent.width < 500px;
+                    x: 12px;
+                    y: parent.height - self.height - 12px;
+                    request-focus => { planner-focus.focus(); }
+                }
+            }
+
+            // ---- Optional 3b. Pinned side-by-side Properties (wide screens only, user opted in) ----
+            if root.show-pinned-split: VerticalSplitter {
+                active: true;
+                dragged(dx) => {
+                    Planner.split-props-w = Math.max(248px, Math.min(360px, Planner.split-props-w - dx));
+                }
+            }
+            if root.show-pinned-split: PlannerPropertiesPanel {
+                horizontal-stretch: 0;
+                embedded: false;
+                width: Planner.split-props-w;
+            }
+
+            VerticalSplitter {
+                active: Planner.inspector-open;
+                dragged(dx) => {
+                    Planner.right-rail-w = Math.max(272px, Math.min(440px, Planner.right-rail-w - dx));
+                }
+            }
+
+            // ---- 3. Collapsible, resizable Right Tabbed Studio Inspector ----
+            PlannerInspector {
+                horizontal-stretch: 0;
+                panel-width: root.eff-right-w;
+                allow-pin-split: root.wide-enough-for-split;
+            }
         }
     }
 }

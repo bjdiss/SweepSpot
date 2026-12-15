@@ -13,6 +13,7 @@
 //! subwoofer alignment search ([`align_subs`]) fast even across several mic positions.
 
 use crate::analysis::{Measurement, SpeakerCapture};
+use crate::calibration::Calibration;
 use crate::fft::{irfft, rfft};
 use crate::preference::TargetCurve;
 use crate::response::log_grid;
@@ -56,13 +57,17 @@ pub struct MemberCfg {
     pub delay_ms: f64,
     /// Polarity inverted.
     pub invert: bool,
+    /// Extra continuous phase shift, degrees (0..360; combined with `invert`).
+    #[serde(default)]
+    pub phase_deg: f64,
     pub xover: Xover,
 }
 
 impl MemberCfg {
     pub fn factor(&self, f: f64) -> Complex64 {
         let g = crate::db_to_lin(self.gain_db) * if self.invert { -1.0 } else { 1.0 };
-        let phase = -2.0 * PI * f * self.delay_ms * 1e-3;
+        let extra_phase = if self.phase_deg.is_finite() { self.phase_deg.to_radians() } else { 0.0 };
+        let phase = -2.0 * PI * f * self.delay_ms * 1e-3 - extra_phase;
         self.xover.response(f) * Complex64::from_polar(g, phase)
     }
 }
@@ -120,9 +125,10 @@ impl Prepared {
     /// Bin range covering [f_lo, f_hi].
     pub fn bin_range(&self, f_lo: f64, f_hi: f64) -> (usize, usize) {
         let df = self.df();
-        let lo = ((f_lo / df).floor() as usize).max(1);
-        let hi = ((f_hi / df).ceil() as usize).min(self.bins() - 1);
-        (lo, hi.max(lo))
+        let max_bin = self.bins().saturating_sub(1);
+        let lo = ((f_lo / df).floor() as usize).clamp(1.min(max_bin), max_bin);
+        let hi = ((f_hi / df).ceil() as usize).clamp(lo, max_bin);
+        (lo, hi)
     }
 
     /// Full complex spectrum of the sum.
@@ -189,6 +195,9 @@ impl Prepared {
 /// Power average of a band spectrum (`spec[k - lo]`, bin spacing `df`) at each `grid`
 /// frequency over 1/`frac` octave, in dB.
 pub fn smooth_band_db(power: &[f64], lo: usize, df: f64, grid: &[f64], frac: f64) -> Vec<f64> {
+    if power.is_empty() {
+        return vec![-300.0; grid.len()];
+    }
     let mut prefix = Vec::with_capacity(power.len() + 1);
     prefix.push(0.0);
     let mut acc = 0.0;
@@ -229,6 +238,9 @@ pub struct SubSetting {
     pub channel: usize,
     pub delay_ms: f64,
     pub invert: bool,
+    /// Continuous phase offset, degrees (0..360; combined with `invert`).
+    #[serde(default)]
+    pub phase_deg: f64,
     /// Level change, dB.
     pub gain_db: f64,
 }
@@ -256,6 +268,7 @@ pub fn integration_band(fc: f64) -> (f64, f64) {
 
 struct Evaluator<'a> {
     points: &'a [&'a Prepared],
+    calibrations: &'a [Option<&'a Calibration>],
     band: (f64, f64),
     xo: (f64, f64),
     grid: Vec<f64>,
@@ -266,13 +279,19 @@ impl Evaluator<'_> {
     fn eval(&self, cfg: &[MemberCfg]) -> (f64, f64) {
         let mut rms = 0.0;
         let mut eff = 0.0;
-        for p in self.points {
+        for (pi, p) in self.points.iter().enumerate() {
+            let cal = self.calibrations.get(pi).copied().flatten();
             let (lo, hi) = p.bin_range(self.band.0 / 1.2, self.band.1 * 1.2);
             let mut sum = vec![Complex64::new(0.0, 0.0); hi - lo + 1];
             let mut inc = vec![0.0; hi - lo + 1];
             p.combine_into(cfg, lo, hi, &mut sum, Some(&mut inc));
             let coh: Vec<f64> = sum.iter().map(|v| v.norm_sqr()).collect();
-            let db = smooth_band_db(&coh, lo, p.df(), &self.grid, 12.0);
+            let mut db = smooth_band_db(&coh, lo, p.df(), &self.grid, 12.0);
+            if let Some(c) = cal {
+                for (y, &f) in db.iter_mut().zip(&self.grid) {
+                    *y -= c.gain_db(f);
+                }
+            }
             rms += detrended_rms(&self.grid, &db);
             let xo_grid: Vec<f64> = self.grid.iter().copied().filter(|f| *f >= self.xo.0 && *f <= self.xo.1).collect();
             let a = smooth_band_db(&coh, lo, p.df(), &xo_grid, 12.0);
@@ -310,14 +329,21 @@ pub fn median(mut v: Vec<f64>) -> f64 {
     }
 }
 
-fn sub_trim(points: &[&Prepared], cfg: &[MemberCfg], fc: f64, target: &TargetCurve) -> f64 {
+fn sub_trim(
+    points: &[&Prepared],
+    calibrations: &[Option<&Calibration>],
+    cfg: &[MemberCfg],
+    fc: f64,
+    target: &TargetCurve,
+) -> f64 {
     let hi_band = (300.0, 3_000.0);
     // Only where the subwoofer's level is what decides the level: below the crossover. Above
     // it the mains dominate, and asking the sub to make up for their cancellations there
     // would only make the deep bass boom.
     let lo_band = (30.0, (0.8 * fc).max(45.0));
     let mut total = 0.0;
-    for p in points {
+    for (pi, p) in points.iter().enumerate() {
+        let cal = calibrations.get(pi).copied().flatten();
         let (lo, hi) = p.bin_range(20.0, hi_band.1 * 1.2);
         let mut sum = vec![Complex64::new(0.0, 0.0); hi - lo + 1];
         let mut inc = vec![0.0; hi - lo + 1];
@@ -326,7 +352,7 @@ fn sub_trim(points: &[&Prepared], cfg: &[MemberCfg], fc: f64, target: &TargetCur
         let devs = |pw: &[f64], a: f64, b: f64, frac: f64| -> Vec<f64> {
             let g = log_grid(a, b, 24);
             let db = smooth_band_db(pw, lo, p.df(), &g, frac);
-            g.iter().zip(&db).map(|(f, y)| y - target.db_at(*f)).collect()
+            g.iter().zip(&db).map(|(f, y)| y - cal.map_or(0.0, |c| c.gain_db(*f)) - target.db_at(*f)).collect()
         };
         let mids = devs(&inc, hi_band.0, hi_band.1, 3.0);
         // Median, not mean: a cancellation dip must not pull the level up (no gain fills it).
@@ -348,15 +374,28 @@ pub fn align_subs(
     fc: f64,
     target: &TargetCurve,
 ) -> Option<Alignment> {
+    align_subs_calibrated(points, &[], base, is_sub, fc, target)
+}
+
+/// Like [`align_subs`], applying each point's optional microphone [`Calibration`] so the
+/// integration roughness and bass-vs-midrange trim match calibrated response curves.
+pub fn align_subs_calibrated(
+    points: &[&Prepared],
+    calibrations: &[Option<&Calibration>],
+    base: &[MemberCfg],
+    is_sub: &[bool],
+    fc: f64,
+    target: &TargetCurve,
+) -> Option<Alignment> {
     let subs: Vec<usize> = is_sub.iter().enumerate().filter(|(_, s)| **s).map(|(i, _)| i).collect();
     if subs.is_empty() || subs.len() == is_sub.len() || points.is_empty() {
         return None;
     }
     let band = integration_band(fc);
-    let ev = Evaluator { points, band, xo: (fc / 1.6, fc * 1.6), grid: log_grid(band.0, band.1, 48) };
+    let ev = Evaluator { points, calibrations, band, xo: (fc / 1.6, fc * 1.6), grid: log_grid(band.0, band.1, 48) };
 
     let mut cfg = base.to_vec();
-    let trim0 = sub_trim(points, &cfg, fc, target);
+    let trim0 = sub_trim(points, calibrations, &cfg, fc, target);
     for &s in &subs {
         cfg[s].gain_db += trim0;
     }
@@ -393,7 +432,7 @@ pub fn align_subs(
         }
     }
     // Re-trim after alignment (summation changes the level), keeping relative sub levels.
-    let trim1 = sub_trim(points, &cfg, fc, target);
+    let trim1 = sub_trim(points, calibrations, &cfg, fc, target);
     for &s in &subs {
         cfg[s].gain_db += trim1;
     }
@@ -411,6 +450,7 @@ pub fn align_subs(
             channel: points[0].channels[s],
             delay_ms: cfg[s].delay_ms - base[s].delay_ms,
             invert: cfg[s].invert != base[s].invert,
+            phase_deg: (cfg[s].phase_deg - base[s].phase_deg).rem_euclid(360.0),
             gain_db: cfg[s].gain_db - base[s].gain_db,
         })
         .collect();
@@ -505,5 +545,32 @@ mod tests {
         assert!((s.delay_ms + 6.0).abs() <= 0.5, "{s:?}");
         assert!(a.rms_after_db < a.rms_before_db, "{a:?}");
         assert!(a.efficiency_after_db > a.efficiency_before_db, "{a:?}");
+    }
+
+    #[test]
+    fn align_subs_calibrated_respects_mic_calibration_and_member_phase_deg() {
+        let mut main = vec![0.0; 24_000];
+        fractional_impulse(&mut main, 1440.0, 1.0, 0.9);
+        let mut sub = vec![0.0; 24_000];
+        fractional_impulse(&mut sub, 1440.0, 1.0, 0.9);
+        let m = measurement(vec![capture(0, main, 1440.0, -0.030), capture(3, sub, 1440.0, -0.030)]);
+        let p = Prepared::new(&m, &[0, 3]).unwrap();
+        let base = [
+            MemberCfg { xover: Xover::HighPass(80.0), ..Default::default() },
+            MemberCfg { xover: Xover::LowPass(80.0), ..Default::default() },
+        ];
+        let target = TargetCurve::harman(0.0);
+        // Mic reads +6 dB hot in the bass: subtracting cal lowers measured bass by 6 dB, so
+        // calibrated sub trim must boost the sub by ~+6 dB relative to uncalibrated alignment.
+        let cal = Calibration::parse("20 6.0\n120 6.0\n250 0.0\n20000 0.0\n", "test.txt").unwrap();
+        let uncal = align_subs(&[&p], &base, &[false, true], 80.0, &target).unwrap();
+        let caled = align_subs_calibrated(&[&p], &[Some(&cal)], &base, &[false, true], 80.0, &target).unwrap();
+        let delta = caled.subs[0].gain_db - uncal.subs[0].gain_db;
+        assert!((delta - 6.0).abs() < 0.75, "expected +6 dB cal trim shift, got {delta:.2} dB");
+
+        // Continuous phase on MemberCfg must match SubTune::factor exactly.
+        let mc = MemberCfg { delay_ms: 2.5, gain_db: -3.0, invert: false, phase_deg: 115.0, xover: Xover::None };
+        let st = crate::sub_config::SubTune { delay_ms: 2.5, gain_db: -3.0, invert: false, phase_deg: 115.0 };
+        assert!((mc.factor(80.0) - st.factor(80.0)).norm() < 1e-12);
     }
 }

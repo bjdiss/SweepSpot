@@ -1,0 +1,183 @@
+// Listening area, seat weights, and target curve section for the Room planner rail.
+
+import { Theme, Segmented, InfoTip, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { CollapsibleHeader } from "planner_utils.slint";
+import { SeatWeightsCard } from "planner_seat_weights.slint";
+
+export component PlannerListeningSection inherits VerticalLayout {
+    in-out property <bool> collapsed: true;
+    spacing: 10px;
+
+    CollapsibleHeader {
+        title: "SEATS & TARGET";
+        badge: root.collapsed
+            ? ((Planner.area-index == 0 ? "1 seat" : Planner.area-index == 1 ? "3 seats" : "5 seats")
+                + " · +" + Planner.bass-shelf-index + " dB")
+            : "";
+        collapsed <=> root.collapsed;
+    }
+
+    if !root.collapsed: VerticalLayout {
+        spacing: 10px;
+
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Seats"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip { text: "Number of listening positions (" + Planner.seat-pitch-text + " apart). Weighted power average across seats."; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Segmented {
+                small: true;
+                items: ["1", "3", "5"];
+                tips: ["One listening position", "Three listening positions (sofa)", "Five listening positions"];
+                current <=> Planner.area-index;
+                changed => { Planner.options-changed(); }
+            }
+            if Planner.area-index > 0: SeatWeightsCard { }
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Listening location"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip { text: "Chair/Sofa keeps Auto-place clear of desks. Head position draws ear-centred markers that can sit over a desk."; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Segmented {
+                small: true;
+                items: ["Chair / Sofa", "Head position"];
+                tips: ["Chair or sofa footprint", "Compact top-down head marker(s)"];
+                current <=> Planner.seat-style-index;
+                changed => { Planner.options-changed(); }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Room sound"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip { text: "Low-frequency damping (RT60) of the room for items not drawn on the plan."; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Segmented {
+                small: true;
+                items: ["Bare", "Furnished", "Treated"];
+                tips: ["Long bass decay", "Typical living room", "Bass traps: short decay"];
+                current <=> Planner.liveliness-index;
+                changed => { Planner.options-changed(); }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Room EQ"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip { text: "EQ planned after placement (Dirac, Audyssey, REW…). EQ cuts peaks easily but cannot fill nulls."; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Segmented {
+                small: true;
+                items: ["None", "Cuts", "Full"];
+                tips: ["No room EQ", "EQ cuts peaks only", "Full room correction"];
+                current <=> Planner.eq-index;
+                changed => { Planner.options-changed(); }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Preference curve"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip { text: "Harman-style bass shelf (+0..+10 dB, synced with Measure). +4 dB is typical."; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                Rectangle {
+                    width: 28px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: Planner.bass-shelf-index <= 0 ? Theme.sunken.with-alpha(0.5)
+                        : shelf-dec.pressed ? Theme.line-strong
+                        : shelf-dec.has-hover ? Theme.card-hover : Theme.card;
+                    border-width: 1px;
+                    border-color: Planner.bass-shelf-index > 0 && shelf-dec.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line-strong;
+                    opacity: Planner.bass-shelf-index > 0 ? 1.0 : 0.45;
+                    Text { text: "−"; font-size: 13px; font-weight: 700; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                    shelf-dec := TipArea {
+                        tip: "Decrease bass shelf by 1 dB";
+                        enabled: Planner.bass-shelf-index > 0;
+                        mouse-cursor: Planner.bass-shelf-index > 0 ? pointer : default;
+                        clicked => {
+                            if (Planner.bass-shelf-index > 0) {
+                                Planner.bass-shelf-index -= 1;
+                                Planner.bass-shelf-changed(Planner.bass-shelf-index);
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: Theme.sunken;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    Text {
+                        text: "Bass shelf +" + Planner.bass-shelf-index + " dB";
+                        font-size: 11px;
+                        font-weight: 650;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: Planner.bass-shelf-index >= 10 ? Theme.sunken.with-alpha(0.5)
+                        : shelf-inc.pressed ? Theme.line-strong
+                        : shelf-inc.has-hover ? Theme.card-hover : Theme.card;
+                    border-width: 1px;
+                    border-color: Planner.bass-shelf-index < 10 && shelf-inc.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line-strong;
+                    opacity: Planner.bass-shelf-index < 10 ? 1.0 : 0.45;
+                    Text { text: "+"; font-size: 13px; font-weight: 700; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                    shelf-inc := TipArea {
+                        tip: "Increase bass shelf by 1 dB";
+                        enabled: Planner.bass-shelf-index < 10;
+                        mouse-cursor: Planner.bass-shelf-index < 10 ? pointer : default;
+                        clicked => {
+                            if (Planner.bass-shelf-index < 10) {
+                                Planner.bass-shelf-index += 1;
+                                Planner.bass-shelf-changed(Planner.bass-shelf-index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

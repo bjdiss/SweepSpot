@@ -1,0 +1,486 @@
+// Wall acoustic panels, distance/reflection guides, drag ghost tether, and recommendation markers.
+
+import { Theme, TipArea } from "widgets.slint";
+import { Planner, PlannerItem } from "planner_api.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+export component PlannerCanvasOverlaysLayer inherits Rectangle {
+    callback request-focus();
+    in property <length> ppm;
+    clip: false;
+
+    // ---- Absorbing panels on the walls (click to remove) ----
+    for pn[i] in Planner.panels: Rectangle {
+        property <bool> vertical: Math.abs(pn.x1 - pn.x2) < 0.001;
+        x: Math.min(pn.x1, pn.x2) * root.ppm - (self.vertical ? 4px : 0px);
+        y: Math.min(pn.y1, pn.y2) * root.ppm - (self.vertical ? 0px : 4px);
+        width: self.vertical ? 8px : Math.abs(pn.x2 - pn.x1) * root.ppm;
+        height: self.vertical ? Math.abs(pn.y2 - pn.y1) * root.ppm : 8px;
+        border-radius: 3px;
+        background: pn-touch.has-hover ? Theme.red.with-alpha(0.8) : Theme.green.with-alpha(0.88);
+        border-width: 1px;
+        border-color: Theme.card;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: Theme.green.with-alpha(0.35);
+        animate background { duration: 110ms; }
+
+        pn-touch := TipArea {
+            tip: "Absorbing panel: treats first reflections that land here. Double-click or right-click to remove.";
+            mouse-cursor: pointer;
+            double-clicked => {
+                root.request-focus();
+                Planner.panel-clicked(i);
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                    root.request-focus();
+                    Planner.panel-clicked(i);
+                }
+            }
+        }
+    }
+
+    // ---- Guides (wall distances, stereo triangle, reflection paths, suggestion arrows) ----
+    for g in Planner.guides: guide := Rectangle {
+        visible: g.kind != 2 || Planner.show-reflections;
+
+        property <color> gcol: g.color == transparent ? Theme.accent : g.color;
+        property <float> gx1: g.x1 * root.ppm / 1px;
+        property <float> gy1: g.y1 * root.ppm / 1px;
+        property <float> gx2: g.x2 * root.ppm / 1px;
+        property <float> gy2: g.y2 * root.ppm / 1px;
+        property <float> dx: self.gx2 - self.gx1;
+        property <float> dy: self.gy2 - self.gy1;
+        property <float> glen: Math.max(0.001, Math.sqrt(self.dx * self.dx + self.dy * self.dy));
+        property <float> ux: self.dx / self.glen;
+        property <float> uy: self.dy / self.glen;
+        property <float> px: -self.uy;
+        property <float> py: self.ux;
+        property <float> tip-back: g.kind == 3 && self.glen > 28 ? 13 : 0;
+        property <float> tx: self.gx2 - self.ux * self.tip-back;
+        property <float> ty: self.gy2 - self.uy * self.tip-back;
+
+        // Main dashed guide segment (separate dash patterns per kind).
+        if g.kind == 1: Path {
+            viewbox-width: Math.max(1, guide.width / 1px);
+            viewbox-height: Math.max(1, guide.height / 1px);
+            fit: fill;
+            stroke: guide.gcol;
+            stroke-width: 2.2px;
+            stroke-line-cap: round;
+            stroke-dash-array: [7px, 5px];
+            opacity: 0.80;
+            MoveTo { x: guide.gx1; y: guide.gy1; }
+            LineTo { x: guide.tx; y: guide.ty; }
+        }
+
+        if g.kind == 2: Path {
+            viewbox-width: Math.max(1, guide.width / 1px);
+            viewbox-height: Math.max(1, guide.height / 1px);
+            fit: fill;
+            stroke: guide.gcol;
+            stroke-width: 1.15px;
+            stroke-line-cap: round;
+            stroke-dash-array: [3px, 4px];
+            opacity: 0.68;
+            MoveTo { x: guide.gx1; y: guide.gy1; }
+            LineTo { x: guide.tx; y: guide.ty; }
+        }
+
+        if g.kind != 1 && g.kind != 2: Path {
+            viewbox-width: Math.max(1, guide.width / 1px);
+            viewbox-height: Math.max(1, guide.height / 1px);
+            fit: fill;
+            stroke: guide.gcol;
+            stroke-width: g.kind == 3 ? 2px : 1.5px;
+            stroke-line-cap: round;
+            stroke-dash-array: [5px, 4px];
+            opacity: 0.92;
+            MoveTo { x: guide.gx1; y: guide.gy1; }
+            LineTo { x: guide.tx; y: guide.ty; }
+        }
+
+        // Arrowhead chevron for suggestion arrows (kind 3).
+        if g.kind == 3 && guide.glen > 14: Path {
+            viewbox-width: Math.max(1, guide.width / 1px);
+            viewbox-height: Math.max(1, guide.height / 1px);
+            fit: fill;
+            stroke: guide.gcol;
+            stroke-width: 2.1px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            MoveTo { x: guide.tx - guide.ux * 9 + guide.px * 5.2; y: guide.ty - guide.uy * 9 + guide.py * 5.2; }
+            LineTo { x: guide.tx; y: guide.ty; }
+            LineTo { x: guide.tx - guide.ux * 9 - guide.px * 5.2; y: guide.ty - guide.uy * 9 - guide.py * 5.2; }
+        }
+
+        // Small pill label at the midpoint.
+        if g.label != "": Rectangle {
+            x: (guide.gx1 + guide.gx2) / 2 * 1px - self.width / 2;
+            y: (guide.gy1 + guide.gy2) / 2 * 1px - self.height / 2;
+            width: glbl.preferred-width + 10px;
+            height: glbl.preferred-height + 4px;
+            border-radius: 8px;
+            background: Theme.card.with-alpha(0.92);
+            border-width: 1px;
+            border-color: guide.gcol.with-alpha(0.45);
+            drop-shadow-blur: 5px;
+            drop-shadow-offset-y: 1px;
+            drop-shadow-color: Theme.dark ? #00000040 : #0f172a14;
+
+            glbl := Text {
+                text: g.label;
+                font-size: 9.5px;
+                font-weight: 700;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // ---- Ghost at drag start position + dotted tether line + axis-lock & center-snap guides ----
+    if CanvasState.drag-moved && CanvasState.drag-index >= 0 && CanvasState.drag-index < Planner.items.length: Rectangle {
+        property <PlannerItem> git: Planner.items[CanvasState.drag-index];
+        property <color> gcol: self.git.color == transparent ? Theme.accent : self.git.color;
+
+        // Active horizontal axis-lock line (Y fixed, dragging strictly along X).
+        if CanvasState.active-drag-axis == 1: Path {
+            viewbox-width: Math.max(1, root.width / 1px);
+            viewbox-height: Math.max(1, root.height / 1px);
+            fit: fill;
+            stroke: Theme.accent.with-alpha(0.75);
+            stroke-width: 1.5px;
+            stroke-dash-array: [6px, 4px];
+            MoveTo { x: 0; y: CanvasState.drag-start-y * root.ppm / 1px; }
+            LineTo { x: root.width / 1px; y: CanvasState.drag-start-y * root.ppm / 1px; }
+        }
+
+        // Active vertical axis-lock line (X fixed, dragging strictly along Y).
+        if CanvasState.active-drag-axis == 2: Path {
+            viewbox-width: Math.max(1, root.width / 1px);
+            viewbox-height: Math.max(1, root.height / 1px);
+            fit: fill;
+            stroke: Theme.accent.with-alpha(0.75);
+            stroke-width: 1.5px;
+            stroke-dash-array: [6px, 4px];
+            MoveTo { x: CanvasState.drag-start-x * root.ppm / 1px; y: 0; }
+            LineTo { x: CanvasState.drag-start-x * root.ppm / 1px; y: root.height / 1px; }
+        }
+
+        // Magnetic room-center snap guide (vertical centre line: x = room_w / 2).
+        if CanvasState.snapped-center-x: Rectangle {
+            x: (Planner.main-x0 + Planner.main-x1) * 0.5 * root.ppm - 0.75px;
+            y: 0px;
+            width: 1.5px;
+            height: root.height;
+            background: Theme.violet.with-alpha(0.85);
+        }
+        if CanvasState.snapped-center-x: Rectangle {
+            x: (Planner.main-x0 + Planner.main-x1) * 0.5 * root.ppm - self.width / 2;
+            y: 6px;
+            width: cx-lbl.preferred-width + 10px;
+            height: 16px;
+            border-radius: 5px;
+            background: Theme.violet;
+            cx-lbl := Text {
+                text: "Centre";
+                font-size: 9px;
+                font-weight: 750;
+                color: white;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Magnetic room-center snap guide (horizontal centre line: y = room_l / 2).
+        if CanvasState.snapped-center-y: Rectangle {
+            x: 0px;
+            y: (Planner.main-y0 + Planner.main-y1) * 0.5 * root.ppm - 0.75px;
+            width: root.width;
+            height: 1.5px;
+            background: Theme.violet.with-alpha(0.85);
+        }
+        if CanvasState.snapped-center-y: Rectangle {
+            x: 6px;
+            y: (Planner.main-y0 + Planner.main-y1) * 0.5 * root.ppm - self.height / 2;
+            width: cy-lbl.preferred-width + 10px;
+            height: 16px;
+            border-radius: 5px;
+            background: Theme.violet;
+            cy-lbl := Text {
+                text: "Centre";
+                font-size: 9px;
+                font-weight: 750;
+                color: white;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Faint dotted tether from original spot to current drag spot.
+        Path {
+            viewbox-width: Math.max(1, root.width / 1px);
+            viewbox-height: Math.max(1, root.height / 1px);
+            fit: fill;
+            stroke: parent.gcol.with-alpha(0.42);
+            stroke-width: 1.4px;
+            stroke-dash-array: [3px, 4px];
+            MoveTo { x: CanvasState.drag-start-x * root.ppm / 1px; y: CanvasState.drag-start-y * root.ppm / 1px; }
+            LineTo { x: CanvasState.drag-x * root.ppm / 1px; y: CanvasState.drag-y * root.ppm / 1px; }
+        }
+
+        // Ring where the reference point started.
+        Rectangle {
+            x: CanvasState.drag-start-x * root.ppm - 8px;
+            y: CanvasState.drag-start-y * root.ppm - 8px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: parent.gcol.with-alpha(0.14);
+            border-width: 1.5px;
+            border-color: parent.gcol.with-alpha(0.55);
+        }
+    }
+
+    // ---- Markers (kind 0 reflection wall diamonds, kind 1 best spot, kind 2 clickable suggestion) ----
+    for m[i] in Planner.markers: Rectangle {
+        visible: (m.kind != 0 && m.kind != 3 && m.kind != 4) || Planner.show-reflections;
+        property <color> mcol: m.color == transparent
+            ? (m.kind == 0 || m.kind == 4 ? Theme.amber : m.kind == 1 ? Theme.gold : Theme.green)
+            : m.color;
+
+        x: m.x * root.ppm - self.width / 2;
+        y: m.y * root.ppm - self.height / 2;
+        width: m.kind == 0 || m.kind == 3 || m.kind == 4 || m.kind == 5 ? 18px : 32px;
+        height: m.kind == 0 || m.kind == 3 || m.kind == 4 || m.kind == 5 ? 18px : 32px;
+
+        // kind 0: first-reflection point diamond on a wall; kind 4: the same on a bay window's
+        // angled pane, where no panel goes (it does nothing when clicked).
+        if m.kind == 0 || m.kind == 4: Rectangle {
+            width: 18px;
+            height: 18px;
+
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: 10px;
+                height: 10px;
+                border-radius: 2px;
+                transform-rotation: 45deg;
+                transform-scale: ref-tip.has-hover ? 1.25 : 1.0;
+                background: m.treated ? Theme.green : mcol;
+                border-width: 1.5px;
+                border-color: Theme.card;
+                drop-shadow-blur: ref-tip.has-hover ? 8px : 4px;
+                drop-shadow-color: mcol.with-alpha(0.55);
+                animate transform-scale { duration: 110ms; }
+            }
+
+            ref-tip := TipArea {
+                tip: m.kind == 4
+                    ? m.label + ": a panel cannot go on an angled pane."
+                    : m.treated
+                        ? m.label + ": a wall panel covers it. Click to remove the panel."
+                        : m.label + ": click to place a wall panel here (treats reflection & damps room decay).";
+                mouse-cursor: m.kind == 4 ? help : pointer;
+                clicked => {
+                    root.request-focus();
+                    if m.kind == 0 {
+                        Planner.marker-clicked(i);
+                    }
+                }
+            }
+        }
+
+        // kind 3: where a front speaker bounces off the floor (shown with a rug).
+        if m.kind == 3: Rectangle {
+            width: 18px;
+            height: 18px;
+
+            Rectangle {
+                x: 5px;
+                y: 5px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: m.treated ? Theme.green : Theme.card;
+                border-width: 1.6px;
+                border-color: m.treated ? Theme.card : mcol;
+                transform-scale: floor-tip.has-hover ? 1.3 : 1.0;
+                animate transform-scale { duration: 110ms; }
+            }
+
+            floor-tip := TipArea {
+                tip: m.treated
+                    ? m.label + ": on the rug, which softens it in the mids and treble."
+                    : m.label + ": off the rug. Move the rug here to soften it.";
+                mouse-cursor: help;
+            }
+        }
+
+        // kind 5: reflection off furniture (desk/table/cabinet top) — not a floor/rug bounce.
+        if m.kind == 5: Rectangle {
+            width: 18px;
+            height: 18px;
+
+            Rectangle {
+                x: 5px;
+                y: 5px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: m.treated ? Theme.green : Theme.card;
+                border-width: 1.6px;
+                border-color: m.treated ? Theme.card : mcol;
+                transform-scale: furn-tip.has-hover ? 1.3 : 1.0;
+                animate transform-scale { duration: 110ms; }
+            }
+
+            furn-tip := TipArea {
+                tip: m.label;
+                mouse-cursor: help;
+            }
+        }
+
+        // kind 1: pulsing best spot on the current map.
+        if m.kind == 1: Rectangle {
+            width: 32px;
+            height: 32px;
+            property <float> pulse: Math.mod(animation-tick(), 1600ms) / 1600ms;
+
+            // Expanding pulse ring.
+            Rectangle {
+                property <length> d: 14px + parent.pulse * 22px;
+                x: (parent.width - self.d) / 2;
+                y: (parent.height - self.d) / 2;
+                width: self.d;
+                height: self.d;
+                border-radius: self.d / 2;
+                border-width: 1.6px;
+                border-color: mcol;
+                opacity: (1.0 - parent.pulse) * 0.72;
+            }
+
+            // Target badge + 4-point star (clickable: moves seat/speaker to the best spot).
+            Rectangle {
+                x: 6px;
+                y: 6px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: best-touch.has-hover ? mcol : Theme.card.with-alpha(0.92);
+                border-width: 1.5px;
+                border-color: mcol;
+                drop-shadow-blur: best-touch.has-hover ? 12px : 8px;
+                drop-shadow-color: mcol.with-alpha(0.45);
+                transform-scale: best-touch.has-hover ? 1.12 : 1.0;
+                animate background, transform-scale { duration: 110ms; }
+
+                Path {
+                    width: 12px;
+                    height: 12px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    fill: best-touch.has-hover ? white : mcol;
+                    commands: "M 8 1 L 9.8 6.2 L 15 8 L 9.8 9.8 L 8 15 L 6.2 9.8 L 1 8 L 6.2 6.2 Z";
+                }
+            }
+
+            if m.label != "": Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height + 1px;
+                width: blbl.preferred-width + 10px;
+                height: blbl.preferred-height + 4px;
+                border-radius: 7px;
+                background: best-touch.has-hover ? mcol : Theme.card.with-alpha(0.94);
+                border-width: 1px;
+                border-color: mcol.with-alpha(0.65);
+                animate background { duration: 110ms; }
+
+                blbl := Text {
+                    text: m.label;
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    color: best-touch.has-hover ? white : Theme.text;
+                }
+            }
+
+            best-touch := TipArea {
+                tip: "Click to move to " + (m.label != "" ? m.label : "the best spot on this map");
+                mouse-cursor: pointer;
+                clicked => {
+                    root.request-focus();
+                    Planner.marker-clicked(i);
+                }
+            }
+        }
+
+        // kind 2: clickable suggested next spot (dashed ghost circle).
+        if m.kind == 2: Rectangle {
+            width: 32px;
+            height: 32px;
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                x: 2px;
+                y: 2px;
+                transform-scale: sug-touch.has-hover ? 1.12 : 1.0;
+                animate transform-scale { duration: 120ms; }
+
+                Path {
+                    width: 28px;
+                    height: 28px;
+                    viewbox-width: 28;
+                    viewbox-height: 28;
+                    fill: mcol.with-alpha(sug-touch.has-hover ? 0.28 : 0.14);
+                    stroke: mcol;
+                    stroke-width: 1.8px;
+                    stroke-dash-array: [4px, 3px];
+                    commands: "M 14 2 A 12 12 0 1 1 13.99 2 Z";
+                }
+
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: mcol;
+                    stroke-width: 1.7px;
+                    stroke-line-cap: round;
+                    commands: "M 5 1.8 L 5 8.2 M 1.8 5 L 8.2 5";
+                }
+            }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height + 1px;
+                width: slbl.preferred-width + 10px;
+                height: slbl.preferred-height + 4px;
+                border-radius: 7px;
+                background: sug-touch.has-hover ? mcol : Theme.card.with-alpha(0.94);
+                border-width: 1px;
+                border-color: mcol.with-alpha(0.75);
+                animate background { duration: 110ms; }
+
+                slbl := Text {
+                    text: m.label != "" ? m.label : "Try here";
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    color: sug-touch.has-hover ? white : Theme.text;
+                }
+            }
+
+            sug-touch := TipArea {
+                tip: "Click to move the selected item here";
+                mouse-cursor: pointer;
+                clicked => {
+                    root.request-focus();
+                    Planner.marker-clicked(i);
+                }
+            }
+        }
+    }
+
+}

@@ -6,7 +6,7 @@ use super::{
     schedule_save, speaker_color, speaker_name, with_active, Controller, UiPatch,
 };
 use crate::{AppWindow, Planner, PlannerSubItem};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::ComponentHandle;
 use sph_core::planner::{Analysis, Layout, PlannedSubAlignment};
 use sph_core::sub_config::{
     clamp_crossover_hz, parse_crossover_hz, parse_phase_deg, CrossoverFilterMode, SubHardwareReadout, SubTune,
@@ -174,7 +174,7 @@ pub(super) fn apply_sub_panel(p: &Planner, sp: SubPanelPatch) {
     p.set_sub_effective_crossover_hz(sp.effective_crossover_hz);
     p.set_sub_filter_mode(sp.filter_mode);
     p.set_sub_align_summary(sp.summary.into());
-    p.set_sub_items(ModelRc::new(VecModel::from(sp.items)));
+    super::sync_model(p.get_sub_items(), |m| p.set_sub_items(m), sp.items);
     p.set_selected_is_sub(sp.selected_is_sub);
     p.set_selected_sub_delay_ms(sp.selected_delay_ms);
     p.set_selected_sub_gain_db(sp.selected_gain_db);
@@ -224,11 +224,16 @@ pub(super) fn live_edit_sub_at_item(
         if !was_auto && c.layout.speakers[sp_idx].sub_tune == before_tune {
             return;
         }
+        let opt_stopped = c.cancel_optimize();
+        c.stop_move_animation();
         if let Some(prev) = prev_layout {
             c.sub_drag_start_layout = Some(prev);
         }
         c.run_analyze();
         let mut patch = UiPatch::empty();
+        if opt_stopped {
+            patch.optimizing = Some(false);
+        }
         patch.analysis = Some(prepare_analysis_patch(&c));
         patch.selection_card = Some(build_selection_card_with_locks(
             &c.layout,
@@ -266,6 +271,8 @@ pub(super) fn finish_sub_edit_at_item(
         if !c.layout.speakers[sp_idx].role.is_sub() {
             return;
         }
+        let opt_stopped = c.cancel_optimize();
+        c.stop_move_animation();
         seed_manual_from_auto(&mut c);
         mutate(&mut c.layout.speakers[sp_idx].sub_tune);
         c.layout.speakers[sp_idx].sub_tune = c.layout.speakers[sp_idx].sub_tune.clamped();
@@ -275,7 +282,10 @@ pub(super) fn finish_sub_edit_at_item(
             }
         }
         c.run_analyze();
-        let patch = prepare_full_patch(&mut c, false);
+        let mut patch = prepare_full_patch(&mut c, false);
+        if opt_stopped {
+            patch.optimizing = Some(false);
+        }
         (c.ui.upgrade(), patch)
     };
     if let Some(ui) = ui {
@@ -449,6 +459,25 @@ pub fn set_sub_auto_align(enabled: bool) {
     });
 }
 
+pub fn set_sub_use_delay(enabled: bool) {
+    with_active(|ctrl| {
+        commit_edit(&ctrl, None, |c| {
+            if c.layout.sub_use_delay == enabled {
+                return false;
+            }
+            c.layout.sub_use_delay = enabled;
+            if !enabled {
+                for sp in &mut c.layout.speakers {
+                    if sp.role.is_sub() {
+                        sp.sub_tune.delay_ms = 0.0;
+                    }
+                }
+            }
+            true
+        });
+    });
+}
+
 pub fn set_sub_auto_crossover(enabled: bool) {
     with_active(|ctrl| {
         commit_edit(&ctrl, None, |c| {
@@ -481,16 +510,31 @@ pub fn set_sub_filter_mode(mode: CrossoverFilterMode) {
     });
 }
 
-pub fn set_sub_tune(speaker_index: usize, mutate: impl FnOnce(&mut SubTune)) {
+pub fn live_set_sub_tune(speaker_index: usize, mutate: impl FnOnce(&mut SubTune)) {
     with_active(|ctrl| {
-        commit_edit(&ctrl, None, |c| {
-            if c.layout.speakers.get(speaker_index).is_none_or(|s| !s.role.is_sub()) {
-                return false;
-            }
-            seed_manual_from_auto(c);
-            mutate(&mut c.layout.speakers[speaker_index].sub_tune);
-            c.layout.speakers[speaker_index].sub_tune = c.layout.speakers[speaker_index].sub_tune.clamped();
-            true
-        });
+        let on_planner = ctrl.borrow().ui.upgrade().is_none_or(|u| u.get_app_mode() == 0);
+        if on_planner {
+            live_edit_sub_at_item(&ctrl, speaker_index + 1, mutate);
+            return;
+        }
+        // Bass Graphs tab is active: mutate layout in-place without planner analyze/patch churn.
+        let mut c = ctrl.borrow_mut();
+        if c.layout.speakers.get(speaker_index).is_none_or(|s| !s.role.is_sub()) {
+            return;
+        }
+        if c.sub_drag_start_layout.is_none() {
+            c.sub_drag_start_layout = Some(c.layout.clone());
+        }
+        seed_manual_from_auto(&mut c);
+        mutate(&mut c.layout.speakers[speaker_index].sub_tune);
+        c.layout.speakers[speaker_index].sub_tune = c.layout.speakers[speaker_index].sub_tune.clamped();
+        c.cancel_optimize();
+        c.stop_move_animation();
+    });
+}
+
+pub fn finish_set_sub_tune(speaker_index: usize, mutate: impl FnOnce(&mut SubTune)) {
+    with_active(|ctrl| {
+        finish_sub_edit_at_item(&ctrl, speaker_index + 1, mutate);
     });
 }

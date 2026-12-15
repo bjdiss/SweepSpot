@@ -137,6 +137,10 @@ export component EchoPlot inherits Rectangle {
 
 export component ReflectionRow inherits Rectangle {
     in property <PlannerReflection> item;
+    callback activated();
+    in property <bool> active;
+    background: root.active || hover.has-hover ? Theme.accent-soft : transparent;
+    border-radius: 4px;
     height: row.preferred-height;
 
     row := HorizontalLayout {
@@ -211,9 +215,10 @@ export component ReflectionRow inherits Rectangle {
         }
     }
 
-    TipArea {
-        tip: root.item.speaker + " · " + root.item.text + " (" + root.item.level + ")\n" + root.item.delay;
-        mouse-cursor: help;
+    hover := TipArea {
+        tip: "Show in 3D · " + root.item.speaker + " · " + root.item.text + " (" + root.item.level + ")\n" + root.item.delay;
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
     }
 }
 

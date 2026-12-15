@@ -1,0 +1,411 @@
+//! Planner bootstrap, edit commit pipeline, unit refresh, and public layout accessors.
+
+use super::*;
+
+/// Wire the `Planner` global to the planner state and push the initial layout.
+pub fn setup(ui: &AppWindow) -> PlannerHandle {
+    let mut saved = SavedPlanner::load();
+    // Follow the app-wide user preference curve (from Settings, already loaded in app::setup).
+    let shelf = ui.get_bass_shelf_index().clamp(0, 10);
+    saved.layout.bass_shelf_db = shelf as f64;
+    let initial_analysis = analyze(&saved.layout);
+    let initial_curve = curve_path(&initial_analysis.curve);
+    let initial_locks = HashMap::new();
+    let initial_sel = SelectionState::default();
+    let initial_items = build_items_with_locks(&saved.layout, &initial_sel, &initial_locks);
+    let items_model = Rc::new(VecModel::from(initial_items));
+    let initial_cards =
+        build_selected_cards(&saved.layout, &initial_analysis, &initial_sel, true, saved.mirror_lock, &initial_locks);
+    let cards_model = Rc::new(VecModel::from(initial_cards));
+
+    let initial_notch_wall = match saved.layout.room.footprint {
+        Footprint::UShape { side, .. } => side,
+        _ => SlopeWall::Back,
+    };
+    let initial_bay_wall = saved.layout.room.bay.map_or(SlopeWall::Back, |b| b.wall);
+    let mut initial_last_bays = [None; 4];
+    if let Some(b) = saved.last_bay {
+        initial_last_bays[b.wall.index()] = Some(b);
+    }
+
+    let ctrl = Rc::new(RefCell::new(Controller {
+        ui: ui.as_weak(),
+        layout: saved.layout,
+        analysis: initial_analysis,
+        selection: initial_sel,
+        axis_locks: initial_locks,
+        map_mode: saved.map_mode,
+        map_freq: saved.map_freq,
+        wave_playing: false,
+        mirror_lock: saved.mirror_lock,
+        show_reflections: saved.show_reflections,
+        show_ceiling: saved.show_ceiling,
+        show_intro: saved.show_intro,
+        last_bay: saved.last_bay,
+        last_bays: initial_last_bays,
+        active_notch_wall: initial_notch_wall,
+        active_bay_wall: initial_bay_wall,
+        items_model: items_model.clone(),
+        cards_model: cards_model.clone(),
+        properties_show_all: false,
+        marker_actions: Vec::new(),
+        bass_view_mode: 0,
+        current_curve: initial_curve,
+        ghost_curve: String::new(),
+        banner_tip: None,
+        dragging: None,
+        drag_start_layout: None,
+        sub_drag_start_layout: None,
+        toe_drag_start_layout: None,
+        resize_start_layout: None,
+        undo: UndoStack::new(MAX_UNDO),
+        heatmap_gen: 0,
+        heatmap_running: false,
+        heatmap_cancel: Arc::new(AtomicBool::new(false)),
+        heatmap_pending: None,
+        cached_heatmap: None,
+        cached_ramp: None,
+        cached_wave: None,
+        cached_is_coarse: false,
+        last_drag_map_duration: Duration::ZERO,
+        acoustics: None,
+        acoustics_for: None,
+        ac_running: false,
+        ac_cancel: Arc::new(AtomicBool::new(false)),
+        ac_pending: None,
+        optimizing: false,
+        opt_gen: 0,
+        opt_cancel: Arc::new(AtomicBool::new(false)),
+        modes_pending: false,
+        modes_running: false,
+        move_anim: None,
+        move_timer: Timer::default(),
+        wave_start: Instant::now(),
+        wave_timer: Timer::default(),
+        save_timer: Timer::default(),
+        save_dirty: false,
+        ghost_timer: Timer::default(),
+        freq_timer: Timer::default(),
+        toast_timer: Timer::default(),
+        last_drag_analyze: Instant::now() - Duration::from_secs(1),
+        drag_analyze_timer: Timer::default(),
+    }));
+
+    ACTIVE.with(|slot| *slot.borrow_mut() = Rc::downgrade(&ctrl));
+
+    // Push static preset lists and initial state before wiring callbacks.
+    {
+        let p = ui.global::<Planner>();
+        let layout_presets: Vec<SharedString> = LAYOUT_PRESET_NAMES.iter().map(|s| (*s).into()).collect();
+        p.set_layout_presets(ModelRc::new(VecModel::from(layout_presets)));
+        p.set_length_unit(units::field_unit().into());
+        push_unit_texts(ui);
+        p.set_items(ModelRc::from(items_model));
+        p.set_selected_cards(ModelRc::from(cards_model));
+        p.set_properties_show_all(false);
+        p.set_heatmap(empty_image());
+
+        let (patch, mirror_lock, show_reflections, show_ceiling) = {
+            let mut c = ctrl.borrow_mut();
+            let mut patch = prepare_full_patch(&mut c, true);
+            patch.items_update = None; // already set above
+            patch.optimizing = Some(false);
+            patch.sync_options = Some((
+                c.layout.area as i32,
+                c.layout.seat_style.index(),
+                c.layout.eq.index(),
+                liveliness_index(c.layout.rt60_s),
+                c.layout.bass_shelf_db.round().clamp(0.0, 10.0) as i32,
+            ));
+            patch.sync_map = Some((c.map_mode, c.map_freq as f32));
+            patch.sync_wave = Some(false);
+            patch.sync_intro = Some(c.show_intro);
+            (patch, c.mirror_lock, c.show_reflections, c.show_ceiling)
+        };
+        p.set_mirror_lock(mirror_lock);
+        p.set_show_reflections(show_reflections);
+        p.set_show_ceiling(show_ceiling);
+        p.set_bass_shelf_index(shelf);
+        patch.apply(ui);
+    }
+
+    connect_callbacks(ui, &ctrl);
+    spatial::connect(ui, &ctrl);
+    selection_actions::connect_selection_callbacks(ui, &ctrl);
+    bay::connect_bay_callbacks(ui, &ctrl);
+    item_ops::connect_item_ops_callbacks(ui, &ctrl);
+    sub_controls::connect_sub_callbacks(ui, &ctrl);
+
+    // Kick off the initial background heatmap and acoustics without blocking startup.
+    if ctrl.borrow().map_mode != MAP_OFF {
+        request_heatmap(&ctrl, false, true);
+    } else {
+        request_acoustics(&ctrl);
+    }
+
+    PlannerHandle { ctrl }
+}
+
+/// Apply an edit to the layout as one undo step: `edit` returns whether it changed anything.
+/// Refreshes the whole view (room fields included), the map and the saved state.
+pub(super) fn commit_edit(
+    ctrl: &Rc<RefCell<Controller>>,
+    banner: Option<PlannerTip>,
+    edit: impl FnOnce(&mut Controller) -> bool,
+) {
+    let toast = banner.as_ref().map(|t| (t.kind, t.text.to_string()));
+    let (ui, patch, changed) = {
+        let mut c = ctrl.borrow_mut();
+        let opt_stopped = c.cancel_optimize();
+        c.stop_move_animation();
+        c.sub_drag_start_layout = None;
+        c.toe_drag_start_layout = None;
+        let prev = c.layout.clone();
+        let changed = edit(&mut c) && c.layout != prev;
+        if changed {
+            c.layout.clamp_into_room();
+            c.push_undo_step(prev);
+            c.run_analyze();
+            c.ghost_curve.clear();
+        }
+        if banner.is_some() {
+            c.banner_tip = banner;
+        }
+        let n = item_count(&c.layout);
+        c.selection.clamp_to_count(n);
+        // Always refresh: an edit that was rejected puts the fields back as they were.
+        let mut patch = prepare_full_patch(&mut c, true);
+        if changed {
+            patch.sync_options = Some((
+                c.layout.area as i32,
+                c.layout.seat_style.index(),
+                c.layout.eq.index(),
+                liveliness_index(c.layout.rt60_s),
+                c.layout.bass_shelf_db.round().clamp(0.0, 10.0) as i32,
+            ));
+        }
+        if opt_stopped {
+            patch.optimizing = Some(false);
+        }
+        (c.ui.upgrade(), patch, changed)
+    };
+    if let Some(ui) = ui {
+        patch.apply(&ui);
+    }
+    if changed {
+        request_heatmap(ctrl, false, true);
+        schedule_save(ctrl);
+    }
+    if let Some((kind, text)) = toast {
+        item_ops::show_toast(ctrl, kind, text);
+    }
+}
+
+/// Put `tip` at the top of the hints and surface it as a transient toast.
+pub(super) fn show_banner(ctrl: &Rc<RefCell<Controller>>, tip: PlannerTip) {
+    let toast = (tip.kind, tip.text.to_string());
+    let (ui, tips) = {
+        let mut c = ctrl.borrow_mut();
+        c.banner_tip = Some(tip);
+        (c.ui.upgrade(), build_tips(&c.analysis, c.banner_tip.as_ref()))
+    };
+    if let Some(ui) = ui {
+        ui.global::<Planner>().set_tips(ModelRc::new(VecModel::from(tips)));
+    }
+    item_ops::show_toast(ctrl, toast.0, toast.1);
+}
+
+/// One line describing the room: its shape, the main room's size (as the room panel shows it)
+/// and ceiling, and the depth of any bay.
+pub(crate) fn room_summary(r: RoomDims) -> String {
+    let (_, _, w, l) = main_frame(r);
+    let notch_count = r.all_notches().iter().filter(|n| n.is_some()).count();
+    let shape_prefix = match r.footprint {
+        Footprint::Rectangle => String::new(),
+        Footprint::LShape { .. } => "L-shape · ".to_string(),
+        Footprint::UShape { .. } if notch_count > 1 => format!("{notch_count}-notch · "),
+        Footprint::UShape { .. } => "U-shape · ".to_string(),
+    };
+    let dims = match r.ceiling {
+        Ceiling::Flat => format!("{} × {} × {}", units::len(w), units::len(l), units::len(r.height)),
+        Ceiling::Slanted { .. } if !r.is_flat() => format!(
+            "{} × {} × {}–{} sloped ({:.1}°)",
+            units::len(w),
+            units::len(l),
+            units::len(r.min_height()),
+            units::len(r.max_height()),
+            r.slope_angle_deg()
+        ),
+        Ceiling::Gable { .. } if !r.is_flat() => format!(
+            "{} × {} × {}–{} gable ({:.1}°)",
+            units::len(w),
+            units::len(l),
+            units::len(r.min_height()),
+            units::len(r.max_height()),
+            r.slope_angle_deg()
+        ),
+        Ceiling::DoubleGable { .. } if !r.is_flat() => format!(
+            "{} × {} × {}–{} attic ({:.1}°)",
+            units::len(w),
+            units::len(l),
+            units::len(r.min_height()),
+            units::len(r.max_height()),
+            r.slope_angle_deg()
+        ),
+        _ => format!("{} × {} × {}", units::len(w), units::len(l), units::len(r.mean_height())),
+    };
+    let bays = r.bays();
+    let bay = match bays.as_slice() {
+        [] => String::new(),
+        [b] => format!(" + {} bay", units::len(b.depth)),
+        many => format!(" + {} bays", many.len()),
+    };
+    format!("{shape_prefix}{dims}{bay}")
+}
+
+/// Typical size of a new `kind` object in the current units: furniture by its footprint
+/// ("1.60 m × 2.00 m"), treatment by width, depth and height ("60 cm × 5 cm × 120 cm").
+pub(super) fn object_size_text(kind: ObjectKind) -> String {
+    let (w, d) = kind.default_size();
+    if kind.is_treatment() {
+        format!("{} × {} × {}", units::short(w), units::short(d), units::short(kind.default_height()))
+    } else if kind == ObjectKind::Window {
+        let glass = kind.default_height() - sph_core::planner::WindowSpec::DEFAULT.sill;
+        format!("{} wide × {} tall", units::len(w), units::len(glass))
+    } else {
+        format!("{} × {}", units::len(w), units::len(d))
+    }
+}
+
+/// Push the texts that carry a length but don't depend on the layout (object names and sizes on
+/// the Add buttons, seat spacing) in the current units.
+pub(super) fn push_unit_texts(ui: &AppWindow) {
+    let p = ui.global::<Planner>();
+    let list = |f: &dyn Fn(ObjectKind) -> String| {
+        let texts: Vec<SharedString> = ObjectKind::ALL.iter().map(|&k| f(k).into()).collect();
+        ModelRc::new(VecModel::from(texts))
+    };
+    p.set_object_names(list(&|k| k.name().to_string()));
+    p.set_object_labels(list(&|k| k.short_label().to_string()));
+    p.set_object_sizes(list(&object_size_text));
+    p.set_seat_pitch_text(units::short(SEAT_PITCH_M).into());
+}
+
+/// Re-label everything after the length units changed (values are kept as they are, in m).
+pub fn refresh_units(ui: &AppWindow) {
+    ui.global::<Planner>().set_length_unit(units::field_unit().into());
+    push_unit_texts(ui);
+    with_active(|ctrl| {
+        let (ui, patch) = {
+            let mut c = ctrl.borrow_mut();
+            c.run_analyze(); // tips carry lengths
+            c.acoustics_for = None; // so do the acoustics tips
+            (c.ui.upgrade(), prepare_full_patch(&mut c, true))
+        };
+        if let Some(ui) = ui {
+            patch.apply(&ui);
+        }
+        request_acoustics(&ctrl);
+    });
+}
+
+/// Re-render cached 2D/3D planner heatmaps when the light/dark theme changes.
+pub fn refresh_theme(ui: &AppWindow, dark: bool) {
+    with_active(|ctrl| {
+        let image = {
+            let c = ctrl.borrow();
+            if c.wave_playing && c.map_mode == 2 {
+                c.cached_wave.as_ref().map(|field| {
+                    Image::from_rgba8(render_wave_frame(field, c.wave_start.elapsed().as_secs_f64(), dark))
+                })
+            } else {
+                c.cached_heatmap.as_ref().map(|hm| Image::from_rgba8(render_heatmap(hm, dark).buffer))
+            }
+        };
+        if let Some(img) = image {
+            ui.global::<Planner>().set_heatmap(img);
+        }
+        if ui.global::<crate::RoomView>().get_mode() != 0 {
+            ui.window().request_redraw();
+        }
+    });
+}
+
+/// Snapshot of the Room Planner's current layout (dimensions, shape, ceiling, seat, speakers),
+/// so Measurement mode can copy it in one click without re-entering anything.
+pub fn current_layout() -> Layout {
+    ACTIVE
+        .with(|slot| slot.borrow().upgrade().map(|ctrl| ctrl.borrow().layout.clone()))
+        .unwrap_or_else(|| SavedPlanner::load().layout)
+}
+
+/// True when the user has saved or modified a room layout in the Room Planner (as opposed to an
+/// untouched default room). Used to auto-sync Measure mode without inventing a fake room.
+pub fn has_user_layout() -> bool {
+    if SavedPlanner::path().is_some_and(|p| p.exists()) {
+        return true;
+    }
+    ACTIVE.with(|slot| {
+        slot.borrow().upgrade().is_some_and(|ctrl| {
+            let c = ctrl.borrow();
+            c.save_dirty || !c.undo.undo.is_empty()
+        })
+    })
+}
+
+/// Sync the room planner's preference curve bass shelf (0..=10 dB) when changed in Measure mode.
+pub fn set_bass_shelf_db(ui: &AppWindow, shelf_db: i32) {
+    let shelf = shelf_db.clamp(0, 10);
+    ui.global::<Planner>().set_bass_shelf_index(shelf);
+    with_active(|ctrl| {
+        let (ui, patch, need_hm) = {
+            let mut c = ctrl.borrow_mut();
+            if (c.layout.bass_shelf_db - shelf as f64).abs() < 1e-6 {
+                return;
+            }
+            let opt_stopped = c.cancel_optimize();
+            c.layout.bass_shelf_db = shelf as f64;
+            c.run_analyze();
+            let mut patch = UiPatch::empty();
+            patch.analysis = Some(prepare_analysis_patch(&c));
+            let (guides, markers) = prepare_guides_and_markers(&mut c);
+            patch.guides = Some(guides);
+            patch.markers = Some(markers);
+            if opt_stopped {
+                patch.optimizing = Some(false);
+            }
+            let need_hm = c.map_mode == 0 || c.map_mode == 1;
+            (c.ui.upgrade(), patch, need_hm)
+        };
+        if let Some(ui) = ui {
+            patch.apply(&ui);
+        }
+        if need_hm {
+            request_heatmap(&ctrl, false, true);
+        }
+        schedule_save(&ctrl);
+    });
+}
+
+/// Shift stored axis-lock indices when an item is inserted or removed at `at`.
+pub(super) fn shift_axis_locks_removed(locks: &mut HashMap<usize, (bool, bool)>, removed: usize) {
+    let old = std::mem::take(locks);
+    for (idx, val) in old {
+        if idx < removed {
+            locks.insert(idx, val);
+        } else if idx > removed {
+            locks.insert(idx - 1, val);
+        }
+    }
+}
+
+pub(super) fn shift_axis_locks_inserted(locks: &mut HashMap<usize, (bool, bool)>, inserted: usize) {
+    let old = std::mem::take(locks);
+    for (idx, val) in old {
+        if idx < inserted {
+            locks.insert(idx, val);
+        } else {
+            locks.insert(idx + 1, val);
+        }
+    }
+}

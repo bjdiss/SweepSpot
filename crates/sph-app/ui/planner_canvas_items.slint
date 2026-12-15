@@ -1,0 +1,369 @@
+// Draggable seat, speakers, and subwoofers plus marquee box, hover pill, and busy badge.
+
+import { Theme, Icons } from "widgets.slint";
+import { Planner, PlannerItem } from "planner_api.slint";
+import { PlannerFmt, PlannerSpinner } from "planner_utils.slint";
+import { SpeakerIcon, SubwooferIcon, SeatIcon, HeadIcon } from "planner_canvas_icons.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+export component PlannerCanvasItemsLayer inherits Rectangle {
+    callback request-focus();
+    in property <length> ppm;
+    in property <length> floor-x;
+    in property <length> floor-y;
+    in property <bool> shift-held;
+    in property <bool> alt-held;
+    in property <bool> ctrl-held;
+    in-out property <int> drag-axis-override;
+    clip: false;
+
+    // ---- Draggable items (Seat, Speakers, Subwoofers) ----
+    for it[i] in Planner.items: item-box := Rectangle {
+        visible: it.kind < 3; // objects are drawn (and dragged) in their own layer below
+        property <bool> is-dragging: CanvasState.drag-moved && CanvasState.drag-index == i;
+        property <bool> is-selected: it.selected || Planner.selected == i;
+        property <float> disp-x: self.is-dragging ? CanvasState.drag-x : it.x;
+        property <float> disp-y: self.is-dragging ? CanvasState.drag-y : it.y;
+
+        // Real sizes: chair 0.78 m or a sofa of 0.55 m seats, 0.85 m deep; head position ~0.26 m
+        // (0.55 m pitch for 3 or 5 positions); speakers 0.22 m wide and as deep as their
+        // cabinet; subwoofers as wide and deep as their cabinet.
+        property <bool> is-head: it.kind == 0 && Planner.seat-style-index == 1;
+        property <int> seats: Planner.area-index == 0 ? 1 : Planner.area-index == 1 ? 3 : 5;
+        property <length> head-unit: Math.max(26px, 0.26 * root.ppm);
+        property <length> head-pitch: Math.max(28px, 0.55 * root.ppm);
+        property <length> icon-w: it.kind == 0
+            ? (self.is-head
+                ? (self.seats == 1 ? self.head-unit : (self.seats - 1) * self.head-pitch + self.head-unit)
+                : Math.max(40px * self.seats, (self.seats == 1 ? 0.78 : self.seats * 0.55 + 0.2) * root.ppm))
+            : it.kind == 2 ? Math.max(28px, it.depth * root.ppm) : Math.max(24px, 0.22 * root.ppm);
+        property <length> icon-h: it.kind == 0
+            ? (self.is-head ? Math.max(28px, 0.28 * root.ppm) : Math.max(36px, 0.85 * root.ppm))
+            : it.kind == 2 ? Math.max(28px, it.depth * root.ppm) : Math.max(22px, it.depth * root.ppm);
+        // The listener's ears sit this far in front of the backrest (Chair / Sofa mode).
+        property <length> ears: Math.max(10px, Math.min(self.icon-h * 0.4, 0.25 * root.ppm));
+        // Where the icon's centre is relative to the reference point (it.x, it.y), along the
+        // way the item faces: a chair reaches forward of the ears, a head is centred on the
+        // ears, a speaker cabinet reaches back from its front baffle, a subwoofer is centred.
+        property <length> fwd: it.kind == 0
+            ? (self.is-head ? 0px : self.icon-h / 2 - self.ears)
+            : it.kind == 1 ? -self.icon-h / 2 : 0px;
+        property <length> off-x: self.fwd * Math.sin(it.angle * 1deg);
+        property <length> off-y: self.fwd * Math.cos(it.angle * 1deg);
+        // Unrotated hit box around the rotated icon.
+        property <float> ca: Math.abs(Math.cos(it.angle * 1deg));
+        property <float> sa: Math.abs(Math.sin(it.angle * 1deg));
+        property <length> hit-w: self.icon-w * self.ca + self.icon-h * self.sa + 8px;
+        property <length> hit-h: self.icon-w * self.sa + self.icon-h * self.ca + 8px;
+
+        x: self.disp-x * root.ppm + self.off-x - self.hit-w / 2;
+        y: self.disp-y * root.ppm + self.off-y - self.hit-h / 2;
+        width: self.hit-w;
+        height: self.hit-h;
+
+        // Seat (kind 0): Chair / Sofa or Head position.
+        if it.kind == 0 && !item-box.is-head: SeatIcon {
+            x: (parent.width - parent.icon-w) / 2;
+            y: (parent.height - parent.icon-h) / 2;
+            width: parent.icon-w;
+            height: parent.icon-h;
+            tint: it.color;
+            selected: parent.is-selected;
+            hovered: item-touch.has-hover;
+            dragging: parent.is-dragging;
+            facing: -it.angle * 1deg;
+            seats: parent.seats;
+            ears: parent.ears;
+        }
+
+        if it.kind == 0 && item-box.is-head: HeadIcon {
+            x: (parent.width - parent.icon-w) / 2;
+            y: (parent.height - parent.icon-h) / 2;
+            width: parent.icon-w;
+            height: parent.icon-h;
+            tint: it.color;
+            selected: parent.is-selected;
+            hovered: item-touch.has-hover;
+            dragging: parent.is-dragging;
+            facing: -it.angle * 1deg;
+            seats: parent.seats;
+            head-unit: parent.head-unit;
+            pitch: parent.head-pitch;
+        }
+
+        // Main speaker (kind 1).
+        if it.kind == 1: SpeakerIcon {
+            x: (parent.width - parent.icon-w) / 2;
+            y: (parent.height - parent.icon-h) / 2;
+            width: parent.icon-w;
+            height: parent.icon-h;
+            tint: it.color;
+            selected: parent.is-selected;
+            hovered: item-touch.has-hover;
+            dragging: parent.is-dragging;
+            facing: -it.angle * 1deg;
+        }
+
+        // Subwoofer (kind 2).
+        if it.kind == 2: SubwooferIcon {
+            x: (parent.width - parent.icon-w) / 2;
+            y: (parent.height - parent.icon-h) / 2;
+            width: parent.icon-w;
+            height: parent.icon-h;
+            tint: it.disabled ? Theme.faint : it.color;
+            opacity: it.disabled ? 0.45 : 1.0;
+            selected: parent.is-selected;
+            hovered: item-touch.has-hover;
+            dragging: parent.is-dragging;
+            facing: -it.angle * 1deg;
+        }
+
+        // Upright centered label (never upside-down even if speaker rotates).
+        if it.label != "": Text {
+            width: parent.width;
+            height: parent.height;
+            text: it.disabled ? (it.label + "\nOFF") : it.label;
+            font-size: it.kind == 2 ? (it.disabled ? 8.5px : 10.5px) : 11px;
+            font-weight: 800;
+            color: it.disabled ? Theme.text : white;
+            opacity: it.disabled ? 0.72 : 1.0;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        // The reference point of a speaker (middle of the front baffle) or subwoofer
+        // (centre), where its distances are measured to, while selected or hovered.
+        if it.kind != 0 && (item-box.is-selected || item-touch.has-hover): Rectangle {
+            x: parent.width / 2 - parent.off-x - 4px;
+            y: parent.height / 2 - parent.off-y - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.accent;
+            border-width: 1.5px;
+            border-color: Theme.card;
+        }
+
+        // Pinned: Auto-place leaves it where it is.
+        if it.pinned: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 15px;
+            height: 15px;
+            border-radius: 7.5px;
+            background: Theme.amber;
+            border-width: 1.2px;
+            border-color: Theme.card;
+
+            Path {
+                width: 9px;
+                height: 9px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                fill: white;
+                commands: "M 3 1 L 7 1 L 6.3 4.2 L 8 5.8 L 5.6 5.8 L 5 9.5 L 4.4 5.8 L 2 5.8 L 3.7 4.2 Z";
+            }
+        }
+
+        // Tiny mirror-lock link indicator when mirrored & hovered/selected.
+        if it.mirrored && Planner.mirror-lock && (item-box.is-selected || item-touch.has-hover): Rectangle {
+            x: parent.width - 13px;
+            y: 0px;
+            width: 13px;
+            height: 13px;
+            border-radius: 6.5px;
+            background: Theme.accent-fill;
+            border-width: 1.2px;
+            border-color: Theme.card;
+
+            Path {
+                width: 8px;
+                height: 8px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                stroke: white;
+                stroke-width: 1.4px;
+                stroke-line-cap: round;
+                commands: "M 5 1.5 L 5 8.5 M 1.5 5 L 3.2 3.3 M 1.5 5 L 3.2 6.7 M 8.5 5 L 6.8 3.3 M 8.5 5 L 6.8 6.7";
+            }
+        }
+
+        item-touch := TouchArea {
+            mouse-cursor: item-box.is-dragging ? grabbing : grab;
+
+            changed has-hover => {
+                if (self.has-hover) {
+                    CanvasState.hovered-index = i;
+                } else if (CanvasState.hovered-index == i) {
+                    CanvasState.hovered-index = -1;
+                }
+            }
+
+            double-clicked => {
+                Planner.item-focus(i);
+                Planner.inspector-open = true;
+                Planner.inspector-tab = 1;
+            }
+
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                    root.request-focus();
+                    Planner.item-pressed(i);
+                    CanvasState.ctx-item-index = i;
+                    CanvasState.ctx-x = root.floor-x + item-box.x + self.mouse-x;
+                    CanvasState.ctx-y = root.floor-y + item-box.y + self.mouse-y;
+                    CanvasState.ctx-open = true;
+                    return;
+                }
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.request-focus();
+                    CanvasState.ctx-open = false;
+                    if (root.ctrl-held) {
+                        Planner.item-toggle-select(i);
+                        return;
+                    }
+                    CanvasState.drag-index = i;
+                    CanvasState.drag-pressed = true;
+                    CanvasState.drag-moved = false;
+                    root.drag-axis-override = 0;
+                    CanvasState.active-drag-axis = 0;
+                    CanvasState.snapped-center-x = false;
+                    CanvasState.snapped-center-y = false;
+                    CanvasState.drag-start-x = it.x;
+                    CanvasState.drag-start-y = it.y;
+                    CanvasState.drag-x = it.x;
+                    CanvasState.drag-y = it.y;
+                    // Pointer offset from the reference point (not the icon's centre).
+                    CanvasState.press-off-x = self.mouse-x - item-box.hit-w / 2 + item-box.off-x;
+                    CanvasState.press-off-y = self.mouse-y - item-box.hit-h / 2 + item-box.off-y;
+                    CanvasState.press-start-px-x = item-box.x + self.mouse-x;
+                    CanvasState.press-start-px-y = item-box.y + self.mouse-y;
+                    Planner.item-pressed(i);
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (CanvasState.drag-pressed && CanvasState.drag-index == i) {
+                        if (CanvasState.drag-moved) {
+                            Planner.item-released(i, CanvasState.drag-x, CanvasState.drag-y);
+                        }
+                        CanvasState.drag-pressed = false;
+                        CanvasState.drag-moved = false;
+                        CanvasState.drag-index = -1;
+                        root.drag-axis-override = 0;
+                        CanvasState.active-drag-axis = 0;
+                        CanvasState.snapped-center-x = false;
+                        CanvasState.snapped-center-y = false;
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && CanvasState.drag-pressed && CanvasState.drag-index == i) {
+                    if (!CanvasState.drag-moved) {
+                        if (Math.abs(item-box.x + self.mouse-x - CanvasState.press-start-px-x) >= 3px
+                            || Math.abs(item-box.y + self.mouse-y - CanvasState.press-start-px-y) >= 3px)
+                        {
+                            CanvasState.drag-moved = true;
+                        }
+                    }
+                    if (CanvasState.drag-moved) {
+                        let raw-x = PlannerFmt.clamp(
+                            (item-box.x + self.mouse-x - CanvasState.press-off-x) / root.ppm,
+                            0.05,
+                            Math.max(0.10, Planner.room-w - 0.05)
+                        );
+                        let raw-y = PlannerFmt.clamp(
+                            (item-box.y + self.mouse-y - CanvasState.press-off-y) / root.ppm,
+                            0.05,
+                            Math.max(0.10, Planner.room-l - 0.05)
+                        );
+                        CanvasState.apply-drag-constraints(raw-x, raw-y, it.lock-x, it.lock-y, root.ppm, root.shift-held, root.alt-held, root.drag-axis-override);
+                        Planner.item-moved(i, CanvasState.drag-x, CanvasState.drag-y);
+                        CanvasState.drag-x = Planner.items[i].x;
+                        CanvasState.drag-y = Planner.items[i].y;
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Marquee selection box ----
+    if CanvasState.marquee-moved: Rectangle {
+        x: Math.min(CanvasState.marquee-x0, CanvasState.marquee-x1);
+        y: Math.min(CanvasState.marquee-y0, CanvasState.marquee-y1);
+        width: Math.abs(CanvasState.marquee-x1 - CanvasState.marquee-x0);
+        height: Math.abs(CanvasState.marquee-y1 - CanvasState.marquee-y0);
+        border-radius: 3px;
+        background: Theme.accent.with-alpha(Theme.dark ? 0.18 : 0.12);
+        border-width: 1.5px;
+        border-color: Theme.accent;
+    }
+
+    // ---- Always-on-top item hover name tooltip ----
+    if CanvasState.hovered-index >= 0
+        && CanvasState.hovered-index < Planner.items.length
+        && !CanvasState.drag-moved
+        && Planner.items[CanvasState.hovered-index].name != "": Rectangle {
+        property <PlannerItem> hit: Planner.items[CanvasState.hovered-index];
+        property <length> half-h: self.hit.kind == 0
+            ? (Planner.seat-style-index == 1 ? Math.max(16px, 0.16 * root.ppm) : Math.max(24px, 0.30 * root.ppm))
+            : Math.max(19px, 0.20 * root.ppm);
+        property <length> raw-y: self.hit.y * root.ppm - self.half-h - self.height - 7px;
+        x: Math.max(4px, Math.min(root.width - self.width - 4px, self.hit.x * root.ppm - self.width / 2));
+        y: self.raw-y < 4px
+            ? Math.min(root.height - self.height - 4px, self.hit.y * root.ppm + self.half-h + 7px)
+            : self.raw-y;
+        width: htip-lbl.preferred-width + 14px;
+        height: htip-lbl.preferred-height + 6px;
+        border-radius: 6px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: Theme.dark ? #00000066 : #0f172a22;
+
+        htip-lbl := Text {
+            text: parent.hit.name;
+            font-size: 11px;
+            font-weight: 650;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---- Heatmap busy shimmer badge ----
+    if Planner.heatmap-busy: Rectangle {
+        x: parent.width - self.width - 8px;
+        y: 8px;
+        width: busy-row.preferred-width;
+        height: 24px;
+        border-radius: 12px;
+        background: Theme.card.with-alpha(0.92);
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000028;
+
+        busy-row := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 10px;
+            spacing: 6px;
+
+            VerticalLayout {
+                alignment: center;
+                PlannerSpinner {
+                    size: 12px;
+                    tint: Theme.accent;
+                }
+            }
+
+            Text {
+                text: "Updating map…";
+                font-size: 10.5px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+}
+        }
+    }
+}

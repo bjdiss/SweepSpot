@@ -1,0 +1,445 @@
+//! Selection card construction, wall/bay reflection lookup, and field labels.
+
+use super::*;
+
+/// What the floating card of the selected item shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct SelectionCard {
+    pub(super) title: String,
+    pub(super) detail: String,
+    pub(super) removable: bool,
+    /// What every distance of this item is measured to.
+    pub(super) reference: String,
+    pub(super) pinned: bool,
+    /// Edit-field texts in the current units: from the left wall, from the front wall, height,
+    /// cabinet depth ("" = no depth field).
+    pub(super) x: String,
+    pub(super) y: String,
+    pub(super) z: String,
+    pub(super) depth: String,
+    /// A main speaker: it can be a stand-mount or a tower.
+    pub(super) kind_editable: bool,
+    pub(super) tower: bool,
+    /// Tower woofer height in the current units ("" unless a tower).
+    pub(super) woofer: String,
+    /// Main speaker toe-in/toe-out readout and state.
+    pub(super) toe_auto: bool,
+    pub(super) toe_deg: f32,
+    pub(super) toe_text: String,
+    pub(super) toe_label: String,
+    /// Subwoofer wall-aligned facing readout and state.
+    pub(super) sub_facing_auto: bool,
+    pub(super) sub_facing_label: String,
+    /// Labels and hover tips of the four fields.
+    pub(super) labels: [String; 4],
+    pub(super) tips: [String; 4],
+    /// Seat and speakers: Auto-place can be told to leave it.
+    pub(super) pinnable: bool,
+    /// Furniture: its height in the current units ("" for the rest).
+    pub(super) height: String,
+    /// Furniture/objects: can be disabled or rotated 90°.
+    pub(super) disableable: bool,
+    pub(super) disabled: bool,
+    pub(super) rotatable: bool,
+    /// Per-item axis drag locks.
+    pub(super) lock_x: bool,
+    pub(super) lock_y: bool,
+    /// Whether horizontal / vertical room-center snap buttons apply.
+    pub(super) can_center_x: bool,
+    pub(super) can_center_y: bool,
+}
+
+pub(super) fn field_labels(depth: bool, seat: bool) -> ([String; 4], [String; 4]) {
+    (
+        [
+            "FROM LEFT".into(),
+            "FROM FRONT".into(),
+            if seat { "EAR HEIGHT" } else { "HEIGHT" }.into(),
+            if depth { "DEPTH" } else { "" }.into(),
+        ],
+        [
+            "Distance from the left wall to the dot (Enter to apply)".into(),
+            "Distance from the front wall to the dot (Enter to apply)".into(),
+            if seat {
+                "Height of your ears above the floor when seated"
+            } else {
+                "Height of the drivers above the floor (tweeter for a speaker)"
+            }
+            .into(),
+            "Cabinet depth (a subwoofer: its width and depth). The plan draws the cabinet this size and keeps it inside \
+             the room"
+                .into(),
+        ],
+    )
+}
+
+/// Whether the wall `seg` is an inner wall of an L or U room: not one of the main room's four
+/// outer walls and not a bay's pane. ([`WallSegment::is_inner`] is also set for the main room's
+/// wall on a bay's side, which is not on the bounding box's edge.)
+pub(super) fn is_inner_wall(room: RoomDims, seg: &WallSegment) -> bool {
+    let [x0, y0, x1, y1] = room.main_box();
+    let edge = match seg.side {
+        SlopeWall::Left => x0,
+        SlopeWall::Right => x1,
+        SlopeWall::Front => y0,
+        SlopeWall::Back => y1,
+    };
+    seg.is_inner && !seg.bay && (seg.coord() - edge).abs() > 1e-6
+}
+
+/// The wall segment a first reflection off `wall` at `(x, y)` is on.
+pub(super) fn reflection_segment(walls: &[WallSegment], wall: Wall, x: f64, y: f64) -> Option<WallSegment> {
+    let side = match wall {
+        Wall::Left => SlopeWall::Left,
+        Wall::Right => SlopeWall::Right,
+        Wall::Front => SlopeWall::Front,
+        Wall::Back => SlopeWall::Back,
+    };
+    walls
+        .iter()
+        .filter(|s| s.side == side && s.contains_xy(x, y, 0.03))
+        .min_by(|a, b| a.dist_xy(x, y).total_cmp(&b.dist_xy(x, y)))
+        .copied()
+}
+
+/// Whether the surface `dist` m from `pos` along one of `dirs` is a bay's pane. (The walls that
+/// load a woofer, [`Boundary::side`] and [`Boundary::end`], are the first ones met along the
+/// room's axes.)
+pub(super) fn bay_pane_at(walls: &[WallSegment], pos: Point3, dirs: [(f64, f64); 2], dist: f64) -> bool {
+    dirs.into_iter().any(|(ux, uy)| {
+        ray_hit_walls_2d(walls, pos.x, pos.y, ux, uy).is_some_and(|(t, seg)| seg.bay && (t - dist).abs() < 1e-6)
+    })
+}
+
+use toe_controls::{cabinet_back_gap, format_sub_facing_label, format_toe_label};
+
+#[cfg(test)]
+pub(super) fn build_selection_card(layout: &Layout, analysis: &Analysis, selected: Option<usize>) -> SelectionCard {
+    build_selection_card_with_locks(layout, analysis, selected, true, &HashMap::new())
+}
+
+pub(super) fn build_selection_card_with_locks(
+    layout: &Layout,
+    analysis: &Analysis,
+    selected: Option<usize>,
+    mirror_lock: bool,
+    axis_locks: &HashMap<usize, (bool, bool)>,
+) -> SelectionCard {
+    let Some(idx) = selected else {
+        return SelectionCard::default();
+    };
+    let (lock_x, lock_y) = item_locks(axis_locks, idx);
+    if idx == 0 {
+        return build_seat_card(layout, lock_x, lock_y);
+    }
+    if let Some(k) = object_index(layout, idx) {
+        return build_object_card(layout, k, lock_x, lock_y);
+    }
+    build_speaker_card(layout, analysis, idx - 1, mirror_lock, lock_x, lock_y)
+}
+
+fn build_seat_card(layout: &Layout, lock_x: bool, lock_y: bool) -> SelectionCard {
+    let room = layout.room;
+    let s = layout.seat;
+    // Measured from the main room's walls (a bay is not part of them).
+    let (mx, my, mw, ml) = main_frame(room);
+    let (sx, sy) = (s.x - mx, s.y - my);
+    let (side_d, side_name) = if sx <= mw - sx { (sx, "left") } else { (mw - sx, "right") };
+    let back_d = (ml - sy).max(0.0);
+    let pct = (sy / ml.max(1e-6) * 100.0).round();
+    let seats = match (layout.seat_style, layout.area) {
+        (SeatStyle::Head, 0) => "Single head position".to_string(),
+        (SeatStyle::Head, n) => format!(
+            "{} head positions, {} apart",
+            if n == 1 { 3 } else { 5 },
+            units::short(sph_core::planner::SEAT_PITCH_M)
+        ),
+        (SeatStyle::Seat, 0) => "One seat".to_string(),
+        (SeatStyle::Seat, n) => format!(
+            "{}-seat sofa, seats {} apart",
+            if n == 1 { 3 } else { 5 },
+            units::short(sph_core::planner::SEAT_PITCH_M)
+        ),
+    };
+    let ceiling_line = if room.is_flat() {
+        String::new()
+    } else {
+        format!("\nCeiling above ears: {}", units::len(room.ceiling_height_at(s.x, s.y)))
+    };
+    let detail = format!(
+            "{} from the front wall · {} from the {side_name} wall\n{} from the back wall ({pct:.0}% of room length)\n{seats} · faces the {}{ceiling_line}",
+            units::len(sy),
+            units::len(side_d),
+            units::len(back_d),
+            layout.anchor().name()
+        );
+    let (title, reference) = if layout.seat_style.is_head() {
+        (
+                "Head position",
+                "Distances are to your ears (centre of the head marker, where the microphone goes). Can sit at or over a desk whose top is below ear height.",
+            )
+    } else {
+        (
+                "Listening seat",
+                "Distances are to your ears: the middle seat's head position, where the microphone goes (not the chair back).",
+            )
+    };
+    SelectionCard {
+        title: title.to_string(),
+        detail,
+        removable: false,
+        reference: reference.to_string(),
+        pinned: layout.seat_pinned,
+        x: units::field(sx),
+        y: units::field(sy),
+        z: units::field(s.z),
+        labels: field_labels(false, true).0,
+        tips: field_labels(false, true).1,
+        pinnable: true,
+        lock_x,
+        lock_y,
+        can_center_x: true,
+        can_center_y: true,
+        ..SelectionCard::default()
+    }
+}
+
+fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> SelectionCard {
+    let room = layout.room;
+    let o = layout.objects[k];
+    let what = if o.disabled {
+        "Disabled: ignored by Auto-place, heatmaps, modal bass and 3D acoustics. Toggle back on anytime to compare."
+            .to_string()
+    } else if o.kind.is_treatment() {
+        bass_panel::treatment_selection_note(layout.room, &o)
+    } else {
+        match o.kind {
+                ObjectKind::Rug => {
+                    "Speakers and the seat can stand on it. Where it lies under a floor reflection (the round dots) it softens \
+                     the mids and treble; the bass doesn't change."
+                }
+                ObjectKind::Sofa => "The seat can be on it; Auto-place keeps the speakers off it.",
+                ObjectKind::Door if sph_core::openings::standing_wall(layout.room, &o).is_none() => {
+                    "Not against a wall, so it is not a doorway: for that its whole width must be flush with one \
+                     stretch of wall. Auto-place keeps the speakers and the seat off it."
+                }
+                ObjectKind::Window => match sph_core::openings::window_wall(layout.room, &o) {
+                    Some(_) => {
+                        "Glass flexes and soaks up some bass (single glazing more than double); closed drapes soak up the \
+                         mids and treble. Speakers and the seat can stand in front of it."
+                    }
+                    None => "Not against a wall, so it has no effect. Drag it flush to a wall (Rotate 90° for a side wall).",
+                },
+                ObjectKind::Desk => {
+                    if layout.seat_style.is_head() && layout.seat.z > o.height() {
+                        "Head position can sit over it (ears are above the desk top); Auto-place keeps the speakers off it."
+                    } else if layout.seat_style.is_head() {
+                        "Auto-place keeps the speakers and head off it (desk top is at or above ear height)."
+                    } else {
+                        "Auto-place keeps the speakers and the seat off it. Switch Listening location to Head position to sit at or over it."
+                    }
+                }
+                _ => "Auto-place keeps the speakers and the seat off it.",
+            }
+            .to_string()
+    };
+    let size = if o.kind == ObjectKind::Window {
+        // The glass: its width along the wall and how far it runs up the wall.
+        let (z0, z1) = sph_core::openings::window_z(layout.room, &o);
+        format!(
+            "{} wide, glass {} tall (from {} to {} above the floor)",
+            units::len(o.w.max(o.d)),
+            units::len(z1 - z0),
+            units::len(z0),
+            units::len(z1)
+        )
+    } else if o.kind.has_height() {
+        format!("{} × {} × {} high", units::len(o.w), units::len(o.d), units::len(o.height()))
+    } else {
+        format!("{} × {}", units::len(o.w), units::len(o.d))
+    };
+    let soaks = if o.disabled {
+        String::new()
+    } else if o.kind.is_opening() {
+        let text = opening_absorption_text(layout.room, &o);
+        if text.is_empty() {
+            text
+        } else {
+            format!("\n{text}")
+        }
+    } else {
+        acoustics::object_absorption_in(layout.room, &o)
+            .map(|a| 0.5 * (a[2] + a[3]))
+            .filter(|a| *a > 0.05)
+            .map(|a| {
+                let area = if units::imperial() { format!("{:.0} sq ft", a * 10.764) } else { format!("{a:.1} m²") };
+                format!("\nAbsorbs as much of the mids as {area} of open window.")
+            })
+            .unwrap_or_default()
+    };
+    let (mx, my, ..) = main_frame(room);
+    SelectionCard {
+            title: if o.disabled { format!("{} (disabled)", o.display_name()) } else { o.display_name() },
+            detail: format!(
+                "{size} · {} from the left wall, {} from the front wall\n{what}{soaks}",
+                units::len(o.x - mx),
+                units::len(o.y - my)
+            ),
+            removable: true,
+            reference: "Distances are to its left and front edges.".to_string(),
+            x: units::field(o.x - mx),
+            y: units::field(o.y - my),
+            z: units::field(o.w),
+            depth: units::field(o.d),
+            labels: ["LEFT EDGE".into(), "FRONT EDGE".into(), "WIDTH".into(), "DEPTH".into()],
+            tips: [
+                "Distance from the left wall to its left edge (Enter to apply; supports math like 4.5/2 and units like 90cm)".into(),
+                "Distance from the front wall to its front edge (Enter to apply; supports math and units)".into(),
+                "Its size across the room, left to right (e.g. 1.6, 160cm, 60in)".into(),
+                "Its size along the room, front to back (e.g. 0.9, 90cm, 36in)".into(),
+            ],
+            height: if o.kind.has_height() { units::field(shown_height(layout.room, &o)) } else { String::new() },
+            disableable: true,
+            disabled: o.disabled,
+            // A door only rotates in a corner, to the other wall of it.
+            rotatable: o.kind != ObjectKind::Door || sph_core::openings::door_in_corner(layout.room, &o),
+            lock_x,
+            lock_y,
+            can_center_x: true,
+            can_center_y: true,
+            ..SelectionCard::default()
+        }
+}
+
+fn build_speaker_card(
+    layout: &Layout,
+    analysis: &Analysis,
+    sp_idx: usize,
+    mirror_lock: bool,
+    lock_x: bool,
+    lock_y: bool,
+) -> SelectionCard {
+    let room = layout.room;
+    let Some(sp) = layout.speakers.get(sp_idx) else {
+        return SelectionCard::default();
+    };
+    let title = speaker_name(&layout.speakers, sp_idx);
+    let (mx, my, mw, _) = main_frame(room);
+    let (spx, spy) = (sp.pos.x - mx, sp.pos.y - my);
+    let (side_d, side_name) = if spx <= mw - spx { (spx, "left") } else { (mw - spx, "right") };
+    let dist_seat = sp.pos.dist(&layout.seat);
+    let mut lines = vec![
+        format!("{} from the front wall · {} from the {side_name} wall", units::len(spy), units::len(side_d)),
+        format!("{} to your ears", units::len(dist_seat)),
+    ];
+    let (toe_auto, toe_deg, toe_text, toe_label, sub_facing_auto, sub_facing_label) = if sp.role.is_sub() {
+        let wall = layout.sub_facing_wall(sp_idx);
+        let auto = sp.sub_facing.is_none();
+        let label = format_sub_facing_label(wall, auto);
+        lines.push(format!("Facing: {}", label));
+        if let Some((face_wall, driver_gap)) = layout.sub_driver_wall_gap(sp_idx) {
+            let free_gap = sph_core::planner::sub_driver_free_gap_m(sp.depth());
+            if driver_gap < free_gap {
+                lines.push(format!(
+                    "Driver baffle ≈ {} from the {} wall (tight — leave ≥ {} or rotate)",
+                    units::len(driver_gap),
+                    wall_name(face_wall),
+                    units::len(free_gap),
+                ));
+            } else {
+                lines.push(format!(
+                    "Driver baffle ≈ {} from the {} wall",
+                    units::len(driver_gap),
+                    wall_name(face_wall)
+                ));
+            }
+        }
+        (true, 0.0f32, String::new(), String::new(), auto, label)
+    } else {
+        let auto = sp.clamped_toe_deg().is_none();
+        let deg = layout.speaker_toe_deg(sp_idx);
+        let clamped_slider = deg.clamp(TOE_MIN_DEG, TOE_MAX_DEG).round();
+        let label = format_toe_label(deg, auto);
+        lines.push(format!("Toe: {label}"));
+        let text = if clamped_slider.abs() < 0.5 { "0".to_string() } else { format!("{clamped_slider:.0}") };
+        (auto, clamped_slider as f32, text, label, true, String::new())
+    };
+    if let Some((gap, wall)) = cabinet_back_gap(layout, sp_idx) {
+        lines.push(format!("Back of the cabinet ≈ {} from the {wall}", units::len(gap.max(0.0))));
+    }
+    if !room.is_flat() {
+        lines.push(format!("Ceiling above: {}", units::len(room.ceiling_height_at(sp.pos.x, sp.pos.y))));
+    }
+    if let Some(b) = analysis.boundaries.iter().find(|b| b.speaker == sp_idx) {
+        let (gx, gy) = room.ceiling_gradient_at(sp.pos.x, sp.pos.y);
+        let floor = if gx * gx + gy * gy < 1e-4 && sp.bass_z() > room.ceiling_clearance(sp.bass_pos()) {
+            "ceiling"
+        } else {
+            "floor"
+        };
+        // A bay's pane is named as the bay, not as the wall it mostly faces.
+        let walls = if room.has_any_bay() { room.wall_segments() } else { Vec::new() };
+        let surface = |(wall, dist): (Wall, f64), dirs: [(f64, f64); 2]| {
+            if bay_pane_at(&walls, sp.pos, dirs, dist) {
+                "bay window".to_string()
+            } else {
+                format!("{} wall", wall_name(wall))
+            }
+        };
+        lines.push(format!(
+            "Boundary dip {:.0} dB at {:.0} Hz ({} {}, {} {}, {floor} {}) · floor bounce ≈ {:.0} Hz",
+            b.dip_db,
+            b.dip_hz,
+            surface(b.end, [(0.0, -1.0), (0.0, 1.0)]),
+            units::len(b.end.1),
+            surface(b.side, [(-1.0, 0.0), (1.0, 0.0)]),
+            units::len(b.side.1),
+            units::len(b.floor_m),
+            b.floor_hz
+        ));
+    }
+    let reference = if sp.role.is_sub() {
+        "Distances are to the centre of the subwoofer; height is the driver's centre.".to_string()
+    } else if sp.is_tower() {
+        "Distances are to the middle of the front panel (the baffle); height is the tweeter's. The bass comes from \
+         the woofers lower down."
+            .to_string()
+    } else {
+        "Distances are to the middle of the front panel (the baffle, where the drivers are); height is the tweeter's."
+            .to_string()
+    };
+    let mirrored_locked = mirror_lock && layout.mirror_of(sp_idx).is_some();
+    let maxis = layout.mirror_axis();
+    let lr_facing = maxis.0.abs() > maxis.1.abs();
+    SelectionCard {
+        title,
+        detail: lines.join("\n"),
+        removable: true,
+        reference,
+        pinned: sp.pinned,
+        x: units::field(spx),
+        y: units::field(spy),
+        z: units::field(sp.pos.z),
+        depth: units::field(sp.depth()),
+        kind_editable: !sp.role.is_sub(),
+        tower: sp.is_tower(),
+        woofer: if sp.is_tower() { units::field(sp.bass_z()) } else { String::new() },
+        toe_auto,
+        toe_deg,
+        toe_text,
+        toe_label,
+        sub_facing_auto,
+        sub_facing_label,
+        labels: field_labels(true, false).0,
+        tips: field_labels(true, false).1,
+        pinnable: true,
+        height: String::new(),
+        disableable: sp.role.is_sub(),
+        disabled: sp.disabled,
+        rotatable: sp.role.is_sub(),
+        lock_x,
+        lock_y,
+        can_center_x: !mirrored_locked || lr_facing,
+        can_center_y: !mirrored_locked || !lr_facing,
+    }
+}

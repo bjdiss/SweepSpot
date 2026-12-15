@@ -1,304 +1,66 @@
-// Shared look & small widgets: theme tokens, tooltips, score ring, level meter, crown, deltas.
+// Shared interactive controls & re-exports of theme tokens, metrics, and diagrams.
 
-import { Palette } from "std-widgets.slint";
+import { Theme, Icons, Tip, TipArea, ElideText, InfoTip, TipBubble, AppMark, Card, Overline, Badge } from "theme.slint";
+import { Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter } from "metrics_widgets.slint";
+import { CeilingDiagram } from "ceiling_diagram.slint";
+import { RoomShapeDiagram } from "room_shape_diagram.slint";
 
-// ---------------------------------------------------------------------------------------
-// Theme tokens (follow the Fluent palette's light/dark state).
-// ---------------------------------------------------------------------------------------
-export global Theme {
-    out property <bool> dark: Palette.background.to-hsv().value < 0.5;
-    out property <color> window: root.dark ? #121419 : #eef0f4;
-    out property <color> panel: root.dark ? #181b21 : #f8f9fb;
-    out property <color> card: root.dark ? #1f232b : #ffffff;
-    out property <color> card-hover: root.dark ? #262b34 : #f4f6fa;
-    out property <color> sunken: root.dark ? #15181d : #f1f3f7;
-    out property <color> line: root.dark ? #ffffff17 : #0f172a1c;
-    out property <color> line-strong: root.dark ? #ffffff2a : #0f172a30;
-    out property <color> text: Palette.foreground;
-    out property <color> muted: root.dark ? #a3acb9 : #5b6474;
-    out property <color> faint: root.dark ? #6f7884 : #8a93a3;
-    out property <color> accent: root.dark ? #6aa8ff : #2563eb;
-    // Solid fill behind white text (buttons, checked boxes). The dark-theme accent is too
-    // light for white text, so both themes use the deeper blue here (white on it: ~5:1).
-    out property <color> accent-fill: #2563eb;
-    out property <color> accent-soft: root.accent.with-alpha(root.dark ? 0.16 : 0.10);
-    out property <color> red: root.dark ? #f87171 : #dc2626;
-    out property <color> amber: root.dark ? #fbbf24 : #d97706;
-    out property <color> green: root.dark ? #4ade80 : #16a34a;
-    out property <color> gold: root.dark ? #fcc419 : #e0a100;
-    out property <color> violet: root.dark ? #b197fc : #7048e8;
+export { Theme, Icons, Tip, TipArea, ElideText, InfoTip, TipBubble, AppMark, Card, Overline, Badge, Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter, CeilingDiagram, RoomShapeDiagram }
 
-    public pure function score-color(v: float) -> color {
-        return v >= 70 ? root.green : v >= 50 ? root.amber : root.red;
-    }
-}
-
-// Crisp 16 × 16 stroked vector icons (font-independent, never show missing-glyph boxes).
-export global Icons {
-    out property <string> chevron-down: "M 4 6 L 8 10 L 12 6";
-    out property <string> chevron-up: "M 4 10 L 8 6 L 12 10";
-    out property <string> chevron-right: "M 6 4 L 10 8 L 6 12";
-    out property <string> check: "M 3 8.2 L 6.4 11.4 L 13 4.6";
-    out property <string> swap: "M 2.5 5.5 L 13.5 5.5 M 10.5 2.5 L 13.5 5.5 L 10.5 8.5 M 13.5 10.5 L 2.5 10.5 M 5.5 7.5 L 2.5 10.5 L 5.5 13.5";
-    out property <string> arrows-h: "M 2.5 8 L 13.5 8 M 5.5 5 L 2.5 8 L 5.5 11 M 10.5 5 L 13.5 8 L 10.5 11";
-    out property <string> arrows-v: "M 8 2.5 L 8 13.5 M 5 5.5 L 8 2.5 L 11 5.5 M 5 10.5 L 8 13.5 L 11 10.5";
-}
-
-// ---------------------------------------------------------------------------------------
-// Tooltips: one bubble drawn by the window (on top of everything), fed by hover areas.
-// ---------------------------------------------------------------------------------------
-export global Tip {
-    in-out property <string> text;
-    in-out property <length> x;
-    in-out property <length> y;
-    in-out property <length> w;
-    in-out property <length> h;
-    in-out property <bool> shown;
-}
-
-// A transparent hover area that shows `tip` (place it last inside any element).
-export component TipArea inherits TouchArea {
-    in property <string> tip;
-    changed has-hover => {
-        if (self.has-hover && root.tip != "") {
-            Tip.text = root.tip;
-            Tip.x = root.absolute-position.x;
-            Tip.y = root.absolute-position.y;
-            Tip.w = root.width;
-            Tip.h = root.height;
-            Tip.shown = true;
-        } else if (Tip.text == root.tip) {
-            Tip.shown = false;
-        }
-    }
-    changed tip => {
-        if (self.has-hover) {
-            Tip.text = root.tip;
-            Tip.x = root.absolute-position.x;
-            Tip.y = root.absolute-position.y;
-            Tip.w = root.width;
-            Tip.h = root.height;
-            Tip.shown = root.tip != "";
-        }
-    }
-}
-
-// Single-line eliding text that automatically shows the full text (or `tip`) on hover when cropped.
-export component ElideText inherits Rectangle {
-    in property <string> text;
-    in property <string> tip;
-    in property <length> font-size: 12px;
-    in property <int> font-weight: 400;
-    in property <bool> font-italic: false;
-    in property <color> text-color: Theme.text;
-    in property <TextHorizontalAlignment> horizontal-alignment: left;
-    in property <bool> always-tip: false;
-    property <bool> cropped: lbl.preferred-width > root.width + 0.5px;
-    min-width: 0px;
-    preferred-width: lbl.preferred-width;
-    height: lbl.preferred-height;
-    HorizontalLayout {
-        lbl := Text {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            text: root.text;
-            font-size: root.font-size;
-            font-weight: root.font-weight;
-            font-italic: root.font-italic;
-            color: root.text-color;
-            horizontal-alignment: root.horizontal-alignment;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-    if root.cropped || (root.always-tip && (root.tip != "" || root.text != "")): TipArea {
-        width: 100%;
-        height: 100%;
-        tip: root.tip != "" ? root.tip : root.text;
-        mouse-cursor: help;
-    }
-}
-
-// The little (i) that explains a setting.
-export component InfoTip inherits Rectangle {
-    in property <string> text;
-    width: 16px;
-    height: 16px;
-    border-radius: 8px;
-    border-width: 1.2px;
-    border-color: area.has-hover ? Theme.accent : Theme.faint;
-    background: area.has-hover ? Theme.accent-soft : transparent;
-    animate background, border-color { duration: 120ms; }
-    Text {
-        text: "i";
-        font-size: 10px;
-        font-weight: 800;
-        color: area.has-hover ? Theme.accent : Theme.muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    area := TipArea {
-        tip: root.text;
-        mouse-cursor: help;
-    }
-}
-
-export component TipBubble inherits Rectangle {
-    in property <length> win-width;
-    in property <length> win-height;
-    property <length> bw: Math.min(340px, body.preferred-width + 24px);
-    property <length> bh: body-layout.preferred-height;
-    width: self.bw;
-    height: self.bh;
-    x: Math.max(8px, Math.min(Tip.x + Tip.w / 2 - self.bw / 2, root.win-width - self.bw - 8px));
-    y: Math.max(8px, Tip.y + Tip.h + 8px + self.bh > root.win-height - 8px ? Tip.y - self.bh - 8px : Tip.y + Tip.h + 8px);
-    // Follows the theme like the rest of the window: a light card in light mode, a raised dark
-    // card in dark mode.
-    border-radius: 8px;
-    background: Theme.dark ? #2b303a : #ffffff;
-    border-width: 1px;
-    border-color: Theme.dark ? #ffffff1f : #0f172a26;
-    drop-shadow-blur: 14px;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-color: Theme.dark ? #0000004d : #0f172a2e;
-    body-layout := VerticalLayout {
-        padding: 10px;
-        padding-left: 12px;
-        padding-right: 12px;
-        body := Text {
-            text: Tip.text;
-            wrap: word-wrap;
-            font-size: 12px;
-            color: Theme.dark ? #eef1f6 : #1f2430;
-            width: Math.min(316px, self.preferred-width);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------
-// Small building blocks
-// ---------------------------------------------------------------------------------------
-
-// The app icon (assets/icon-small.svg): a response curve on a blue tile.
-export component AppMark inherits Rectangle {
-    in property <length> size: 18px;
-    width: root.size;
-    height: root.size;
-    border-radius: root.size * 3.5 / 16;
-    background: @linear-gradient(135deg, #4c8dfa 0%, #1d4ed8 100%);
-    Path {
-        width: root.size;
-        height: root.size;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        // The curve of icon-small.svg with its scale(0.8) about the centre applied.
-        commands: "M 2.4 10.4 C 4 10.4 4.4 5.6 6 5.6 C 7.6 5.6 7.6 8.8 9.2 8.8 C 10.8 8.8 11.2 6.4 13.6 6.4";
-        stroke: white;
-        stroke-width: root.size * 1.76 / 16;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-    }
-}
-
-export component Card inherits Rectangle {
-    background: Theme.card;
-    border-radius: 12px;
-    border-width: 1px;
-    border-color: Theme.line;
-    drop-shadow-blur: Theme.dark ? 0px : 10px;
-    drop-shadow-offset-y: 2px;
-    drop-shadow-color: #0f172a0d;
-}
-
-export component Overline inherits Text {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.8px;
-    color: Theme.muted;
-}
-
-export component Badge inherits Rectangle {
-    in property <string> text;
-    in property <color> tint: Theme.accent;
-    height: label.preferred-height + 4px;
-    width: label.preferred-width + 12px;
-    border-radius: 5px;
-    background: root.tint.with-alpha(0.16);
-    label := Text {
-        text: root.text;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.4px;
-        color: root.tint;
-    }
-}
-
-export component Crown inherits Path {
-    in property <color> tint: Theme.gold;
-    width: 16px;
-    height: 16px;
-    viewbox-width: 24;
-    viewbox-height: 24;
-    fill: root.tint;
-    commands: "M 2.5 8 L 7.5 12.5 L 12 4 L 16.5 12.5 L 21.5 8 L 19.5 18.5 L 4.5 18.5 Z M 4.5 20 L 19.5 20 L 19.5 22 L 4.5 22 Z";
-}
-
-// ▲ +5 / ▼ −3 / = 0, coloured.
-export component Delta inherits HorizontalLayout {
-    in property <float> value;
-    in property <bool> large;
-    in property <string> suffix;
-    // Just the arrow (nothing when unchanged), for tight spaces.
-    in property <bool> arrow-only;
-    property <bool> up: root.value >= 0.5;
-    property <bool> down: root.value <= -0.5;
-    property <color> tint: self.up ? Theme.green : self.down ? Theme.red : Theme.muted;
-    spacing: 3px;
-    alignment: start;
-    horizontal-stretch: 0;
-    VerticalLayout {
-        alignment: center;
-        if root.up || root.down: Path {
-            width: root.large ? 9px : 7px;
-            height: root.large ? 9px : 7px;
-            viewbox-width: 8;
-            viewbox-height: 8;
-            fill: root.tint;
-            commands: root.up ? "M 0 7.5 L 4 0.5 L 8 7.5 Z" : "M 0 0.5 L 8 0.5 L 4 7.5 Z";
-        }
-    }
-    if !root.arrow-only: Text {
-        text: (root.up ? "+" : root.down ? "−" : "±") + Math.round(Math.abs(root.value)) + root.suffix;
-        font-size: root.large ? 13px : 11px;
-        font-weight: 700;
-        color: root.tint;
-        vertical-alignment: center;
-    }
-}
-
-// Mutually exclusive tabs.
+// Mutually exclusive tabs with keyboard focus support and optional disabled state.
 export component Segmented inherits Rectangle {
     in property <[string]> items;
-    // Optional hover explanation per item (same order as `items`; "" or missing for none).
     in property <[string]> tips;
     in-out property <int> current;
     in property <bool> small;
+    in property <bool> enabled: true;
+    in property <bool> controlled: false;
     callback changed(int);
+
     height: root.small ? 26px : 30px;
     border-radius: 8px;
     background: Theme.sunken;
     border-width: 1px;
-    border-color: Theme.line;
+    border-color: seg-focus.has-focus ? Theme.accent : Theme.line;
+    opacity: root.enabled ? 1.0 : 0.48;
+
+    seg-focus := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (!root.enabled || root.items.length < 2) {
+                return reject;
+            }
+            if (ev.text == Key.LeftArrow && root.current > 0) {
+                let next = root.current - 1;
+                if (!root.controlled) {
+                    root.current = next;
+                }
+                root.changed(next);
+                return accept;
+            } else if (ev.text == Key.RightArrow && root.current + 1 < root.items.length) {
+                let next = root.current + 1;
+                if (!root.controlled) {
+                    root.current = next;
+                }
+                root.changed(next);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     HorizontalLayout {
         padding: 2px;
         spacing: 2px;
         for it[i] in root.items: Rectangle {
             border-radius: 6px;
-            background: i == root.current ? Theme.card : seg-touch.has-hover ? Theme.line : transparent;
+            background: i == root.current ? Theme.card : (seg-touch.has-hover && root.enabled) ? Theme.line : transparent;
             drop-shadow-blur: i == root.current ? 4px : 0px;
             drop-shadow-color: #0000001f;
             animate background { duration: 120ms; }
-            min-width: seg-label.preferred-width + (root.small ? 16px : 22px);
+            min-width: seg-label.preferred-width + (root.small ? 14px : 20px);
             horizontal-stretch: 1;
             seg-label := Text {
                 text: it;
@@ -310,252 +72,18 @@ export component Segmented inherits Rectangle {
                 overflow: elide;
             }
             seg-touch := TipArea {
+                enabled: root.enabled;
+                mouse-cursor: root.enabled ? pointer : default;
                 tip: i < root.tips.length && root.tips[i] != "" ? root.tips[i] : (seg-label.preferred-width > parent.width - 4px ? it : "");
                 clicked => {
-                    if (root.current != i) {
-                        root.current = i;
+                    if (root.enabled && root.current != i) {
+                        if (!root.controlled) {
+                            root.current = i;
+                        }
                         root.changed(i);
                     }
                 }
             }
-        }
-    }
-}
-
-// Circular 0–100 gauge.
-export component ScoreRing inherits Rectangle {
-    in property <float> value;
-    in property <length> size: 96px;
-    in property <length> thickness: 9px;
-    in property <string> caption;
-    in property <bool> empty;
-    property <float> shown: root.empty ? 0 : Math.max(0, Math.min(100, root.value));
-    animate shown { duration: 650ms; easing: ease-out; }
-    property <float> frac: Math.min(0.9999, root.shown / 100);
-    property <color> tint: Theme.score-color(root.value);
-    width: root.size;
-    height: root.size;
-    Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: 100;
-        viewbox-height: 100;
-        stroke: Theme.line-strong;
-        stroke-width: root.thickness;
-        commands: "M 50 7 A 43 43 0 1 1 49.99 7";
-    }
-    if root.frac > 0.001: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: 100;
-        viewbox-height: 100;
-        stroke: root.tint;
-        stroke-width: root.thickness;
-        stroke-line-cap: round;
-        commands: "M 50 7 A 43 43 0 " + (root.frac > 0.5 ? "1" : "0") + " 1 " + (50 + 43 * Math.sin(root.frac * 360deg)) + " " + (50 - 43 * Math.cos(root.frac * 360deg));
-    }
-    VerticalLayout {
-        alignment: center;
-        spacing: 0px;
-        Text {
-            text: root.empty ? "–" : "" + Math.round(root.shown);
-            font-size: root.size * 0.32;
-            font-weight: 750;
-            color: root.empty ? Theme.faint : Theme.text;
-            horizontal-alignment: center;
-        }
-        if root.caption != "": Text {
-            text: root.caption;
-            font-size: Math.max(9px, root.size * 0.105);
-            color: Theme.muted;
-            horizontal-alignment: center;
-        }
-    }
-}
-
-// One labelled 0..1 bar of the score breakdown.
-export component ScoreBar inherits VerticalLayout {
-    in property <string> label;
-    in property <float> value; // 0..1
-    in property <bool> available: true;
-    in property <string> detail;
-    in property <string> tip;
-    in property <float> weight; // %
-    in property <bool> compact;
-    property <float> shown: root.available ? root.value : 0;
-    animate shown { duration: 500ms; easing: ease-out; }
-    spacing: 4px;
-    HorizontalLayout {
-        spacing: 6px;
-        ElideText {
-            text: root.label;
-            tip: root.tip != "" ? root.label + ": " + root.tip : root.label;
-            font-size: root.compact ? 11px : 12px;
-            font-weight: 600;
-            text-color: Theme.text;
-        }
-        if root.tip != "": VerticalLayout {
-            alignment: center;
-            InfoTip { text: root.tip; }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        if root.weight > 0 && !root.compact: Text {
-            text: Math.round(root.weight) + "%";
-            font-size: 10px;
-            color: Theme.faint;
-            vertical-alignment: center;
-        }
-        Text {
-            text: root.available ? "" + Math.round(root.value * 100) : "n/a";
-            font-size: root.compact ? 11px : 12px;
-            font-weight: 700;
-            color: root.available ? Theme.score-color(root.value * 100) : Theme.faint;
-            vertical-alignment: center;
-            min-width: 22px;
-            horizontal-alignment: right;
-        }
-    }
-    Rectangle {
-        height: root.compact ? 5px : 6px;
-        border-radius: self.height / 2;
-        background: Theme.line;
-        Rectangle {
-            x: 0;
-            width: parent.width * root.shown;
-            border-radius: parent.border-radius;
-            background: root.available ? Theme.score-color(root.value * 100) : transparent;
-        }
-    }
-    if root.detail != "": ElideText {
-        text: root.detail;
-        font-size: 11px;
-        text-color: Theme.muted;
-    }
-}
-
-// Tagged hint line ("DIP", "PEAK", ...).
-export component HintLine inherits HorizontalLayout {
-    in property <int> kind; // 0 dip, 1 peak, 2 reflection, 3 bass level, 4 noise, 5 info, 6 symmetry
-    in property <string> text;
-    property <color> tint: root.kind == 0 ? Theme.accent : root.kind == 1 ? Theme.violet : root.kind == 2 ? Theme.amber : root.kind == 3 ? Theme.green : root.kind == 4 ? Theme.red : Theme.muted;
-    property <string> tag: root.kind == 0 ? "DIP" : root.kind == 1 ? "MODE" : root.kind == 2 ? "REFLECTION" : root.kind == 3 ? "BASS" : root.kind == 4 ? "NOISE" : root.kind == 6 ? "L / R" : "NOTE";
-    spacing: 8px;
-    VerticalLayout {
-        alignment: start;
-        padding-top: 1px;
-        Rectangle {
-            width: 74px;
-            height: 18px;
-            border-radius: 4px;
-            background: root.tint.with-alpha(0.14);
-            Text {
-                text: root.tag;
-                font-size: 9.5px;
-                font-weight: 800;
-                letter-spacing: 0.5px;
-                color: root.tint;
-            }
-        }
-    }
-    Text {
-        text: root.text;
-        wrap: word-wrap;
-        font-size: 12px;
-        color: Theme.text;
-        horizontal-stretch: 1;
-    }
-}
-
-// Horizontal input level meter, −72…0 dBFS, with peak hold, target zone and clip LED.
-export component LevelMeter inherits VerticalLayout {
-    in property <float> level-db: -120; // fast RMS
-    in property <float> hold-db: -120;  // peak hold
-    in property <bool> clipped;
-    in property <bool> active: true;
-    in property <bool> show-zone;
-    in property <float> zone-lo: -50;
-    in property <float> zone-hi: -12;
-    callback reset-clip();
-    property <float> min-db: -72;
-    pure function frac(db: float) -> float {
-        return Math.max(0, Math.min(1, (db - root.min-db) / (0 - root.min-db)));
-    }
-    spacing: 3px;
-    HorizontalLayout {
-        spacing: 10px;
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            track := Rectangle {
-                height: 12px;
-                border-radius: 6px;
-                background: Theme.sunken;
-                border-width: 1px;
-                border-color: Theme.line;
-                clip: true;
-                Rectangle {
-                    width: 100%;
-                    height: 100%;
-                    opacity: root.active ? 1.0 : 0.35;
-                    background: @linear-gradient(90deg, #22c55e 0%, #22c55e 80%, #f59e0b 86%, #f59e0b 93%, #ef4444 97%, #ef4444 100%);
-                }
-                Rectangle {
-                    x: root.frac(root.level-db) * parent.width;
-                    width: parent.width - self.x;
-                    background: Theme.sunken;
-                    animate x { duration: 60ms; }
-                }
-                if root.show-zone: Rectangle {
-                    x: root.frac(root.zone-lo) * parent.width;
-                    width: (root.frac(root.zone-hi) - root.frac(root.zone-lo)) * parent.width;
-                    border-width: 1px;
-                    border-color: Theme.green.with-alpha(0.7);
-                    background: Theme.green.with-alpha(0.08);
-                }
-                if root.hold-db > root.min-db: Rectangle {
-                    x: root.frac(root.hold-db) * parent.width - 1px;
-                    width: 2px;
-                    background: root.hold-db > -3 ? #ef4444 : root.hold-db > -12 ? #f59e0b : Theme.text.with-alpha(0.7);
-                }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            led := Rectangle {
-                width: 14px;
-                height: 14px;
-                border-radius: 7px;
-                background: root.clipped ? #ef4444 : Theme.line-strong;
-                border-width: 1px;
-                border-color: root.clipped ? #ff8a8a : Theme.line;
-                drop-shadow-blur: root.clipped ? 10px : 0px;
-                drop-shadow-color: #ef4444cc;
-                animate background { duration: 80ms; }
-                TipArea {
-                    tip: root.clipped
-                        ? "CLIPPED: the microphone signal hit full scale, so a measurement now would be distorted. Turn the volume down, then click the dot to reset it."
-                        : "Clip indicator. It lights up red (and stays red) if the microphone signal ever reaches full scale. Click to reset.";
-                    mouse-cursor: pointer;
-                    clicked => { root.reset-clip(); }
-                }
-            }
-        }
-    }
-    // Scale
-    Rectangle {
-        height: 12px;
-        for v in [-60, -48, -36, -24, -12, -6, 0]: Text {
-            x: Math.max(0px, Math.min(track.width - self.width, root.frac(v) * track.width - self.width / 2));
-            text: v;
-            font-size: 9px;
-            color: Theme.faint;
-        }
-        Text {
-            x: track.width + 4px;
-            text: "CLIP";
-            font-size: 8px;
-            font-weight: 700;
-            color: root.clipped ? #ef4444 : Theme.faint;
         }
     }
 }
@@ -568,14 +96,29 @@ export component SpeakerToggle inherits Rectangle {
     in property <bool> is-ref;
     in property <bool> enabled: true;
     callback toggled();
+
     height: 32px;
     min-width: lay.preferred-width;
     border-radius: 16px;
     background: root.checked ? root.tint.with-alpha(Theme.dark ? 0.2 : 0.11) : touch.has-hover ? Theme.card-hover : Theme.card;
-    border-width: 1px;
-    border-color: root.checked ? root.tint.with-alpha(0.65) : Theme.line-strong;
+    border-width: fs.has-focus ? 1.5px : 1px;
+    border-color: fs.has-focus ? Theme.accent : (root.checked ? root.tint.with-alpha(0.65) : Theme.line-strong);
     opacity: root.enabled ? 1 : 0.5;
     animate background, border-color { duration: 120ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     lay := HorizontalLayout {
         padding-left: 10px;
         padding-right: 12px;
@@ -645,8 +188,10 @@ export component StepHeader inherits HorizontalLayout {
                 height: 12px;
                 viewbox-width: 10;
                 viewbox-height: 10;
-                stroke: white;
-                stroke-width: 1.8px;
+                stroke: Theme.on-green;
+                stroke-width: 1.9px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
                 commands: "M 1.8 5.3 L 4.1 7.5 L 8.4 2.6";
             }
         }
@@ -665,6 +210,62 @@ export component StepHeader inherits HorizontalLayout {
     Rectangle { horizontal-stretch: 1; }
 }
 
+// Compact solid primary action button (replaces ad-hoc inline primary pills).
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <bool> subtle: false;
+    in property <length> btn-height: 26px;
+    callback clicked();
+
+    height: root.btn-height;
+    width: lbl.preferred-width + 18px;
+    border-radius: 6px;
+    background: root.subtle
+        ? (touch.has-hover && root.enabled ? Theme.card-hover : Theme.card)
+        : (touch.pressed && root.enabled
+            ? Theme.accent-fill.darker(0.14)
+            : touch.has-hover && root.enabled ? Theme.accent-fill.brighter(0.08) : Theme.accent-fill);
+    border-width: fs.has-focus ? 1.5px : (root.subtle ? 1px : 0px);
+    border-color: fs.has-focus ? Theme.accent : Theme.line-strong;
+    opacity: root.enabled ? 1.0 : 0.48;
+    animate background { duration: 100ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    lbl := Text {
+        text: root.text;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: root.subtle ? Theme.text : white;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
 // Flat icon-ish text button with optional 16 × 16 vector leading/trailing icons and tooltip.
 export component GhostButton inherits Rectangle {
     in property <string> text;
@@ -675,12 +276,29 @@ export component GhostButton inherits Rectangle {
     in property <color> tint: Theme.muted;
     callback clicked();
     property <color> fg: touch.has-hover && root.enabled ? Theme.text : root.tint;
+
     height: 26px;
     width: row.preferred-width;
     border-radius: 6px;
     background: touch.has-hover && root.enabled ? Theme.line : transparent;
+    border-width: fs.has-focus ? 1.5px : 0px;
+    border-color: Theme.accent;
     opacity: root.enabled ? 1 : 0.45;
     animate background { duration: 100ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     row := HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
@@ -736,12 +354,29 @@ export component IconButton inherits Rectangle {
     in property <string> tip;
     in property <bool> enabled: true;
     callback clicked();
+
     width: 26px;
     height: 26px;
     border-radius: 6px;
     background: !root.enabled ? transparent : touch.pressed ? Theme.line-strong : touch.has-hover ? Theme.line : transparent;
+    border-width: fs.has-focus ? 1.5px : 0px;
+    border-color: Theme.accent;
     opacity: root.enabled ? 1 : 0.45;
     animate background { duration: 100ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     Path {
         width: 15px;
         height: 15px;
@@ -770,14 +405,31 @@ export component BigButton inherits Rectangle {
     in property <float> progress;
     in property <color> tint: Theme.accent-fill;
     callback clicked();
+
     height: 48px;
     border-radius: 10px;
     clip: true;
     background: !root.enabled ? Theme.line : root.running ? root.tint.with-alpha(0.25) : touch.pressed ? root.tint.darker(0.15) : touch.has-hover ? root.tint.brighter(0.08) : root.tint;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: white;
     drop-shadow-blur: root.enabled && !root.running ? 12px : 0px;
     drop-shadow-offset-y: 3px;
     drop-shadow-color: root.tint.with-alpha(0.35);
     animate background { duration: 120ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     if root.running: Rectangle {
         x: 0;
         width: parent.width * Math.max(0, Math.min(1, root.progress));
@@ -796,8 +448,8 @@ export component BigButton inherits Rectangle {
         }
         if root.subtext != "": Text {
             text: root.subtext;
-            font-size: 10.5px;
-            color: root.enabled ? #ffffffd0 : Theme.faint;
+            font-size: 11px;
+            color: root.enabled ? #ffffffd8 : Theme.faint;
             horizontal-alignment: center;
         }
     }
@@ -805,615 +457,5 @@ export component BigButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
-    }
-}
-
-// Annotated side cross-section diagram for sloped, gable, and 4-way attic ceilings.
-// Shows exactly which walls and vertical points to measure (color-coded amber for low/eave wall,
-// blue accent for high wall / centre ridge / flat top, green for pitch angle, violet for slope run).
-export component CeilingDiagram inherits Rectangle {
-    // 1 = single-slope (slanted), 2 = symmetric gable, 3 = double gable / attic with flat top.
-    in property <int> ceiling-kind: 1;
-    // Slanted: 0 Front high, 1 Back high, 2 Left high, 3 Right high.
-    // Gable: 0 Ridge Front–Back (sloping to Left/Right), 1 Ridge Left–Right (sloping to Front/Back).
-    in property <int> ceiling-dir: 1;
-    in property <float> low-h: 2.0;
-    in property <float> high-h: 3.4;
-    // DoubleGable (kind 3): fraction (0..1) of the span that is flat across the top.
-    in property <float> flat-frac: 0.45;
-    in property <string> low-label;
-    in property <string> high-label;
-    in property <string> angle-label;
-    in property <string> run-label;
-    in property <string> span-label;
-    // Highlighted measurement part when hovering/editing a field: 0 none, 1 low/wall, 2 high/peak/top, 3 angle, 4 run.
-    in property <int> highlight: 0;
-
-    height: 116px;
-    border-radius: 8px;
-    background: Theme.sunken;
-    border-width: 1px;
-    border-color: Theme.line;
-    clip: true;
-
-    property <float> vw: Math.max(140, root.width / 1px);
-    property <float> vh: Math.max(96, root.height / 1px);
-    property <float> x-l: 22;
-    property <float> x-r: root.vw - 22;
-    property <float> x-m: (root.x-l + root.x-r) * 0.5;
-    property <float> y-floor: root.vh - 21;
-    property <float> y-top: 23;
-    property <float> usable: root.y-floor - root.y-top;
-
-    // Flat top endpoints for kind == 3 (attic / 4-way gable).
-    property <float> ff: Math.max(0.0, Math.min(0.84, root.flat-frac));
-    property <float> attic-run-px: (root.x-r - root.x-l) * 0.5 * (1.0 - root.ff);
-    property <float> x-fl: root.x-l + root.attic-run-px;
-    property <float> x-fr: root.x-r - root.attic-run-px;
-
-    property <float> h-lo: Math.min(root.low-h, root.high-h);
-    property <float> h-hi: Math.max(root.low-h, root.high-h);
-    property <float> h-scale: Math.max(2.2, root.h-hi * 1.08);
-    property <float> y-lo: root.y-floor - Math.max(0.16, Math.min(0.84, root.h-lo / root.h-scale)) * root.usable;
-    property <float> y-hi: root.y-floor - Math.max(0.24, Math.min(0.96, root.h-hi / root.h-scale)) * root.usable;
-
-    // For slanted ceilings: Front (0) and Left (2) put the high wall on the left side of the cross-section.
-    property <bool> high-on-left: root.ceiling-kind == 1 && (root.ceiling-dir == 0 || root.ceiling-dir == 2);
-    property <float> x-pin-lo: root.high-on-left ? root.x-r : root.x-l;
-    property <float> x-pin-hi: root.ceiling-kind >= 2 ? root.x-m : (root.high-on-left ? root.x-l : root.x-r);
-
-    // Slope vector from the low eave corner toward the high wall / ridge / flat edge.
-    property <float> slope-dx: root.ceiling-kind == 3
-        ? Math.max(6, root.attic-run-px)
-        : root.ceiling-kind == 2 ? (root.x-m - root.x-l) : (root.x-r - root.x-l);
-    property <float> slope-dy: Math.max(0, root.y-lo - root.y-hi);
-    property <float> slope-len: Math.max(1, Math.sqrt(root.slope-dx * root.slope-dx + root.slope-dy * root.slope-dy));
-    property <float> arc-r: root.ceiling-kind == 3
-        ? Math.min(20, root.slope-dx * 0.45)
-        : root.ceiling-kind == 2 ? Math.min(24, root.slope-dx * 0.36) : Math.min(34, root.slope-dx * 0.30);
-
-    property <string> left-wall-tag: root.ceiling-kind == 3
-        ? "ALL 4"
-        : root.ceiling-kind == 2
-            ? (root.ceiling-dir == 0 ? "LEFT" : "FRONT")
-            : ((root.ceiling-dir == 0 || root.ceiling-dir == 1) ? "FRONT" : "LEFT");
-    property <string> right-wall-tag: root.ceiling-kind == 3
-        ? "WALLS"
-        : root.ceiling-kind == 2
-            ? (root.ceiling-dir == 0 ? "RIGHT" : "BACK")
-            : ((root.ceiling-dir == 0 || root.ceiling-dir == 1) ? "BACK" : "RIGHT");
-
-    // 1. Filled room cross-section silhouette.
-    if root.ceiling-kind == 1: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        fill: Theme.accent.with-alpha(Theme.dark ? 0.14 : 0.09);
-        stroke: Theme.line-strong;
-        stroke-width: 1.1px;
-        MoveTo { x: root.x-l; y: root.y-floor; }
-        LineTo { x: root.x-l; y: root.high-on-left ? root.y-hi : root.y-lo; }
-        LineTo { x: root.x-r; y: root.high-on-left ? root.y-lo : root.y-hi; }
-        LineTo { x: root.x-r; y: root.y-floor; }
-        Close { }
-    }
-
-    if root.ceiling-kind == 2: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        fill: Theme.accent.with-alpha(Theme.dark ? 0.14 : 0.09);
-        stroke: Theme.line-strong;
-        stroke-width: 1.1px;
-        MoveTo { x: root.x-l; y: root.y-floor; }
-        LineTo { x: root.x-l; y: root.y-lo; }
-        LineTo { x: root.x-m; y: root.y-hi; }
-        LineTo { x: root.x-r; y: root.y-lo; }
-        LineTo { x: root.x-r; y: root.y-floor; }
-        Close { }
-    }
-
-    if root.ceiling-kind == 3: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        fill: Theme.accent.with-alpha(Theme.dark ? 0.14 : 0.09);
-        stroke: Theme.line-strong;
-        stroke-width: 1.1px;
-        MoveTo { x: root.x-l; y: root.y-floor; }
-        LineTo { x: root.x-l; y: root.y-lo; }
-        LineTo { x: root.x-fl; y: root.y-hi; }
-        LineTo { x: root.x-fr; y: root.y-hi; }
-        LineTo { x: root.x-r; y: root.y-lo; }
-        LineTo { x: root.x-r; y: root.y-floor; }
-        Close { }
-    }
-
-    // 2. Horizontal reference dashed line at low eave height (shows what the angle is measured from).
-    if root.slope-dy > 1.5: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: root.highlight == 3 ? Theme.green.with-alpha(0.85) : Theme.muted.with-alpha(0.45);
-        stroke-width: root.highlight == 3 ? 1.4px : 1px;
-        stroke-dash-array: [3px, 3px];
-        MoveTo { x: root.x-l; y: root.y-lo; }
-        LineTo { x: root.x-r; y: root.y-lo; }
-    }
-
-    // 3. Bold roof slope line(s).
-    if root.ceiling-kind == 1: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: root.highlight == 3 ? Theme.green : Theme.accent;
-        stroke-width: root.highlight == 3 ? 2.5px : 2px;
-        stroke-line-cap: round;
-        MoveTo { x: root.x-l; y: root.high-on-left ? root.y-hi : root.y-lo; }
-        LineTo { x: root.x-r; y: root.high-on-left ? root.y-lo : root.y-hi; }
-    }
-
-    if root.ceiling-kind == 2: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: root.highlight == 3 ? Theme.green : Theme.accent;
-        stroke-width: root.highlight == 3 ? 2.5px : 2px;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-        MoveTo { x: root.x-l; y: root.y-lo; }
-        LineTo { x: root.x-m; y: root.y-hi; }
-        LineTo { x: root.x-r; y: root.y-lo; }
-    }
-
-    if root.ceiling-kind == 3: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: root.highlight == 3 ? Theme.green : Theme.accent;
-        stroke-width: root.highlight == 3 ? 2.5px : 2px;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-        MoveTo { x: root.x-l; y: root.y-lo; }
-        LineTo { x: root.x-fl; y: root.y-hi; }
-        LineTo { x: root.x-fr; y: root.y-hi; }
-        LineTo { x: root.x-r; y: root.y-lo; }
-    }
-
-    // Horizontal slope-run bracket for Attic (kind 3), highlighted when hovering/editing RUN.
-    if root.ceiling-kind == 3 && root.attic-run-px > 6: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: root.highlight == 4 ? Theme.violet : Theme.violet.with-alpha(0.65);
-        stroke-width: root.highlight == 4 ? 2.2px : 1.3px;
-        stroke-line-cap: round;
-        // Horizontal bracket at y-hi + drop guide down to y-lo
-        MoveTo { x: root.x-fl; y: root.y-hi; }
-        LineTo { x: root.x-fl; y: root.y-lo; }
-        MoveTo { x: root.x-r - root.attic-run-px; y: root.y-lo; }
-        LineTo { x: root.x-r; y: root.y-lo; }
-    }
-
-    // 4. Geometric angle arc between the horizontal reference and the sloped ceiling.
-    if root.slope-dy > 2.5 && !root.high-on-left: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: root.highlight == 3 ? Theme.green : Theme.green.with-alpha(0.85);
-        stroke-width: root.highlight == 3 ? 2.2px : 1.5px;
-        stroke-line-cap: round;
-        MoveTo { x: root.x-l + root.arc-r; y: root.y-lo; }
-        ArcTo {
-            x: root.x-l + root.arc-r * root.slope-dx / root.slope-len;
-            y: root.y-lo - root.arc-r * root.slope-dy / root.slope-len;
-            radius-x: root.arc-r;
-            radius-y: root.arc-r;
-            x-rotation: 0;
-            large-arc: false;
-            sweep: false;
-        }
-    }
-
-    if root.slope-dy > 2.5 && root.high-on-left: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: root.highlight == 3 ? Theme.green : Theme.green.with-alpha(0.85);
-        stroke-width: root.highlight == 3 ? 2.2px : 1.5px;
-        stroke-line-cap: round;
-        MoveTo { x: root.x-r - root.arc-r; y: root.y-lo; }
-        ArcTo {
-            x: root.x-r - root.arc-r * root.slope-dx / root.slope-len;
-            y: root.y-lo - root.arc-r * root.slope-dy / root.slope-len;
-            radius-x: root.arc-r;
-            radius-y: root.arc-r;
-            x-rotation: 0;
-            large-arc: false;
-            sweep: true;
-        }
-    }
-
-    // 5. Low / eave wall tape-measure line (amber).
-    Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: Theme.amber;
-        stroke-width: root.highlight == 1 ? 3px : 2px;
-        stroke-line-cap: round;
-        MoveTo { x: root.x-pin-lo; y: root.y-floor; }
-        LineTo { x: root.x-pin-lo; y: root.y-lo; }
-    }
-    // Low measurement endpoint pins.
-    Rectangle {
-        x: root.x-pin-lo * 1px - 3px;
-        y: root.y-lo * 1px - 3px;
-        width: 6px;
-        height: 6px;
-        border-radius: 3px;
-        background: Theme.amber;
-        border-width: 1px;
-        border-color: Theme.card;
-    }
-    Rectangle {
-        x: root.x-pin-lo * 1px - 2.5px;
-        y: root.y-floor * 1px - 2.5px;
-        width: 5px;
-        height: 5px;
-        border-radius: 2.5px;
-        background: Theme.amber;
-    }
-
-    // 6. High wall / centre ridge tape-measure line (accent blue).
-    if root.ceiling-kind == 1: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: Theme.accent;
-        stroke-width: root.highlight == 2 ? 3px : 2px;
-        stroke-line-cap: round;
-        MoveTo { x: root.x-pin-hi; y: root.y-floor; }
-        LineTo { x: root.x-pin-hi; y: root.y-hi; }
-    }
-    if root.ceiling-kind >= 2: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: root.vw;
-        viewbox-height: root.vh;
-        fit: fill;
-        stroke: Theme.accent;
-        stroke-width: root.highlight == 2 ? 2.6px : 1.7px;
-        stroke-dash-array: [4px, 3px];
-        stroke-line-cap: round;
-        MoveTo { x: root.x-m; y: root.y-floor; }
-        LineTo { x: root.x-m; y: root.y-hi; }
-    }
-    // High / peak measurement endpoint pins.
-    Rectangle {
-        x: root.x-pin-hi * 1px - 3px;
-        y: root.y-hi * 1px - 3px;
-        width: 6px;
-        height: 6px;
-        border-radius: 3px;
-        background: Theme.accent;
-        border-width: 1px;
-        border-color: Theme.card;
-    }
-    Rectangle {
-        x: root.x-pin-hi * 1px - 2.5px;
-        y: root.y-floor * 1px - 2.5px;
-        width: 5px;
-        height: 5px;
-        border-radius: 2.5px;
-        background: Theme.accent;
-    }
-
-    // 7. Crisp height & angle pills on the diagram.
-    // Low / Wall height pill.
-    if root.low-label != "": Rectangle {
-        property <length> raw-x: root.x-pin-lo * 1px - self.width / 2;
-        x: Math.max(4px, Math.min(root.width - self.width - 4px, self.raw-x));
-        y: Math.max(3px, root.y-lo * 1px - 20px);
-        width: lo-val.preferred-width + 8px;
-        height: 15px;
-        border-radius: 4px;
-        background: root.highlight == 1 ? Theme.amber : Theme.card.with-alpha(0.92);
-        border-width: 1px;
-        border-color: Theme.amber.with-alpha(root.highlight == 1 ? 1.0 : 0.65);
-
-        lo-val := Text {
-            text: root.low-label;
-            font-size: 9px;
-            font-weight: 750;
-            color: root.highlight == 1 ? white : Theme.amber;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    // High / Peak height pill.
-    if root.high-label != "": Rectangle {
-        property <length> raw-x: root.x-pin-hi * 1px - self.width / 2;
-        x: Math.max(4px, Math.min(root.width - self.width - 4px, self.raw-x));
-        y: Math.max(3px, root.y-hi * 1px - 20px);
-        width: hi-val.preferred-width + 8px;
-        height: 15px;
-        border-radius: 4px;
-        background: root.highlight == 2 ? Theme.accent-fill : Theme.card.with-alpha(0.92);
-        border-width: 1px;
-        border-color: Theme.accent.with-alpha(root.highlight == 2 ? 1.0 : 0.65);
-
-        hi-val := Text {
-            text: root.high-label;
-            font-size: 9px;
-            font-weight: 750;
-            color: root.highlight == 2 ? white : Theme.accent;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    // Live pitch angle badge next to the angle arc.
-    if root.angle-label != "": Rectangle {
-        property <length> pref-x: root.high-on-left
-            ? (root.x-r - root.arc-r - 5) * 1px - self.width
-            : (root.x-l + root.arc-r + 5) * 1px;
-        property <length> pref-y: (root.y-lo - Math.min(18, Math.max(8, root.slope-dy * 0.35))) * 1px - self.height / 2;
-        x: Math.max(6px, Math.min(root.width - self.width - 6px, self.pref-x));
-        y: Math.max(20px, Math.min(root.y-floor * 1px - self.height - 3px, self.pref-y));
-        width: ang-val.preferred-width + 8px;
-        height: 15px;
-        border-radius: 4px;
-        background: root.highlight == 3 ? Theme.green : Theme.card.with-alpha(0.92);
-        border-width: 1px;
-        border-color: Theme.green.with-alpha(root.highlight == 3 ? 1.0 : 0.55);
-
-        ang-val := Text {
-            text: root.angle-label;
-            font-size: 9px;
-            font-weight: 750;
-            color: root.highlight == 3 ? white : Theme.green;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    // 8. Floor wall-name tags + horizontal span readout along the bottom.
-    Text {
-        x: 6px;
-        y: root.y-floor * 1px + 4px;
-        text: root.left-wall-tag;
-        font-size: 8.5px;
-        font-weight: 800;
-        letter-spacing: 0.4px;
-        color: Theme.muted;
-    }
-
-    if root.span-label != "": Text {
-        x: (root.width - self.preferred-width) / 2;
-        y: root.y-floor * 1px + 4px;
-        text: "← " + root.span-label + " →";
-        font-size: 8.5px;
-        font-weight: 600;
-        color: Theme.faint;
-    }
-
-    Text {
-        x: root.width - self.preferred-width - 6px;
-        y: root.y-floor * 1px + 4px;
-        text: root.right-wall-tag;
-        font-size: 8.5px;
-        font-weight: 800;
-        letter-spacing: 0.4px;
-        color: Theme.muted;
-    }
-}
-
-// Interactive proportional mini floor-plan diagram for L-shaped and U-shaped rooms.
-// Shows the live room footprint, highlights cutout width (amber) and depth/length (blue),
-// and lets the user click any corner (L) or side (U) directly on the diagram to re-orient it.
-export component RoomShapeDiagram inherits Rectangle {
-    // 1 = L-shape, 2 = U-shape.
-    in property <int> shape-kind: 1;
-    // L: 0 FL, 1 FR, 2 BL, 3 BR. U: 0 Front, 1 Back, 2 Left, 3 Right.
-    in property <int> shape-orient: 3;
-    in property <float> room-w: 4.5;
-    in property <float> room-l: 6.0;
-    // Normalized cutout rectangle in 0..1 room coordinates.
-    in property <float> cut-x0: 0.55;
-    in property <float> cut-y0: 0.55;
-    in property <float> cut-x1: 1.0;
-    in property <float> cut-y1: 1.0;
-    in property <string> cut-w-label;
-    in property <string> cut-l-label;
-    // Highlighted field: 0 none, 1 cut-width / notch-width (amber), 2 cut-length / notch-depth (blue).
-    in property <int> highlight: 0;
-    callback orient-picked(int);
-
-    height: 112px;
-    border-radius: 8px;
-    background: Theme.sunken;
-    border-width: 1px;
-    border-color: Theme.line;
-    clip: true;
-
-    property <float> aspect: Math.max(0.35, Math.min(2.6, Math.max(0.5, root.room-w) / Math.max(0.5, root.room-l)));
-    property <length> max-bw: root.width - 36px;
-    property <length> max-bh: root.height - 30px;
-    property <length> bw: Math.min(root.max-bw, root.max-bh * root.aspect);
-    property <length> bh: root.bw / root.aspect;
-    property <length> bx: (root.width - root.bw) / 2;
-    property <length> by: (root.height - root.bh) / 2 + 3px;
-
-    property <length> cx0: root.bx + root.cut-x0 * root.bw;
-    property <length> cy0: root.by + root.cut-y0 * root.bh;
-    property <length> cw: (root.cut-x1 - root.cut-x0) * root.bw;
-    property <length> ch: (root.cut-y1 - root.cut-y0) * root.bh;
-
-    // "FRONT" subtle architectural tag at top.
-    Text {
-        x: 0;
-        y: 3px;
-        width: parent.width;
-        text: "FRONT";
-        font-size: 8px;
-        font-weight: 800;
-        letter-spacing: 0.8px;
-        color: Theme.faint;
-        horizontal-alignment: center;
-    }
-
-    // Full room bounding rectangle (filled as interior floor).
-    Rectangle {
-        x: root.bx;
-        y: root.by;
-        width: root.bw;
-        height: root.bh;
-        border-radius: 3px;
-        background: Theme.accent.with-alpha(Theme.dark ? 0.20 : 0.14);
-        border-width: 1.5px;
-        border-color: Theme.accent.with-alpha(0.75);
-    }
-
-    // Cutout mask carved out of the bounding box (dashed cutout indicator).
-    Rectangle {
-        x: root.cx0;
-        y: root.cy0;
-        width: root.cw;
-        height: root.ch;
-        background: Theme.sunken;
-        border-width: 1.2px;
-        border-color: Theme.muted.with-alpha(0.55);
-
-        // Diagonal subtle cross-hatch line inside cutout.
-        Path {
-            width: 100%;
-            height: 100%;
-            viewbox-width: Math.max(1, parent.width / 1px);
-            viewbox-height: Math.max(1, parent.height / 1px);
-            fit: fill;
-            stroke: Theme.line-strong;
-            stroke-width: 1px;
-            stroke-dash-array: [3px, 3px];
-            MoveTo { x: 2; y: 2; }
-            LineTo { x: Math.max(2, parent.width / 1px - 2); y: Math.max(2, parent.height / 1px - 2); }
-            MoveTo { x: Math.max(2, parent.width / 1px - 2); y: 2; }
-            LineTo { x: 2; y: Math.max(2, parent.height / 1px - 2); }
-        }
-    }
-
-    // Color-coded highlight edges on the cutout:
-    // Horizontal cutout span edge (amber for L cut-W or U horizontal notch-W, blue for U vertical notch-D).
-    Rectangle {
-        property <bool> is-u-lr: root.shape-kind == 2 && (root.shape-orient == 2 || root.shape-orient == 3);
-        property <bool> active: self.is-u-lr ? root.highlight == 2 : root.highlight == 1;
-        x: root.cx0;
-        y: root.cut-y0 > 0.01 ? root.cy0 - 1px : root.cy0 + root.ch - 1px;
-        width: root.cw;
-        height: self.active ? 3px : 2px;
-        background: self.is-u-lr ? Theme.accent : Theme.amber;
-    }
-
-    // Vertical cutout span edge (blue for L cut-L or U horizontal notch-D, amber for U vertical notch-W).
-    Rectangle {
-        property <bool> is-u-lr: root.shape-kind == 2 && (root.shape-orient == 2 || root.shape-orient == 3);
-        property <bool> active: self.is-u-lr ? root.highlight == 1 : root.highlight == 2;
-        x: root.cut-x0 > 0.01 ? root.cx0 - 1px : root.cx0 + root.cw - 1px;
-        y: root.cy0;
-        width: self.active ? 3px : 2px;
-        height: root.ch;
-        background: self.is-u-lr ? Theme.amber : Theme.accent;
-    }
-
-    // Clickable L-shape corner targets (0 FL, 1 FR, 2 BL, 3 BR).
-    if root.shape-kind == 1: Rectangle {
-        width: 100%;
-        height: 100%;
-        for c[i] in [
-            { fx: 0.0, fy: 0.0, tip: "Cut out Front-left corner" },
-            { fx: 1.0, fy: 0.0, tip: "Cut out Front-right corner" },
-            { fx: 0.0, fy: 1.0, tip: "Cut out Back-left corner" },
-            { fx: 1.0, fy: 1.0, tip: "Cut out Back-right corner" },
-        ]: Rectangle {
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
-            x: root.bx + c.fx * root.bw - self.width / 2;
-            y: root.by + c.fy * root.bh - self.height / 2;
-            background: root.shape-orient == i
-                ? Theme.amber
-                : ct.has-hover ? Theme.accent-soft : Theme.card;
-            border-width: 1.5px;
-            border-color: root.shape-orient == i ? Theme.amber : ct.has-hover ? Theme.accent : Theme.line-strong;
-            animate background, border-color { duration: 100ms; }
-
-            Rectangle {
-                width: 4px;
-                height: 4px;
-                border-radius: 2px;
-                background: root.shape-orient == i ? white : Theme.faint;
-            }
-
-            ct := TipArea {
-                tip: c.tip;
-                mouse-cursor: pointer;
-                clicked => { root.orient-picked(i); }
-            }
-        }
-    }
-
-    // Clickable U-shape side targets (0 Front, 1 Back, 2 Left, 3 Right).
-    if root.shape-kind == 2: Rectangle {
-        width: 100%;
-        height: 100%;
-        for s[i] in [
-            { fx: 0.5, fy: 0.0, horiz: true, tip: "U-notch on Front wall" },
-            { fx: 0.5, fy: 1.0, horiz: true, tip: "U-notch on Back wall" },
-            { fx: 0.0, fy: 0.5, horiz: false, tip: "U-notch on Left wall" },
-            { fx: 1.0, fy: 0.5, horiz: false, tip: "U-notch on Right wall" },
-        ]: Rectangle {
-            width: s.horiz ? 20px : 11px;
-            height: s.horiz ? 11px : 20px;
-            border-radius: 5.5px;
-            x: root.bx + s.fx * root.bw - self.width / 2;
-            y: root.by + s.fy * root.bh - self.height / 2;
-            background: root.shape-orient == i
-                ? Theme.amber
-                : st.has-hover ? Theme.accent-soft : Theme.card;
-            border-width: 1.5px;
-            border-color: root.shape-orient == i ? Theme.amber : st.has-hover ? Theme.accent : Theme.line-strong;
-            animate background, border-color { duration: 100ms; }
-
-            st := TipArea {
-                tip: s.tip;
-                mouse-cursor: pointer;
-                clicked => { root.orient-picked(i); }
-            }
-        }
     }
 }

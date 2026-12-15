@@ -113,3 +113,65 @@ fn muting_all_components_is_safe() {
     assert!(bd.coherent_sum_db.iter().all(|v| v.is_nan()));
     assert_eq!(bd.components[0].verdict, ImpactVerdict::Muted);
 }
+
+#[test]
+fn point_balanced_power_sum_manual_phase_and_unsmoothed_phase_diff() {
+    use crate::assess::{assess, AssessOptions};
+    use crate::bass_breakdown::smoothed_phase_diff_deg;
+    use crate::sub_config::SubTune;
+    use rustfft::num_complex::Complex64;
+    use std::collections::BTreeMap;
+
+    // Point 0 has 3 identical loud takes; Point 1 has 1 quiet take.
+    // Both coherent sum and power sum must weight Point 0 and Point 1 equally (50/50),
+    // so interference_db = coherent - power never exceeds +3.01 dB for 2 sources.
+    let (m_loud, r_loud) =
+        make_take(vec![make_capture(0, 0.0, 1.0), make_capture(1, 0.0, 1.0)], vec![Role::Left, Role::Right]);
+    let (m_quiet, r_quiet) =
+        make_take(vec![make_capture(0, 0.0, 0.2), make_capture(1, 0.0, 0.2)], vec![Role::Left, Role::Right]);
+    let takes = vec![
+        TakeInput { measurement: &m_loud, report: &r_loud, calibration: None, point: 0 },
+        TakeInput { measurement: &m_loud, report: &r_loud, calibration: None, point: 0 },
+        TakeInput { measurement: &m_loud, report: &r_loud, calibration: None, point: 0 },
+        TakeInput { measurement: &m_quiet, report: &r_quiet, calibration: None, point: 1 },
+    ];
+    let opts = AssessOptions::default();
+    let a = assess(&takes, &opts);
+    let sv = a.system.as_ref().unwrap();
+    for (&c, &p) in sv.curve_db.iter().zip(&sv.power_sum_db) {
+        assert!((c - p) <= 3.05, "Cauchy-Schwarz violated in assess(): coherent={c:.2} power={p:.2}");
+    }
+    let ctx = MeasuredBassContext::new("Point-balanced", &takes, &opts, None).unwrap();
+    let bd = ctx.evaluate(&[], false, None);
+    for &idb in &bd.interference_db {
+        assert!(idb <= 3.05, "Cauchy-Schwarz violated in MeasuredBassContext: interf={idb:.2} dB");
+    }
+
+    // Manual SubTune phase_deg=180 must behave identically to invert=true in assess() and MeasuredBassContext.
+    let (m_sub, r_sub) = make_take(
+        vec![make_capture(0, 0.0, 0.5), make_capture(1, 0.0, 0.5), make_capture(2, 0.0, 0.5)],
+        vec![Role::Left, Role::Right, Role::Sub],
+    );
+    let ti = [TakeInput { measurement: &m_sub, report: &r_sub, calibration: None, point: 0 }];
+    let mut o_inv = AssessOptions { crossover_hz: Some(80.0), align_subs: false, ..Default::default() };
+    o_inv.manual_subs = BTreeMap::from([(2, SubTune { invert: true, ..Default::default() })]);
+    let mut o_deg = AssessOptions { crossover_hz: Some(80.0), align_subs: false, ..Default::default() };
+    o_deg.manual_subs = BTreeMap::from([(2, SubTune { phase_deg: 180.0, ..Default::default() })]);
+    let a_inv = assess(&ti, &o_inv);
+    let a_deg = assess(&ti, &o_deg);
+    let max_d = a_inv
+        .system
+        .unwrap()
+        .curve_db
+        .iter()
+        .zip(&a_deg.system.unwrap().curve_db)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0_f64, f64::max);
+    assert!(max_d < 1e-6, "phase_deg=180 should match invert=true in assess(), max_d={max_d}");
+
+    // smoothed_phase_diff_deg with frac=0.0 (unsmoothed) must evaluate nearest bin instead of collapsing.
+    let a_bins: Vec<Complex64> = (0..64).map(|k| Complex64::from_polar(1.0, k as f64 * 0.1)).collect();
+    let b_bins = vec![Complex64::new(1.0, 0.0); 64];
+    let ph = smoothed_phase_diff_deg(&a_bins, &b_bins, 0, 10.0, &[100.0, 200.0, 300.0], 0.0);
+    assert!((ph[1] - ph[0]).abs() > 20.0, "unsmoothed phase collapsed: {ph:?}");
+}

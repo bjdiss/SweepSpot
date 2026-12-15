@@ -1,0 +1,239 @@
+// Clickable speaker / subwoofer component card for the Bass graphs left rail.
+
+import { Theme, Icons, TipArea } from "widgets.slint";
+import { BassComponentItem } from "bass_api.slint";
+
+export component BassTogglePill inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in-out property <bool> checked;
+    in property <color> active-color: Theme.accent;
+    callback toggled(bool);
+
+    height: 26px;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: 7px;
+    background: root.checked
+        ? root.active-color.with-alpha(Theme.dark ? 0.22 : 0.13)
+        : (touch.has-hover ? Theme.card-hover : Theme.sunken);
+    border-width: 1px;
+    border-color: root.checked ? root.active-color.with-alpha(0.65) : Theme.line;
+    animate background, border-color { duration: 110ms; }
+
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 5px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.checked ? root.active-color : Theme.faint;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 11.5px;
+            font-weight: root.checked ? 650 : 500;
+            color: root.checked ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component BassComponentCard inherits Rectangle {
+    in property <BassComponentItem> item;
+    callback toggle-enabled();
+    callback toggle-solo();
+    callback toggle-focus();
+
+    property <color> verdict-color: root.item.verdict-kind == 1
+        ? Theme.green
+        : root.item.verdict-kind == 2
+            ? Theme.red
+            : root.item.verdict-kind == 3
+                ? Theme.faint
+                : Theme.muted;
+
+    height: Math.max(52px, card-row.preferred-height);
+    border-radius: 9px;
+    background: root.item.focused
+        ? root.item.color.with-alpha(Theme.dark ? 0.16 : 0.09)
+        : (card-touch.has-hover ? Theme.card-hover : Theme.card);
+    border-width: root.item.focused ? 1.5px : 1px;
+    border-color: root.item.focused
+        ? root.item.color
+        : (card-touch.has-hover ? Theme.line-strong : Theme.line);
+    opacity: root.item.enabled ? 1.0 : 0.62;
+    animate background, border-color, opacity { duration: 120ms; }
+
+    card-touch := TipArea {
+        tip: root.item.tip;
+        mouse-cursor: pointer;
+        clicked => { root.toggle-focus(); }
+    }
+
+    card-row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 7px;
+
+        // Power / enable dot button (mutes or unmutes this component).
+        VerticalLayout {
+            alignment: center;
+            mute-btn := Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: mute-touch.has-hover ? Theme.line : transparent;
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: root.item.enabled ? root.item.color : transparent;
+                    border-width: 2px;
+                    border-color: root.item.color;
+                }
+                mute-touch := TipArea {
+                    tip: root.item.enabled
+                        ? "Click to mute " + root.item.label + " and see the bass without it."
+                        : "Click to re-enable " + root.item.label + ".";
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-enabled(); }
+                }
+            }
+        }
+
+        // Name + impact verdict + detail line (+ tweak chip when tweaked).
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 3px;
+
+            HorizontalLayout {
+                spacing: 5px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.item.label;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    color: root.item.enabled ? Theme.text : Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.item.verdict-text != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        horizontal-stretch: 0;
+                        height: 18px;
+                        width: v-lbl.preferred-width + 10px;
+                        border-radius: 5px;
+                        background: root.verdict-color.with-alpha(Theme.dark ? 0.20 : 0.13);
+                        v-lbl := Text {
+                            text: root.item.verdict-text;
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: root.verdict-color;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 5px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.item.detail-text;
+                    font-size: 11px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.item.has-tweaks: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        horizontal-stretch: 0;
+                        height: 16px;
+                        width: tw-lbl.preferred-width + 8px;
+                        border-radius: 4px;
+                        background: Theme.accent-soft;
+                        tw-lbl := Text {
+                            text: root.item.tweak-summary;
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: Theme.accent;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Solo button ("S").
+        VerticalLayout {
+            alignment: center;
+            solo-btn := Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 5px;
+                background: root.item.soloed
+                    ? Theme.amber.with-alpha(Theme.dark ? 0.28 : 0.20)
+                    : (solo-touch.has-hover ? Theme.line : Theme.sunken);
+                border-width: 1px;
+                border-color: root.item.soloed ? Theme.amber : Theme.line;
+                Text {
+                    text: "S";
+                    font-size: 10.5px;
+                    font-weight: 800;
+                    color: root.item.soloed ? Theme.amber : Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                solo-touch := TipArea {
+                    tip: root.item.soloed
+                        ? "Exit solo (re-enable all components)."
+                        : "Solo " + root.item.label + " (mute all other components).";
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-solo(); }
+                }
+            }
+        }
+
+        // Expand/collapse indicator showing clicking opens inline tuning controls.
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 11px;
+                height: 11px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.item.focused ? root.item.color : Theme.faint;
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.item.focused ? Icons.chevron-up : Icons.chevron-down;
+            }
+        }
+    }
+}

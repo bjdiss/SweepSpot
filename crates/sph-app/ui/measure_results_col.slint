@@ -1,0 +1,348 @@
+// Right Results column for Measure mode: empty states, sub-tabbed score cards, divider, and GraphCard.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, AppMark, Card, Overline, Badge, Segmented, GhostButton, PrimaryButton, InfoTip, TipArea } from "widgets.slint";
+import { MeasureUi } from "measure_api.slint";
+import { GraphCard } from "measure_graph_card.slint";
+import { ResultsOverviewSection } from "measure_results_overview.slint";
+import { ResultsSystemSection } from "measure_results_system.slint";
+
+export component ResultsColumn inherits Rectangle {
+    in property <bool> compact: false;
+    callback request-focus();
+    property <length> graph-inner-w: root.width - 66px;
+    property <int> graph-rows: root.graph-inner-w >= (MeasureUi.compare-active ? 1280px : 990px) ? 1 : root.graph-inner-w >= 640px ? 2 : 3;
+
+    // ===================== 3. Results =====================
+    if MeasureUi.positions.length == 0 && MeasureUi.stashed-positions.length > 0: Rectangle {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Card {
+                    width: Math.min(440px, root.width - 36px);
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 12px;
+                        Text {
+                            text: "All positions are stashed";
+                            font-size: 20px;
+                            font-weight: 750;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Your " + MeasureUi.stashed-positions.length + " measured position(s) are safely hidden in the Stash drawer on the left. Restore them to inspect results, or measure a new position.";
+                            font-size: 13px;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            PrimaryButton {
+                                text: "Restore all positions";
+                                btn-height: 32px;
+                                enabled: !MeasureUi.busy;
+                                clicked => {
+                                    MeasureUi.unstash-all();
+                                    root.request-focus();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if MeasureUi.positions.length == 0 && MeasureUi.stashed-positions.length == 0: Rectangle {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Card {
+                    width: Math.min(540px, root.width - 36px);
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Measure speaker positions";
+                                font-size: 22px;
+                                font-weight: 750;
+                                wrap: word-wrap;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                InfoTip {
+                                    text: "Each placement is judged as you hear it: all speakers and subwoofers added together with their real timing, across your listening area. Score parts: bass smoothness and decay, bass level, early reflections, tonal balance and stereo image. Every score has an uncertainty, so placements too close to call are marked as a tie. Sessions are saved automatically.";
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Text {
+                            text: "Measure, move a speaker 10–30 cm, measure again. The best placement is marked.";
+                            font-size: 13px;
+                            wrap: word-wrap;
+                            color: Theme.muted;
+                        }
+                        for step[i] in [
+                            { t: "Place the microphone", d: "Listening position, ear height, pointing at the ceiling." },
+                            { t: "Choose the speakers", d: "Output device and channels, in Setup." },
+                            { t: "Set the volume", d: "Test noise into the meter's green zone." },
+                            { t: "Measure, move, repeat", d: "Note each placement to find it again." },
+                        ]: HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    width: 26px;
+                                    height: 26px;
+                                    border-radius: 13px;
+                                    background: Theme.accent-soft;
+                                    Text {
+                                        text: i + 1;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        color: Theme.accent;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: step.t;
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                    color: Theme.text;
+                                }
+                                Text {
+                                    text: step.d;
+                                    font-size: 12.5px;
+                                    wrap: word-wrap;
+                                    color: Theme.muted;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            border-radius: 8px;
+                            background: Theme.accent-soft;
+                            HorizontalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: "No hardware: choose the Demo microphone and Demo speakers (simulated room).";
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                    color: Theme.text;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Scores on top (they scroll), the graph below (always in view, wide like a normal graph),
+    // with a draggable divider between them. Placed explicitly (y / height), so the split
+    // never feeds back into the window's own size.
+    if MeasureUi.positions.length > 0: results-area := Rectangle {
+      horizontal-stretch: 1;
+      // At least 160px of scores, and enough graph for its toolbar rows and plot(s).
+      property <bool> split-compare: MeasureUi.compare-active && MeasureUi.compare-mode == 2 && MeasureUi.graph-tab <= 1;
+      property <length> graph-min: self.split-compare
+          ? (root.graph-rows >= 3 ? 405px : 375px)
+          : (root.graph-rows >= 3 ? 330px : 300px);
+      property <length> top-h: Math.max(160px, Math.min(self.height - self.graph-min, self.height * MeasureUi.results-split));
+      results := ScrollView {
+        property <bool> wide: root.width >= 842px;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: results-area.top-h;
+        content-width: Math.max(self.visible-width, res-col.min-width);
+        content-height: res-col.preferred-height;
+        res-col := VerticalLayout {
+            width: Math.max(results.visible-width, self.min-width);
+            padding: 16px;
+            padding-top: 12px;
+            padding-right: 20px;
+            spacing: 12px;
+
+            // ---- Clean Results sub-tabs (Overview | Bass & Sub | Speakers | All) ----
+            HorizontalLayout {
+                spacing: 8px;
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    items: MeasureUi.has-system
+                        ? ["Overview", "Bass & Sub", "Speakers", "All"]
+                        : ["Overview", "Speakers", "All"];
+                    tips: MeasureUi.has-system
+                        ? [
+                            "Score ring, breakdown, next move, and what changed",
+                            "Bass summation, recommended crossover, and per-subwoofer alignment",
+                            "Per-speaker breakdown cards, receiver delays/trims, and measurement quality",
+                            "Show all results cards stacked in one scroll view"
+                        ]
+                        : [
+                            "Score ring, breakdown, next move, and what changed",
+                            "Per-speaker breakdown cards, receiver delays/trims, and measurement quality",
+                            "Show all results cards stacked in one scroll view"
+                        ];
+                    current: MeasureUi.has-system
+                        ? MeasureUi.results-tab
+                        : (MeasureUi.results-tab == 0 ? 0 : MeasureUi.results-tab == 3 ? 2 : 1);
+                    changed(i) => {
+                        if (MeasureUi.has-system) {
+                            MeasureUi.results-tab = i;
+                        } else {
+                            MeasureUi.results-tab = i == 0 ? 0 : i == 1 ? 2 : 3;
+                        }
+                        root.request-focus();
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+
+                ResultsOverviewSection {
+                    wide: results.wide;
+                    compact: root.compact;
+                    request-focus => { root.request-focus(); }
+                }
+
+                ResultsSystemSection {
+                    wide: results.wide;
+                    request-focus => { root.request-focus(); }
+                }
+        }
+      }
+
+      // ---- Divider: drag to give the scores or the graph more room ----
+      Rectangle {
+        y: results-area.top-h;
+        width: parent.width;
+        height: 12px;
+        Rectangle {
+            x: 18px;
+            y: 5px;
+            width: parent.width - 38px;
+            height: 1px;
+            background: Theme.line;
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 3px;
+            width: 44px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: split-touch.pressed || split-touch.has-hover ? Theme.accent : Theme.faint;
+        }
+        split-touch := TouchArea {
+            mouse-cursor: row-resize;
+            moved => {
+                if (self.pressed) {
+                    MeasureUi.results-split = Math.max(0.15, Math.min(0.85, (parent.y + self.mouse-y - self.pressed-y) / results-area.height));
+                }
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up) {
+                    MeasureUi.results-split-changed();
+                }
+            }
+        }
+      }
+
+      // ---- Graph: fills the rest, never scrolls away ----
+      VerticalLayout {
+        x: 0px;
+        y: results-area.top-h + 12px;
+        width: parent.width;
+        height: parent.height - results-area.top-h - 12px;
+        padding-left: 18px;
+        padding-right: 20px;
+        padding-bottom: 14px;
+        GraphCard {
+            rows: root.graph-rows;
+            graph-tab <=> MeasureUi.graph-tab;
+            view-index <=> MeasureUi.view-index;
+            smoothing-index <=> MeasureUi.smoothing-index;
+            target-mode <=> MeasureUi.target-mode;
+            compare-options: MeasureUi.compare-options;
+            compare-index <=> MeasureUi.compare-index;
+            compare-active: MeasureUi.compare-active;
+            compare-mode <=> MeasureUi.compare-mode;
+            compare-channels: MeasureUi.compare-channels;
+            compare-channel <=> MeasureUi.compare-channel;
+            compare-a-title: MeasureUi.compare-a-title;
+            compare-b-title: MeasureUi.compare-b-title;
+            compare-score-delta: MeasureUi.compare-score-delta;
+            compare-deltas: MeasureUi.compare-deltas;
+            tf-speakers: MeasureUi.tf-speakers;
+            tf-speaker <=> MeasureUi.tf-speaker;
+            tf-normalize <=> MeasureUi.tf-normalize;
+            tf-gd-line <=> MeasureUi.tf-gd-line;
+            timing-notes: MeasureUi.timing-notes;
+            curves: MeasureUi.curves;
+            grid-commands: MeasureUi.grid-commands;
+            x-ticks: MeasureUi.x-ticks;
+            y-ticks: MeasureUi.y-ticks;
+            legend: MeasureUi.legend;
+            log-f-min: MeasureUi.log-f-min;
+            log-f-max: MeasureUi.log-f-max;
+            y-top: MeasureUi.y-top;
+            y-bottom: MeasureUi.y-bottom;
+            y-unit: MeasureUi.y-unit;
+            caption: MeasureUi.plot-caption;
+            heatmap: MeasureUi.heatmap;
+            show-heatmap: MeasureUi.show-heatmap;
+            delta-curves: MeasureUi.delta-curves;
+            delta-grid-commands: MeasureUi.delta-grid-commands;
+            delta-x-ticks: MeasureUi.delta-x-ticks;
+            delta-y-ticks: MeasureUi.delta-y-ticks;
+            delta-legend: MeasureUi.delta-legend;
+            delta-log-f-min: MeasureUi.delta-log-f-min;
+            delta-log-f-max: MeasureUi.delta-log-f-max;
+            delta-y-top: MeasureUi.delta-y-top;
+            delta-y-bottom: MeasureUi.delta-y-bottom;
+            delta-y-unit: MeasureUi.delta-y-unit;
+            delta-caption: MeasureUi.delta-plot-caption;
+            room-image: MeasureUi.room-image;
+            room-aspect: MeasureUi.room-aspect;
+            room-summary: MeasureUi.room-summary;
+            room-entered: MeasureUi.room-entered;
+            room-has-ceiling-slope: MeasureUi.room-has-ceiling-slope;
+            room-ceiling-badge: MeasureUi.room-ceiling-badge;
+            room-show-ceiling <=> MeasureUi.room-show-ceiling;
+            place-chips: MeasureUi.place-chips;
+            place-index <=> MeasureUi.place-index;
+            map-options: MeasureUi.map-options;
+            map-index <=> MeasureUi.map-index;
+            room-fit-label: MeasureUi.room-fit-label;
+            room-fit-kind: MeasureUi.room-fit-kind;
+            room-move-title: MeasureUi.room-move-title;
+            room-move-detail: MeasureUi.room-move-detail;
+            room-text: MeasureUi.room-text;
+            room-busy: MeasureUi.room-busy;
+            room-legend: MeasureUi.room-legend;
+            import-planner-room => { MeasureUi.import-planner-room(); root.request-focus(); }
+            open-room-planner => { MeasureUi.open-room-planner(); }
+            room-show-ceiling-toggled(s) => { MeasureUi.room-show-ceiling-toggled(s); }
+            room-clicked(x, y) => { MeasureUi.room-clicked(x, y); }
+            place-changed(i) => { MeasureUi.place-changed(i); }
+            map-changed(i) => { MeasureUi.map-changed(i); }
+            compare-selected(i) => { MeasureUi.compare-selected(i); root.request-focus(); }
+            swap-compare => { MeasureUi.swap-compare(); root.request-focus(); }
+            clear-compare => { MeasureUi.clear-compare(); root.request-focus(); }
+            view-changed => { MeasureUi.view-changed(); root.request-focus(); }
+        }
+      }
+    }
+}

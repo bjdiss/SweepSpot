@@ -12,7 +12,7 @@ use crate::preference::TargetCurve;
 use crate::response::Spectrum;
 use crate::score::{bass_low_edge_hz, bass_roughness, EqPlan};
 use crate::sub_config::{CrossoverFilterMode, SubTune};
-use crate::sum::{align_subs, Alignment, MemberCfg, Prepared, Xover};
+use crate::sum::{align_subs_calibrated, Alignment, MemberCfg, Prepared, Xover};
 use rustfft::num_complex::Complex64;
 use std::collections::BTreeMap;
 
@@ -145,16 +145,15 @@ impl MeasuredBassContext {
         )
     }
 
-    pub fn evaluate_with_config(
+    fn resolve_base_cfg(
         &self,
-        overrides: &[ComponentOverride],
+        fc: Option<f64>,
         use_aligned: bool,
         crossover_override: Option<Option<f64>>,
         crossover_mode: CrossoverFilterMode,
         manual_subs: &BTreeMap<usize, SubTune>,
-    ) -> BassBreakdown {
+    ) -> Vec<MemberCfg> {
         let n_comp = self.channels.len();
-        let fc = crossover_override.unwrap_or(self.opts.crossover_hz).filter(|_| self.has_subs);
         let base_xover: Vec<MemberCfg> = (0..n_comp)
             .map(|k| {
                 let xover = match (fc, self.is_sub[k], crossover_mode) {
@@ -166,38 +165,106 @@ impl MeasuredBassContext {
             })
             .collect();
 
-        let base_cfg: Vec<MemberCfg> = if use_aligned && self.has_subs && self.has_mains {
+        if use_aligned && self.has_subs && self.has_mains {
             let matches_default = (crossover_override.is_none()
                 || fc == self.opts.crossover_hz.filter(|_| self.has_subs))
                 && crossover_mode == self.opts.crossover_mode;
             if matches_default {
                 if let Some(a) = &self.default_alignment {
-                    a.cfg.clone()
+                    return a.cfg.clone();
+                }
+            }
+            let align_fc = fc.or(self.opts.align_crossover_hz).unwrap_or(80.0);
+            let pts: Vec<&Prepared> = self.takes.iter().map(|t| &t.prepared).collect();
+            let cals: Vec<Option<&Calibration>> = self.takes.iter().map(|t| t.calibration.as_ref()).collect();
+            return align_subs_calibrated(&pts, &cals, &base_xover, &self.is_sub, align_fc, &self.opts.target)
+                .map_or(base_xover, |a| a.cfg);
+        }
+
+        let mut cfg = base_xover;
+        for (k, &ch) in self.channels.iter().enumerate() {
+            if self.is_sub[k] {
+                if let Some(t) = manual_subs.get(&ch).map(|v| v.clamped()) {
+                    cfg[k].delay_ms = t.delay_ms;
+                    cfg[k].invert = t.invert;
+                    cfg[k].phase_deg = t.phase_deg;
+                    cfg[k].gain_db = t.gain_db;
+                }
+            }
+        }
+        cfg
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_components(
+        &self,
+        base_cfg: &[MemberCfg],
+        ovs: &[ComponentOverride],
+        active_count: usize,
+        band: (f64, f64),
+        coherent_sum_db: &[f64],
+        roughness_db: f64,
+        comp_d_by_pt: &[BTreeMap<usize, Vec<Vec<f64>>>],
+        cmp_sum_d_by_pt: &[BTreeMap<usize, Vec<Vec<f64>>>],
+        cmp_sum_b_by_pt: &[BTreeMap<usize, Vec<Vec<f64>>>],
+        phase_vs_rest: &[Vec<f64>],
+    ) -> Vec<BassComponent> {
+        let n_comp = self.channels.len();
+        let mut components = Vec::with_capacity(n_comp);
+        for k in 0..n_comp {
+            let (curve_db, _) = avg_by_pt(&comp_d_by_pt[k]);
+            let has_cmp = !cmp_sum_d_by_pt[k].is_empty();
+            let (compare_sum_db, impact_db, roughness_delta_db) = if has_cmp {
+                let (cmp_d, _) = avg_by_pt(&cmp_sum_d_by_pt[k]);
+                let (cmp_b, _) = avg_by_pt(&cmp_sum_b_by_pt[k]);
+                let cmp_rough = roughness_in_band(&self.bgrid, &cmp_b, band, self.opts.eq_plan);
+                let impact: Vec<f64> = if ovs[k].enabled {
+                    coherent_sum_db.iter().zip(&cmp_d).map(|(a, b)| a - b).collect()
                 } else {
-                    let align_fc = fc.or(self.opts.align_crossover_hz).unwrap_or(80.0);
-                    let pts: Vec<&Prepared> = self.takes.iter().map(|t| &t.prepared).collect();
-                    align_subs(&pts, &base_xover, &self.is_sub, align_fc, &self.opts.target)
-                        .map_or_else(|| base_xover.clone(), |a| a.cfg)
-                }
+                    cmp_d.iter().zip(coherent_sum_db).map(|(a, b)| a - b).collect()
+                };
+                let r_delta = if ovs[k].enabled { roughness_db - cmp_rough } else { cmp_rough - roughness_db };
+                (cmp_d, impact, Some(r_delta))
             } else {
-                let align_fc = fc.or(self.opts.align_crossover_hz).unwrap_or(80.0);
-                let pts: Vec<&Prepared> = self.takes.iter().map(|t| &t.prepared).collect();
-                align_subs(&pts, &base_xover, &self.is_sub, align_fc, &self.opts.target)
-                    .map_or_else(|| base_xover.clone(), |a| a.cfg)
-            }
-        } else {
-            let mut cfg = base_xover;
-            for (k, &ch) in self.channels.iter().enumerate() {
-                if self.is_sub[k] {
-                    if let Some(t) = manual_subs.get(&ch).map(|v| v.clamped()) {
-                        cfg[k].delay_ms = t.delay_ms;
-                        cfg[k].invert = t.invert;
-                        cfg[k].gain_db = t.gain_db;
-                    }
-                }
-            }
-            cfg
-        };
+                let nans = vec![f64::NAN; self.dgrid.len()];
+                (nans.clone(), nans, None)
+            };
+            let (worst_cancel, best_boost, verdict) =
+                summarize_impact(&self.dgrid, &impact_db, band, ovs[k].enabled, active_count, roughness_delta_db);
+            components.push(BassComponent {
+                id: self.channels[k],
+                label: self.labels[k].0.clone(),
+                short_label: self.labels[k].1.clone(),
+                is_sub: self.is_sub[k],
+                enabled: ovs[k].enabled,
+                overrides: ovs[k],
+                base_delay_ms: base_cfg[k].delay_ms,
+                base_gain_db: base_cfg[k].gain_db,
+                base_invert: base_cfg[k].invert,
+                curve_db,
+                compare_sum_db,
+                impact_db,
+                phase_vs_rest_deg: phase_vs_rest[k].clone(),
+                roughness_delta_db,
+                worst_cancel,
+                best_boost,
+                verdict,
+            });
+        }
+        components
+    }
+
+    pub fn evaluate_with_config(
+        &self,
+        overrides: &[ComponentOverride],
+        use_aligned: bool,
+        crossover_override: Option<Option<f64>>,
+        crossover_mode: CrossoverFilterMode,
+        manual_subs: &BTreeMap<usize, SubTune>,
+    ) -> BassBreakdown {
+        let n_comp = self.channels.len();
+        let fc = crossover_override.unwrap_or(self.opts.crossover_hz).filter(|_| self.has_subs);
+        let base_cfg = self.resolve_base_cfg(fc, use_aligned, crossover_override, crossover_mode, manual_subs);
 
         let ovs: Vec<ComponentOverride> = (0..n_comp).map(|k| overrides.get(k).copied().unwrap_or_default()).collect();
         let active_count = ovs.iter().filter(|o| o.enabled).count();
@@ -210,6 +277,7 @@ impl MeasuredBassContext {
                 gain_db: b.gain_db + o.gain_db,
                 delay_ms: b.delay_ms + o.delay_ms,
                 invert: b.invert ^ o.invert,
+                phase_deg: b.phase_deg,
                 xover: b.xover,
             })
             .collect();
@@ -228,7 +296,7 @@ impl MeasuredBassContext {
         let mut base_b_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
         let mut act_d_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
         let mut act_b_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
-        let mut pwr_d_all: Vec<Vec<f64>> = Vec::with_capacity(self.takes.len());
+        let mut pwr_d_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
         let mut comp_d_by_pt: Vec<BTreeMap<usize, Vec<Vec<f64>>>> = vec![BTreeMap::new(); n_comp];
         let mut cmp_sum_d_by_pt: Vec<BTreeMap<usize, Vec<Vec<f64>>>> = vec![BTreeMap::new(); n_comp];
         let mut cmp_sum_b_by_pt: Vec<BTreeMap<usize, Vec<Vec<f64>>>> = vec![BTreeMap::new(); n_comp];
@@ -284,7 +352,14 @@ impl MeasuredBassContext {
                     cal,
                 ));
                 act_b_by_pt.entry(t.point).or_default().push(smooth_power_on(&act_pow, lo, df, &self.bgrid, 6.0, cal));
-                pwr_d_all.push(smooth_power_on(&inc_pow, lo, df, &self.dgrid, self.opts.display_smoothing, cal));
+                pwr_d_by_pt.entry(t.point).or_default().push(smooth_power_on(
+                    &inc_pow,
+                    lo,
+                    df,
+                    &self.dgrid,
+                    self.opts.display_smoothing,
+                    cal,
+                ));
             }
 
             for k in 0..n_comp {
@@ -343,12 +418,6 @@ impl MeasuredBassContext {
             }
         }
 
-        let avg_by_pt = |map: &BTreeMap<usize, Vec<Vec<f64>>>| -> (Vec<f64>, Vec<Vec<f64>>) {
-            let pts: Vec<Vec<f64>> = map.values().map(|v| power_avg_slices(v)).collect();
-            let area = power_avg_slices(&pts);
-            (area, pts)
-        };
-
         let (baseline_sum_db, _) = avg_by_pt(&base_d_by_pt);
         let (baseline_bass, _) = avg_by_pt(&base_b_by_pt);
         let extension = extension_hz(&self.bgrid, &baseline_bass);
@@ -358,7 +427,7 @@ impl MeasuredBassContext {
         let (coherent_sum_db, spread_db, power_sum_db, interference_db, roughness_db) = if active_count > 0 {
             let (area_d, pts_d) = avg_by_pt(&act_d_by_pt);
             let (area_b, _) = avg_by_pt(&act_b_by_pt);
-            let pwr_d = power_avg_slices(&pwr_d_all);
+            let (pwr_d, _) = avg_by_pt(&pwr_d_by_pt);
             let interf: Vec<f64> = area_d.iter().zip(&pwr_d).map(|(c, p)| c - p).collect();
             let spread = (pts_d.len() >= 2).then(|| {
                 let lo =
@@ -379,50 +448,18 @@ impl MeasuredBassContext {
             summarize_interference(&self.dgrid, &interference_db, (band.0, band.1.min(200.0)));
 
         let target_db = Some(align_target_on_band(&self.dgrid, &baseline_sum_db, &self.opts.target, 150.0, 400.0));
-
-        let mut components = Vec::with_capacity(n_comp);
-        for k in 0..n_comp {
-            let (curve_db, _) = avg_by_pt(&comp_d_by_pt[k]);
-            let has_cmp = !cmp_sum_d_by_pt[k].is_empty();
-            let (compare_sum_db, impact_db, roughness_delta_db) = if has_cmp {
-                let (cmp_d, _) = avg_by_pt(&cmp_sum_d_by_pt[k]);
-                let (cmp_b, _) = avg_by_pt(&cmp_sum_b_by_pt[k]);
-                let cmp_rough = roughness_in_band(&self.bgrid, &cmp_b, band, self.opts.eq_plan);
-                let impact: Vec<f64> = if ovs[k].enabled {
-                    coherent_sum_db.iter().zip(&cmp_d).map(|(a, b)| a - b).collect()
-                } else {
-                    cmp_d.iter().zip(&coherent_sum_db).map(|(a, b)| a - b).collect()
-                };
-                let r_delta = if ovs[k].enabled { roughness_db - cmp_rough } else { cmp_rough - roughness_db };
-                (cmp_d, impact, Some(r_delta))
-            } else {
-                let nans = vec![f64::NAN; self.dgrid.len()];
-                (nans.clone(), nans, None)
-            };
-
-            let (worst_cancel, best_boost, verdict) =
-                summarize_impact(&self.dgrid, &impact_db, band, ovs[k].enabled, active_count, roughness_delta_db);
-
-            components.push(BassComponent {
-                id: self.channels[k],
-                label: self.labels[k].0.clone(),
-                short_label: self.labels[k].1.clone(),
-                is_sub: self.is_sub[k],
-                enabled: ovs[k].enabled,
-                overrides: ovs[k],
-                base_delay_ms: base_cfg[k].delay_ms,
-                base_gain_db: base_cfg[k].gain_db,
-                base_invert: base_cfg[k].invert,
-                curve_db,
-                compare_sum_db,
-                impact_db,
-                phase_vs_rest_deg: phase_vs_rest[k].clone(),
-                roughness_delta_db,
-                worst_cancel,
-                best_boost,
-                verdict,
-            });
-        }
+        let components = self.build_components(
+            &base_cfg,
+            &ovs,
+            active_count,
+            band,
+            &coherent_sum_db,
+            roughness_db,
+            &comp_d_by_pt,
+            &cmp_sum_d_by_pt,
+            &cmp_sum_b_by_pt,
+            &phase_vs_rest,
+        );
 
         BassBreakdown {
             source_label: self.source_label.clone(),
@@ -445,6 +482,12 @@ impl MeasuredBassContext {
             note: self.shared_sub_note.clone(),
         }
     }
+}
+
+fn avg_by_pt(map: &BTreeMap<usize, Vec<Vec<f64>>>) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let pts: Vec<Vec<f64>> = map.values().map(|v| power_avg_slices(v)).collect();
+    let area = power_avg_slices(&pts);
+    (area, pts)
 }
 
 fn power_avg_slices(curves: &[Vec<f64>]) -> Vec<f64> {

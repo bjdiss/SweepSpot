@@ -1,0 +1,320 @@
+// Interactive right-wall, back-wall, and corner resize handles plus live dimension pill.
+
+import { Theme, Tip } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { PlannerFmt } from "planner_utils.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+export component PlannerCanvasWallHandles inherits Rectangle {
+    callback request-focus();
+    in property <length> ppm;
+    in property <length> floor-x;
+    in property <length> floor-y;
+    in property <length> floor-w;
+    in property <length> floor-h;
+
+    // ---- Wall resize handles (right wall = width, back wall = length, bottom-right corner = both) ----
+    // On the main room's walls, or a bay's front pane (Planner.handle-*).
+
+    // Right wall grip (drag -> width).
+    right-wall-handle := Rectangle {
+        x: root.floor-x + Planner.handle-right-x * root.ppm - 3px;
+        y: root.floor-y + Planner.handle-right-y * root.ppm - 30px;
+        width: 18px;
+        height: 60px;
+
+        Rectangle {
+            x: 6px;
+            y: 12px;
+            width: 5px;
+            height: 36px;
+            border-radius: 2.5px;
+            background: CanvasState.resize-mode == 1 || rw-touch.has-hover ? Theme.accent : Theme.card;
+            border-width: 1px;
+            border-color: CanvasState.resize-mode == 1 || rw-touch.has-hover ? Theme.accent : Theme.muted;
+            drop-shadow-blur: CanvasState.resize-mode == 1 || rw-touch.has-hover ? 8px : 2px;
+            drop-shadow-color: CanvasState.resize-mode == 1 || rw-touch.has-hover ? Theme.accent.with-alpha(0.45) : #00000024;
+            animate background, border-color { duration: 110ms; }
+        }
+
+        rw-touch := TouchArea {
+            mouse-cursor: ew-resize;
+
+            changed has-hover => {
+                if (self.has-hover && CanvasState.resize-mode == 0) {
+                    Tip.text = "Drag to resize room width (snap 5 cm)";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.text == "Drag to resize room width (snap 5 cm)") {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    CanvasState.resize-mode = 1;
+                    CanvasState.resize-start-w = Planner.room-w;
+                    CanvasState.resize-start-l = Planner.room-l;
+                    CanvasState.resize-last-w = Planner.room-w;
+                    CanvasState.resize-last-l = Planner.room-l;
+                    CanvasState.resize-bay-w = Planner.room-w - (Planner.main-x1 - Planner.main-x0);
+                    CanvasState.resize-bay-l = Planner.room-l - (Planner.main-y1 - Planner.main-y0);
+                    CanvasState.resize-start-ppm = Math.max(1px, root.ppm);
+                    CanvasState.resize-start-px-x = right-wall-handle.x + self.mouse-x;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (CanvasState.resize-mode == 1) {
+                        CanvasState.resize-mode = 0;
+                        Planner.room-resize-done();
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && CanvasState.resize-mode == 1) {
+                    CanvasState.resize-cand-w = PlannerFmt.clamp(
+                        PlannerFmt.snap-resize(
+                            CanvasState.resize-start-w + (right-wall-handle.x + self.mouse-x - CanvasState.resize-start-px-x) / CanvasState.resize-start-ppm,
+                            Planner.imperial
+                        ),
+                        1.5 + CanvasState.resize-bay-w,
+                        15.0
+                    );
+                    if (CanvasState.resize-cand-w != CanvasState.resize-last-w) {
+                        CanvasState.resize-last-w = CanvasState.resize-cand-w;
+                        Planner.room-w = CanvasState.resize-cand-w;
+                        Planner.room-resized(CanvasState.resize-cand-w, Planner.room-l);
+                    }
+                }
+            }
+        }
+    }
+
+    // Back / bottom wall grip (drag -> length).
+    bottom-wall-handle := Rectangle {
+        x: root.floor-x + Planner.handle-back-x * root.ppm - 30px;
+        y: root.floor-y + Planner.handle-back-y * root.ppm - 3px;
+        width: 60px;
+        height: 18px;
+
+        Rectangle {
+            x: 12px;
+            y: 6px;
+            width: 36px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: CanvasState.resize-mode == 2 || bw-touch.has-hover ? Theme.accent : Theme.card;
+            border-width: 1px;
+            border-color: CanvasState.resize-mode == 2 || bw-touch.has-hover ? Theme.accent : Theme.muted;
+            drop-shadow-blur: CanvasState.resize-mode == 2 || bw-touch.has-hover ? 8px : 2px;
+            drop-shadow-color: CanvasState.resize-mode == 2 || bw-touch.has-hover ? Theme.accent.with-alpha(0.45) : #00000024;
+            animate background, border-color { duration: 110ms; }
+        }
+
+        bw-touch := TouchArea {
+            mouse-cursor: ns-resize;
+
+            changed has-hover => {
+                if (self.has-hover && CanvasState.resize-mode == 0) {
+                    Tip.text = "Drag to resize room length (snap 5 cm)";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.text == "Drag to resize room length (snap 5 cm)") {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    CanvasState.resize-mode = 2;
+                    CanvasState.resize-start-w = Planner.room-w;
+                    CanvasState.resize-start-l = Planner.room-l;
+                    CanvasState.resize-last-w = Planner.room-w;
+                    CanvasState.resize-last-l = Planner.room-l;
+                    CanvasState.resize-bay-w = Planner.room-w - (Planner.main-x1 - Planner.main-x0);
+                    CanvasState.resize-bay-l = Planner.room-l - (Planner.main-y1 - Planner.main-y0);
+                    CanvasState.resize-start-ppm = Math.max(1px, root.ppm);
+                    CanvasState.resize-start-px-y = bottom-wall-handle.y + self.mouse-y;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (CanvasState.resize-mode == 2) {
+                        CanvasState.resize-mode = 0;
+                        Planner.room-resize-done();
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && CanvasState.resize-mode == 2) {
+                    CanvasState.resize-cand-l = PlannerFmt.clamp(
+                        PlannerFmt.snap-resize(
+                            CanvasState.resize-start-l + (bottom-wall-handle.y + self.mouse-y - CanvasState.resize-start-px-y) / CanvasState.resize-start-ppm,
+                            Planner.imperial
+                        ),
+                        1.5 + CanvasState.resize-bay-l,
+                        15.0
+                    );
+                    if (CanvasState.resize-cand-l != CanvasState.resize-last-l) {
+                        CanvasState.resize-last-l = CanvasState.resize-cand-l;
+                        Planner.room-l = CanvasState.resize-cand-l;
+                        Planner.room-resized(Planner.room-w, CanvasState.resize-cand-l);
+                    }
+                }
+            }
+        }
+    }
+
+    // Bottom-right corner grip (drag -> width & length).
+    corner-handle := Rectangle {
+        x: root.floor-x + Planner.handle-corner-x * root.ppm - 3px;
+        y: root.floor-y + Planner.handle-corner-y * root.ppm - 3px;
+        width: 22px;
+        height: 22px;
+
+        Rectangle {
+            x: 3px;
+            y: 3px;
+            width: 14px;
+            height: 14px;
+            border-radius: 5px;
+            background: CanvasState.resize-mode == 3 || cw-touch.has-hover ? Theme.accent : Theme.card;
+            border-width: 1.2px;
+            border-color: CanvasState.resize-mode == 3 || cw-touch.has-hover ? Theme.accent : Theme.muted;
+            drop-shadow-blur: CanvasState.resize-mode == 3 || cw-touch.has-hover ? 8px : 2px;
+            drop-shadow-color: CanvasState.resize-mode == 3 || cw-touch.has-hover ? Theme.accent.with-alpha(0.45) : #00000024;
+            animate background, border-color { duration: 110ms; }
+
+            Path {
+                width: 8px;
+                height: 8px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                stroke: CanvasState.resize-mode == 3 || cw-touch.has-hover ? white : Theme.muted;
+                stroke-width: 1.6px;
+                stroke-line-cap: round;
+                commands: "M 8.5 2.5 L 2.5 8.5 M 8.5 6.2 L 6.2 8.5";
+            }
+        }
+
+        cw-touch := TouchArea {
+            mouse-cursor: nwse-resize;
+
+            changed has-hover => {
+                if (self.has-hover && CanvasState.resize-mode == 0) {
+                    Tip.text = "Drag corner to resize width and length";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.text == "Drag corner to resize width and length") {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    CanvasState.resize-mode = 3;
+                    CanvasState.resize-start-w = Planner.room-w;
+                    CanvasState.resize-start-l = Planner.room-l;
+                    CanvasState.resize-last-w = Planner.room-w;
+                    CanvasState.resize-last-l = Planner.room-l;
+                    CanvasState.resize-bay-w = Planner.room-w - (Planner.main-x1 - Planner.main-x0);
+                    CanvasState.resize-bay-l = Planner.room-l - (Planner.main-y1 - Planner.main-y0);
+                    CanvasState.resize-start-ppm = Math.max(1px, root.ppm);
+                    CanvasState.resize-start-px-x = corner-handle.x + self.mouse-x;
+                    CanvasState.resize-start-px-y = corner-handle.y + self.mouse-y;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (CanvasState.resize-mode == 3) {
+                        CanvasState.resize-mode = 0;
+                        Planner.room-resize-done();
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && CanvasState.resize-mode == 3) {
+                    CanvasState.resize-cand-w = PlannerFmt.clamp(
+                        PlannerFmt.snap-resize(
+                            CanvasState.resize-start-w + (corner-handle.x + self.mouse-x - CanvasState.resize-start-px-x) / CanvasState.resize-start-ppm,
+                            Planner.imperial
+                        ),
+                        1.5 + CanvasState.resize-bay-w,
+                        15.0
+                    );
+                    CanvasState.resize-cand-l = PlannerFmt.clamp(
+                        PlannerFmt.snap-resize(
+                            CanvasState.resize-start-l + (corner-handle.y + self.mouse-y - CanvasState.resize-start-px-y) / CanvasState.resize-start-ppm,
+                            Planner.imperial
+                        ),
+                        1.5 + CanvasState.resize-bay-l,
+                        15.0
+                    );
+                    if (CanvasState.resize-cand-w != CanvasState.resize-last-w || CanvasState.resize-cand-l != CanvasState.resize-last-l) {
+                        CanvasState.resize-last-w = CanvasState.resize-cand-w;
+                        CanvasState.resize-last-l = CanvasState.resize-cand-l;
+                        Planner.room-w = CanvasState.resize-cand-w;
+                        Planner.room-l = CanvasState.resize-cand-l;
+                        Planner.room-resized(CanvasState.resize-cand-w, CanvasState.resize-cand-l);
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Floating live dimension pill while dragging a wall or cutout ----
+    if CanvasState.resize-mode > 0: Rectangle {
+        property <string> unit: Planner.imperial ? "" : " m";
+        property <string> dim-text: CanvasState.resize-mode == 1
+            ? Planner.room-w-text + self.unit
+            : CanvasState.resize-mode == 2
+            ? Planner.room-l-text + self.unit
+            : CanvasState.resize-mode == 3
+            ? Planner.room-w-text + self.unit + " × " + Planner.room-l-text + self.unit
+            : CanvasState.resize-mode == 7
+            ? "Notch offset " + Planner.cut-offset-text + self.unit
+            : (Planner.shape-kind == 1 ? "Cutout " : "Notch ")
+                + Planner.cut-w-text + self.unit + " × " + Planner.cut-l-text + self.unit;
+        width: rdim-lbl.preferred-width + 16px;
+        height: 24px;
+        x: PlannerFmt.clamp(
+            (CanvasState.resize-mode == 2
+                ? root.floor-x + root.floor-w / 2 - self.width / 2
+                : root.floor-x + root.floor-w + 18px) / 1px,
+            10,
+            Math.max(10, (root.width - self.width - 10px) / 1px)
+        ) * 1px;
+        y: PlannerFmt.clamp(
+            (CanvasState.resize-mode == 1
+                ? root.floor-y + root.floor-h / 2 - self.height / 2
+                : root.floor-y + root.floor-h + 18px) / 1px,
+            10,
+            Math.max(10, (root.height - self.height - 10px) / 1px)
+        ) * 1px;
+        border-radius: 12px;
+        background: Theme.accent-fill;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: Theme.accent-fill.with-alpha(0.45);
+
+        rdim-lbl := Text {
+            text: parent.dim-text;
+            font-size: 11.5px;
+            font-weight: 750;
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+}

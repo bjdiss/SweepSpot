@@ -1,156 +1,10 @@
-// Reusable subwoofer integration controls shared across Room planner, Measure, and Bass graphs:
-// - SubCrossoverControl: Auto / preset / custom Hz crossover + LR24 HP+LP vs Mains full-range filter
-// - SubTunePanel: per-subwoofer Delay (±15 ms), Polarity (0°/180°), Gain (±12 dB), Auto/Manual badge & AVR/phase readout
-// - SubSummaryRow: compact clickable subwoofer status row for lists/rails
+// Reusable subwoofer tuning & summary controls shared across Room planner, Measure, and Bass graphs.
 
 import { Slider } from "std-widgets.slint";
 import { Theme, Segmented, GhostButton, InfoTip, TipArea, ElideText } from "widgets.slint";
+import { SubCrossoverControl, SubModePill, SubStepBtn } from "sub_crossover.slint";
 
-component ModePill inherits Rectangle {
-    in property <string> text;
-    in property <string> tip;
-    in property <bool> checked;
-    in property <bool> enabled: true;
-    in property <color> active-color: Theme.accent;
-    callback clicked();
-
-    height: 24px;
-    width: row.preferred-width;
-    border-radius: 6px;
-    background: root.checked
-        ? root.active-color.with-alpha(Theme.dark ? 0.22 : 0.14)
-        : (touch.has-hover && root.enabled ? Theme.card-hover : Theme.sunken);
-    border-width: 1px;
-    border-color: root.checked ? root.active-color.with-alpha(0.65) : Theme.line;
-    opacity: root.enabled ? 1.0 : 0.5;
-    animate background, border-color { duration: 110ms; }
-
-    row := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 4px;
-        alignment: center;
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 5px;
-                height: 5px;
-                border-radius: 2.5px;
-                background: root.checked ? root.active-color : Theme.faint;
-            }
-        }
-        Text {
-            text: root.text;
-            font-size: 10.5px;
-            font-weight: root.checked ? 700 : 550;
-            color: root.checked ? Theme.text : Theme.muted;
-            vertical-alignment: center;
-        }
-    }
-
-    touch := TipArea {
-        tip: root.tip;
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.clicked(); }
-    }
-}
-
-component StepBtn inherits Rectangle {
-    in property <string> text;
-    in property <string> tip;
-    in property <bool> enabled: true;
-    callback clicked();
-
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    background: !root.enabled
-        ? Theme.sunken.with-alpha(0.5)
-        : touch.pressed ? Theme.line-strong
-        : touch.has-hover ? Theme.card-hover : Theme.card;
-    border-width: 1px;
-    border-color: root.enabled && touch.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line-strong;
-    opacity: root.enabled ? 1.0 : 0.45;
-    animate background, border-color { duration: 100ms; }
-
-    Text {
-        text: root.text;
-        font-size: 12.5px;
-        font-weight: 700;
-        color: Theme.text;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    touch := TipArea {
-        tip: root.tip;
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.clicked(); }
-    }
-}
-
-component HzInputBox inherits Rectangle {
-    in property <int> freq-hz: 80;
-    in property <bool> disabled: false;
-    callback entered(string);
-
-    private property <bool> dirty: false;
-    horizontal-stretch: 1;
-    height: 24px;
-    border-radius: 6px;
-    background: edit.has-focus ? Theme.card : Theme.sunken;
-    border-width: 1px;
-    border-color: edit.has-focus ? Theme.accent : Theme.line-strong;
-    animate background, border-color { duration: 110ms; }
-
-    changed freq-hz => {
-        if (!edit.has-focus) {
-            edit.text = "" + root.freq-hz;
-        }
-    }
-    init => { edit.text = "" + root.freq-hz; }
-
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 7px;
-        spacing: 3px;
-        edit := TextInput {
-            horizontal-stretch: 1;
-            font-size: 11.5px;
-            font-weight: 650;
-            color: Theme.text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            single-line: true;
-            read-only: root.disabled;
-            selection-background-color: Theme.accent.with-alpha(0.35);
-            edited => { root.dirty = true; }
-            accepted => {
-                root.dirty = false;
-                self.clear-focus();
-                root.entered(self.text);
-                self.text = "" + root.freq-hz;
-            }
-            changed has-focus => {
-                if (!self.has-focus) {
-                    if (root.dirty) {
-                        root.dirty = false;
-                        root.entered(self.text);
-                    }
-                    self.text = "" + root.freq-hz;
-                }
-            }
-        }
-        Text {
-            text: "Hz";
-            font-size: 10px;
-            color: Theme.faint;
-            vertical-alignment: center;
-        }
-    }
-}
+export { SubCrossoverControl }
 
 component PhaseInputBox inherits Rectangle {
     in property <int> phase-deg: 0;
@@ -214,154 +68,12 @@ component PhaseInputBox inherits Rectangle {
     }
 }
 
-export component SubCrossoverControl inherits VerticalLayout {
-    in property <bool> show-in-chain: false;
-    in property <bool> in-chain: false;
-    in property <bool> auto-enabled: false;
-    in property <int> freq-hz: 80;
-    in property <int> effective-hz: 80;
-    in property <int> filter-mode: 0;
-    in property <bool> disabled: false;
-
-    callback set-in-chain(bool);
-    callback set-auto(bool);
-    callback set-freq-hz(int);
-    callback freq-text-entered(string);
-    callback set-filter-mode(int);
-
-    spacing: 6px;
-
-    // Header row: Crossover + InfoTip + In chain (optional) + Auto pill.
-    HorizontalLayout {
-        spacing: 5px;
-        Text {
-            text: "Crossover";
-            font-size: 11.5px;
-            font-weight: 600;
-            color: Theme.text;
-            vertical-alignment: center;
-        }
-        VerticalLayout {
-            alignment: center;
-            InfoTip {
-                text: "Frequency where the subwoofer hands over to the main speakers (30–200 Hz).\n\n• Auto: tests 50–120 Hz and picks the smoothest integration.\n• Preset chips or custom Hz: type any frequency or step by 5 Hz.\n• Filter mode: LR24 HP+LP (AVR/DSP) high-passes the mains; Mains full-range leaves mains unfiltered and only low-passes the sub.";
-            }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        if root.show-in-chain: ModePill {
-            text: "In chain";
-            checked: root.in-chain;
-            enabled: !root.disabled;
-            active-color: Theme.amber;
-            tip: "Hardware crossover is already active in your measurement path (do not apply a virtual crossover).";
-            clicked => { root.set-in-chain(!root.in-chain); }
-        }
-        ModePill {
-            text: root.auto-enabled && !root.in-chain ? "Auto · " + root.effective-hz + " Hz" : "Auto";
-            checked: root.auto-enabled && !root.in-chain;
-            enabled: !root.disabled;
-            active-color: Theme.green;
-            tip: "Automatically pick the optimal crossover frequency (50–120 Hz) together with subwoofer alignment.";
-            clicked => { root.set-auto(!(root.auto-enabled && !root.in-chain)); }
-        }
-    }
-
-    // Crossover frequency controls stay in place (never auto-collapse on Auto / In chain) so rows below never jump.
-    VerticalLayout {
-        spacing: 5px;
-        opacity: root.in-chain ? 0.42 : root.auto-enabled ? 0.72 : 1.0;
-
-        HorizontalLayout {
-            spacing: 5px;
-            StepBtn {
-                text: "−";
-                enabled: !root.disabled && !root.in-chain && (root.auto-enabled ? root.effective-hz : root.freq-hz) > 30;
-                tip: root.in-chain
-                    ? "Hardware crossover is active (In chain)"
-                    : "Lower crossover by 5 Hz" + (root.auto-enabled ? " (switches from Auto to Manual)" : "");
-                clicked => {
-                    let cur = root.auto-enabled ? root.effective-hz : root.freq-hz;
-                    root.set-freq-hz(Math.max(30, cur - 5));
-                }
-            }
-            HzInputBox {
-                freq-hz: root.auto-enabled ? root.effective-hz : root.freq-hz;
-                disabled: root.disabled || root.in-chain;
-                entered(t) => { root.freq-text-entered(t); }
-            }
-            StepBtn {
-                text: "+";
-                enabled: !root.disabled && !root.in-chain && (root.auto-enabled ? root.effective-hz : root.freq-hz) < 200;
-                tip: root.in-chain
-                    ? "Hardware crossover is active (In chain)"
-                    : "Raise crossover by 5 Hz" + (root.auto-enabled ? " (switches from Auto to Manual)" : "");
-                clicked => {
-                    let cur = root.auto-enabled ? root.effective-hz : root.freq-hz;
-                    root.set-freq-hz(Math.min(200, cur + 5));
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 4px;
-            for f in [60, 80, 100, 120]: Rectangle {
-                horizontal-stretch: 1;
-                height: 21px;
-                border-radius: 5px;
-                property <int> shown-hz: root.auto-enabled ? root.effective-hz : root.freq-hz;
-                property <bool> is-cur: !root.in-chain && self.shown-hz == f;
-                background: self.is-cur
-                    ? Theme.accent.with-alpha(Theme.dark ? 0.24 : 0.14)
-                    : (chip-t.has-hover && !root.disabled && !root.in-chain ? Theme.card-hover : Theme.sunken);
-                border-width: 1px;
-                border-color: self.is-cur ? Theme.accent.with-alpha(0.65) : Theme.line;
-                Text {
-                    text: f + " Hz";
-                    font-size: 10px;
-                    font-weight: parent.is-cur ? 750 : 550;
-                    color: parent.is-cur ? Theme.accent : Theme.muted;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                chip-t := TipArea {
-                    tip: root.in-chain
-                        ? "Hardware crossover is active (In chain)"
-                        : "Set crossover to " + f + " Hz" + (root.auto-enabled ? " (switches to Manual)" : "");
-                    enabled: !root.disabled && !root.in-chain;
-                    mouse-cursor: (root.disabled || root.in-chain) ? default : pointer;
-                    clicked => { root.set-freq-hz(f); }
-                }
-            }
-        }
-    }
-
-    // Filter topology stays in place (dimmed when hardware In-chain is active).
-    Rectangle {
-        height: 24px;
-        opacity: root.in-chain ? 0.42 : 1.0;
-        Segmented {
-            width: parent.width;
-            height: 24px;
-            small: true;
-            items: ["LR24 HP+LP", "Mains full-range"];
-            tips: [
-                "4th-order Linkwitz–Riley (24 dB/oct) high-pass on mains and low-pass on subwoofer (standard AVR / DSP bass management).",
-                "Main speakers play full-range (no high-pass filter) while the subwoofer uses a 24 dB/oct low-pass (typical stereo hi-fi amp + sub)."
-            ];
-            current: root.filter-mode;
-            changed(i) => {
-                if (!root.disabled && !root.in-chain) {
-                    root.set-filter-mode(i);
-                }
-            }
-        }
-    }
-}
-
 export component SubTunePanel inherits Rectangle {
     in property <string> label: "Subwoofer";
     in property <color> dot-color: #8b5cf6;
+    in property <bool> is-sub: true;
     in property <bool> is-auto: true;
+    in property <bool> show-mode-badge: true;
     in property <bool> show-auto-btn: true;
     in property <bool> show-delay-toggle: false;
     in-out property <bool> delay-enabled: true;
@@ -386,17 +98,26 @@ export component SubTunePanel inherits Rectangle {
     callback auto-clicked();
     callback reset-clicked();
 
+    property <string> noun: root.is-sub ? "subwoofer" : "speaker";
+    property <bool> has-manual-tweak: !root.is-auto && (root.is-sub
+        || Math.abs(root.delay-ms) > 0.01 || Math.abs(root.gain-db) > 0.01 || root.invert);
+
+    changed delay-ms => { delay-slider.value = root.delay-ms; }
+    changed gain-db => { gain-slider.value = root.gain-db; }
+
     height: col.preferred-height;
     border-radius: 8px;
     background: Theme.sunken;
     border-width: 1px;
-    border-color: root.is-auto ? Theme.line : Theme.amber.with-alpha(0.45);
+    border-color: !root.is-sub
+        ? (self.has-manual-tweak ? Theme.accent.with-alpha(0.45) : Theme.line)
+        : (root.is-auto ? Theme.line : Theme.amber.with-alpha(0.45));
 
     col := VerticalLayout {
         padding: 9px;
         spacing: 7px;
 
-        // Header: dot + sub name + AUTO/MANUAL badge + Auto / Reset actions.
+        // Header: dot + name + mode badge + Auto / Reset actions.
         HorizontalLayout {
             spacing: 6px;
             VerticalLayout {
@@ -418,37 +139,40 @@ export component SubTunePanel inherits Rectangle {
                     text-color: Theme.text;
                 }
             }
-            VerticalLayout {
+            if root.show-mode-badge: VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    height: 17px;
+                    property <color> badge-tint: !root.is-sub
+                        ? Theme.accent
+                        : (root.is-auto ? Theme.green : Theme.amber);
+                    height: 18px;
                     width: mode-lbl.preferred-width + 10px;
                     border-radius: 5px;
-                    background: (root.is-auto ? Theme.green : Theme.amber).with-alpha(Theme.dark ? 0.20 : 0.14);
+                    background: self.badge-tint.with-alpha(Theme.dark ? 0.20 : 0.14);
                     mode-lbl := Text {
-                        text: root.is-auto ? "AUTO" : "MANUAL";
-                        font-size: 9px;
+                        text: !root.is-sub ? "PREVIEW" : (root.is-auto ? "AUTO" : "MANUAL");
+                        font-size: 9.5px;
                         font-weight: 800;
                         letter-spacing: 0.4px;
-                        color: root.is-auto ? Theme.green : Theme.amber;
+                        color: parent.badge-tint;
                         vertical-alignment: center;
                     }
                 }
             }
-            if !root.is-auto && root.show-auto-btn: VerticalLayout {
+            if root.is-sub && !root.is-auto && root.show-auto-btn: VerticalLayout {
                 alignment: center;
                 GhostButton {
                     text: "Auto";
-                    tip: "Re-run automatic subwoofer delay, polarity, and gain optimization";
+                    tip: "Re-run automatic subwoofer delay, phase, and gain optimization";
                     tint: Theme.green;
                     clicked => { root.auto-clicked(); }
                 }
             }
-            if !root.is-auto: VerticalLayout {
+            if root.has-manual-tweak: VerticalLayout {
                 alignment: center;
                 GhostButton {
                     text: "Reset";
-                    tip: "Reset delay, polarity, and level to 0";
+                    tip: "Reset delay, phase, and level to 0";
                     tint: Theme.muted;
                     clicked => { root.reset-clicked(); }
                 }
@@ -462,31 +186,29 @@ export component SubTunePanel inherits Rectangle {
                 spacing: 4px;
                 Text {
                     text: "Delay";
-                    font-size: 10.5px;
+                    font-size: 11px;
                     color: root.delay-enabled ? Theme.muted : Theme.faint;
                     vertical-alignment: center;
                 }
-                if root.show-delay-toggle: ModePill {
+                if root.show-delay-toggle: SubModePill {
                     height: 20px;
                     text: root.delay-enabled ? "On" : "Off";
                     checked: root.delay-enabled;
                     active-color: Theme.accent;
                     tip: root.delay-enabled
-                        ? "Delay / AVR distance is active. Turn off if your subwoofer has no delay control (Auto-align will optimize phase & level instead)."
+                        ? "Delay / AVR distance is active. Turn off if your subwoofer has no delay control."
                         : "Delay disabled (0 ms). Turn on if your subwoofer or AVR supports delay / distance.";
                     clicked => {
-                        root.delay-enabled = !root.delay-enabled;
-                        root.delay-enabled-toggled(root.delay-enabled);
+                        root.delay-enabled-toggled(!root.delay-enabled);
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                StepBtn {
+                SubStepBtn {
                     text: "−";
                     enabled: root.delay-enabled && root.delay-ms > -15.0;
-                    tip: "Decrease subwoofer delay by 0.25 ms";
+                    tip: "Decrease " + root.noun + " delay by 0.25 ms";
                     clicked => {
                         let next = Math.max(-15.0, Math.round((root.delay-ms - 0.25) * 4) / 4);
-                        root.delay-ms = next;
                         root.delay-changed(next);
                     }
                 }
@@ -495,24 +217,23 @@ export component SubTunePanel inherits Rectangle {
                     text: root.delay-enabled
                         ? ((root.delay-ms > 0.005 ? "+" : "") + (Math.round(root.delay-ms * 100) / 100) + " ms")
                         : "Off";
-                    font-size: 10.5px;
+                    font-size: 11px;
                     font-weight: 700;
                     color: root.delay-enabled ? Theme.text : Theme.faint;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                StepBtn {
+                SubStepBtn {
                     text: "+";
                     enabled: root.delay-enabled && root.delay-ms < 15.0;
-                    tip: "Increase subwoofer delay by 0.25 ms";
+                    tip: "Increase " + root.noun + " delay by 0.25 ms";
                     clicked => {
                         let next = Math.min(15.0, Math.round((root.delay-ms + 0.25) * 4) / 4);
-                        root.delay-ms = next;
                         root.delay-changed(next);
                     }
                 }
             }
-            Slider {
+            delay-slider := Slider {
                 minimum: -15;
                 maximum: 15;
                 step: 0.25;
@@ -549,7 +270,7 @@ export component SubTunePanel inherits Rectangle {
                 spacing: 5px;
                 Text {
                     text: root.hardware-readout;
-                    font-size: 10px;
+                    font-size: 10.5px;
                     font-weight: 600;
                     color: Theme.muted;
                     wrap: word-wrap;
@@ -559,65 +280,65 @@ export component SubTunePanel inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     InfoTip {
-                        text: "Hardware translation for this delay:\n• AVR distance: positive delay (+ms) delays the sub, which on most AV receivers means entering a SHORTER subwoofer distance; negative delay (−ms) means entering a LONGER distance.\n• DSP delay (when shown): total delay relative to the main speakers including geometric distance alignment (for standalone DSPs without AVR distance settings).\n• Phase @ crossover: equivalent phase shift at the active crossover frequency.\n\nNote: Room planner assumes 0 ms internal sub DSP latency and idealized filters — verify final timing with Measure mode.";
+                        text: "Hardware translation for this delay:\n• AVR distance: positive delay (+ms) means entering a SHORTER subwoofer distance; negative delay (−ms) means a LONGER distance.\n• DSP delay (when shown): total delay relative to mains including geometric alignment.\n• Phase @ crossover: equivalent phase shift at the active crossover frequency.";
                     }
                 }
             }
         }
 
-        // Polarity (legacy 0° / 180° segmented for Measure / Bass graphs) — fills remaining width cleanly.
+        // Polarity (0° / 180° segmented for Measure / main preview tweaks).
         if !root.use-continuous-phase: HorizontalLayout {
             spacing: 6px;
             Text {
                 text: "Polarity";
-                font-size: 10.5px;
+                font-size: 11px;
                 color: Theme.muted;
                 vertical-alignment: center;
             }
             Segmented {
                 horizontal-stretch: 1;
                 small: true;
+                controlled: true;
                 height: 22px;
                 items: ["0°", "180° Invert"];
                 tips: [
-                    "Normal subwoofer polarity (0°)",
-                    "Inverted subwoofer polarity (180° phase flip)"
+                    "Normal " + root.noun + " polarity (0°)",
+                    "Inverted " + root.noun + " polarity (180° phase flip)"
                 ];
                 current: root.invert ? 1 : 0;
                 changed(i) => {
-                    root.invert = (i == 1);
-                    root.invert-toggled(root.invert);
+                    root.invert-toggled(i == 1);
                 }
             }
         }
 
-        // Continuous Phase control (0°–360° slider + numeric text input + 0°/180° quick chips).
+        // Continuous Phase control (0°–360° slider + numeric input + 0°/180° quick chips).
         if root.use-continuous-phase: VerticalLayout {
+            property <float> synced-phase: root.phase-deg;
+            changed synced-phase => { phase-slider.value = self.synced-phase; }
             spacing: 2px;
             HorizontalLayout {
                 spacing: 4px;
                 Text {
                     text: "Phase";
-                    font-size: 10.5px;
+                    font-size: 11px;
                     color: Theme.muted;
                     vertical-alignment: center;
                 }
                 Rectangle { horizontal-stretch: 1; }
-                StepBtn {
+                SubStepBtn {
                     width: 28px;
                     text: "0°";
                     tip: "Set phase to 0° (normal polarity)";
                     clicked => {
-                        root.phase-deg = 0;
                         root.phase-changed(0);
                     }
                 }
-                StepBtn {
+                SubStepBtn {
                     width: 34px;
                     text: "180°";
                     tip: "Set phase to 180° (inverted polarity)";
                     clicked => {
-                        root.phase-deg = 180;
                         root.phase-changed(180);
                     }
                 }
@@ -626,7 +347,7 @@ export component SubTunePanel inherits Rectangle {
                     entered(t) => { root.phase-text-entered(t); }
                 }
             }
-            Slider {
+            phase-slider := Slider {
                 minimum: 0;
                 maximum: 360;
                 step: 1;
@@ -654,42 +375,40 @@ export component SubTunePanel inherits Rectangle {
                 spacing: 4px;
                 Text {
                     text: "Level";
-                    font-size: 10.5px;
+                    font-size: 11px;
                     color: Theme.muted;
                     vertical-alignment: center;
                 }
                 Rectangle { horizontal-stretch: 1; }
-                StepBtn {
+                SubStepBtn {
                     text: "−";
                     enabled: root.gain-db > -12.0;
-                    tip: "Lower subwoofer level by 0.5 dB";
+                    tip: "Lower " + root.noun + " level by 0.5 dB";
                     clicked => {
                         let next = Math.max(-12.0, Math.round((root.gain-db - 0.5) * 2) / 2);
-                        root.gain-db = next;
                         root.gain-changed(next);
                     }
                 }
                 Text {
                     min-width: 50px;
                     text: (root.gain-db > 0.05 ? "+" : "") + (Math.round(root.gain-db * 10) / 10) + " dB";
-                    font-size: 10.5px;
+                    font-size: 11px;
                     font-weight: 700;
                     color: Theme.text;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                StepBtn {
+                SubStepBtn {
                     text: "+";
                     enabled: root.gain-db < 12.0;
-                    tip: "Raise subwoofer level by 0.5 dB";
+                    tip: "Raise " + root.noun + " level by 0.5 dB";
                     clicked => {
                         let next = Math.min(12.0, Math.round((root.gain-db + 0.5) * 2) / 2);
-                        root.gain-db = next;
                         root.gain-changed(next);
                     }
                 }
             }
-            Slider {
+            gain-slider := Slider {
                 minimum: -12;
                 maximum: 12;
                 step: 0.5;
@@ -712,7 +431,7 @@ export component SubTunePanel inherits Rectangle {
 
         if root.extra-note != "": Text {
             text: root.extra-note;
-            font-size: 10px;
+            font-size: 10.5px;
             color: Theme.faint;
             wrap: word-wrap;
         }
@@ -769,7 +488,7 @@ export component SubSummaryRow inherits Rectangle {
     touch := TipArea {
         tip: root.label
             + (root.summary != "" ? " — " + root.summary : "")
-            + "\nClick to select on the plan and adjust delay, polarity, and level.";
+            + "\nClick to select on the plan and adjust delay, phase, and level.";
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }

@@ -41,10 +41,10 @@ pub(crate) fn band_weight(f: f64, lo: f64, hi: f64, nyquist: f64) -> f64 {
     }
 }
 
-/// Deconvolve `recording` by `stimulus`. Returns an impulse-response-like signal of the same
-/// length as `recording`, where index `i` means "the stimulus started `i` samples into the
-/// recording". Harmonic-distortion products land *before* each main impulse.
-pub fn deconvolve(recording: &[f64], stimulus: &[f64], fs: f64, band: (f64, f64)) -> Vec<f64> {
+/// Circular regularized deconvolution returning the full length-`N` power-of-two buffer
+/// (`N >= recording.len() + stimulus.len()`). Negative lags `-m` live at `N - m`, letting
+/// harmonic-distortion analysis recover negative-time Farina harmonics before sample 0.
+pub(crate) fn deconvolve_circular(recording: &[f64], stimulus: &[f64], fs: f64, band: (f64, f64)) -> Vec<f64> {
     if recording.is_empty() || stimulus.is_empty() {
         return vec![0.0; recording.len()];
     }
@@ -59,7 +59,14 @@ pub fn deconvolve(recording: &[f64], stimulus: &[f64], fs: f64, band: (f64, f64)
         let eps = max_p * (IN_BAND_REG * w + OUT_BAND_REG * (1.0 - w));
         *yk = *yk * xk.conj() / (xk.norm_sqr() + eps);
     }
-    let mut h = irfft(y, n);
+    irfft(y, n)
+}
+
+/// Deconvolve `recording` by `stimulus`. Returns an impulse-response-like signal of the same
+/// length as `recording`, where index `i` means "the stimulus started `i` samples into the
+/// recording". Harmonic-distortion products land *before* each main impulse.
+pub fn deconvolve(recording: &[f64], stimulus: &[f64], fs: f64, band: (f64, f64)) -> Vec<f64> {
+    let mut h = deconvolve_circular(recording, stimulus, fs, band);
     h.truncate(recording.len());
     h
 }

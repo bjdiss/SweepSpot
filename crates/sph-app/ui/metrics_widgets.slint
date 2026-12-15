@@ -1,0 +1,282 @@
+// Metric visualization widgets: Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter.
+
+import { Theme, TipArea, ElideText, InfoTip } from "theme.slint";
+
+export component Crown inherits Path {
+    in property <color> tint: Theme.gold;
+    width: 16px;
+    height: 16px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: root.tint;
+    commands: "M 2.5 8 L 7.5 12.5 L 12 4 L 16.5 12.5 L 21.5 8 L 19.5 18.5 L 4.5 18.5 Z M 4.5 20 L 19.5 20 L 19.5 22 L 4.5 22 Z";
+}
+
+// ▲ +5 / ▼ −3 / = 0, coloured.
+export component Delta inherits HorizontalLayout {
+    in property <float> value;
+    in property <bool> large;
+    in property <string> suffix;
+    in property <bool> arrow-only;
+    property <bool> up: root.value >= 0.5;
+    property <bool> down: root.value <= -0.5;
+    property <color> tint: self.up ? Theme.green : self.down ? Theme.red : Theme.muted;
+    spacing: 3px;
+    alignment: start;
+    horizontal-stretch: 0;
+    VerticalLayout {
+        alignment: center;
+        if root.up || root.down: Path {
+            width: root.large ? 9px : 7px;
+            height: root.large ? 9px : 7px;
+            viewbox-width: 8;
+            viewbox-height: 8;
+            fill: root.tint;
+            commands: root.up ? "M 0 7.5 L 4 0.5 L 8 7.5 Z" : "M 0 0.5 L 8 0.5 L 4 7.5 Z";
+        }
+    }
+    if !root.arrow-only: Text {
+        text: (root.up ? "+" : root.down ? "−" : "±") + Math.round(Math.abs(root.value)) + root.suffix;
+        font-size: root.large ? 13px : 11px;
+        font-weight: 700;
+        color: root.tint;
+        vertical-alignment: center;
+    }
+}
+
+// Circular 0–100 gauge.
+export component ScoreRing inherits Rectangle {
+    in property <float> value;
+    in property <length> size: 96px;
+    in property <length> thickness: 9px;
+    in property <string> caption;
+    in property <bool> empty;
+    property <float> shown: root.empty ? 0 : Math.max(0, Math.min(100, root.value));
+    animate shown { duration: 650ms; easing: ease-out; }
+    property <float> frac: Math.min(0.9999, root.shown / 100);
+    property <color> tint: Theme.score-color(root.value);
+    width: root.size;
+    height: root.size;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.line-strong;
+        stroke-width: root.thickness;
+        commands: "M 50 7 A 43 43 0 1 1 49.99 7";
+    }
+    if root.frac > 0.001: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.tint;
+        stroke-width: root.thickness;
+        stroke-line-cap: round;
+        commands: "M 50 7 A 43 43 0 " + (root.frac > 0.5 ? "1" : "0") + " 1 " + (50 + 43 * Math.sin(root.frac * 360deg)) + " " + (50 - 43 * Math.cos(root.frac * 360deg));
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 0px;
+        Text {
+            text: root.empty ? "–" : "" + Math.round(root.shown);
+            font-size: root.size * 0.32;
+            font-weight: 750;
+            color: root.empty ? Theme.faint : Theme.text;
+            horizontal-alignment: center;
+        }
+        if root.caption != "": Text {
+            text: root.caption;
+            font-size: Math.max(9.5px, root.size * 0.105);
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// One labelled 0..1 bar of the score breakdown.
+export component ScoreBar inherits VerticalLayout {
+    in property <string> label;
+    in property <float> value; // 0..1
+    in property <bool> available: true;
+    in property <string> detail;
+    in property <string> tip;
+    in property <float> weight; // %
+    in property <bool> compact;
+    property <float> shown: root.available ? root.value : 0;
+    animate shown { duration: 500ms; easing: ease-out; }
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 6px;
+        ElideText {
+            text: root.label;
+            tip: root.tip != "" ? root.label + ": " + root.tip : root.label;
+            font-size: root.compact ? 11px : 12px;
+            font-weight: 600;
+            text-color: Theme.text;
+        }
+        if root.tip != "": VerticalLayout {
+            alignment: center;
+            InfoTip { text: root.tip; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.weight > 0 && !root.compact: Text {
+            text: Math.round(root.weight) + "%";
+            font-size: 10.5px;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.available ? "" + Math.round(root.value * 100) : "n/a";
+            font-size: root.compact ? 11px : 12px;
+            font-weight: 700;
+            color: root.available ? Theme.score-color(root.value * 100) : Theme.faint;
+            vertical-alignment: center;
+            min-width: 22px;
+            horizontal-alignment: right;
+        }
+    }
+    Rectangle {
+        height: root.compact ? 5px : 6px;
+        border-radius: self.height / 2;
+        background: Theme.line;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown;
+            border-radius: parent.border-radius;
+            background: root.available ? Theme.score-color(root.value * 100) : transparent;
+        }
+    }
+    if root.detail != "": ElideText {
+        text: root.detail;
+        font-size: 11px;
+        text-color: Theme.muted;
+    }
+}
+
+// Tagged hint line ("DIP", "PEAK", ...).
+export component HintLine inherits HorizontalLayout {
+    in property <int> kind; // 0 dip, 1 peak, 2 reflection, 3 bass level, 4 noise, 5 info, 6 symmetry
+    in property <string> text;
+    property <color> tint: root.kind == 0 ? Theme.accent : root.kind == 1 ? Theme.violet : root.kind == 2 ? Theme.amber : root.kind == 3 ? Theme.green : root.kind == 4 ? Theme.red : Theme.muted;
+    property <string> tag: root.kind == 0 ? "DIP" : root.kind == 1 ? "MODE" : root.kind == 2 ? "REFLECTION" : root.kind == 3 ? "BASS" : root.kind == 4 ? "NOISE" : root.kind == 6 ? "L / R" : "NOTE";
+    spacing: 8px;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 1px;
+        Rectangle {
+            width: 74px;
+            height: 18px;
+            border-radius: 4px;
+            background: root.tint.with-alpha(0.14);
+            Text {
+                text: root.tag;
+                font-size: 10px;
+                font-weight: 800;
+                letter-spacing: 0.4px;
+                color: root.tint;
+            }
+        }
+    }
+    Text {
+        text: root.text;
+        wrap: word-wrap;
+        font-size: 12px;
+        color: Theme.text;
+        horizontal-stretch: 1;
+    }
+}
+
+// Horizontal input level meter, −72…0 dBFS, with peak hold, target zone and clip LED.
+export component LevelMeter inherits VerticalLayout {
+    in property <float> level-db: -120;
+    in property <float> hold-db: -120;
+    in property <bool> clipped;
+    in property <bool> active: true;
+    in property <bool> show-zone;
+    in property <float> zone-lo: -50;
+    in property <float> zone-hi: -12;
+    callback reset-clip();
+    property <float> min-db: -72;
+    pure function frac(db: float) -> float {
+        return Math.max(0, Math.min(1, (db - root.min-db) / (0 - root.min-db)));
+    }
+    spacing: 3px;
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            track := Rectangle {
+                height: 12px;
+                border-radius: 6px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: Theme.line;
+                clip: true;
+                Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    opacity: root.active ? 1.0 : 0.35;
+                    background: @linear-gradient(90deg, Theme.green 0%, Theme.green 80%, Theme.amber 86%, Theme.amber 93%, Theme.red 97%, Theme.red 100%);
+                }
+                Rectangle {
+                    x: root.frac(root.level-db) * parent.width;
+                    width: parent.width - self.x;
+                    background: Theme.sunken;
+                    animate x { duration: 60ms; }
+                }
+                if root.show-zone: Rectangle {
+                    x: root.frac(root.zone-lo) * parent.width;
+                    width: (root.frac(root.zone-hi) - root.frac(root.zone-lo)) * parent.width;
+                    border-width: 1px;
+                    border-color: Theme.green.with-alpha(0.7);
+                    background: Theme.green.with-alpha(0.08);
+                }
+                if root.hold-db > root.min-db: Rectangle {
+                    x: root.frac(root.hold-db) * parent.width - 1px;
+                    width: 2px;
+                    background: root.hold-db > -3 ? Theme.red : root.hold-db > -12 ? Theme.amber : Theme.text.with-alpha(0.7);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            led := Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: root.clipped ? Theme.red : Theme.line-strong;
+                border-width: 1px;
+                border-color: root.clipped ? Theme.red.brighter(0.3) : Theme.line;
+                drop-shadow-blur: root.clipped ? 10px : 0px;
+                drop-shadow-color: Theme.red.with-alpha(0.8);
+                animate background { duration: 80ms; }
+                TipArea {
+                    tip: root.clipped
+                        ? "CLIPPED: the microphone signal hit full scale, so a measurement now would be distorted. Turn the volume down, then click the dot to reset it."
+                        : "Clip indicator. It lights up red (and stays red) if the microphone signal ever reaches full scale. Click to reset.";
+                    mouse-cursor: pointer;
+                    clicked => { root.reset-clip(); }
+                }
+            }
+        }
+    }
+    Rectangle {
+        height: 13px;
+        for v in [-60, -48, -36, -24, -12, -6, 0]: Text {
+            x: Math.max(0px, Math.min(track.width - self.width, root.frac(v) * track.width - self.width / 2));
+            text: v;
+            font-size: 9.5px;
+            color: Theme.faint;
+        }
+        Text {
+            x: track.width + 4px;
+            text: "CLIP";
+            font-size: 9px;
+            font-weight: 700;
+            color: root.clipped ? Theme.red : Theme.faint;
+        }
+    }
+}

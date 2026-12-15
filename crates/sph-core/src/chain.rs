@@ -17,7 +17,7 @@
 
 use crate::analysis::{Measurement, ThdPoint};
 use crate::calibration::Calibration;
-use crate::response::{band_mean_db, log_grid, Spectrum};
+use crate::response::{log_grid, Spectrum};
 
 /// Normalised response change between probes that counts as a problem, dB.
 pub const SHAPE_LIMIT_DB: f64 = 1.0;
@@ -58,7 +58,22 @@ pub fn evaluate(m: &Measurement, cal: Option<&Calibration>) -> Option<ChainRepor
     let grid = log_grid(30.0, 14_000.0, 160);
     let curve = |ir: &[f64]| Spectrum::from_ir(ir, m.fs, 32_768).smoothed_db(&grid, 6.0, cal);
     let base = curve(&reference.ir);
-    let band = |c: &[f64], lo, hi| band_mean_db(&grid, c, lo, hi).unwrap_or(0.0);
+    // Arithmetic mean of a dB difference curve (avoids Jensen's-inequality bias from power-averaging dB ratios).
+    let band = |c: &[f64], lo: f64, hi: f64| -> f64 {
+        let mut sum = 0.0;
+        let mut n = 0usize;
+        for (&f, &v) in grid.iter().zip(c) {
+            if f >= lo && f <= hi && v.is_finite() {
+                sum += v;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            sum / n as f64
+        } else {
+            0.0
+        }
+    };
     let mut probes = Vec::new();
     for p in &m.probes {
         let y = curve(&p.capture.ir);
@@ -113,14 +128,15 @@ pub fn evaluate(m: &Measurement, cal: Option<&Calibration>) -> Option<ChainRepor
         });
     }
     if let Some(p) = probes.iter().find(|p| p.level_error_db.abs() > LEVEL_LIMIT_DB * allow(p.snr_db)) {
+        let came_out = -p.gain_db - p.level_error_db;
+        let outcome =
+            if came_out >= 0.0 { format!("{:.0} dB quieter", came_out) } else { format!("{:.0} dB louder", -came_out) };
         problems.push(format!(
-            "The level does not follow the signal: {:.0} dB quieter in came out {:.0} dB quieter ({:+.1} dB off). \
+            "The level does not follow the signal: {:.0} dB quieter in came out {} ({:+.1} dB off). \
              A compressor, limiter or automatic gain is active — often the microphone's own AGC (Windows: \
              Sound settings → the mic → Properties → turn off enhancements / automatic gain) or a Bluetooth or \
              smart speaker's processing.",
-            -p.gain_db,
-            -p.gain_db + p.level_error_db,
-            p.level_error_db
+            -p.gain_db, outcome, p.level_error_db
         ));
     }
     if let Some(p) = probes.iter().find(|p| p.treble_tilt_db.abs() > 1.5 * allow(p.snr_db)) {
@@ -211,5 +227,57 @@ mod tests {
         assert_eq!(device_warnings("Headphones (WH-1000XM4 Hands-Free)", "UMIK-1").len(), 1);
         assert_eq!(device_warnings("LG TV (NVIDIA High Definition Audio)", "UMIK-1").len(), 1);
         assert_eq!(device_warnings("Speakers", "Microphone Array (Realtek)").len(), 1);
+    }
+
+    #[test]
+    fn level_error_message_sign_and_zero_mean_difference() {
+        use crate::analysis::{ProbeCapture, SpeakerCapture};
+        let fs = 48_000.0;
+        let mut ref_ir = vec![0.0; 4096];
+        ref_ir[512] = 1.0;
+        // A -10 dB probe whose gain-compensated IR is +4 dB louder than ref means AGC made it
+        // come out only 6 dB quieter (not 14 dB quieter!).
+        let mut agc_ir = vec![0.0; 4096];
+        agc_ir[512] = crate::db_to_lin(4.0);
+        let m = Measurement {
+            fs,
+            input_rate: fs,
+            reference_channel: 0,
+            speakers: vec![SpeakerCapture {
+                channel: 0,
+                ir: ref_ir,
+                peak_in_ir: 512.0,
+                delay_s: 0.0,
+                start_s: 0.0,
+                peak_amplitude: 1.0,
+                snr_db: 70.0,
+            }],
+            reference_last: None,
+            probes: vec![ProbeCapture {
+                gain_db: -10.0,
+                capture: SpeakerCapture {
+                    channel: 0,
+                    ir: agc_ir,
+                    peak_in_ir: 512.0,
+                    delay_s: 0.0,
+                    start_s: 0.0,
+                    peak_amplitude: crate::db_to_lin(4.0),
+                    snr_db: 60.0,
+                },
+            }],
+            thd: Vec::new(),
+            clock_drift_ppm: 0.0,
+            latency_s: 0.0,
+            repeatability_db: None,
+            input_peak_dbfs: -15.0,
+        };
+        let rep = evaluate(&m, None).unwrap();
+        assert!(!rep.ok);
+        assert!((rep.probes[0].level_error_db - 4.0).abs() < 0.1, "{:?}", rep.probes[0]);
+        assert!(
+            rep.problems.iter().any(|p| p.contains("10 dB quieter in came out 6 dB quieter (+4.0 dB off)")),
+            "wrong AGC direction in message: {:?}",
+            rep.problems
+        );
     }
 }

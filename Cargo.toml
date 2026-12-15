@@ -4,7 +4,7 @@ members = ["crates/sph-core", "crates/sph-audio", "crates/sph-app"]
 default-members = ["crates/sph-app"]
 
 [workspace.package]
-version = "0.1.8"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.96"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -18,8 +18,8 @@ realfft = "3.5"
 rustfft = "6.4"
 cpal = "0.18"
 rtrb = "0.4"
-slint = "1.19"
-slint-build = "1.19"
+slint = "~1.19"
+slint-build = "~1.19"
 rfd = "0.18"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

@@ -17,7 +17,9 @@ path = "src/main.rs"
 sph-core.workspace = true
 sph-audio.workspace = true
 # raw-window-handle: main.rs gives the window the exe's own icons on Windows.
-slint = { workspace = true, features = ["raw-window-handle-06"] }
+slint = { workspace = true, features = ["raw-window-handle-06", "renderer-femtovg-wgpu", "unstable-wgpu-30"] }
+bytemuck = "1"
+glam = "0.30"
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true

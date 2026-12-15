@@ -94,7 +94,8 @@ impl InputMeter {
             a.filter = WeightingFilter::new(a.weighting, fs);
         }
         let (mut sum, mut wsum, mut peak, mut clipped, mut n) = (0.0f64, 0.0f64, a.reading.peak, 0usize, 0usize);
-        for v in samples {
+        for raw in samples {
+            let v = if raw.is_finite() { raw } else { 0.0 };
             let x = v as f64;
             sum += x * x;
             let y = a.filter.tick(x);
@@ -294,5 +295,12 @@ mod tests {
         let r = m.take();
         assert_eq!(r.clipped, 2);
         assert_eq!(m.take().frames, 0);
+        // Non-finite samples must not poison the IIR weighting filter permanently.
+        m.set_weighting(Weighting::A);
+        m.feed([f32::NAN, f32::INFINITY, f32::NEG_INFINITY].into_iter(), 48_000.0);
+        let _ = m.take();
+        m.feed(sine.iter().copied(), 48_000.0);
+        let r = m.take();
+        assert!(r.mean_square.is_finite() && r.weighted_mean_square.is_finite() && r.weighted_mean_square > 0.0);
     }
 }

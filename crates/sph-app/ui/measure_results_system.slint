@@ -1,0 +1,275 @@
+// Bass system, receiver settings, per-speaker breakdown cards, and quality notes for Measure Results.
+
+import { Theme, Icons, Card, Overline, Badge, HintLine, GhostButton, PrimaryButton, ElideText, InfoTip, TipArea } from "widgets.slint";
+import { SubCrossoverControl } from "sub_controls.slint";
+import { CrossoverTile, MeasureSubCard } from "measure_sub_ui.slint";
+import { MeasureUi } from "measure_api.slint";
+import { SpeakerPanel } from "measure_widgets.slint";
+
+export component ResultsSystemSection inherits VerticalLayout {
+    in property <bool> wide;
+    callback request-focus();
+    spacing: 14px;
+
+    // ---- The bass system as heard ----
+    if (MeasureUi.results-tab == 1 || MeasureUi.results-tab == 3) && MeasureUi.has-system: Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 6px;
+                Overline {
+                    text: "BASS AS YOU HEAR IT";
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip {
+                        text: "Below about 300 Hz your ears hear the sum of every speaker that plays bass, not each one alone. Two speakers that each measure fine can cancel each other at the seat. These numbers come from adding the measured speakers with their real arrival times (and your crossover), exactly as they play together. The System graph shows the curve.";
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    ElideText {
+                        text: MeasureUi.system-title;
+                        font-size: 12px;
+                        font-weight: 650;
+                        text-color: Theme.muted;
+                    }
+                }
+            }
+            for l in MeasureUi.system-lines: Text {
+                text: l;
+                font-size: 12.5px;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if MeasureUi.xover-has-rec: Rectangle {
+                border-radius: 9px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: Theme.line;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Recommended crossover · " + MeasureUi.xover-rec-label;
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            InfoTip {
+                                text: "Tests standard crossover points (50–120 Hz, 4th-order LR24) on your full-range measurements with optimal subwoofer alignment. Balances bass smoothness across seats, ringing, crossover summation, your mains' low-end roll-off, your subwoofer's upper limit, bass distortion and localization above 100 Hz.\n\nClick any frequency below to preview and apply it live.";
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        if MeasureUi.xover-is-active: VerticalLayout {
+                            alignment: center;
+                            Badge {
+                                text: "ACTIVE";
+                                tint: Theme.green;
+                            }
+                        }
+                        if !MeasureUi.xover-is-active: VerticalLayout {
+                            alignment: center;
+                            PrimaryButton {
+                                text: (MeasureUi.xover-current-is-good ? "Use " : "Apply ") + MeasureUi.xover-rec-label;
+                                btn-height: 24px;
+                                subtle: MeasureUi.xover-current-is-good;
+                                enabled: !MeasureUi.busy;
+                                tip: "Set Crossover to " + MeasureUi.xover-rec-label + " and update subwoofer settings";
+                                clicked => { MeasureUi.select-crossover(MeasureUi.xover-rec-index); }
+                            }
+                        }
+                    }
+                    if MeasureUi.xover-capability != "": Text {
+                        text: MeasureUi.xover-capability;
+                        font-size: 11px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    if MeasureUi.xover-summary != "": Text {
+                        text: MeasureUi.xover-summary;
+                        font-size: 12px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if MeasureUi.xover-warning != "": HintLine {
+                        kind: 4;
+                        text: MeasureUi.xover-warning;
+                    }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        for opt in MeasureUi.xover-options: CrossoverTile {
+                            opt: opt;
+                            enabled: !MeasureUi.busy;
+                            clicked => { MeasureUi.select-crossover(opt.settings-index); }
+                        }
+                    }
+                }
+            }
+            if MeasureUi.xover-in-chain: Rectangle {
+                border-radius: 9px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: Theme.line;
+                VerticalLayout {
+                    padding: 9px;
+                    Text {
+                        text: MeasureUi.xover-in-chain-text;
+                        font-size: 11.5px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if MeasureUi.measure-sub-rows.length > 0: MeasureSubCard {
+                title: MeasureUi.alignment-title;
+                is-auto: MeasureUi.measure-sub-is-auto;
+                summary-lines: MeasureUi.alignment-lines;
+                rows: MeasureUi.measure-sub-rows;
+                delay-live(ch, v) => { MeasureUi.set-measure-sub-delay-live(ch, v); }
+                delay-changed(ch, v) => { MeasureUi.set-measure-sub-delay(ch, v); }
+                gain-live(ch, v) => { MeasureUi.set-measure-sub-gain-live(ch, v); }
+                gain-changed(ch, v) => { MeasureUi.set-measure-sub-gain(ch, v); }
+                invert-toggled(ch, inv) => { MeasureUi.set-measure-sub-invert(ch, inv); }
+                auto-clicked => { MeasureUi.set-measure-sub-auto(); }
+                reset-clicked(ch) => { MeasureUi.reset-measure-sub(ch); }
+            }
+            for h in MeasureUi.system-hints: HintLine {
+                kind: h.kind;
+                text: h.text;
+            }
+        }
+    }
+
+    // ---- Progressive disclosure toggle for simple stereo (in All tab only) ----
+    if MeasureUi.results-tab == 3 && MeasureUi.simple-stereo: HorizontalLayout {
+        spacing: 8px;
+        GhostButton {
+            text: MeasureUi.show-advanced-results
+                ? "Hide speaker breakdown, receiver settings & quality"
+                : "Show speaker breakdown, receiver settings & quality";
+            trailing-icon: MeasureUi.show-advanced-results ? Icons.chevron-up : Icons.chevron-down;
+            tint: Theme.accent;
+            clicked => {
+                MeasureUi.show-advanced-results = !MeasureUi.show-advanced-results;
+                MeasureUi.advanced-results-toggled(MeasureUi.show-advanced-results);
+                root.request-focus();
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    // ---- Receiver settings ----
+    if MeasureUi.receiver-rows.length > 0 && (MeasureUi.results-tab == 2 || (MeasureUi.results-tab == 3 && (!MeasureUi.simple-stereo || MeasureUi.show-advanced-results))): Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                Overline {
+                    text: "AMPLIFIER / RECEIVER SETTINGS";
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip {
+                        text: "What to enter in a receiver or DSP so every speaker arrives at the same time and level at the seat. Distance: from the mic to each speaker (needs the REF distance typed in Setup, or carried over from an earlier position). Delay: the extra delay each speaker needs. Trim: the level change. For a subwoofer, use the delay and level from 'Subwoofer settings' above instead: they are tuned for the crossover, not for the arrival of the first sound.";
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Speaker"; horizontal-stretch: 1; font-size: 11px; color: Theme.faint; }
+                if MeasureUi.receiver-has-distance: Text { text: "Distance"; width: 80px; font-size: 11px; color: Theme.faint; horizontal-alignment: right; }
+                Text { text: "Delay"; width: 80px; font-size: 11px; color: Theme.faint; horizontal-alignment: right; }
+                Text { text: "Trim"; width: 70px; font-size: 11px; color: Theme.faint; horizontal-alignment: right; }
+            }
+            for row in MeasureUi.receiver-rows: HorizontalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: row.color;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        ElideText {
+                            text: row.label;
+                            font-size: 12.5px;
+                            text-color: Theme.text;
+                        }
+                    }
+                }
+                if MeasureUi.receiver-has-distance: Text { text: row.distance; width: 80px; font-size: 12.5px; color: Theme.text; horizontal-alignment: right; }
+                Text { text: row.delay; width: 80px; font-size: 12.5px; color: Theme.text; horizontal-alignment: right; }
+                Text { text: row.trim; width: 70px; font-size: 12.5px; color: Theme.text; horizontal-alignment: right; }
+            }
+        }
+    }
+
+
+    // ---- One card per speaker ----
+    if (MeasureUi.results-tab == 2 || (MeasureUi.results-tab == 1 && !MeasureUi.has-system) || (MeasureUi.results-tab == 3 && (!MeasureUi.simple-stereo || MeasureUi.show-advanced-results))) && MeasureUi.speaker-cards.length <= 2 && root.wide: HorizontalLayout {
+        spacing: 14px;
+        for c in MeasureUi.speaker-cards: SpeakerPanel {
+            horizontal-stretch: 1;
+            card: c;
+            busy: MeasureUi.busy;
+            note-edited(ch, t) => { MeasureUi.speaker-note-edited(ch, t); }
+            note-blurred => { root.request-focus(); }
+            select-position(i) => {
+                MeasureUi.select-position(i);
+                root.request-focus();
+            }
+        }
+    }
+    if (MeasureUi.results-tab == 2 || (MeasureUi.results-tab == 1 && !MeasureUi.has-system) || (MeasureUi.results-tab == 3 && (!MeasureUi.simple-stereo || MeasureUi.show-advanced-results))) && (MeasureUi.speaker-cards.length > 2 || !root.wide): VerticalLayout {
+        spacing: 14px;
+        for c in MeasureUi.speaker-cards: SpeakerPanel {
+            card: c;
+            busy: MeasureUi.busy;
+            note-edited(ch, t) => { MeasureUi.speaker-note-edited(ch, t); }
+            note-blurred => { root.request-focus(); }
+            select-position(i) => {
+                MeasureUi.select-position(i);
+                root.request-focus();
+            }
+        }
+    }
+
+    // ---- Pair / quality ----
+    if (MeasureUi.results-tab == 2 || (MeasureUi.results-tab == 1 && !MeasureUi.has-system) || (MeasureUi.results-tab == 3 && (!MeasureUi.simple-stereo || MeasureUi.show-advanced-results))) && (MeasureUi.general-hints.length > 0 || MeasureUi.quality-line != ""): Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 9px;
+            Overline { text: "PAIRS, CHAIN & MEASUREMENT QUALITY"; }
+            for h in MeasureUi.general-hints: HintLine {
+                kind: h.kind;
+                text: h.text;
+            }
+            if MeasureUi.quality-line != "": Text {
+                text: MeasureUi.quality-line;
+                wrap: word-wrap;
+                font-size: 11px;
+                color: Theme.faint;
+            }
+        }
+    }
+}

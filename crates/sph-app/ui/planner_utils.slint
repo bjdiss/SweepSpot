@@ -13,6 +13,11 @@ export global PlannerFmt {
         return Math.round(v * 20) / 20;
     }
 
+    // Snap a metre value to 5 cm (metric) or 2 inches (imperial).
+    public pure function snap-resize(v: float, imperial: bool) -> float {
+        return imperial ? (Math.round(v / 0.0508) * 0.0508) : (Math.round(v * 20) / 20);
+    }
+
     // Format a non-negative float to 2 decimal places, e.g. 4.5 -> "4.50".
     public pure function fmt2(v: float) -> string {
         return Math.floor(Math.round(Math.max(0, v) * 100) / 100)
@@ -139,6 +144,7 @@ export component GlazingDrapes inherits VerticalLayout {
     }
     Segmented {
         small: true;
+        controlled: true;
         items: ["No drapes", "Light", "Heavy"];
         tips: [
             "Bare glass",

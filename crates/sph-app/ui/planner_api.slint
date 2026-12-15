@@ -22,9 +22,9 @@ export struct PlannerItem {
     x: float,
     y: float,
     // Direction the item faces in the top view, degrees: 0 = toward the back wall (down on
-    // screen), 90 = toward the right wall (+x), -90 = left, 180 = front wall. Speakers face
-    // the seat (toe-in); the seat faces the middle of Left and Right (or the front speakers),
-    // wherever they are: in front of it, beside it or behind it.
+    // screen), 90 = toward the right wall (+x), -90 = left, 180 = front wall. Main speakers aim
+    // at the seat by default or follow their toe angle; subwoofers align parallel to walls;
+    // the seat faces the middle of Left and Right (or the front speakers).
     angle: float,
     selected: bool,
     // Has a mirror partner that follows it while the mirror lock is on.
@@ -99,6 +99,11 @@ export struct BayLine {
     lo-out: float,
     hi-in: float,
     hi-out: float,
+    // Outward normal sign for non-glass wall segments (-1 for Front/Left, +1 for Back/Right).
+    out-sign: float,
+    // Per-bay drapes state for glass lines (0 none, 1 sheer, 2 heavy).
+    drapes: int,
+    drapes-closed: bool,
 }
 
 // An absorbing panel on a wall: its two ends (on the wall line), m.
@@ -274,8 +279,17 @@ export struct PlannerSelectedCard {
     kind-editable: bool,
     kind-index: int,
     woofer-text: string,
+    // Main speakers: toe-in/toe-out (`toe-auto` = aim at seat; `toe-deg` = effective angle in °).
+    toe-auto: bool,
+    toe-deg: float,
+    toe-text: string,
+    toe-label: string,
     height-text: string,
+    is-wall-panel: bool,
+    panel-thickness-index: int,
     is-sub: bool,
+    sub-facing-auto: bool,
+    sub-facing-label: string,
     sub-delay-ms: float,
     sub-gain-db: float,
     sub-invert: bool,
@@ -320,9 +334,12 @@ export global Planner {
     in property <float> handle-back-y: 6.0;
     in property <float> handle-corner-x: 4.5;
     in property <float> handle-corner-y: 6.0;
-    // Bay window: wall 0 Front, 1 Back, 2 Left, 3 Right; sizes in the current units; glazing and
-    // drapes (0 none, 1 light, 2 heavy) as for a window; a line on its shape; and what to draw.
+    // Bay window: wall 0 Front, 1 Back, 2 Left, 3 Right; up to one bay per wall; sizes in the
+    // current units; glazing and drapes (0 none, 1 light, 2 heavy) for the selected wall's bay.
     in property <bool> has-bay: false;
+    in property <bool> active-bay-enabled: false;
+    in property <int> bay-count: 0;
+    in property <[bool]> bay-walls: [false, false, false, false];
     // Tip of the switch that adds a bay, naming the wall it will come on.
     in property <string> bay-add-tip: "Add a bay window in the back wall (the room grows by its depth)";
     in property <int> bay-wall: 1;
@@ -339,8 +356,14 @@ export global Planner {
     in property <[BayPoly]> bay-wings;
     in property <[BayRect]> bay-covers;
     in property <[BayLine]> bay-lines;
-    // Cutout rectangle in metres (for canvas masking and live cutout drag handles).
+    // Cutout rectangles in metres: all active cutouts for masking + selected cutout for drag handles.
     in property <bool> has-cutout: false;
+    in property <bool> active-notch-enabled: false;
+    in property <int> notch-count: 0;
+    in property <[bool]> notch-walls: [false, false, false, false];
+    in property <string> cut-offset-text;
+    in property <[BayRect]> cutout-rects;
+    in property <[BayRect]> diagram-cutouts;
     in property <float> cut-x0: 0;
     in property <float> cut-y0: 0;
     in property <float> cut-x1: 0;
@@ -394,8 +417,35 @@ export global Planner {
     in property <int> selected: -1; // primary selected index into items, -1 none
     in property <[PlannerSelectedCard]> selected-cards: [];
     in property <int> selected-count: 0;
-    in-out property <bool> properties-open: true;
-    in-out property <bool> properties-show-all: true;
+    in-out property <bool> controls-open: true;
+    in-out property <bool> inspector-open: true;
+    in-out property <length> left-rail-w: 256px;
+    in-out property <length> right-rail-w: 316px;
+    in-out property <length> split-props-w: 272px;
+
+    public pure function eff-left-width(total-w: length) -> length {
+        return Math.max(220px, Math.min(340px, Math.min(root.left-rail-w, total-w * 0.26)));
+    }
+
+    public pure function eff-right-width(total-w: length) -> length {
+        return Math.max(272px, Math.min(440px, Math.min(root.right-rail-w, total-w * 0.30)));
+    }
+
+    public pure function canvas-center-x(total-w: length) -> length {
+        return (root.controls-open ? root.eff-left-width(total-w) + 5px : 33px)
+            + Math.max(
+                320px,
+                total-w
+                    - (root.controls-open ? root.eff-left-width(total-w) + 5px : 33px)
+                    - ((total-w >= 1360px && root.properties-pinned-split) ? root.split-props-w + 5px : 0px)
+                    - (root.inspector-open ? root.eff-right-width(total-w) + 5px : 33px)
+            ) / 2;
+    }
+    // 0 = Analysis (Score + Bass + Advice), 1 = Properties (Selection editor), 2 = Acoustics (3D + Modes)
+    in-out property <int> inspector-tab: 0;
+    in-out property <bool> properties-pinned-split: false;
+    in-out property <bool> properties-show-all: false;
+    in property <string> constraints-summary: "";
     in property <[PlannerGuide]> guides;
     in property <[PlannerMarker]> markers;
     in property <[PlannerPanel]> panels;
@@ -565,6 +615,9 @@ export global Planner {
     in property <float> sim-cost-load: 0.15;
     in property <string> sim-cost-label: "Light";
     in property <string> sim-cost-detail: "";
+    // Transient toast feedback shown on the canvas (auto-dismisses after a few seconds).
+    in property <string> toast-text: "";
+    in property <int> toast-kind: 0; // 0 info, 1 good, 2 warning
     // Shown once for a first-time user; set false by the view when dismissed.
     in-out property <bool> show-intro: true;
 
@@ -574,6 +627,7 @@ export global Planner {
     callback item-focus(int); // promote item to primary focus (guides & Speaker-spot map)
     callback select-all-items(); // select every item in the room
     callback clear-selection(); // clear selection list
+    callback select-in-box(float, float, float, float); // marquee box select in metres (x0, y0, x1, y1)
     callback card-collapse-toggled(int); // manually collapse / expand one card in Properties panel
     callback cards-collapse-all(bool); // manually collapse (true) or expand (false) all visible cards
     callback properties-show-all-toggled(bool); // true: show all room items, false: only selected items
@@ -588,7 +642,15 @@ export global Planner {
     callback item-toggle-pin(int); // pin / unpin specific item (a mirrored pair together)
     callback item-kind-chosen(int, bool); // true: main speaker is a tower
     callback item-woofer-entered(int, string); // tower woofer height (current units)
+    callback item-toe-auto(int); // main speaker: auto-aim at the listening seat
+    callback item-toe-live(int, float); // main speaker: live toe slider drag, degrees
+    callback item-toe-changed(int, float); // main speaker: commit toe angle, degrees
+    callback item-toe-text-entered(int, string); // main speaker: typed toe angle ("15", "-10", "auto")
+    callback item-sub-facing-auto(int); // subwoofer: auto-align parallel to the nearest wall
     callback item-height-entered(int, string); // furniture/treatment height (current units)
+    callback item-panel-thickness-chosen(int, int); // (item_idx, 0 = 5cm/2", 1 = 10cm/4", 2 = 15cm/6")
+    callback item-duplicate(int); // duplicate a specific item (speaker, sub, furniture, treatment)
+    callback duplicate-selected(); // duplicate all currently selected duplicable items
     callback item-center(int, int); // (item_idx, axis: 0 X, 1 Y)
     callback item-rotate(int); // swap width & depth of specific object around its centre
     callback item-toggle-disable(int); // disable / re-enable specific object (never auto-collapses card)
@@ -632,8 +694,12 @@ export global Planner {
     callback room-resize-done();
     callback room-dims-entered(string, string, string); // typed W, L, H (current units)
     callback shape-changed(int, int, string, string); // (kind, orient, cut_w_text, cut_l_text)
-    callback bay-toggled(bool); // add / remove a bay window
-    callback bay-wall-chosen(int); // 0 Front, 1 Back, 2 Left, 3 Right
+    callback notch-wall-selected(int); // 0 Front, 1 Back, 2 Left, 3 Right: pick wall to edit
+    callback notch-wall-toggled(int, bool); // add / remove a wall notch on one wall independently
+    callback notch-offset-entered(string); // typed signed notch offset along its wall
+    callback bay-toggled(bool); // add first bay / remove all bays
+    callback bay-wall-chosen(int); // 0 Front, 1 Back, 2 Left, 3 Right: select wall to inspect/edit
+    callback bay-wall-toggled(int, bool); // add / remove a bay window on one wall independently
     // A bay size typed: 0 opening, 1 front pane, 2 depth, 3 offset, 4 sill, 5 gap to the ceiling.
     callback bay-field-entered(int, string);
     callback bay-double-toggled();
@@ -666,7 +732,58 @@ export global Planner {
     callback selected-sub-invert-toggled(bool);
     callback selected-sub-reset();
     callback auto-place();
+    callback cancel-auto-place();
+    callback reset-room();
+    callback dismiss-toast();
     callback undo();
     callback redo();
     callback intro-dismissed();
+}
+
+export struct SceneTag {
+    x: float,
+    y: float,
+    text: string,
+    tint: color,
+    item: int,
+}
+
+export global RoomView {
+    out property <int> map-layer: 4;
+    in-out property <int> mode: 0;
+    in-out property <int> layer: 1;
+    in-out property <int> path-row: -1;
+    // 3D Map presentation (mode == 1): 0 = Floor, 1 = 3D Cutting Planes, 2 = 3D Standing Waves (Waves map only).
+    in-out property <int> map-3d-style: 2;
+    // Custom cutting-plane positions in metres; negative = auto-track seat / selected speaker.
+    in-out property <float> slice-z: -1;
+    in-out property <float> slice-x: -1;
+    in-out property <bool> slice-x-enabled: true;
+    in property <float> slice-z-display: 1.0;
+    in property <float> slice-x-display: 2.25;
+    in property <float> slice-z-max: 2.55;
+    in property <float> slice-x-max: 4.45;
+    in property <string> slice-z-label;
+    in property <string> slice-x-label;
+    in property <string> map-3d-caption;
+    in property <string> map-3d-tip;
+    in-out property <float> scene-width;
+    in-out property <float> scene-height;
+    in property <bool> supported;
+    in property <image> frame;
+    in property <[SceneTag]> tags;
+    in property <string> path-title;
+    in property <string> path-detail;
+    in property <string> side-caption;
+    in property <string> side-tip;
+    in property <string> side-lo-label;
+    in property <string> side-hi-label;
+    in property <string> coordinates;
+    in property <float> zoom: 1;
+    callback view-changed();
+    callback camera(float);
+    callback pointer(int,float,float,int);
+    callback inspect-path(int);
+    callback slice-changed();
+    callback slice-reset();
 }

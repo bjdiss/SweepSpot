@@ -3,7 +3,7 @@
 
 use super::{commit_room, parse_len, Controller};
 use crate::{AppWindow, BayLine, BayPoly, BayRect, Planner};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, SharedString};
 use sph_core::planner::Drapes;
 use sph_core::room::{
     bay_xy, Bay, RoomDims, SlopeWall, BAY_END_GAP_M, BAY_OPENING_MARGIN_M, MAX_BAY_DEPTH_M, MAX_BAY_HEAD_GAP_M,
@@ -46,17 +46,43 @@ fn valid(r: RoomDims) -> Option<RoomDims> {
     r.is_valid().then_some(r)
 }
 
-/// Add a bay (the room grows by its depth so the main room keeps its size) or take it away (the
-/// room shrinks back). A bay comes back as `last`, the one last taken away (trimmed to fit if the
-/// room has changed since), or else as a new one in the back wall. The bay is made shallower if
-/// the room would pass [`MAX_SIDE_M`], and none is added if no bay fits.
+/// Remaining headroom across `wall` (accounting for the main room and any bay on the opposite wall), m.
+fn across_without(r: RoomDims, wall: SlopeWall) -> f64 {
+    let cur_d = r.bay_on(wall).map_or(0.0, |b| b.depth);
+    match wall {
+        SlopeWall::Front | SlopeWall::Back => r.length - cur_d,
+        SlopeWall::Left | SlopeWall::Right => r.width - cur_d,
+    }
+}
+
+/// Add or remove a bay window on one specific `wall`, keeping bays on other walls intact.
+pub(super) fn apply_bay_wall_toggle(cur: RoomDims, wall: SlopeWall, on: bool, last: Option<Bay>) -> Option<RoomDims> {
+    match (on, cur.bay_on(wall)) {
+        (true, None) => {
+            let base = last.map(|b| Bay { wall, ..b }).unwrap_or_else(|| Bay::new(wall));
+            let b = fit_depth(base, across_without(cur, wall))?;
+            valid(grow_across(cur, wall, b.depth).with_bay_on(wall, Some(b)))
+        }
+        (false, Some(b)) => valid(grow_across(cur, wall, -b.depth).with_bay_on(wall, None)),
+        _ => None,
+    }
+}
+
+/// Add a bay (the room grows by its depth so the main room keeps its size) or take away all bays
+/// (the room shrinks back to the main room).
 pub(super) fn apply_bay_toggle(cur: RoomDims, on: bool, last: Option<Bay>) -> Option<RoomDims> {
-    match (on, cur.bay) {
-        (true, None) => last.into_iter().chain([Bay::new(SlopeWall::Back)]).find_map(|b| {
+    match (on, cur.has_any_bay()) {
+        (true, false) => last.into_iter().chain([Bay::new(SlopeWall::Back)]).find_map(|b| {
             let b = fit_depth(b, main_across(cur, b.wall))?;
-            valid(grow_across(cur, b.wall, b.depth).with_bay(Some(b)))
+            valid(grow_across(cur, b.wall, b.depth).with_bay_on(b.wall, Some(b)))
         }),
-        (false, Some(b)) => valid(grow_across(cur, b.wall, -b.depth).with_bay(None)),
+        (false, true) => {
+            let mut r = cur;
+            for b in cur.bays() {
+                r = grow_across(r, b.wall, -b.depth).with_bay_on(b.wall, None);
+            }
+            valid(r)
+        }
         _ => None,
     }
 }
@@ -73,8 +99,8 @@ pub(super) fn bay_add_tip(room: RoomDims, last: Option<Bay>) -> String {
     }
 }
 
-/// Move the bay to `wall`, centred, keeping the main room's size (the bay is made shallower if
-/// the room would pass [`MAX_SIDE_M`] across the new wall).
+/// Move the single primary bay to `wall`, centred, keeping the main room's size.
+#[allow(dead_code)]
 pub(super) fn apply_bay_wall(cur: RoomDims, wall: SlopeWall) -> Option<RoomDims> {
     let b = cur.bay?;
     if b.wall == wall {
@@ -85,15 +111,14 @@ pub(super) fn apply_bay_wall(cur: RoomDims, wall: SlopeWall) -> Option<RoomDims>
     valid(r.with_bay(Some(moved)))
 }
 
-/// A bay size typed in the panel: 0 opening, 1 front pane, 2 depth (the room grows or shrinks
-/// with it), 3 offset along the wall, 4 sill, 5 gap from the top of the glass to the ceiling.
-/// The opening and offset take only what fits on the stretch of wall the bay sits on (beside
-/// any L or U cutout on that wall), at least [`BAY_END_GAP_M`] from each end.
-pub(super) fn apply_bay_field(cur: RoomDims, field: i32, text: &str) -> Option<RoomDims> {
+/// Edit one field of the bay sitting on `wall`.
+pub(super) fn apply_bay_field_on(cur: RoomDims, wall: SlopeWall, field: i32, text: &str) -> Option<RoomDims> {
     let cur = cur.normalized();
-    let mut b = cur.bay?;
-    let [along, across] = bay_xy(b.wall, cur.width, cur.length);
-    let ((p0, p1), _) = cur.bay_stretch()?;
+    let mut b = cur.bay_on(wall)?;
+    let [mx0, my0, mx1, my1] = cur.main_box();
+    let [along, _] = bay_xy(b.wall, mx1 - mx0, my1 - my0);
+    let across_other = across_without(cur, wall);
+    let ((p0, p1), _) = cur.bay_stretch_for(wall)?;
     let mut r = cur;
     match field {
         0 => {
@@ -102,17 +127,15 @@ pub(super) fn apply_bay_field(cur: RoomDims, field: i32, text: &str) -> Option<R
         }
         1 => b.front = parse_len(text, b.front, MIN_BAY_FRONT_M, b.opening)?,
         2 => {
-            let max = (MAX_SIDE_M - (across - b.depth)).clamp(MIN_BAY_DEPTH_M, MAX_BAY_DEPTH_M);
+            let max = (MAX_SIDE_M - across_other).clamp(MIN_BAY_DEPTH_M, MAX_BAY_DEPTH_M);
             let depth = parse_len(text, b.depth, MIN_BAY_DEPTH_M, max)?;
             r = grow_across(r, b.wall, depth - b.depth);
             b.depth = depth;
         }
         3 => {
-            // Anywhere along the wall where the whole opening fits on one stretch of it (beside
-            // a cutout, on either side): refused where it would be moved or trimmed to fit.
             let half = 0.5 * along - BAY_END_GAP_M - 0.5 * b.opening;
             let offset = parse_len(text, b.offset, -half.max(0.0) - 1e-6, half.max(0.0) + 1e-6)?;
-            let kept = cur.with_bay(Some(Bay { offset, ..b })).normalized().bay?;
+            let kept = cur.with_bay_on(wall, Some(Bay { offset, ..b })).normalized().bay_on(wall)?;
             if (kept.offset - offset).abs() > 1e-6 || (kept.opening - b.opening).abs() > 1e-9 {
                 return None;
             }
@@ -122,11 +145,18 @@ pub(super) fn apply_bay_field(cur: RoomDims, field: i32, text: &str) -> Option<R
         5 => b.head_gap = parse_len(text, b.head_gap, 0.0, MAX_BAY_HEAD_GAP_M)?,
         _ => return None,
     }
-    valid(r.with_bay(Some(b)))
+    valid(r.with_bay_on(wall, Some(b)))
 }
 
-/// Push the bay's state and what the plan draws for it.
-pub(super) fn push_bay(p: &Planner, r: RoomDims) {
+/// Edit one field of the primary bay (compatibility helper for tests).
+#[allow(dead_code)]
+pub(super) fn apply_bay_field(cur: RoomDims, field: i32, text: &str) -> Option<RoomDims> {
+    let wall = cur.bay?.wall;
+    apply_bay_field_on(cur, wall, field, text)
+}
+
+/// Push the bays' state (selected wall + all walls' drawn shapes) to Slint.
+pub(super) fn push_bay(p: &Planner, r: RoomDims, active_wall: SlopeWall) {
     let [mx0, my0, mx1, my1] = r.main_box();
     p.set_main_x0(mx0 as f32);
     p.set_main_y0(my0 as f32);
@@ -141,15 +171,22 @@ pub(super) fn push_bay(p: &Planner, r: RoomDims) {
     p.set_handle_corner_x(corner[0] as f32);
     p.set_handle_corner_y(corner[1] as f32);
     let (wings, covers, lines) = bay_shapes(r);
-    p.set_bay_wings(ModelRc::new(VecModel::from(wings)));
-    p.set_bay_covers(ModelRc::new(VecModel::from(covers)));
-    p.set_bay_lines(ModelRc::new(VecModel::from(lines)));
-    p.set_has_bay(r.bay.is_some());
-    let Some(b) = r.bay else {
+    super::sync_model(p.get_bay_wings(), |m| p.set_bay_wings(m), wings);
+    super::sync_model(p.get_bay_covers(), |m| p.set_bay_covers(m), covers);
+    super::sync_model(p.get_bay_lines(), |m| p.set_bay_lines(m), lines);
+    let all = r.all_bays();
+    let count = all.iter().filter(|b| b.is_some()).count();
+    let wall_flags: Vec<bool> = all.iter().map(Option::is_some).collect();
+    p.set_has_bay(count > 0);
+    p.set_bay_count(count as i32);
+    super::sync_model(p.get_bay_walls(), |m| p.set_bay_walls(m), wall_flags);
+    p.set_bay_wall(active_wall.index() as i32);
+    let Some(b) = all[active_wall.index()] else {
+        p.set_active_bay_enabled(false);
         p.set_bay_info(SharedString::default());
         return;
     };
-    p.set_bay_wall(b.wall.index() as i32);
+    p.set_active_bay_enabled(true);
     p.set_bay_opening_text(units::field(b.opening).into());
     p.set_bay_front_text(units::field(b.front).into());
     p.set_bay_depth_text(units::field(b.depth).into());
@@ -159,12 +196,18 @@ pub(super) fn push_bay(p: &Planner, r: RoomDims) {
     p.set_bay_double(b.glass.double);
     p.set_bay_drapes(b.glass.drapes as i32);
     p.set_bay_drapes_closed(b.glass.drapes_closed);
-    let main_area = (mx1 - mx0) * (my1 - my0);
-    let bay_area =
-        (r.floor_area() - main_area + r.cutout_rect().map_or(0.0, |[a, b, c, d]| (c - a) * (d - b))).max(0.0);
+    let bay_area = r.bay_outlines().into_iter().find(|(ob, _)| ob.wall == active_wall).map_or(0.0, |(_, q)| {
+        let mut s = 0.0;
+        for i in 0..4 {
+            let [x0, y0] = q[i];
+            let [x1, y1] = q[(i + 1) % 4];
+            s += x0 * y1 - x1 * y0;
+        }
+        0.5 * s.abs()
+    });
     let area =
         if units::imperial() { format!("{:.0} sq ft", bay_area * 10.76391) } else { format!("{bay_area:.2} m²") };
-    let glass = bay_glass(r)
+    let glass = bay_glass_on(r, active_wall)
         .map_or("no glass (the gap leaves none)".to_string(), |(z0, z1)| format!("glass {} high", units::len(z1 - z0)));
     p.set_bay_info(
         format!(
@@ -175,17 +218,13 @@ pub(super) fn push_bay(p: &Planner, r: RoomDims) {
     );
 }
 
-/// Where the plan's wall resize handles go, m, as `[right wall, back wall, back-right corner]`:
-/// the middle of the main room's right and back walls and its back-right corner. Where a bay's
-/// opening takes the middle of the right or back wall, that handle goes on the middle of the
-/// bay's front pane instead.
+/// Where the plan's wall resize handles go, m, as `[right wall, back wall, back-right corner]`.
 fn resize_handles(r: RoomDims) -> [[f64; 2]; 3] {
     let [mx0, my0, mx1, my1] = r.main_box();
     let mut right = [mx1, 0.5 * (my0 + my1)];
     let mut back = [0.5 * (mx0 + mx1), my1];
-    if let (Some(b), Some(q)) = (r.bay, r.bay_outline()) {
-        // The opening runs from q[0] to q[3] and the front pane from q[1] to q[2].
-        let inside = |v: f64, a: f64, b: f64| v > a.min(b) && v < a.max(b);
+    let inside = |v: f64, a: f64, b: f64| v > a.min(b) && v < a.max(b);
+    for (b, q) in r.bay_outlines() {
         match b.wall {
             SlopeWall::Right if inside(right[1], q[0][1], q[3][1]) => right = [q[1][0], 0.5 * (q[1][1] + q[2][1])],
             SlopeWall::Back if inside(back[0], q[0][0], q[3][0]) => back = [0.5 * (q[1][0] + q[2][0]), q[1][1]],
@@ -195,17 +234,24 @@ fn resize_handles(r: RoomDims) -> [[f64; 2]; 3] {
     [right, back, [mx1, my1]]
 }
 
-/// Bottom and top of the bay's glass above the floor, m, measured in the bay (under its flat
-/// ceiling) at the middle of its outline; `None` without a bay or when the gap leaves no glass.
-fn bay_glass(r: RoomDims) -> Option<(f64, f64)> {
-    let q = r.bay_outline()?;
+/// Bottom and top of a bay's glass above the floor, m, measured at the middle of `wall`'s bay.
+fn bay_glass_on(r: RoomDims, wall: SlopeWall) -> Option<(f64, f64)> {
+    let (_, q) = r.bay_outlines().into_iter().find(|(b, _)| b.wall == wall)?;
     let (cx, cy) = (0.25 * q.iter().map(|p| p[0]).sum::<f64>(), 0.25 * q.iter().map(|p| p[1]).sum::<f64>());
     sph_core::openings::bay_glass_z(r, cx, cy)
 }
 
-/// What the plan draws for the bay of the normalized room `r`.
+#[allow(dead_code)]
+fn bay_glass(r: RoomDims) -> Option<(f64, f64)> {
+    bay_glass_on(r, r.bay?.wall)
+}
+
+/// What the plan draws for all active bays of the normalized room `r`.
 fn bay_shapes(r: RoomDims) -> (Vec<BayPoly>, Vec<BayRect>, Vec<BayLine>) {
-    let (Some(b), Some(q)) = (r.bay, r.bay_outline()) else { return Default::default() };
+    let outlines = r.bay_outlines();
+    if outlines.is_empty() {
+        return Default::default();
+    }
     let f = |v: f64| v as f32;
     let wings = r
         .bay_wings()
@@ -221,65 +267,80 @@ fn bay_shapes(r: RoomDims) -> (Vec<BayPoly>, Vec<BayRect>, Vec<BayLine>) {
             dy: f(w[3][1]),
         })
         .collect();
-    // Outer wall along the bay's side: the two side walls across its strip and the whole outer
-    // wall there, each padded outward.
-    let fb = matches!(b.wall, SlopeWall::Front | SlopeWall::Back);
-    let perp_of = |p: [f64; 2], fb: bool| if fb { p[1] } else { p[0] };
-    let along_of = |p: [f64; 2]| if fb { p[0] } else { p[1] };
-    let (m, e) = (perp_of(q[0], fb), perp_of(q[1], fb));
-    let end = if fb { r.width } else { r.length };
-    let out = |pad: &mut [bool; 4]| match b.wall {
-        SlopeWall::Left => pad[0] = true,
-        SlopeWall::Right => pad[1] = true,
-        SlopeWall::Front => pad[2] = true,
-        SlopeWall::Back => pad[3] = true,
-    };
-    // Pads `[l, r, t, b]` at the start and end of the wall's run.
-    let (start_pad, end_pad) = if fb { (0, 1) } else { (2, 3) };
-    let rect = |a0: f64, a1: f64, p0: f64, p1: f64, pads: &[usize]| {
-        let mut pad = [false; 4];
-        for &i in pads {
-            pad[i] = true;
-        }
-        out(&mut pad);
-        let (x0, x1, y0, y1) = if fb { (a0, a1, p0.min(p1), p0.max(p1)) } else { (p0.min(p1), p0.max(p1), a0, a1) };
-        BayRect {
-            x0: f(x0),
-            y0: f(y0),
-            x1: f(x1),
-            y1: f(y1),
-            pad_l: pad[0],
-            pad_r: pad[1],
-            pad_t: pad[2],
-            pad_b: pad[3],
-        }
-    };
-    // The whole outer wall along the bay's side goes: beside the bay there is no room, and the
-    // front pane is drawn as glass like the side panes.
-    let covers = vec![
-        rect(0.0, 0.0, m, e, &[start_pad]),
-        rect(end, end, m, e, &[end_pad]),
-        rect(0.0, end, e, e, &[start_pad, end_pad]),
-    ];
-    // Walls: what is left of the main room's wall on the bay's line; glass: the three panes.
+    let mut covers = Vec::new();
+    let mut wall_lines: Vec<(SlopeWall, f64, [[f64; 2]; 4])> = Vec::new();
+    for (b, q) in &outlines {
+        let fb = matches!(b.wall, SlopeWall::Front | SlopeWall::Back);
+        let perp_of = |p: [f64; 2]| if fb { p[1] } else { p[0] };
+        let (m, e) = (perp_of(q[0]), perp_of(q[1]));
+        let end = if fb { r.width } else { r.length };
+        let (start_pad, end_pad) = if fb { (0, 1) } else { (2, 3) };
+        let rect = |a0: f64, a1: f64, p0: f64, p1: f64, pads: &[usize]| {
+            let mut pad = [false; 4];
+            for &i in pads {
+                pad[i] = true;
+            }
+            match b.wall {
+                SlopeWall::Left => pad[0] = true,
+                SlopeWall::Right => pad[1] = true,
+                SlopeWall::Front => pad[2] = true,
+                SlopeWall::Back => pad[3] = true,
+            }
+            let (x0, x1, y0, y1) = if fb { (a0, a1, p0.min(p1), p0.max(p1)) } else { (p0.min(p1), p0.max(p1), a0, a1) };
+            BayRect {
+                x0: f(x0),
+                y0: f(y0),
+                x1: f(x1),
+                y1: f(y1),
+                pad_l: pad[0],
+                pad_r: pad[1],
+                pad_t: pad[2],
+                pad_b: pad[3],
+            }
+        };
+        covers.push(rect(0.0, 0.0, m, e, &[start_pad]));
+        covers.push(rect(end, end, m, e, &[end_pad]));
+        covers.push(rect(0.0, end, e, e, &[start_pad, end_pad]));
+        wall_lines.push((b.wall, m, *q));
+    }
     let lines = r
         .wall_segments()
         .into_iter()
-        .filter(|s| {
-            s.bay
-                || (s.is_axis()
-                    && (perp_of([s.x0, s.y0], fb) - m).abs() < 1e-6
-                    && (perp_of([s.x1, s.y1], fb) - m).abs() < 1e-6)
-        })
-        .map(|s| {
-            // How far a wall end's faces run past it, in wall thicknesses (inner, outer): into the
-            // corner where it meets another wall; along the glass pane's slant at the bay's opening
-            // (the pane leaves the opening's corner `q[0]` toward `q[1]`, or `q[3]` toward `q[2]`).
+        .filter_map(|s| {
+            if s.bay {
+                let b = r.bay_for_point(0.5 * (s.x0 + s.x1), 0.5 * (s.y0 + s.y1));
+                return Some(BayLine {
+                    x0: f(s.x0),
+                    y0: f(s.y0),
+                    x1: f(s.x1),
+                    y1: f(s.y1),
+                    glass: true,
+                    lo_in: 0.0,
+                    lo_out: 0.0,
+                    hi_in: 0.0,
+                    hi_out: 0.0,
+                    out_sign: 0.0,
+                    drapes: b.map_or(0, |b| b.glass.drapes as i32),
+                    drapes_closed: b.is_some_and(|b| b.glass.drapes_closed),
+                });
+            }
+            if !s.is_axis() {
+                return None;
+            }
+            let matching = wall_lines.iter().find(|&&(w, m, _)| {
+                let fb = matches!(w, SlopeWall::Front | SlopeWall::Back);
+                let perp = |x: f64, y: f64| if fb { y } else { x };
+                (perp(s.x0, s.y0) - m).abs() < 1e-6 && (perp(s.x1, s.y1) - m).abs() < 1e-6
+            })?;
+            let (w, _, q) = *matching;
+            let fb = matches!(w, SlopeWall::Front | SlopeWall::Back);
+            let along_of = |p: [f64; 2]| if fb { p[0] } else { p[1] };
+            let perp_of = |p: [f64; 2]| if fb { p[1] } else { p[0] };
             let end = |x: f64, y: f64| -> (f32, f32) {
                 for (corner, next) in [(q[0], q[1]), (q[3], q[2])] {
                     if (corner[0] - x).hypot(corner[1] - y) < 1e-6 {
                         let run = (along_of(next) - along_of(corner)).abs();
-                        let rise = (perp_of(next, fb) - perp_of(corner, fb)).abs().max(1e-6);
+                        let rise = (perp_of(next) - perp_of(corner)).abs().max(1e-6);
                         return (0.0, (run / rise) as f32);
                     }
                 }
@@ -287,27 +348,43 @@ fn bay_shapes(r: RoomDims) -> (Vec<BayPoly>, Vec<BayRect>, Vec<BayLine>) {
             };
             let (lo, hi) =
                 if (s.x0, s.y0) <= (s.x1, s.y1) { ((s.x0, s.y0), (s.x1, s.y1)) } else { ((s.x1, s.y1), (s.x0, s.y0)) };
-            let ((lo_in, lo_out), (hi_in, hi_out)) =
-                if s.bay { ((0.0, 0.0), (0.0, 0.0)) } else { (end(lo.0, lo.1), end(hi.0, hi.1)) };
-            BayLine { x0: f(s.x0), y0: f(s.y0), x1: f(s.x1), y1: f(s.y1), glass: s.bay, lo_in, lo_out, hi_in, hi_out }
+            let ((lo_in, lo_out), (hi_in, hi_out)) = (end(lo.0, lo.1), end(hi.0, hi.1));
+            let out_sign = if matches!(w, SlopeWall::Front | SlopeWall::Left) { -1.0 } else { 1.0 };
+            Some(BayLine {
+                x0: f(s.x0),
+                y0: f(s.y0),
+                x1: f(s.x1),
+                y1: f(s.y1),
+                glass: false,
+                lo_in,
+                lo_out,
+                hi_in,
+                hi_out,
+                out_sign,
+                drapes: 0,
+                drapes_closed: false,
+            })
         })
         .collect();
     (wings, covers, lines)
 }
 
-/// Apply `f` to the room as one undo step (nothing if the planner has gone).
-fn edit(ctrl: &Weak<RefCell<Controller>>, f: impl FnOnce(RoomDims) -> Option<RoomDims>) {
+/// Apply `f` to the room with the currently active bay wall as one undo step.
+fn edit(ctrl: &Weak<RefCell<Controller>>, f: impl FnOnce(RoomDims, SlopeWall) -> Option<RoomDims>) {
     let Some(ctrl) = ctrl.upgrade() else { return };
-    let cur = ctrl.borrow().layout.room;
-    commit_room(&ctrl, f(cur));
+    let (cur, wall) = {
+        let c = ctrl.borrow();
+        (c.layout.room, c.active_bay_wall)
+    };
+    commit_room(&ctrl, f(cur, wall));
 }
 
-/// Change the bay's glass or drapes as one undo step.
+/// Change the active bay's glass or drapes as one undo step.
 fn edit_glass(ctrl: &Weak<RefCell<Controller>>, f: impl FnOnce(&mut Bay)) {
-    edit(ctrl, |r| {
-        let mut b = r.bay?;
+    edit(ctrl, |r, wall| {
+        let mut b = r.bay_on(wall)?;
         f(&mut b);
-        valid(r.with_bay(Some(b)))
+        valid(r.with_bay_on(wall, Some(b)))
     });
 }
 
@@ -322,23 +399,61 @@ pub(super) fn connect_bay_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller
             let (cur, last) = {
                 let mut c = ctrl.borrow_mut();
                 let last = c.last_bay;
-                // Remember the bay being taken away, to bring it back the same.
-                if !on && c.layout.room.bay.is_some() {
-                    c.last_bay = c.layout.room.bay;
+                if !on && c.layout.room.has_any_bay() {
+                    c.last_bay = c.layout.room.bay_on(c.active_bay_wall).or(c.layout.room.bay);
+                    for b in c.layout.room.bays() {
+                        c.last_bays[b.wall.index()] = Some(b);
+                    }
                 }
                 (c.layout.room, last)
             };
-            // (The room's patch also sets the switch's tip for the new room.)
-            commit_room(&ctrl, apply_bay_toggle(cur, on, last));
+            let next = apply_bay_toggle(cur, on, last);
+            if let Some(nr) = next {
+                if let Some(b) = nr.bay {
+                    ctrl.borrow_mut().active_bay_wall = b.wall;
+                }
+            }
+            commit_room(&ctrl, next);
         }
     });
     p.on_bay_wall_chosen({
         let w = w();
-        move |i| edit(&w, |r| apply_bay_wall(r, SlopeWall::from_index(i.clamp(0, 3) as usize)))
+        move |i| {
+            let Some(ctrl) = w.upgrade() else { return };
+            let wall = SlopeWall::from_index(i.clamp(0, 3) as usize);
+            let (ui, r) = {
+                let mut c = ctrl.borrow_mut();
+                c.active_bay_wall = wall;
+                (c.ui.upgrade(), c.layout.room)
+            };
+            if let Some(ui) = ui {
+                push_bay(&ui.global::<Planner>(), r, wall);
+            }
+        }
+    });
+    p.on_bay_wall_toggled({
+        let w = w();
+        move |i, on| {
+            let Some(ctrl) = w.upgrade() else { return };
+            let wall = SlopeWall::from_index(i.clamp(0, 3) as usize);
+            let (cur, last) = {
+                let mut c = ctrl.borrow_mut();
+                c.active_bay_wall = wall;
+                if !on {
+                    if let Some(b) = c.layout.room.bay_on(wall) {
+                        c.last_bays[wall.index()] = Some(b);
+                        c.last_bay = Some(b);
+                    }
+                }
+                (c.layout.room, c.last_bays[wall.index()])
+            };
+            let next = apply_bay_wall_toggle(cur, wall, on, last);
+            commit_room(&ctrl, next);
+        }
     });
     p.on_bay_field_entered({
         let w = w();
-        move |field, text| edit(&w, |r| apply_bay_field(r, field, text.as_str()))
+        move |field, text| edit(&w, |r, wall| apply_bay_field_on(r, wall, field, text.as_str()))
     });
     p.on_bay_double_toggled({
         let w = w();
@@ -625,8 +740,10 @@ mod tests {
 
     #[test]
     fn a_reflection_off_an_angled_pane_takes_no_panel() {
-        use super::super::{analyze, build_guides_and_markers, toggle_panel, MarkerAction};
-        use sph_core::planner::{Layout, LayoutPreset};
+        use super::super::item_ops::toggle_reflection_panel_in_layout;
+        use super::super::{analyze, build_guides_and_markers, MarkerAction};
+        use sph_core::planner::{Layout, LayoutPreset, Wall};
+        use sph_core::treatment::covers_wall_reflection;
         // A bay near the front end of the left wall of a 4.5 x 6.0 m room: the left speaker's
         // left-wall reflection is on its angled pane.
         let bay = Bay { front: 0.8, offset: -2.0, ..Bay::new(SlopeWall::Left) };
@@ -646,16 +763,21 @@ mod tests {
                 assert!(m.kind == 4 && matches!(action, MarkerAction::None), "{}", m.label);
                 assert!(m.label.ends_with("reflection off the bay window"), "{}", m.label);
                 angled += 1;
-            } else if let MarkerAction::TogglePanel { wall, coord, x, y } = *action {
+            } else if let MarkerAction::TogglePanel { wall, coord, x, y, z } = *action {
                 assert!(m.kind == 0 && m.label.ends_with(" wall"), "{}", m.label);
-                // One click puts a panel over the point, the next takes it away again.
+                // One click puts a wall panel over the point, the next takes it away again.
                 let mut l = lay.clone();
-                toggle_panel(&mut l, wall, coord, x, y);
+                toggle_reflection_panel_in_layout(&mut l, wall, coord, x, y, z);
                 l.clamp_into_room();
-                assert_eq!(l.panels.len(), 1);
-                assert!(l.panels[0].covers_on_coord(wall, coord, l.room, x, y), "{}", m.label);
-                toggle_panel(&mut l, wall, coord, x, y);
-                assert!(l.panels.is_empty(), "{}", m.label);
+                assert_eq!(l.objects.len(), 1);
+                let wall_coord = coord.unwrap_or(match wall {
+                    Wall::Left | Wall::Front => 0.0,
+                    Wall::Right => l.room.width,
+                    Wall::Back => l.room.length,
+                });
+                assert!(covers_wall_reflection(l.room, &l.objects, wall, wall_coord, x, y, z).is_some(), "{}", m.label);
+                toggle_reflection_panel_in_layout(&mut l, wall, coord, x, y, z);
+                assert!(l.objects.is_empty(), "{}", m.label);
                 clickable += 1;
             }
         }
@@ -675,7 +797,7 @@ mod tests {
         };
         let mut lay = Layout::preset(main, LayoutPreset::Stereo);
         let plain = detail(&lay);
-        assert!(plain.contains("Back of the cabinet ≈ 0.57 m from the front wall"), "{plain}");
+        assert!(plain.contains("Back of the cabinet ≈ 0.53 m from the front wall"), "{plain}");
         assert!(plain.contains("(front wall 0.80 m, left wall 1.12 m, floor"), "{plain}");
         // The default bay in the front wall, the speakers 0.8 m from the main front wall beside
         // its opening: the cabinet's back is nearest that wall, and the woofer's first surface
@@ -685,6 +807,8 @@ mod tests {
         lay.room = bayed;
         lay.clamp_into_room();
         let with_bay = detail(&lay);
+        // With the bay cut into the front wall behind the toed-in rear-right corner, the closest
+        // rear point still facing the solid front wall is the rear centre (0.57 m).
         assert!(with_bay.contains("Back of the cabinet ≈ 0.57 m from the front wall"), "{with_bay}");
         assert!(with_bay.contains("(bay window 0.89 m, left wall 1.12 m, floor"), "{with_bay}");
         assert!(!with_bay.contains("inner wall"), "{with_bay}");
@@ -729,5 +853,62 @@ mod tests {
             let cut = apply_shape_edit(room, 1, corner, "3.7", &cl).unwrap();
             assert!(matches!(cut.footprint, Footprint::LShape { cut_width, .. } if (cut_width - 3.7).abs() < 1e-9));
         }
+    }
+
+    #[test]
+    fn multi_wall_bay_toggles_and_notch_offset_edits() {
+        use super::super::{apply_cutout_resize_on, apply_notch_offset_edit, apply_notch_wall_toggle, room_summary};
+        units::set_imperial(false);
+        let base = RoomDims::new(5.5, 6.0, 2.5);
+        // Add bays independently on Back and Left walls.
+        let b1 = apply_bay_wall_toggle(base, SlopeWall::Back, true, None).unwrap();
+        let b2 = apply_bay_wall_toggle(b1, SlopeWall::Left, true, None).unwrap();
+        assert_eq!(b2.bays().len(), 2);
+        assert!(room_summary(b2).contains("2 bays"), "{}", room_summary(b2));
+        // Editing Left bay's depth leaves Back bay untouched.
+        let b2_edit = apply_bay_field_on(b2, SlopeWall::Left, 2, "0.90").unwrap();
+        assert!((b2_edit.bay_on(SlopeWall::Left).unwrap().depth - 0.90).abs() < 1e-9);
+        assert!((b2_edit.bay_on(SlopeWall::Back).unwrap().depth - 0.60).abs() < 1e-9);
+        // bay_shapes assigns outward signs per wall (-1 for Left, +1 for Back).
+        let (_, _, lines) = bay_shapes(b2_edit);
+        assert!(lines.iter().any(|l| !l.glass && l.out_sign < 0.0));
+        assert!(lines.iter().any(|l| !l.glass && l.out_sign > 0.0));
+        // Removing Back bay keeps Left bay intact.
+        let b_left_only = apply_bay_wall_toggle(b2_edit, SlopeWall::Back, false, None).unwrap();
+        assert_eq!(b_left_only.bays().len(), 1);
+        assert!(b_left_only.bay_on(SlopeWall::Left).is_some());
+
+        // Add notches independently on Front and Right walls, and slide Front notch offset.
+        let n1 = apply_notch_wall_toggle(b_left_only, SlopeWall::Front, true).unwrap();
+        let n2 = apply_notch_wall_toggle(n1, SlopeWall::Right, true).unwrap();
+        assert_eq!(n2.all_notches().iter().filter(|n| n.is_some()).count(), 2);
+        assert!(room_summary(n2).contains("2-notch"), "{}", room_summary(n2));
+        let shifted = apply_notch_offset_edit(n2, SlopeWall::Front, "0.75").unwrap();
+        assert!((shifted.notch_on(SlopeWall::Front).unwrap().offset - 0.75).abs() < 1e-9);
+        assert!((shifted.notch_on(SlopeWall::Right).unwrap().offset).abs() < 1e-9);
+        // Live canvas drag adjusts only the selected wall's notch.
+        let dragged = apply_cutout_resize_on(shifted, SlopeWall::Right, 1.4, 1.0, -0.5).unwrap();
+        assert!((dragged.notch_on(SlopeWall::Right).unwrap().offset + 0.5).abs() < 1e-9);
+        assert!((dragged.notch_on(SlopeWall::Front).unwrap().offset - 0.75).abs() < 1e-9);
+
+        // Ceiling edits preserve extra_bays and extra_notches without inflating main room dims.
+        use super::super::{apply_ceiling_edit, build_ceiling_contours, main_frame, wall_reach};
+        let two_bays_two_notches = apply_bay_wall_toggle(dragged, SlopeWall::Back, true, None).unwrap();
+        let (_, _, mw0, ml0) = main_frame(two_bays_two_notches);
+        let sloped = apply_ceiling_edit(two_bays_two_notches, 1, SlopeWall::Back.index() as i32, "3.4").unwrap();
+        assert_eq!(sloped.bays().len(), 2);
+        assert_eq!(sloped.cutout_rects().len(), 2);
+        let (_, _, mw1, ml1) = main_frame(sloped);
+        assert!((mw1 - mw0).abs() < 1e-6 && (ml1 - ml0).abs() < 1e-6);
+        // Ceiling contours span the full main room without recursively shrinking per bay.
+        let contours = build_ceiling_contours(sloped);
+        assert!(!contours.is_empty());
+        assert!(contours.iter().all(|c| (c.x2 - c.x1 - mw1 as f32).abs() < 1e-3));
+        // wall_reach inside the second bay (Back bay) returns positive distances in all 4 directions.
+        let (_, q_back) = sloped.bay_outlines().into_iter().find(|(b, _)| b.wall == SlopeWall::Back).unwrap();
+        let bx = 0.25 * q_back.iter().map(|p| p[0]).sum::<f64>();
+        let by = 0.25 * q_back.iter().map(|p| p[1]).sum::<f64>();
+        let reach = wall_reach(sloped, bx, by);
+        assert!(reach.iter().all(|&d| d >= 0.0 && d.is_finite()), "negative reach: {reach:?}");
     }
 }

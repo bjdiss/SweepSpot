@@ -65,9 +65,9 @@ impl SavedPlanner {
         }
         self.layout.room.width = self.layout.room.width.clamp(1.5, 15.0);
         self.layout.room.length = self.layout.room.length.clamp(1.5, 15.0);
-        // A rebuilt ceiling keeps the room's floor shape and bay.
-        let (fp, bay) = (self.layout.room.footprint, self.layout.room.bay);
-        let keep = |r: RoomDims| r.with_footprint(fp).with_bay(bay).normalized();
+        // A rebuilt ceiling keeps the room's floor shape, wall notches, and bays.
+        let orig = self.layout.room;
+        let keep = |r: RoomDims| r.with_shape_from(orig).normalized();
         match self.layout.room.ceiling {
             Ceiling::Flat => {
                 self.layout.room.height = self.layout.room.height.clamp(1.5, 40.0);
