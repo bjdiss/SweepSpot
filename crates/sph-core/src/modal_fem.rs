@@ -429,9 +429,9 @@ impl BandSym {
             let xj = x[j] / self.data[j * stride];
             x[j] = xj;
             let d_max = j.min(self.bw);
-            let row = &self.data[j * stride..(j + 1) * stride];
-            for d in 1..=d_max {
-                x[j - d] -= row[d] * xj;
+            let row = &self.data[j * stride + 1..j * stride + 1 + d_max];
+            for (xv, &l) in x[j - d_max..j].iter_mut().rev().zip(row) {
+                *xv -= l * xj;
             }
         }
     }
@@ -466,7 +466,7 @@ fn lanczos_shift_invert(
                 m_dense[c * n + r] = mv;
             }
         }
-        let (vals, vecs) = solve_gen_sym_eig(&k_dense, &m_dense, n);
+        let (vals, vecs) = solve_gen_sym_eig(&k_dense, &m_dense, n, k_max_sq);
         let mut out = Vec::new();
         for (i, &lam) in vals.iter().enumerate() {
             let k2 = if lam < 1e-10 { 0.0 } else { lam };
@@ -546,10 +546,9 @@ fn lanczos_shift_invert(
         // Two-pass full M-reorthogonalization (eliminates loss of orthogonality & ghost modes).
         for _ in 0..2 {
             for k in 0..=j {
-                let h: f64 = z_vecs[k].iter().zip(&w).map(|(a, b)| a * b).sum();
-                let qk = &q_vecs[k];
-                for i in 0..n {
-                    w[i] -= h * qk[i];
+                let h = dot(&z_vecs[k], &w);
+                for (wi, &qi) in w.iter_mut().zip(&q_vecs[k]) {
+                    *wi -= h * qi;
                 }
             }
         }
@@ -565,10 +564,9 @@ fn lanczos_shift_invert(
             }
             for _ in 0..2 {
                 for k in 0..=j {
-                    let h: f64 = z_vecs[k].iter().zip(&w).map(|(a, b)| a * b).sum();
-                    let qk = &q_vecs[k];
-                    for i in 0..n {
-                        w[i] -= h * qk[i];
+                    let h = dot(&z_vecs[k], &w);
+                    for (wi, &qi) in w.iter_mut().zip(&q_vecs[k]) {
+                        *wi -= h * qi;
                     }
                 }
             }
@@ -618,13 +616,12 @@ fn lanczos_shift_invert(
     for (k2, col) in pairs {
         let mut v = vec![0.0; n];
         for r in 0..m {
-            let yr = z[r * m + col];
+            let yr = z[col * m + r];
             if yr.abs() < 1e-16 {
                 continue;
             }
-            let qr = &q_vecs[r];
-            for i in 0..n {
-                v[i] += yr * qr[i];
+            for (vi, &qi) in v.iter_mut().zip(&q_vecs[r]) {
+                *vi += yr * qi;
             }
         }
         // Re-normalize in exact M-norm (handles any minor drift).
@@ -635,6 +632,21 @@ fn lanczos_shift_invert(
         out.push((k2, v));
     }
     out
+}
+
+/// Dot product with 8 independent partial sums, so the additions do not wait on each other.
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    debug_assert_eq!(a.len(), b.len());
+    let (a8, a_tail) = a.as_chunks::<8>();
+    let (b8, b_tail) = b.as_chunks::<8>();
+    let mut s = [0.0; 8];
+    for (x, y) in a8.iter().zip(b8) {
+        for k in 0..8 {
+            s[k] += x[k] * y[k];
+        }
+    }
+    let tail: f64 = a_tail.iter().zip(b_tail).map(|(x, y)| x * y).sum();
+    ((s[0] + s[1]) + (s[2] + s[3])) + ((s[4] + s[5]) + (s[6] + s[7])) + tail
 }
 
 impl FloorModes2D {
@@ -1193,16 +1205,16 @@ impl Modal3D {
         legendre_values(-1.0, &mut p_m1);
         legendre_values(-1.0, &mut q_m1);
 
-        let mut all_modes = Vec::new();
         let sector_triples = [triples.clone(), triples.clone(), triples.clone(), triples.clone()];
         let vol_scale = (0.25 * full_vol).sqrt();
 
-        for sector in 0..4u8 {
+        let solve_sector = |sector: u8| -> Vec<Mode3D> {
+            let mut sector_modes = Vec::new();
             let odd_x = (sector & 2) != 0;
             let odd_y = (sector & 1) != 0;
             let n = triples.len();
             if n == 0 {
-                continue;
+                return sector_modes;
             }
 
             // Collect unique (p, q) horizontal pairs in this sector to keep 2D integration O(M_2D² * n_q).
@@ -1376,7 +1388,7 @@ impl Modal3D {
                 }
             }
 
-            let (eigvals, eigvecs) = solve_gen_sym_eig(&k_mat, &m_mat, n);
+            let (eigvals, eigvecs) = solve_gen_sym_eig(&k_mat, &m_mat, n, k_max_sq);
 
             let quad = |vec: &[f64], mat: &[f64], dim: usize| -> f64 {
                 let mut s = 0.0;
@@ -1436,9 +1448,17 @@ impl Modal3D {
 
                 let sign = v.iter().find(|&&c| c.abs() > 1e-6).map_or(1.0, |&c| if c < 0.0 { -1.0 } else { 1.0 });
                 let coeffs: Vec<f64> = v.iter().map(|&c| sign * vol_scale * c).collect();
-                all_modes.push(Mode3D { k2, sector, coeffs, gamma, energy_frac, max_abs: 1.0 });
+                sector_modes.push(Mode3D { k2, sector, coeffs, gamma, energy_frac, max_abs: 1.0 });
             }
-        }
+            sector_modes
+        };
+        // The 4 symmetry sectors are independent problems: solve them on separate threads and
+        // collect the modes in sector order.
+        let mut all_modes: Vec<Mode3D> = std::thread::scope(|scope| {
+            let solve_sector = &solve_sector;
+            let handles: Vec<_> = (0..4u8).map(|sector| scope.spawn(move || solve_sector(sector))).collect();
+            handles.into_iter().flat_map(|h| h.join().expect("sector solve panicked")).collect()
+        });
 
         all_modes.sort_by(|a, b| a.k2.total_cmp(&b.k2));
         let mut out = Self {
@@ -1732,7 +1752,7 @@ impl Modal3D {
         }
         let _ = c_mat;
 
-        let (eigvals, eigvecs) = solve_gen_sym_eig(&k_mat, &m_mat, n);
+        let (eigvals, eigvecs) = solve_gen_sym_eig(&k_mat, &m_mat, n, k_max_sq);
         let vol_scale = full_vol.sqrt();
 
         let quad = |vec: &[f64], mat: &[f64], dim: usize| -> f64 {
