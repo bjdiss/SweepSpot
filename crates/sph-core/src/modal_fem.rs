@@ -16,10 +16,10 @@
 //!    with *any* non-flat ceiling (`Slanted`, `Gable`, or `DoubleGable`), couples the exact 2D
 //!    floor-plan FEM modes with vertical Legendre polynomials on `η = 2z/h(x, y) - 1`.
 
-use crate::modal2d::{gauss_legendre, legendre_val_deriv, legendre_values, solve_gen_sym_eig, tql2};
+use crate::modal2d::{gauss_legendre, legendre_val_deriv, legendre_values, solve_gen_sym_eig, tql2, SolveCache};
 use crate::room::{Ceiling, Footprint, RoomDims};
 use std::f64::consts::PI;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 /// Maximum active $Q_2$ nodes for 2D floor FEM (keeps solve time well under ~80 ms).
 const MAX_FEM_NODES: usize = 1600;
@@ -127,6 +127,27 @@ fn bay_key(r: &RoomDims) -> [u64; 5] {
         [b.wall.index() as u64 + 1, b.offset.to_bits(), b.opening.to_bits(), b.front.to_bits(), b.depth.to_bits()]
     })
 }
+
+impl FloorCacheKey {
+    /// Key for the normalized room `r`.
+    fn new(r: RoomDims, f_max: f64, c: f64) -> Self {
+        let (fp_tag, fp_dir, p0, p1, p2) = footprint_key(r.footprint);
+        Self {
+            w: r.width.to_bits(),
+            l: r.length.to_bits(),
+            fp_tag,
+            fp_dir,
+            p0,
+            p1,
+            p2,
+            bay: bay_key(&r),
+            f_max: f_max.to_bits(),
+            c: c.to_bits(),
+        }
+    }
+}
+
+static FLOOR_CACHE: SolveCache<FloorCacheKey, FloorModes2D> = SolveCache::new(16);
 
 fn footprint_key(fp: Footprint) -> (u8, u8, u64, u64, u64) {
     match fp {
@@ -654,37 +675,12 @@ impl FloorModes2D {
     /// up to `f_max`.
     pub(crate) fn solve_cached(room: RoomDims, f_max: f64, c: f64) -> Arc<Self> {
         let r = room.normalized();
-        let (fp_tag, fp_dir, p0, p1, p2) = footprint_key(r.footprint);
-        let key = FloorCacheKey {
-            w: r.width.to_bits(),
-            l: r.length.to_bits(),
-            fp_tag,
-            fp_dir,
-            p0,
-            p1,
-            p2,
-            bay: bay_key(&r),
-            f_max: f_max.to_bits(),
-            c: c.to_bits(),
-        };
-        type CacheEntry = (FloorCacheKey, Arc<FloorModes2D>);
-        static CACHE: OnceLock<Mutex<Vec<CacheEntry>>> = OnceLock::new();
-        let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
-        if let Ok(guard) = cache.lock() {
-            if let Some((_, hit)) = guard.iter().find(|(k, _)| *k == key) {
-                return Arc::clone(hit);
-            }
-        }
-        let solved = Arc::new(Self::solve(r, f_max, c));
-        if let Ok(mut guard) = cache.lock() {
-            if !guard.iter().any(|(k, _)| *k == key) {
-                if guard.len() >= 16 {
-                    guard.remove(0);
-                }
-                guard.push((key, Arc::clone(&solved)));
-            }
-        }
-        solved
+        FLOOR_CACHE.get_or_solve(FloorCacheKey::new(r, f_max, c), || Self::solve(r, f_max, c))
+    }
+
+    /// True if [`Self::solve_cached`] with the same arguments would return without solving.
+    pub(crate) fn is_cached(room: RoomDims, f_max: f64, c: f64) -> bool {
+        FLOOR_CACHE.contains(&FloorCacheKey::new(room.normalized(), f_max, c))
     }
 
     pub(crate) fn solve(room: RoomDims, f_max: f64, c: f64) -> Self {
@@ -927,6 +923,33 @@ struct Modal3DCacheKey {
     c: u64,
 }
 
+impl Modal3DCacheKey {
+    /// Key for the normalized room `r`.
+    fn new(r: RoomDims, f_max: f64, c: f64) -> Self {
+        let (c_tag, c_dir, c_p0, c_p1) = ceiling_key(r.ceiling);
+        let (fp_tag, fp_dir, fp_p0, fp_p1, fp_p2) = footprint_key(r.footprint);
+        Self {
+            w: r.width.to_bits(),
+            l: r.length.to_bits(),
+            h: r.height.to_bits(),
+            c_tag,
+            c_dir,
+            c_p0,
+            c_p1,
+            fp_tag,
+            fp_dir,
+            fp_p0,
+            fp_p1,
+            fp_p2,
+            bay: bay_key(&r),
+            f_max: f_max.to_bits(),
+            c: c.to_bits(),
+        }
+    }
+}
+
+static MODAL3D_CACHE: SolveCache<Modal3DCacheKey, Modal3D> = SolveCache::new(12);
+
 fn ceiling_key(c: Ceiling) -> (u8, u8, u64, u64) {
     match c {
         Ceiling::Flat => (0, 0, 0, 0),
@@ -1100,47 +1123,18 @@ impl Modal3D {
     /// Solve (or fetch from cache) all 3D rigid-wall eigenmodes up to `f_max`.
     pub(crate) fn solve_cached(room: RoomDims, f_max: f64, c: f64) -> Arc<Self> {
         let r = room.normalized();
-        let (c_tag, c_dir, c_p0, c_p1) = ceiling_key(r.ceiling);
-        let (fp_tag, fp_dir, fp_p0, fp_p1, fp_p2) = footprint_key(r.footprint);
-        let key = Modal3DCacheKey {
-            w: r.width.to_bits(),
-            l: r.length.to_bits(),
-            h: r.height.to_bits(),
-            c_tag,
-            c_dir,
-            c_p0,
-            c_p1,
-            fp_tag,
-            fp_dir,
-            fp_p0,
-            fp_p1,
-            fp_p2,
-            bay: bay_key(&r),
-            f_max: f_max.to_bits(),
-            c: c.to_bits(),
-        };
-        type CacheEntry = (Modal3DCacheKey, Arc<Modal3D>);
-        static CACHE: OnceLock<Mutex<Vec<CacheEntry>>> = OnceLock::new();
-        let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
-        if let Ok(guard) = cache.lock() {
-            if let Some((_, hit)) = guard.iter().find(|(k, _)| *k == key) {
-                return Arc::clone(hit);
+        MODAL3D_CACHE.get_or_solve(Modal3DCacheKey::new(r, f_max, c), || {
+            if r.is_rectangular() && matches!(r.ceiling, Ceiling::DoubleGable { .. }) {
+                Self::solve_double_gable_rect(r, f_max, c)
+            } else {
+                Self::solve_hybrid_fem(r, f_max, c)
             }
-        }
-        let solved = Arc::new(if r.is_rectangular() && matches!(r.ceiling, Ceiling::DoubleGable { .. }) {
-            Self::solve_double_gable_rect(r, f_max, c)
-        } else {
-            Self::solve_hybrid_fem(r, f_max, c)
-        });
-        if let Ok(mut guard) = cache.lock() {
-            if !guard.iter().any(|(k, _)| *k == key) {
-                if guard.len() >= 12 {
-                    guard.remove(0);
-                }
-                guard.push((key, Arc::clone(&solved)));
-            }
-        }
-        solved
+        })
+    }
+
+    /// True if [`Self::solve_cached`] with the same arguments would return without solving.
+    pub(crate) fn is_cached(room: RoomDims, f_max: f64, c: f64) -> bool {
+        MODAL3D_CACHE.contains(&Modal3DCacheKey::new(room.normalized(), f_max, c))
     }
 
     /// Exact 4-sector quarter-room spectral Rayleigh–Ritz solver for `Rectangle + DoubleGable`.

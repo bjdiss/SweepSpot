@@ -189,6 +189,7 @@ pub(super) fn seed_manual_from_auto(c: &mut Controller) {
     if !c.layout.auto_align_subs {
         return;
     }
+    c.ensure_analysis();
     for al in &c.analysis.sub_alignments {
         if let Some(sp) = c.layout.speakers.get_mut(al.speaker_index) {
             if sp.role.is_sub() {
@@ -347,6 +348,7 @@ pub(super) fn connect_sub_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller
             commit_edit(&ctrl, None, |c| {
                 if !enabled && c.layout.auto_crossover {
                     // Seed manual crossover from the auto-selected frequency.
+                    c.ensure_analysis();
                     c.layout.crossover_hz = clamp_crossover_hz(c.analysis.effective_crossover_hz);
                 }
                 c.layout.auto_crossover = enabled;
@@ -451,6 +453,7 @@ pub fn set_sub_auto_crossover(enabled: bool) {
     with_active(|ctrl| {
         commit_edit(&ctrl, None, |c| {
             if !enabled && c.layout.auto_crossover {
+                c.ensure_analysis();
                 c.layout.crossover_hz = clamp_crossover_hz(c.analysis.effective_crossover_hz);
             }
             c.layout.auto_crossover = enabled;

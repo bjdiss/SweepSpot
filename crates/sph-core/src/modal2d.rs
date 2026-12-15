@@ -71,32 +71,13 @@ impl CrossSection2D {
     /// height `h0` at `u = 0` to `h1` at `u = span`) or symmetric gable (`h0` at walls, `h1` at
     /// `u = span / 2`) with frequency `<= f_max`.
     pub(crate) fn solve_cached(span: f64, h0: f64, h1: f64, is_gable: bool, f_max: f64, c: f64) -> Arc<Self> {
-        let key = CacheKey {
-            span: span.to_bits(),
-            h0: h0.to_bits(),
-            h1: h1.to_bits(),
-            is_gable,
-            f_max: f_max.to_bits(),
-            c: c.to_bits(),
-        };
-        type CacheEntry = (CacheKey, Arc<CrossSection2D>);
-        static CACHE: OnceLock<Mutex<Vec<CacheEntry>>> = OnceLock::new();
-        let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
-        if let Ok(guard) = cache.lock() {
-            if let Some((_, hit)) = guard.iter().find(|(k, _)| *k == key) {
-                return Arc::clone(hit);
-            }
-        }
-        let solved = Arc::new(Self::solve(span, h0, h1, is_gable, f_max, c));
-        if let Ok(mut guard) = cache.lock() {
-            if !guard.iter().any(|(k, _)| *k == key) {
-                if guard.len() >= 24 {
-                    guard.remove(0);
-                }
-                guard.push((key, Arc::clone(&solved)));
-            }
-        }
-        solved
+        let key = CacheKey::new(span, h0, h1, is_gable, f_max, c);
+        CACHE.get_or_solve(key, || Self::solve(span, h0, h1, is_gable, f_max, c))
+    }
+
+    /// True if [`Self::solve_cached`] with the same arguments would return without solving.
+    pub(crate) fn is_cached(span: f64, h0: f64, h1: f64, is_gable: bool, f_max: f64, c: f64) -> bool {
+        CACHE.contains(&CacheKey::new(span, h0, h1, is_gable, f_max, c))
     }
 
     fn solve(span: f64, h0: f64, h1: f64, is_gable: bool, f_max: f64, c: f64) -> Self {
@@ -233,6 +214,68 @@ struct CacheKey {
     is_gable: bool,
     f_max: u64,
     c: u64,
+}
+
+impl CacheKey {
+    fn new(span: f64, h0: f64, h1: f64, is_gable: bool, f_max: f64, c: f64) -> Self {
+        Self {
+            span: span.to_bits(),
+            h0: h0.to_bits(),
+            h1: h1.to_bits(),
+            is_gable,
+            f_max: f_max.to_bits(),
+            c: c.to_bits(),
+        }
+    }
+}
+
+static CACHE: SolveCache<CacheKey, CrossSection2D> = SolveCache::new(24);
+
+/// Solved modes for the last `cap` keys, shared by all threads. A thread that asks for a key
+/// another thread is still solving waits for that solve instead of starting its own. A full
+/// cache makes room by dropping its oldest solved key; keys still being solved are kept, so
+/// it holds more than `cap` keys for as long as none of them is solved.
+pub(crate) struct SolveCache<K, T> {
+    cap: usize,
+    entries: Mutex<Vec<(K, SolveCell<T>)>>,
+}
+
+/// One cache entry's solution: empty until the thread solving it is done.
+type SolveCell<T> = Arc<OnceLock<Arc<T>>>;
+
+impl<K: PartialEq, T> SolveCache<K, T> {
+    pub(crate) const fn new(cap: usize) -> Self {
+        Self { cap, entries: Mutex::new(Vec::new()) }
+    }
+
+    /// The cached solution for `key`, or `solve()` (then cached) if there is none yet.
+    pub(crate) fn get_or_solve(&self, key: K, solve: impl FnOnce() -> T) -> Arc<T> {
+        let cell = match self.entries.lock() {
+            Ok(mut guard) => match guard.iter().find(|(k, _)| *k == key) {
+                Some((_, cell)) => Arc::clone(cell),
+                None => {
+                    if guard.len() >= self.cap {
+                        // Only a solved entry makes room: one still being solved would lose
+                        // its result.
+                        if let Some(oldest) = guard.iter().position(|(_, cell)| cell.get().is_some()) {
+                            guard.remove(oldest);
+                        }
+                    }
+                    let cell = Arc::new(OnceLock::new());
+                    guard.push((key, Arc::clone(&cell)));
+                    cell
+                }
+            },
+            Err(_) => Arc::new(OnceLock::new()),
+        };
+        // Solve outside the lock, so other keys can be looked up and solved meanwhile.
+        Arc::clone(cell.get_or_init(|| Arc::new(solve())))
+    }
+
+    /// True if the solution for `key` is cached (one still being solved does not count).
+    pub(crate) fn contains(&self, key: &K) -> bool {
+        self.entries.lock().is_ok_and(|guard| guard.iter().any(|(k, cell)| k == key && cell.get().is_some()))
+    }
 }
 
 /// Choose Legendre polynomial orders `(P, Q)` along `(u, z)` for a trapezoid of span `lu` and
@@ -1024,5 +1067,67 @@ mod tests {
         assert_eq!(check(&k, &m, n, &want, 1.0), 1);
         assert_eq!(check(&k, &m, n, &want, 0.1), 0);
         assert_eq!(check(&k, &m, n, &want, f64::INFINITY), n);
+    }
+
+    #[test]
+    fn solve_cache_solves_each_key_once_when_asked_from_several_threads() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache: SolveCache<u32, u32> = SolveCache::new(2);
+        let solves = AtomicUsize::new(0);
+        let solve = |v: u32| {
+            solves.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            v
+        };
+        assert!(!cache.contains(&1));
+        let got: Vec<u32> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..4).map(|_| s.spawn(|| *cache.get_or_solve(1, || solve(10)))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        assert_eq!(got, [10; 4]);
+        assert_eq!(solves.load(Ordering::Relaxed), 1);
+        assert!(cache.contains(&1));
+
+        // The oldest key makes room for a new one once `cap` keys are cached.
+        cache.get_or_solve(2, || solve(20));
+        cache.get_or_solve(3, || solve(30));
+        assert!(!cache.contains(&1) && cache.contains(&2) && cache.contains(&3));
+        assert_eq!(solves.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn solve_cache_keeps_a_key_that_is_still_being_solved() {
+        use std::sync::mpsc::channel;
+        let cache: SolveCache<u32, u32> = SolveCache::new(2);
+        let (started_tx, started_rx) = channel::<()>();
+        let (finish_tx, finish_rx) = channel::<()>();
+        std::thread::scope(|s| {
+            // Key 1's solve stays open until it is told to finish.
+            let first = s.spawn(|| {
+                *cache.get_or_solve(1, move || {
+                    started_tx.send(()).unwrap();
+                    finish_rx.recv().unwrap();
+                    10
+                })
+            });
+            started_rx.recv().unwrap();
+            // `cap` newer keys arrive meanwhile: the solved key 2 makes room, not key 1.
+            cache.get_or_solve(2, || 20);
+            cache.get_or_solve(3, || 30);
+            let cached = [1, 2, 3].map(|key| cache.contains(&key));
+            // Let the first solve finish before any assertion, so a failure cannot leave it waiting.
+            finish_tx.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), 10);
+            assert_eq!(cached, [false, false, true]);
+        });
+        assert!(cache.contains(&1) && cache.contains(&3));
+        assert_eq!(*cache.get_or_solve(1, || 11), 10, "the finished solve is cached");
+
+        // With no room at all, an entry stays while it is being solved and until the next key.
+        let none: SolveCache<u32, u32> = SolveCache::new(0);
+        assert_eq!(*none.get_or_solve(1, || 10), 10);
+        assert!(none.contains(&1));
+        assert_eq!(*none.get_or_solve(2, || 20), 20);
+        assert!(!none.contains(&1) && none.contains(&2));
     }
 }

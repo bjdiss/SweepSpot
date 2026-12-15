@@ -3161,6 +3161,23 @@ fn build_tips(
 // Public API: analyze
 // ---------------------------------------------------------------------------
 
+/// True if [`analyze`] can run without first solving for the room's modes: the room is a box
+/// with a flat ceiling and no bay, or its modes were solved before and are still cached.
+/// Otherwise the first [`analyze`] for this room shape and size solves them (up to about a
+/// second for a large L-shaped room, release build); [`prepare_analyze`] does that part alone,
+/// e.g. on a worker thread. This check itself is cheap (no solving).
+pub fn analyze_ready(layout: &Layout) -> bool {
+    // `analyze` hands `safe_room(layout.room)` to `RoomKernel::for_layout`, which clamps it
+    // again (`RoomKernel::new_with_objects`) before solving.
+    ModalModel::is_ready(safe_room(safe_room(layout.room)), MODAL_MAX_HZ, SPEED_OF_SOUND)
+}
+
+/// Solve and cache the room modes [`analyze`] needs for `layout`, so that [`analyze_ready`]
+/// returns true for this room shape and size (until newer rooms push it out of the cache).
+pub fn prepare_analyze(layout: &Layout) {
+    RoomKernel::new_with_objects(safe_room(layout.room), layout.rt60_s, &[], &BassGrid::new());
+}
+
 /// Analyse a layout. Called on every drag step: takes well under 30 ms (release build) for a
 /// 5.1 layout in a 5 × 7 m room.
 pub fn analyze(layout: &Layout) -> Analysis {
@@ -8390,5 +8407,57 @@ mod tests {
         let old_json = json.replace("\"seat_style\":\"Head\",", "");
         let old: Layout = serde_json::from_str(&old_json).unwrap();
         assert_eq!(old.seat_style, SeatStyle::Seat);
+    }
+
+    #[test]
+    fn analyze_ready_until_a_new_room_shape_needs_its_modes_solved() {
+        use crate::room::Bay;
+        let mut layout = Layout::preset(RoomDims::new(4.31, 5.27, 2.49), LayoutPreset::StereoSub);
+        // A box with a flat ceiling and no bay has closed-form modes.
+        assert!(analyze_ready(&layout));
+
+        // Sizes no other test uses, so these rooms are not in the shared cache yet.
+        let l_room = RoomDims::new(4.31, 5.27, 2.49).with_footprint(Footprint::LShape {
+            corner: CutoutCorner::FrontLeft,
+            cut_width: 1.37,
+            cut_length: 1.83,
+        });
+        let sloped = RoomDims::slanted(4.31, 5.27, 2.19, 2.93, SlopeWall::Back);
+        // Solved as a floor plan, as a cross-section, and in 3D.
+        for room in [l_room, sloped, sloped.with_footprint(l_room.footprint)] {
+            layout.room = room;
+            assert!(!analyze_ready(&layout), "{room:?}");
+            prepare_analyze(&layout);
+            assert!(analyze_ready(&layout), "{room:?}");
+        }
+        // The liveliness (RT60) only changes the damping, not which modes are solved.
+        layout.rt60_s = 0.7;
+        assert!(analyze_ready(&layout));
+        // A sloped room's modes do not depend on its width along the ridge; an L-shaped one's do.
+        layout.room = sloped;
+        layout.room.width += 0.01;
+        assert!(analyze_ready(&layout));
+        layout.room = l_room;
+        layout.room.width += 0.01;
+        assert!(!analyze_ready(&layout));
+
+        // A bay makes a box a floor plan to solve (in 3D under a sloped ceiling), and each bay
+        // shape has its own modes.
+        let bay = Bay { depth: 0.55, ..Bay::new(SlopeWall::Back) };
+        let bay_box = RoomDims::new(4.31, 5.87, 2.49).with_bay(Some(bay));
+        let bay_sloped = RoomDims::slanted(4.31, 5.87, 2.19, 2.93, SlopeWall::Left).with_bay(Some(bay));
+        for room in [bay_box, bay_sloped] {
+            layout.room = room;
+            assert!(!analyze_ready(&layout), "{room:?}");
+            prepare_analyze(&layout);
+            assert!(analyze_ready(&layout), "{room:?}");
+            let deeper = Bay { depth: 0.65, ..bay };
+            layout.room = room.with_bay(Some(deeper));
+            assert!(!analyze_ready(&layout), "{room:?}");
+            // The glass does not change the modes.
+            let glass_higher = Bay { head_gap: 0.45, ..bay };
+            layout.room = room.with_bay(Some(glass_higher));
+            assert!(analyze_ready(&layout), "{room:?}");
+        }
     }
 }
