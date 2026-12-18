@@ -423,10 +423,13 @@ fn a_typed_panel_changes_the_ray_trace_and_the_reflection_off_it() {
     assert_eq!(crate::acoustics::surface_wall(&free, r_plain.surface), None);
     assert_eq!(describe_surface(&free, &r_plain), format!("side of the {}", ObjectKind::Panel5.name().to_lowercase()));
 
-    // Whether the wall bounce behind it counts as treated does not depend on the type.
-    let treated = |lay: &Layout| analyze(lay).reflections.iter().map(|r| r.treated).collect::<Vec<_>>();
-    assert_eq!(treated(&typed), treated(&plain));
-    assert!(treated(&typed).iter().any(|t| *t));
+    // The plan follows the type: the bounces the built-in panels treat are still covered with
+    // the hard board there, and no longer treated.
+    let marks = |lay: &Layout| analyze(lay).reflections.iter().map(|r| (r.covered, r.treated)).collect::<Vec<_>>();
+    let (with_plain, with_typed) = (marks(&plain), marks(&typed));
+    assert!(with_plain.iter().filter(|&&m| m == (true, true)).count() == 2, "{with_plain:?}");
+    assert!(with_plain.iter().all(|&(covered, treated)| covered == treated), "{with_plain:?}");
+    assert_eq!(with_typed, with_plain.iter().map(|&(covered, _)| (covered, false)).collect::<Vec<_>>());
 }
 
 #[test]

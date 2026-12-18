@@ -1,0 +1,215 @@
+//! A first reflection that a panel takes follows that panel's own material in the plan: its
+//! level is the one the 3D simulation gives ([`crate::acoustics`]), and it counts as treated
+//! only if the panel absorbs enough in the mids and treble.
+
+use super::panel_face_tests::{off_object, panel_at, simulated, stereo, with_ceiling_panels};
+use super::*;
+use crate::acoustics::{treats_reflection, Bands, Surface, PANELS, RUG, WALLS};
+use crate::ceiling_panel::CeilingToggle;
+use crate::panel_type::{report_type, PanelType};
+
+/// A panel type that absorbs about half as much as a rug from 500 Hz up.
+fn weak_type(id: u32) -> PanelType {
+    PanelType::new(id, "Thin felt", [0.02, 0.05, 0.10, 0.20, 0.30, 0.35])
+}
+
+/// `bare` with a 10 cm wall panel of the panel type `id` on every wall bounce.
+fn with_wall_panels(bare: &Layout, id: Option<u32>) -> Layout {
+    let mut lay = bare.clone();
+    lay.objects = analyze(bare).reflections.iter().map(|r| RoomObject { panel_type: id, ..panel_at(r) }).collect();
+    lay
+}
+
+/// The level the simulation gives the reflection `r` off its panel, as the plan states it: the
+/// loudest of the 1, 2 and 4 kHz octaves.
+fn simulated_level(lay: &Layout, r: &Reflection) -> f64 {
+    let e = off_object(&simulated(lay, r.speaker), r.panel.unwrap(), Point3::new(r.x, r.y, r.z));
+    e.level_db[3..].iter().copied().fold(f64::NEG_INFINITY, f64::max)
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+#[test]
+fn one_rule_says_what_treats_a_reflection() {
+    // A rug is the measure; the built-in pieces pass it, a bare wall does not.
+    assert!(treats_reflection(RUG.alpha) && treats_reflection(PANELS.alpha) && !treats_reflection(WALLS.alpha));
+    for kind in [ObjectKind::Soffit, ObjectKind::Panel5, ObjectKind::Panel10, ObjectKind::Panel15] {
+        assert!(treats_reflection(crate::treatment::material_for(kind).unwrap().alpha), "{kind:?}");
+    }
+    // The mean over 500 Hz to 4 kHz decides, not the bass and not one band.
+    let at = |mids: f64| -> Bands { [1.0, 1.0, mids, mids, mids, mids] };
+    assert!(treats_reflection(at(0.5)) && !treats_reflection(at(0.49)));
+    assert!(treats_reflection([0.0, 0.0, 0.0, 0.0, 1.0, 1.0]) && !treats_reflection([1.0, 1.0, 0.0, 0.0, 0.9, 1.0]));
+    assert!(treats_reflection(report_type(1).octave_alpha().unwrap()));
+    assert!(!treats_reflection(weak_type(1).octave_alpha().unwrap()));
+}
+
+#[test]
+fn a_wall_panel_that_absorbs_little_leaves_its_reflection_untreated() {
+    let bare = stereo();
+    let before = analyze(&bare).reflections;
+    let mut lay = with_wall_panels(&bare, Some(1));
+    lay.panel_types = vec![weak_type(1)];
+    let a = analyze(&lay);
+    assert_eq!(a.reflections.len(), 4);
+    for (r, was) in a.reflections.iter().zip(&before) {
+        // Off the face of the panel, covered and not treated, at the level of the simulation.
+        assert!(r.panel.is_some() && r.covered && !r.treated, "{r:?}");
+        let sim = simulated_level(&lay, r);
+        assert!((r.level_db - sim).abs() < 1e-6, "{r:?} {sim}");
+        // Weaker than off the bare wall by what the type absorbs, no more.
+        assert!(r.level_db < was.level_db && r.level_db > was.level_db - 3.0, "{r:?} {was:?}");
+    }
+    // The air gap changes the bass only: the same marker and level.
+    let mut spaced = lay.clone();
+    spaced.objects.iter_mut().for_each(|o| o.air_gap = Some(0.10));
+    for r in &analyze(&spaced).reflections {
+        assert!(r.covered && !r.treated, "{r:?}");
+        assert!((r.level_db - simulated_level(&spaced, r)).abs() < 1e-6, "{r:?}");
+    }
+    // No tip asks for a panel where one is, and a new panel does not go over one of them.
+    assert!(!a.tips.iter().any(|t| t.text.contains("A panel at its marker reduces it")), "{:?}", a.tips);
+    let next = lay.new_object(ObjectKind::Panel10);
+    for o in &lay.objects {
+        let apart = next.x + next.w <= o.x + 1e-9
+            || o.x + o.w <= next.x + 1e-9
+            || next.y + next.d <= o.y + 1e-9
+            || o.y + o.d <= next.y + 1e-9;
+        assert!(apart, "{next:?} {o:?}");
+    }
+    // With one of them taken away the tip is back and the new panel goes there.
+    let gone = lay.objects.pop().unwrap();
+    let open = analyze(&lay);
+    assert!(open.tips.iter().any(|t| t.text.contains("A panel at its marker reduces it")), "{:?}", open.tips);
+    let next = lay.new_object(ObjectKind::Panel10);
+    assert!((next.x - gone.x).abs() < 1e-9 && (next.y - gone.y).abs() < 1e-9, "{next:?} {gone:?}");
+}
+
+#[test]
+fn a_wall_panel_of_a_type_that_absorbs_well_treats_its_reflection() {
+    let bare = stereo();
+    let before = analyze(&bare).reflections;
+    let mut lay = with_wall_panels(&bare, Some(2));
+    lay.panel_types = vec![weak_type(1), report_type(2)];
+    let after = analyze(&lay).reflections;
+    for (r, was) in after.iter().zip(&before) {
+        assert!(r.panel.is_some() && r.covered && r.treated, "{r:?}");
+        assert!((r.level_db - simulated_level(&lay, r)).abs() < 1e-6, "{r:?}");
+        assert!(r.level_db < was.level_db - 10.0, "{r:?} {was:?}");
+    }
+    // One panel changed to the weak type: only its reflection changes.
+    lay.objects[0].panel_type = Some(1);
+    let mixed = analyze(&lay).reflections;
+    let k = mixed.iter().position(|r| r.panel == Some(0)).unwrap();
+    assert!(!mixed[k].treated && mixed[k].level_db > after[k].level_db + 10.0);
+    assert!(mixed.iter().zip(&after).enumerate().all(|(i, (m, r))| i == k || m == r));
+}
+
+#[test]
+fn the_built_in_panels_treat_a_reflection_at_the_level_they_always_had() {
+    let bare = stereo();
+    for kind in [ObjectKind::Panel5, ObjectKind::Panel10, ObjectKind::Panel15] {
+        let Some(thick) = kind.nominal_thickness_m() else { panic!("{kind:?}") };
+        for gap in [None, Some(0.10)] {
+            let mut lay = with_wall_panels(&bare, None);
+            for o in &mut lay.objects {
+                let on_right = o.x > 1.0;
+                *o = RoomObject { kind, air_gap: gap, w: thick, x: if on_right { 4.5 - thick } else { 0.0 }, ..*o };
+            }
+            let built_in = analyze(&lay).reflections;
+            assert_eq!(built_in.len(), 4);
+            // The fixed panel material, whatever the thickness: the level worked out from it.
+            for r in &built_in {
+                assert!(r.panel.is_some() && r.covered && r.treated, "{kind:?} {r:?}");
+                let (sp, seat) = (&lay.speakers[r.speaker], lay.seat);
+                let path = sp.pos.dist(&seat) + r.extra_m;
+                let axis = lay.speaker_axis_3d(r.speaker);
+                let level = reflection_level_db(sp.pos, axis, seat, Point3::new(r.x, r.y, r.z), path, &PANELS);
+                assert!(close(r.level_db, level), "{kind:?} {r:?} {level}");
+            }
+            // A panel type with that material's values gives the same reflections, and so does
+            // a panel that names a type the layout does not have.
+            let mut typed = lay.clone();
+            typed.panel_types = vec![PanelType::new(1, "As built in", PANELS.alpha)];
+            typed.objects.iter_mut().for_each(|o| o.panel_type = Some(1));
+            assert_eq!(analyze(&typed).reflections, built_in, "{kind:?}");
+            typed.panel_types.clear();
+            assert_eq!(analyze(&typed).reflections, built_in, "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn a_panel_drawn_on_the_wall_still_treats_its_reflection() {
+    let mut lay = stereo();
+    let was = analyze(&lay).reflections[0];
+    let at = if matches!(was.wall, Wall::Left | Wall::Right) { was.y } else { was.x };
+    lay.panels.push(Panel { wall: was.wall, at, width: PANEL_WIDTH_M, coord: None });
+    let r = analyze(&lay).reflections[0];
+    assert!(r.covered && r.treated && r.panel.is_none() && r.through.is_none(), "{r:?}");
+    let (sp, seat) = (&lay.speakers[r.speaker], lay.seat);
+    let path = sp.pos.dist(&seat) + r.extra_m;
+    let level =
+        reflection_level_db(sp.pos, lay.speaker_axis_3d(r.speaker), seat, Point3::new(r.x, r.y, r.z), path, &PANELS);
+    assert!(close(r.level_db, level), "{r:?} {level}");
+}
+
+#[test]
+fn a_ceiling_panel_that_absorbs_little_leaves_its_reflection_untreated() {
+    let mut bare = stereo();
+    bare.speakers[0].pos = Point3::new(1.25, 1.0, 1.0);
+    bare.speakers[1].pos = Point3::new(3.25, 1.0, 1.0);
+    bare.seat = Point3::new(2.25, 4.0, 1.2);
+    let before = analyze(&bare).ceiling_reflections;
+    assert!(before.iter().all(|c| !c.covered && !c.treated));
+    let ceiling_tip = |a: &Analysis| a.tips.iter().any(|t| t.text.contains("A ceiling panel at its marker reduces it"));
+    let a = analyze(&bare);
+    assert!(ceiling_tip(&a), "{:?}", a.tips);
+    for gap in [None, Some(0.10)] {
+        // The built-in panel treats it, as before.
+        let mut lay = with_ceiling_panels(&bare, gap);
+        let built_in = analyze(&lay);
+        assert!(built_in.ceiling_reflections.iter().all(|c| c.panel.is_some() && c.covered && c.treated));
+        assert!(!ceiling_tip(&built_in));
+        // A type that absorbs well: the same reflections.
+        lay.panel_types = vec![weak_type(1), report_type(2)];
+        lay.objects.iter_mut().for_each(|o| o.panel_type = Some(2));
+        assert_eq!(analyze(&lay).ceiling_reflections, built_in.ceiling_reflections);
+        // The weak type: the same points on the undersides, covered and not treated, and no tip
+        // asks for a second panel there.
+        lay.objects.iter_mut().for_each(|o| o.panel_type = Some(1));
+        let weak = analyze(&lay);
+        for (c, was) in weak.ceiling_reflections.iter().zip(&built_in.ceiling_reflections) {
+            assert!(c.covered && !c.treated, "{c:?}");
+            assert_eq!(CeilingReflection { treated: true, ..*c }, *was);
+            // The simulation has its reflection off that panel well above a treated one.
+            let sim = simulated(&lay, c.speaker);
+            let e = off_object(&sim, c.panel.unwrap(), Point3::new(c.x, c.y, c.z));
+            assert!(matches!(e.surface, Surface::Object { .. }) && e.level_db[4] > -10.0, "{e:?}");
+        }
+        assert!(!ceiling_tip(&weak), "{:?}", weak.tips);
+        // A click on the marker takes that panel away; it does not add a second one.
+        let c = weak.ceiling_reflections[0];
+        let mut clicked = lay.clone();
+        assert_eq!(clicked.toggle_ceiling_panel(&c), CeilingToggle::Removed(c.panel.unwrap()));
+        assert_eq!(clicked.objects.len(), lay.objects.len() - 1);
+    }
+}
+
+#[test]
+fn a_ceiling_panel_of_its_own_thickness_is_judged_by_that_thickness() {
+    let bare = stereo();
+    for thickness in [0.02, 0.03, 0.05, 0.08, 0.20, 0.30] {
+        let mut lay = with_ceiling_panels(&bare, None);
+        lay.objects = lay.objects.iter().map(|o| o.with_thickness(Some(thickness))).collect();
+        let mat = crate::treatment::material_of(&lay.objects[0], &[]).unwrap();
+        for c in &analyze(&lay).ceiling_reflections {
+            assert!(c.covered, "{thickness} {c:?}");
+            assert_eq!(c.treated, treats_reflection(mat.alpha), "{thickness} {c:?}");
+        }
+        // From 5 cm up a porous panel treats it.
+        assert!(thickness < 0.05 || treats_reflection(mat.alpha), "{thickness} {mat:?}");
+    }
+}

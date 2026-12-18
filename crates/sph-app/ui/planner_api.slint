@@ -149,6 +149,9 @@ export struct PlannerMarker {
     color: color,
     // Kinds 0, 3 and 6: a panel / the rug or a carpet / a ceiling panel covers it.
     treated: bool,
+    // Kinds 0 and 6: a panel covers it or takes it. With `treated` off, that panel absorbs too
+    // little there to treat it; a click still removes it.
+    covered: bool,
     // Kind 3: the rug lies under it.
     on-rug: bool,
     // Kind 6: distance to the nearest wall, floor or furniture reflection marker, m; negative

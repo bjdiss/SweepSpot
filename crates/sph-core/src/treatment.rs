@@ -646,8 +646,9 @@ pub fn new_treatment_object(
     } else {
         let span = def_w.max(def_d);
         let thick = def_w.min(def_d);
-        // 1. Prioritize untreated first-reflection points on the walls.
-        for r in reflections.iter().filter(|r| !r.treated) {
+        // 1. Prioritize first-reflection points on the walls that nothing covers yet (not one
+        // under a panel that absorbs too little to treat it: no second panel goes there).
+        for r in reflections.iter().filter(|r| !r.covered) {
             let (x, y, w, d) = match r.wall {
                 Wall::Left => (r.x, r.y - 0.5 * span, thick, span),
                 Wall::Right => (r.x - thick, r.y - 0.5 * span, thick, span),
