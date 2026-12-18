@@ -1,13 +1,13 @@
 //! Several room objects at once in the Room planner: the card for a selection of two or more
 //! objects with the settings all of them have, its edits, the line that lists their own cards,
-//! and moving a selection together with a dragged object.
+//! and moving a selection together with a dragged item.
 
 use super::item_ops::apply_panel_thickness;
 use super::selection::SelectionState;
 use super::selection_actions::refresh_selection_only;
 use super::{
-    apply_item_move, commit_edit, heatmap_depends_on_item, item_count, item_locks, object_index, object_item,
-    panel_types, parse_len, shown_height, Controller,
+    apply_item_move, commit_edit, heatmap_depends_on_item, item_locks, object_index, object_item, panel_types,
+    parse_len, shown_height, Controller,
 };
 use crate::{AppWindow, Planner, PlannerGroup};
 use slint::{ComponentHandle, SharedString};
@@ -18,7 +18,7 @@ use sph_core::object_group::{
 use sph_core::planner::{Layout, ObjectKind, RoomObject};
 use sph_core::units;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// What a field of the group card shows when the selected objects differ (the Panel type
@@ -305,13 +305,35 @@ pub(super) fn toggle_group_cards(c: &mut Controller) {
 }
 
 /// Whether dragging item `idx` moves the rest of the selection with it: it is one of several
-/// selected items, and either all of them are objects or it is a ceiling panel.
+/// selected items, whatever they are.
 fn drags_selection(c: &Controller, idx: usize) -> bool {
-    c.selection.len() > 1
-        && c.selection.contains(idx)
-        && object_index(&c.layout, idx).is_some_and(|k| {
-            c.layout.objects[k].is_ceiling_panel() || selected_objects(&c.layout, &c.selection).is_some()
-        })
+    c.selection.len() > 1 && c.selection.contains(idx)
+}
+
+/// Where item `idx` of `layout` is on the plan, m: the seat, a speaker, or an object's centre.
+pub(super) fn item_place(layout: &Layout, idx: usize) -> Option<(f64, f64)> {
+    if idx == 0 {
+        return Some((layout.seat.x, layout.seat.y));
+    }
+    match object_index(layout, idx) {
+        Some(k) => Some(layout.objects[k].centre()),
+        None => layout.speakers.get(idx - 1).map(|sp| (sp.pos.x, sp.pos.y)),
+    }
+}
+
+/// Whether item `idx` of `layout` is a pinned seat or speaker.
+fn is_pinned(layout: &Layout, idx: usize) -> bool {
+    if idx == 0 {
+        return layout.seat_pinned;
+    }
+    object_index(layout, idx).is_none() && layout.speakers.get(idx - 1).is_some_and(|sp| sp.pinned)
+}
+
+/// Whether item `idx`, one of the items `items` of `layout`, stays where it is when they move
+/// together: a pinned seat or speaker moves only when it is itself the dragged item `dragged`,
+/// or the only item.
+fn stays_pinned(layout: &Layout, items: &[usize], dragged: Option<usize>, idx: usize) -> bool {
+    items.len() > 1 && dragged != Some(idx) && is_pinned(layout, idx)
 }
 
 /// Item `idx` is asked for by itself (a double-click, "Edit properties…"): it joins the
@@ -324,8 +346,8 @@ pub(super) fn focus_item(c: &mut Controller, idx: usize) {
     }
 }
 
-/// The dragged item `idx` goes to `(x, y)`. An object that is one of several selected objects
-/// takes the others along, and so does a ceiling panel in any selection ([`move_selection`]).
+/// The dragged item `idx` goes to `(x, y)`. An item that is one of several selected items, the
+/// seat and speakers among them, takes the others along ([`move_selection`]).
 pub(super) fn move_dragged(c: &mut Controller, idx: usize, x: f64, y: f64) {
     let mirror = c.mirror_lock;
     let group = drags_selection(c, idx);
@@ -356,19 +378,20 @@ pub(super) fn group_offset(
 }
 
 /// Whether the map shown has to follow the drag of item `idx` while it goes on: the item, or
-/// with a selection that moves with it ([`move_dragged`]) the seat or a speaker in it, is one
-/// the map depends on.
+/// with a selection that moves with it ([`move_dragged`]) the seat or a speaker in it that is
+/// not pinned, is one the map depends on.
 pub(super) fn drag_needs_heatmap(c: &Controller, idx: usize) -> bool {
     let Some(kind) = c.current_map_kind() else { return false };
     let placed = |i: usize| object_index(&c.layout, i).is_none() && heatmap_depends_on_item(kind, i, &c.layout);
-    placed(idx) || (drags_selection(c, idx) && c.selection.items().iter().any(|&i| placed(i)))
+    let items = c.selection.items();
+    let carried = |i: usize| placed(i) && !stays_pinned(&c.layout, items, Some(idx), i);
+    placed(idx) || (drags_selection(c, idx) && items.iter().any(|&i| carried(i)))
 }
 
 /// Move the items `items` of `layout` together: each goes as far from its place in `start` (the
-/// layout when the drag began) as the dragged object `dragged` is from its own when its centre is
-/// at `(x, y)`. The move stops where the first of the selected objects is at a wall
-/// ([`group_offset`]), so they keep their places among themselves; each item is then kept inside
-/// the room as when it moves alone, and an item with a locked axis stays on it.
+/// layout when the drag began) as the dragged item `dragged` is from its own when it is at
+/// `(x, y)`. The move stops where the first of the selected objects is at a wall
+/// ([`group_offset`]), so they keep their places among themselves ([`shift_items`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn move_selection(
     layout: &mut Layout,
@@ -381,36 +404,49 @@ pub(super) fn move_selection(
     axis_locks: &HashMap<usize, (bool, bool)>,
 ) {
     let same_items = start.speakers.len() == layout.speakers.len() && start.objects.len() == layout.objects.len();
-    let Some(from) = object_index(start, dragged).filter(|_| same_items).map(|k| start.objects[k].centre()) else {
+    let Some(from) = item_place(start, dragged).filter(|_| same_items) else {
         apply_item_move(layout, dragged, x, y, mirror);
         return;
     };
     let (dx, dy) = group_offset(start, items, Some(dragged), x - from.0, y - from.1, axis_locks);
-    let mut moved_speakers = HashSet::new();
-    for &idx in items {
-        if idx >= item_count(start) {
+    shift_items(layout, start, items, Some(dragged), dx, dy, mirror, axis_locks);
+}
+
+/// Put each of the items `items` of `layout` `(dx, dy)`, m, from its place in `start`, the one
+/// rule for a drag and for the arrow keys. The seat and the speakers are kept inside the room by
+/// their own rules, as when they move alone, and the seat goes first because those rules depend
+/// on where it is. An item with a locked axis stays on it (the dragged item `dragged` moves on
+/// both), and a pinned seat or speaker that is not the dragged item stays where it is
+/// ([`stays_pinned`]). With Mirror L/R (`mirror`) a speaker whose partner is selected too moves
+/// by the offset like its partner and is not mirrored again; one whose partner is not selected
+/// takes it along mirrored, as when it moves alone. With no dragged item, an item that has no
+/// step to make is left as it is.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn shift_items(
+    layout: &mut Layout,
+    start: &Layout,
+    items: &[usize],
+    dragged: Option<usize>,
+    dx: f64,
+    dy: f64,
+    mirror: bool,
+    axis_locks: &HashMap<usize, (bool, bool)>,
+) {
+    let seat_first = items.iter().filter(|&&i| i == 0).chain(items.iter().filter(|&&i| i != 0));
+    for &idx in seat_first {
+        let Some((px, py)) = item_place(start, idx) else { continue };
+        if stays_pinned(start, items, dragged, idx) {
+            continue;
+        }
+        let (lock_x, lock_y) = if dragged == Some(idx) { (false, false) } else { item_locks(axis_locks, idx) };
+        let (step_x, step_y) = (if lock_x { 0.0 } else { dx }, if lock_y { 0.0 } else { dy });
+        if dragged.is_none() && step_x == 0.0 && step_y == 0.0 {
             continue;
         }
         let is_speaker = idx > 0 && object_index(start, idx).is_none();
-        if is_speaker {
-            // A mirrored pair moves once: the partner follows the first of the two.
-            if !moved_speakers.insert(idx - 1) {
-                continue;
-            }
-            if let Some(partner) = layout.mirror_of(idx - 1).filter(|_| mirror) {
-                moved_speakers.insert(partner);
-            }
-        }
-        let (lock_x, lock_y) = if idx == dragged { (false, false) } else { item_locks(axis_locks, idx) };
-        let (px, py) = if idx == 0 {
-            (start.seat.x, start.seat.y)
-        } else if let Some(k) = object_index(start, idx) {
-            start.objects[k].centre()
-        } else {
-            (start.speakers[idx - 1].pos.x, start.speakers[idx - 1].pos.y)
-        };
-        let (tx, ty) = (if lock_x { px } else { px + dx }, if lock_y { py } else { py + dy });
-        apply_item_move(layout, idx, tx, ty, mirror);
+        let partner_selected =
+            is_speaker && start.mirror_of(idx - 1).is_some_and(|partner| items.contains(&(partner + 1)));
+        apply_item_move(layout, idx, px + step_x, py + step_y, mirror && !partner_selected);
     }
 }
 

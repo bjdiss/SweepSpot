@@ -76,17 +76,22 @@ fn refresh_after_move(
         return Refresh::None;
     }
     let Some(kind) = map else { return Refresh::Acoustics };
+    // The seat, speakers and objects that went along with the dragged item count too.
+    let seat_moved = (before.seat.x, before.seat.y) != (after.seat.x, after.seat.y);
     let extra_moved = before.seat.z != after.seat.z
+        || (seat_moved && heatmap_depends_on_item(kind, 0, after))
         || before.speakers.iter().zip(&after.speakers).enumerate().any(|(sp_i, (a, b))| {
             if a.pos.z != b.pos.z {
                 return true;
             }
             a.pos != b.pos && heatmap_depends_on_item(kind, 1 + sp_i, after)
         })
-        // Objects that went along with the dragged one.
-        || before.objects.iter().zip(&after.objects).enumerate().any(|(k, (a, b))| {
-            a != b && heatmap_depends_on_item(kind, super::object_item(after, k), after)
-        });
+        || before
+            .objects
+            .iter()
+            .zip(&after.objects)
+            .enumerate()
+            .any(|(k, (a, b))| a != b && heatmap_depends_on_item(kind, super::object_item(after, k), after));
     if coarse || extra_moved || item.is_none_or(|i| heatmap_depends_on_item(kind, i, after)) {
         Refresh::Heatmap
     } else {
@@ -145,6 +150,17 @@ mod tests {
         next.seat.z += 0.1;
         assert_eq!(refresh(&next, false), Refresh::Heatmap);
         assert_eq!(refresh_after_move(&before, &next, Some(0), None, false), Refresh::Acoustics);
+    }
+
+    #[test]
+    fn a_seat_that_went_along_with_a_dragged_speaker_invalidates_that_speakers_map() {
+        let before = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::Stereo);
+        let map = Some(MapKind::Speaker { index: 0, mirror: true });
+        let mut next = before.clone();
+        next.speakers[0].pos.x += 0.1;
+        assert_eq!(refresh_after_move(&before, &next, Some(1), map, false), Refresh::Acoustics);
+        next.seat.x += 0.1;
+        assert_eq!(refresh_after_move(&before, &next, Some(1), map, false), Refresh::Heatmap);
     }
 
     #[test]

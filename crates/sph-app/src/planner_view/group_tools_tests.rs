@@ -511,10 +511,15 @@ fn the_live_map_follows_a_drag_that_moves_the_seat_or_a_speaker() {
     c.selection.toggle_item(1);
     assert!(drag_needs_heatmap(&c, cloud));
     assert!(drag_needs_heatmap(&c, 1));
-    // A floor object dragged in that selection moves alone, and so does a panel that is not
-    // one of the selected items.
+    // A floor object dragged in that selection takes the speaker along as well.
     c.selection.toggle_item(object_item(&c.layout, SOFA_A));
+    assert!(drag_needs_heatmap(&c, object_item(&c.layout, SOFA_A)));
+    // A pinned speaker stays where it is, so the map waits; dragged itself it moves.
+    c.layout.speakers[0].pinned = true;
     assert!(!drag_needs_heatmap(&c, object_item(&c.layout, SOFA_A)));
+    assert!(drag_needs_heatmap(&c, 1));
+    c.layout.speakers[0].pinned = false;
+    // A panel that is not one of the selected items moves alone.
     c.selection.toggle_item(cloud);
     assert!(!drag_needs_heatmap(&c, cloud));
     // No map shown: nothing to follow.
@@ -586,16 +591,191 @@ fn dragging_a_selected_object_moves_the_selected_objects_with_it() {
     drag(&mut c, RUG, 0.30, -0.20);
     assert_eq!((step(&c.layout, SOFA_A), step(&c.layout, RUG)), ((0.0, -0.20), (0.30, -0.20)));
 
-    // With the seat among the selected items there is no group: the dragged object moves alone.
-    let mut c = selecting(start.clone(), &[SOFA_A, RUG]);
-    c.selection.toggle_item(0);
-    drag(&mut c, RUG, 0.30, -0.20);
-    assert_eq!((step(&c.layout, SOFA_A), step(&c.layout, RUG)), ((0.0, 0.0), (0.30, -0.20)));
-    assert_eq!(c.layout.seat, start.seat);
-    // So does an object that is the only selected item.
+    // An object that is the only selected item moves alone.
     let mut c = selecting(start.clone(), &[RUG]);
     drag(&mut c, RUG, 0.30, -0.20);
     assert_eq!((step(&c.layout, SOFA_A), step(&c.layout, RUG)), ((0.0, 0.0), (0.30, -0.20)));
+}
+
+/// How far item `idx` of `lay` is from its place in `start`, m, rounded to 1 µm.
+fn item_step(start: &Layout, lay: &Layout, idx: usize) -> (f64, f64) {
+    let (a, b) = (item_place(start, idx).unwrap(), item_place(lay, idx).unwrap());
+    (((b.0 - a.0) * 1e6).round() / 1e6, ((b.1 - a.1) * 1e6).round() / 1e6)
+}
+
+/// Drag item `idx` to `(dx, dy)` from its place in `start`, as the plan does: the press keeps
+/// the selection, and the layout when the drag began is kept until its end.
+fn drag_item(c: &mut Controller, start: &Layout, idx: usize, dx: f64, dy: f64) {
+    c.selection.press_item(idx);
+    if c.drag_start_layout.is_none() {
+        c.drag_start_layout = Some(c.layout.clone());
+    }
+    let (x, y) = item_place(start, idx).unwrap();
+    move_dragged(c, idx, x + dx, y + dy);
+}
+
+#[test]
+fn dragging_any_selected_item_moves_everything_selected() {
+    let start = group_layout();
+    let (sofa, rug) = (object_item(&start, SOFA_A), object_item(&start, RUG));
+    let selected = [0, 1, sofa, rug];
+    // The seat, the left speaker, a sofa and a rug: whichever of them is dragged, all four go
+    // by the same step, and nothing else moves.
+    for dragged in selected {
+        let mut c = selecting(start.clone(), &[SOFA_A, RUG]);
+        c.selection.toggle_item(0);
+        c.selection.toggle_item(1);
+        drag_item(&mut c, &start, dragged, 0.20, -0.10);
+        assert_eq!(c.selection.len(), 4);
+        for i in selected {
+            assert_eq!(item_step(&start, &c.layout, i), (0.20, -0.10), "item {i}, dragged {dragged}");
+        }
+        for i in (0..item_count(&start)).filter(|i| !selected.contains(i)) {
+            assert_eq!(item_step(&start, &c.layout, i), (0.0, 0.0), "item {i}, dragged {dragged}");
+        }
+        // Each move starts from where the drag began.
+        drag_item(&mut c, &start, dragged, -0.10, 0.0);
+        for i in selected {
+            assert_eq!(item_step(&start, &c.layout, i), (-0.10, 0.0), "item {i}, dragged {dragged}");
+        }
+        // The drag is one undo step, as its end makes it.
+        let before = c.drag_start_layout.take().unwrap();
+        c.push_undo_step(before);
+        undo(&mut c);
+        assert_eq!(c.layout, start);
+        assert!(!c.undo.can_undo());
+    }
+
+    // At a wall the selected objects stop together, with the seat dragged as with one of them.
+    let mut c = selecting(start.clone(), &[SOFA_A, RUG]);
+    c.selection.toggle_item(0);
+    drag_item(&mut c, &start, 0, 9.0, 9.0);
+    assert_eq!(item_step(&start, &c.layout, sofa), item_step(&start, &c.layout, rug));
+    let (a, b) = (c.layout.objects[SOFA_A], c.layout.objects[RUG]);
+    let (right, back) = ((a.x + a.w).max(b.x + b.w), (a.y + a.d).max(b.y + b.d));
+    assert!((right - 4.5).abs() < 1e-9 && (back - 6.0).abs() < 1e-9, "{right} {back}");
+
+    // The seat is kept inside the room by its own rule: with the rug locked across the room
+    // nothing stops the move there, and the seat ends where it does when it is dragged alone.
+    let mut alone = start.clone();
+    apply_item_move(&mut alone, 0, start.seat.x - 9.0, start.seat.y, false);
+    let mut c = selecting(start.clone(), &[RUG]);
+    c.selection.toggle_item(0);
+    c.axis_locks.insert(rug, (true, false));
+    drag_item(&mut c, &start, 0, -9.0, 0.0);
+    assert_eq!(c.layout.seat, alone.seat);
+    assert!(c.layout.seat.x > 0.0 && c.layout.seat.x < start.seat.x - 1.0);
+    assert_eq!(item_step(&start, &c.layout, rug), (0.0, 0.0));
+
+    // A speaker with a locked axis stays on it when another item is dragged, and so does the
+    // seat; the dragged item itself moves on both.
+    let mut c = selecting(start.clone(), &[RUG]);
+    c.selection.toggle_item(0);
+    c.selection.toggle_item(1);
+    c.axis_locks.insert(1, (false, true));
+    c.axis_locks.insert(0, (true, false));
+    drag_item(&mut c, &start, rug, 0.20, -0.10);
+    assert_eq!(item_step(&start, &c.layout, 1), (0.20, 0.0));
+    assert_eq!(item_step(&start, &c.layout, 0), (0.0, -0.10));
+    assert_eq!(item_step(&start, &c.layout, rug), (0.20, -0.10));
+    c.layout = start.clone();
+    drag_item(&mut c, &start, 1, 0.20, -0.10);
+    assert_eq!(item_step(&start, &c.layout, 1), (0.20, -0.10));
+    assert_eq!(item_step(&start, &c.layout, 0), (0.0, -0.10));
+
+    // The arrow keys follow the same rule.
+    let mut c = selecting(start.clone(), &[SOFA_A, RUG]);
+    c.selection.toggle_item(0);
+    c.selection.toggle_item(1);
+    assert!(edit(&mut c, |c| selection_actions::nudge_selection(c, 0.05, -0.05)));
+    for i in selected {
+        assert_eq!(item_step(&start, &c.layout, i), (0.05, -0.05), "item {i}");
+    }
+    undo(&mut c);
+    assert_eq!(c.layout, start);
+}
+
+#[test]
+fn a_mirrored_pair_that_is_selected_moves_by_one_step_and_is_not_mirrored_again() {
+    let start = group_layout();
+    let rug = object_item(&start, RUG);
+    assert_eq!(start.mirror_of(0), Some(1));
+    let both = |c: &mut Controller| {
+        c.mirror_lock = true;
+        c.selection.toggle_item(1);
+        c.selection.toggle_item(2);
+    };
+    // Left and Right both selected, Mirror L/R on: whichever item is dragged, each of the two
+    // goes by the step of the drag once.
+    for dragged in [1, 2, rug] {
+        let mut c = selecting(start.clone(), &[RUG]);
+        both(&mut c);
+        drag_item(&mut c, &start, dragged, 0.20, 0.10);
+        for i in [1, 2, rug] {
+            assert_eq!(item_step(&start, &c.layout, i), (0.20, 0.10), "item {i}, dragged {dragged}");
+        }
+    }
+    // The arrow keys do the same.
+    let mut c = selecting(start.clone(), &[RUG]);
+    both(&mut c);
+    assert!(selection_actions::nudge_selection(&mut c, 0.05, 0.0));
+    assert_eq!((item_step(&start, &c.layout, 1), item_step(&start, &c.layout, 2)), ((0.05, 0.0), (0.05, 0.0)));
+
+    // Only Left selected: Right follows mirrored, as when Left moves alone.
+    for dragged in [1, rug] {
+        let mut c = selecting(start.clone(), &[RUG]);
+        c.mirror_lock = true;
+        c.selection.toggle_item(1);
+        drag_item(&mut c, &start, dragged, 0.20, 0.10);
+        assert_eq!(item_step(&start, &c.layout, 1), (0.20, 0.10), "dragged {dragged}");
+        assert_eq!(item_step(&start, &c.layout, 2), (-0.20, 0.10), "dragged {dragged}");
+        assert_eq!(item_step(&start, &c.layout, rug), (0.20, 0.10), "dragged {dragged}");
+    }
+    let mut c = selecting(start.clone(), &[RUG]);
+    c.mirror_lock = true;
+    c.selection.toggle_item(1);
+    assert!(selection_actions::nudge_selection(&mut c, 0.05, 0.0));
+    assert_eq!((item_step(&start, &c.layout, 1), item_step(&start, &c.layout, 2)), ((0.05, 0.0), (-0.05, 0.0)));
+    // Mirror L/R off: Right is not selected and stays.
+    c.layout = start.clone();
+    c.mirror_lock = false;
+    drag_item(&mut c, &start, rug, 0.20, 0.10);
+    assert_eq!((item_step(&start, &c.layout, 1), item_step(&start, &c.layout, 2)), ((0.20, 0.10), (0.0, 0.0)));
+}
+
+#[test]
+fn a_pinned_seat_or_speaker_stays_when_the_selection_moves() {
+    let mut start = group_layout();
+    start.seat_pinned = true;
+    start.speakers[1].pinned = true;
+    let rug = object_item(&start, RUG);
+    let selected = |start: &Layout| {
+        let mut c = selecting(start.clone(), &[RUG]);
+        (0..3).for_each(|i| c.selection.toggle_item(i));
+        c
+    };
+    // The rug dragged: the left speaker goes along, the pinned seat and right speaker stay.
+    let mut c = selected(&start);
+    drag_item(&mut c, &start, rug, 0.20, 0.10);
+    assert_eq!((item_step(&start, &c.layout, rug), item_step(&start, &c.layout, 1)), ((0.20, 0.10), (0.20, 0.10)));
+    assert_eq!((c.layout.seat, c.layout.speakers[1].pos), (start.seat, start.speakers[1].pos));
+    // The arrow keys leave them as well.
+    let mut c = selected(&start);
+    assert!(selection_actions::nudge_selection(&mut c, 0.05, 0.0));
+    assert_eq!((item_step(&start, &c.layout, rug), item_step(&start, &c.layout, 1)), ((0.05, 0.0), (0.05, 0.0)));
+    assert_eq!((c.layout.seat, c.layout.speakers[1].pos), (start.seat, start.speakers[1].pos));
+    // The pinned seat dragged itself moves, as when it is the only selected item; the pinned
+    // speaker still stays.
+    let mut c = selected(&start);
+    drag_item(&mut c, &start, 0, 0.20, 0.10);
+    assert_eq!((item_step(&start, &c.layout, 0), item_step(&start, &c.layout, rug)), ((0.20, 0.10), (0.20, 0.10)));
+    assert_eq!(c.layout.speakers[1].pos, start.speakers[1].pos);
+    let mut c = test_controller(start.clone());
+    c.selection.select_single(0);
+    assert!(selection_actions::nudge_selection(&mut c, 0.05, 0.0));
+    assert_eq!(item_step(&start, &c.layout, 0), (0.05, 0.0));
+    // The pins themselves are kept.
+    assert!(c.layout.seat_pinned && c.layout.speakers[1].pinned);
 }
 
 #[test]
