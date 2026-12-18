@@ -32,9 +32,13 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
                 Planner.panel-clicked(i);
             }
             pointer-event(e) => {
-                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                // A right press released without moving removes the panel; a drag pans the view.
+                let pan = CanvasState.pan(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                if (pan == 2 && e.button == PointerEventButton.right) {
                     root.request-focus();
                     Planner.panel-clicked(i);
+                } else if (pan == 1 && e.kind == PointerEventKind.down) {
+                    root.request-focus();
                 }
             }
         }

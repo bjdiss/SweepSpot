@@ -786,4 +786,23 @@ export global RoomView {
     callback inspect-path(int);
     callback slice-changed();
     callback slice-reset();
+
+    // Plan view (mode 0) offset from its fitted place, and whether it is following the pointer.
+    in-out property <length> plan-pan-x;
+    in-out property <length> plan-pan-y;
+    in property <bool> plan-panning;
+    // Plan panning (Rust): kind 0 down, 1 move, 2 up, 3 cancel; button 1 left, 2 right,
+    // 3 middle, 0 other; Alt held; window px. Returns 0 when the event is not a pan's, 1 when
+    // the pan used it, 2 for a pan press released without moving (the button's click).
+    callback plan-pointer(int, int, bool, float, float) -> int;
+
+    // Forward a plan touch area's pointer event (at window position `x`, `y`) to the panning.
+    public function plan-event(ev: PointerEvent, x: length, y: length) -> int {
+        return root.plan-pointer(
+            ev.kind == PointerEventKind.down ? 0 : ev.kind == PointerEventKind.move ? 1 : ev.kind == PointerEventKind.up ? 2 : 3,
+            ev.button == PointerEventButton.left ? 1 : ev.button == PointerEventButton.right ? 2 : ev.button == PointerEventButton.middle ? 3 : 0,
+            ev.modifiers.alt,
+            x / 1px,
+            y / 1px);
+    }
 }

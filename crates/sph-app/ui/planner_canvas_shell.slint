@@ -167,8 +167,12 @@ export component PlannerCanvasCutoutsAndBays inherits Rectangle {
             height: cutout-mask.rh-px + cutout-mask.pad-t + cutout-mask.pad-b;
             background: Theme.window;
 
-            // Clicking inside the cutout void still deselects cleanly.
+            // Clicking inside the cutout void still deselects cleanly; a right, middle or
+            // Alt + left drag pans the view.
             TouchArea {
+                pointer-event(e) => {
+                    CanvasState.pan(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
                 clicked => {
                     root.request-focus();
                     Planner.background-clicked();

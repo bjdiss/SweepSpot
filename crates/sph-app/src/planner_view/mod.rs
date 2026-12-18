@@ -9,6 +9,7 @@ mod ceiling;
 mod drag;
 mod item_edits;
 mod item_ops;
+mod plan_pan;
 mod render;
 mod selection;
 mod selection_actions;

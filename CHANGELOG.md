@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **Panning the floor plan**: right-drag now moves the Plan view from anywhere on it, including over items, as in the 3D and Side views; a right-click that does not move still opens the item's menu. Middle-drag and Alt-drag also pan when started over an item, and a hint above the zoom controls shows while part of the room is out of view.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
