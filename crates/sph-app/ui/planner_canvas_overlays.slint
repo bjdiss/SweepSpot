@@ -1,7 +1,7 @@
 // Wall acoustic panels, distance/reflection guides, drag ghost tether, and recommendation markers.
 
 import { Theme, TipArea } from "widgets.slint";
-import { Planner, PlannerItem } from "planner_api.slint";
+import { Planner, PlannerItem, RoomView } from "planner_api.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 
 export component PlannerCanvasOverlaysLayer inherits Rectangle {
@@ -26,7 +26,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
 
         pn-touch := TipArea {
             tip: "Absorbing panel: treats first reflections that land here. Double-click or right-click to remove.";
-            mouse-cursor: pointer;
+            mouse-cursor: RoomView.plan-panning ? grabbing : pointer;
             double-clicked => {
                 root.request-focus();
                 Planner.panel-clicked(i);

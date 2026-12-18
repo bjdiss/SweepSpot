@@ -1,7 +1,7 @@
 // Interactive right-wall, back-wall, and corner resize handles plus live dimension pill.
 
 import { Theme, Tip } from "widgets.slint";
-import { Planner } from "planner_api.slint";
+import { Planner, RoomView } from "planner_api.slint";
 import { PlannerFmt } from "planner_utils.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 
@@ -38,7 +38,7 @@ export component PlannerCanvasWallHandles inherits Rectangle {
         }
 
         rw-touch := TouchArea {
-            mouse-cursor: ew-resize;
+            mouse-cursor: RoomView.plan-panning ? grabbing : ew-resize;
 
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
@@ -120,7 +120,7 @@ export component PlannerCanvasWallHandles inherits Rectangle {
         }
 
         bw-touch := TouchArea {
-            mouse-cursor: ns-resize;
+            mouse-cursor: RoomView.plan-panning ? grabbing : ns-resize;
 
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
@@ -213,7 +213,7 @@ export component PlannerCanvasWallHandles inherits Rectangle {
         }
 
         cw-touch := TouchArea {
-            mouse-cursor: nwse-resize;
+            mouse-cursor: RoomView.plan-panning ? grabbing : nwse-resize;
 
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {

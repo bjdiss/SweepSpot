@@ -1,7 +1,7 @@
 // Room rulers, L/U cutout masks, bay window shell, scale bar, and drag constraint HUD.
 
 import { Theme, Icons } from "widgets.slint";
-import { Planner } from "planner_api.slint";
+import { Planner, RoomView } from "planner_api.slint";
 import { PlannerFmt } from "planner_utils.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 
@@ -170,6 +170,7 @@ export component PlannerCanvasCutoutsAndBays inherits Rectangle {
             // Clicking inside the cutout void still deselects cleanly; a right, middle or
             // Alt + left drag pans the view.
             TouchArea {
+                mouse-cursor: RoomView.plan-panning ? grabbing : default;
                 pointer-event(e) => {
                     CanvasState.pan(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }

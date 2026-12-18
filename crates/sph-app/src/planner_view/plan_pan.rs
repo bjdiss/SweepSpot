@@ -82,19 +82,15 @@ impl PlanPan {
         Some(press.from + d)
     }
 
-    /// A release: ends the pan when it is its button's, as a click when it never moved.
+    /// A release ends the pan: as a click when it is the pan's button and it never moved.
+    /// The release of another button ends it too, because the touch area that took the press
+    /// gives up the pointer on any release; the pan's own release may then land on an area
+    /// that does not forward it here, and the view would go on following the pointer.
     pub(super) fn up(&mut self, button: Button) -> Reply {
-        match self.press {
+        match self.press.take() {
             None => Reply::Ignored,
-            Some(press) if press.button != button => Reply::Used,
-            Some(press) => {
-                self.press = None;
-                if press.moving {
-                    Reply::Used
-                } else {
-                    Reply::Click
-                }
-            }
+            Some(press) if press.button == button && !press.moving => Reply::Click,
+            Some(_) => Reply::Used,
         }
     }
 
@@ -201,15 +197,29 @@ mod tests {
     }
 
     #[test]
-    fn another_button_during_a_pan_is_used_up_and_does_not_end_it() {
+    fn another_button_during_a_pan_is_used_up_and_its_release_ends_the_pan() {
         let mut pan = PlanPan::default();
         pan.down(Button::Right, false, Vec2::ZERO, Vec2::ZERO);
         pan.motion(vec2(10., 0.));
         assert_eq!(pan.down(Button::Left, false, vec2(10., 0.), Vec2::ZERO), Reply::Used);
-        assert_eq!(pan.up(Button::Left), Reply::Used);
         assert!(pan.panning());
-        assert!(near(pan.motion(vec2(30., 0.)).unwrap(), vec2(30., 0.)));
-        assert_eq!(pan.up(Button::Right), Reply::Used);
+        assert_eq!(pan.up(Button::Left), Reply::Used);
+        // The pan's own release may now land somewhere that does not forward it: hover moves
+        // and the next plain left press are no longer taken by a pan that never ended.
+        assert!(!pan.panning());
+        assert_eq!(pan.pointer(1, 0, false, vec2(30., 0.), Vec2::ZERO), (Reply::Ignored, None));
+        assert_eq!(pan.down(Button::Left, false, vec2(30., 0.), Vec2::ZERO), Reply::Ignored);
+        // Or it lands on the plan after all: nothing to end, and no click.
+        assert_eq!(pan.up(Button::Right), Reply::Ignored);
+    }
+
+    #[test]
+    fn a_right_press_ended_by_another_release_is_not_a_click() {
+        let mut pan = PlanPan::default();
+        pan.down(Button::Right, false, Vec2::ZERO, Vec2::ZERO);
+        pan.down(Button::Left, false, Vec2::ZERO, Vec2::ZERO);
+        assert_eq!(pan.up(Button::Left), Reply::Used);
+        assert_eq!(pan.up(Button::Right), Reply::Ignored);
     }
 
     #[test]
@@ -228,9 +238,9 @@ mod tests {
         let (reply, moved) = pan.pointer(1, 0, false, vec2(10., 30.), Vec2::ZERO);
         assert_eq!(reply, Reply::Used);
         assert!(near(moved.unwrap(), vec2(3., 24.)));
-        // The release of another button (1 = left) does not end the right-button pan.
+        // The release of another button (1 = left) ends the right-button pan.
         assert_eq!(pan.pointer(2, 1, false, vec2(10., 30.), Vec2::ZERO).0, Reply::Used);
-        assert_eq!(pan.pointer(2, 2, false, vec2(10., 30.), Vec2::ZERO).0, Reply::Used);
+        assert_eq!(pan.pointer(2, 2, false, vec2(10., 30.), Vec2::ZERO).0, Reply::Ignored);
         assert_eq!(pan.pointer(0, 3, false, Vec2::ZERO, Vec2::ZERO).0, Reply::Used);
         assert_eq!(pan.pointer(2, 3, false, Vec2::ZERO, Vec2::ZERO).0, Reply::Click);
     }

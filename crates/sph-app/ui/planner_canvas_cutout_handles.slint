@@ -1,7 +1,7 @@
 // Live interactive canvas handles for L-shape cutouts and U-shape wall notches.
 
 import { Theme, Tip } from "widgets.slint";
-import { Planner } from "planner_api.slint";
+import { Planner, RoomView } from "planner_api.slint";
 import { PlannerFmt } from "planner_utils.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 
@@ -46,7 +46,7 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
         }
 
         lc-touch := TouchArea {
-            mouse-cursor: (l-cut-handle.left-cut == l-cut-handle.top-cut) ? nwse-resize : nesw-resize;
+            mouse-cursor: RoomView.plan-panning ? grabbing : (l-cut-handle.left-cut == l-cut-handle.top-cut) ? nwse-resize : nesw-resize;
 
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
@@ -133,7 +133,7 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
         }
 
         ud-touch := TouchArea {
-            mouse-cursor: u-depth-handle.fb ? ns-resize : ew-resize;
+            mouse-cursor: RoomView.plan-panning ? grabbing : u-depth-handle.fb ? ns-resize : ew-resize;
 
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
@@ -213,7 +213,7 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
         }
 
         uw-touch := TouchArea {
-            mouse-cursor: u-width-handle.fb ? ew-resize : ns-resize;
+            mouse-cursor: RoomView.plan-panning ? grabbing : u-width-handle.fb ? ew-resize : ns-resize;
 
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
@@ -296,7 +296,7 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
         }
 
         uo-touch := TouchArea {
-            mouse-cursor: u-offset-handle.fb ? ew-resize : ns-resize;
+            mouse-cursor: RoomView.plan-panning ? grabbing : u-offset-handle.fb ? ew-resize : ns-resize;
 
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
