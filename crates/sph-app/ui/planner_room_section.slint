@@ -107,6 +107,14 @@ component FloorChooser inherits VerticalLayout {
             }
         }
     }
+
+    // Every choice after the first (the hard floor) is a carpet.
+    if root.current > 0: Text {
+        text: "Room sound already includes typical furnishings. If it was set for a room that already had this carpet, the carpet is counted twice: choose a livelier Room sound (towards Bare).";
+        font-size: 10.5px;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
 }
 
 export component PlannerRoomSection inherits VerticalLayout {
