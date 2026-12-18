@@ -8,6 +8,7 @@
 
 use crate::acoustics::{Bands, NB};
 use crate::planner::{Layout, RoomObject};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 /// Number of frequencies a panel type can have a value at.
@@ -46,10 +47,113 @@ pub struct PanelType {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct SavedPanelType {
+    /// Anything in a file that is not a whole number from 1 to [`PANEL_TYPE_MAX_ID`] is read as
+    /// 0, which no type can have.
+    #[serde(deserialize_with = "saved_id")]
     id: u32,
     name: String,
-    /// `[Hz, absorption coefficient]`.
+    /// `[Hz, absorption coefficient]`. An entry in a file that is not two numbers is skipped.
+    #[serde(deserialize_with = "saved_points")]
     points: Vec<[f64; 2]>,
+}
+
+/// A value of any shape read from a file, kept only as far as a panel type id or its points
+/// need it: a wrongly typed value there must not make the whole file unreadable.
+enum Loose {
+    Number(f64),
+    List(Vec<Loose>),
+    Other,
+}
+
+impl Loose {
+    /// The value as a panel type id: a whole number from 1 to [`PANEL_TYPE_MAX_ID`].
+    fn id(&self) -> Option<u32> {
+        match *self {
+            Loose::Number(n) if n.fract() == 0.0 && (1.0..=f64::from(PANEL_TYPE_MAX_ID)).contains(&n) => Some(n as u32),
+            _ => None,
+        }
+    }
+
+    /// The value as a point: a list of exactly two finite numbers.
+    fn point(&self) -> Option<[f64; 2]> {
+        match self {
+            Loose::List(v) => match v[..] {
+                [Loose::Number(hz), Loose::Number(a)] if hz.is_finite() && a.is_finite() => Some([hz, a]),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Loose {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct LooseVisitor;
+
+        impl<'de> Visitor<'de> for LooseVisitor {
+            type Value = Loose;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any value")
+            }
+            fn visit_u64<E>(self, n: u64) -> Result<Loose, E> {
+                Ok(Loose::Number(n as f64))
+            }
+            fn visit_i64<E>(self, n: i64) -> Result<Loose, E> {
+                Ok(Loose::Number(n as f64))
+            }
+            fn visit_f64<E>(self, n: f64) -> Result<Loose, E> {
+                Ok(Loose::Number(n))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Loose, E> {
+                Ok(Loose::Other)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Loose, E> {
+                Ok(Loose::Other)
+            }
+            fn visit_unit<E>(self) -> Result<Loose, E> {
+                Ok(Loose::Other)
+            }
+            fn visit_none<E>(self) -> Result<Loose, E> {
+                Ok(Loose::Other)
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Loose, D::Error> {
+                Loose::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Loose, A::Error> {
+                let mut list = Vec::new();
+                while let Some(v) = seq.next_element()? {
+                    list.push(v);
+                }
+                Ok(Loose::List(list))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Loose, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(Loose::Other)
+            }
+        }
+
+        d.deserialize_any(LooseVisitor)
+    }
+}
+
+/// [`SavedPanelType::id`] from a file.
+fn saved_id<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    Ok(Loose::deserialize(d)?.id().unwrap_or(0))
+}
+
+/// [`SavedPanelType::points`] from a file.
+fn saved_points<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<[f64; 2]>, D::Error> {
+    Ok(match Loose::deserialize(d)? {
+        Loose::List(v) => v.iter().filter_map(Loose::point).collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// [`RoomObject::panel_type`] from a file: anything that is not a whole number from 1 to
+/// [`PANEL_TYPE_MAX_ID`] is read as no type.
+pub(crate) fn saved_reference<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    Ok(Loose::deserialize(d)?.id())
 }
 
 impl From<PanelType> for SavedPanelType {
