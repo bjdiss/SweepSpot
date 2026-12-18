@@ -448,10 +448,10 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                             CanvasState.drag-start-y = it.y;
                             CanvasState.drag-x = it.x;
                             CanvasState.drag-y = it.y;
-                            // Pointer offset from the centre (of where the item is mounted, for a
-                            // panel drawn off its wall by an air gap).
-                            CanvasState.press-off-x = self.mouse-x - obj.width / 2 + it.gap-x * root.ppm;
-                            CanvasState.press-off-y = self.mouse-y - obj.height / 2 + it.gap-y * root.ppm;
+                            // Pointer offset from the centre of the item as it is drawn (a panel
+                            // with an air gap is drawn off its wall).
+                            CanvasState.press-off-x = self.mouse-x - obj.width / 2;
+                            CanvasState.press-off-y = self.mouse-y - obj.height / 2;
                             CanvasState.press-start-px-x = obj.x + self.mouse-x;
                             CanvasState.press-start-px-y = obj.y + self.mouse-y;
                             Planner.item-pressed(i);
@@ -492,7 +492,10 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                                     it.depth / 2,
                                     Math.max(it.depth / 2, Planner.room-l - it.depth / 2)
                                 );
-                                CanvasState.apply-drag-constraints(raw-x, raw-y, it.lock-x, it.lock-y, root.ppm, root.shift-held, root.alt-held, root.drag-axis-override);
+                                // Where it goes for it to be drawn there: the pointer keeps hold
+                                // of a panel with an air gap as it leaves or reaches its wall.
+                                let at = Planner.drag-place(i, raw-x, raw-y);
+                                CanvasState.apply-drag-constraints(at.x, at.y, it.lock-x, it.lock-y, root.ppm, root.shift-held, root.alt-held, root.drag-axis-override);
                                 Planner.item-moved(i, CanvasState.drag-x, CanvasState.drag-y);
                                 CanvasState.drag-x = Planner.items[i].x;
                                 CanvasState.drag-y = Planner.items[i].y;

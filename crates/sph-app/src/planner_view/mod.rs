@@ -66,7 +66,7 @@ use workers::*;
 
 use crate::{
     AppWindow, BayRect, Planner, PlannerBand, PlannerGuide, PlannerItem, PlannerMarker, PlannerMode, PlannerPanel,
-    PlannerReflection, PlannerScore, PlannerSelectedCard, PlannerTip,
+    PlannerPoint, PlannerReflection, PlannerScore, PlannerSelectedCard, PlannerTip,
 };
 use render::{
     clarity_db, color_rgb, empty_image, render_heatmap, render_wave_frame, sample_heatmap_at_m, RampInfo,

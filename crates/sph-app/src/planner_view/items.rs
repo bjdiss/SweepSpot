@@ -220,6 +220,21 @@ pub(super) fn plan_gap_offset(room: RoomDims, o: &RoomObject) -> (f64, f64) {
     }
 }
 
+/// Where item `item_idx` goes, m, when a drag on the plan asks for it to be drawn with its centre
+/// at `(x, y)`. A wall panel with an air gap is drawn off its wall by [`plan_gap_offset`], so the
+/// place it is stored at is not the place it is drawn at
+/// ([`sph_core::mounting::footprint_for_panel_at`]); everything else goes to `(x, y)`.
+pub(super) fn drag_place_for_drawn(layout: &Layout, item_idx: usize, x: f64, y: f64) -> (f64, f64) {
+    let Some(o) = object_index(layout, item_idx).map(|k| layout.objects[k]) else { return (x, y) };
+    let corner = (x - 0.5 * o.w, y - 0.5 * o.d);
+    let at = sph_core::mounting::footprint_for_panel_at(layout.room, &o, corner.0, corner.1);
+    if at == corner {
+        (x, y)
+    } else {
+        (at.0 + 0.5 * o.w, at.1 + 0.5 * o.d)
+    }
+}
+
 #[cfg(test)]
 pub(super) fn build_items(layout: &Layout, selected: Option<usize>) -> Vec<PlannerItem> {
     let sel = selected.map(SelectionState::single).unwrap_or_default();

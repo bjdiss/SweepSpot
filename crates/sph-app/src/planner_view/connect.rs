@@ -125,6 +125,21 @@ fn connect_canvas_drag_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
         });
     }
 
+    // ---- drag-place (where a dragged item goes for the place it is drawn at) ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_drag_place(move |index, x, y| {
+            let keep = PlannerPoint { x, y };
+            let Some(ctrl) = weak.upgrade() else { return keep };
+            let Ok(c) = ctrl.try_borrow() else { return keep };
+            if index < 0 || !x.is_finite() || !y.is_finite() {
+                return keep;
+            }
+            let (x, y) = drag_place_for_drawn(&c.layout, index as usize, x as f64, y as f64);
+            PlannerPoint { x: x as f32, y: y as f32 }
+        });
+    }
+
     // ---- item-released ----
     {
         let weak = Rc::downgrade(ctrl);

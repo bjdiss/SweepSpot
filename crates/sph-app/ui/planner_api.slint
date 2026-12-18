@@ -70,6 +70,12 @@ export struct PlannerItem {
 // A bay window on the plan, in metres: the parts of the bounding box beside it (blanked out),
 // the stretches of outer wall there to hide (padded outward by the wall's thickness on the
 // flagged sides), and the walls and glass panes to draw.
+// A point on the plan, m.
+export struct PlannerPoint {
+    x: float,
+    y: float,
+}
+
 export struct BayPoly {
     ax: float,
     ay: float,
@@ -756,6 +762,9 @@ export global Planner {
     callback properties-show-all-toggled(bool); // true: show all room items, false: only selected items
     callback item-moved(int, float, float); // while dragging, item index and new x, y (metres)
     callback item-released(int, float, float); // drag finished (record undo step)
+    // Where the dragged item (index) goes for it to be drawn with its centre at x, y (metres): a
+    // wall panel with an air gap is drawn off its wall, away from where it is stored.
+    callback drag-place(int, float, float) -> PlannerPoint;
     callback background-clicked(); // deselect
     callback marker-clicked(int); // index into markers (kind 2: move the selected item there)
     callback remove-selected();
