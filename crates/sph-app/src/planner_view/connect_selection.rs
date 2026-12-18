@@ -157,18 +157,16 @@ fn connect_selection_and_preset_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Con
             let Some(ctrl) = weak.upgrade() else { return };
             let (ui, patch) = {
                 let mut c = ctrl.borrow_mut();
+                // Only the speakers change; the layout already in use changes nothing.
+                let next = c.layout.with_speaker_preset(preset);
+                if next == c.layout {
+                    return;
+                }
                 let opt_stopped = c.cancel_optimize();
                 c.stop_move_animation();
                 c.banner_tip = None;
                 c.ghost_curve.clear();
-                let prev = c.layout.clone();
-                let mut next = Layout::preset(c.layout.room, preset);
-                next.area = c.layout.area;
-                next.seat_style = c.layout.seat_style;
-                next.eq = c.layout.eq;
-                next.bass_shelf_db = c.layout.bass_shelf_db;
-                next.rt60_s = c.layout.rt60_s;
-                c.layout = next;
+                let prev = std::mem::replace(&mut c.layout, next);
                 c.axis_locks.clear();
                 let n = item_count(&c.layout);
                 c.selection.clamp_to_count(n);

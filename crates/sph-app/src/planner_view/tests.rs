@@ -1028,3 +1028,24 @@ fn run_analyze_leaves_solving_a_new_room_shape_to_a_worker_thread() {
     assert!(!c.modes_pending);
     assert_eq!(c.analysis, analyze(&c.layout));
 }
+
+#[test]
+fn saved_speakers_taken_away_by_a_layout_switch_load_cleaned() {
+    let lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Surround51)
+        .with_speaker_preset(LayoutPreset::Stereo);
+    assert_eq!(lay.set_aside.len(), 4);
+    let saved = SavedPlanner { layout: lay, ..SavedPlanner::default() };
+    let mut json: serde_json::Value = serde_json::to_value(&saved).unwrap();
+    // A hand-edited file: too many remembered speakers, one sub with a wild gain.
+    let list = json["layout"]["set_aside"].as_array_mut().unwrap();
+    let extra = list[0].clone();
+    list.extend(std::iter::repeat_n(extra, sph_core::planner::SET_ASIDE_MAX));
+    json["layout"]["set_aside"][1]["speaker"]["sub_tune"]["gain_db"] = serde_json::json!(500.0);
+    let mut back: SavedPlanner = serde_json::from_value(json).unwrap_or_else(|e| panic!("{e}"));
+    back.sanitize();
+    assert_eq!(back.layout.set_aside.len(), sph_core::planner::SET_ASIDE_MAX);
+    assert!(back.layout.set_aside.iter().all(|s| s.speaker.sub_tune.gain_db.abs() < 100.0));
+    // Switching back after loading still brings the centre, sub and surrounds back.
+    let five = back.layout.with_speaker_preset(LayoutPreset::Surround51);
+    assert_eq!(five.speakers.len(), 6);
+}

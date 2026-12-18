@@ -81,6 +81,7 @@ impl Layout {
             rt60_s: 0.4,
             objects: Vec::new(),
             panels: Vec::new(),
+            set_aside: Vec::new(),
         };
         layout.clamp_into_room();
         layout
@@ -285,7 +286,7 @@ impl Layout {
     }
 
     /// The first candidate at least 0.35 m from the seat and every speaker, else the clearest.
-    fn pick_clear_spot(&self, candidates: Vec<Point3>, z_fallback: f64) -> Point3 {
+    pub(super) fn pick_clear_spot(&self, candidates: Vec<Point3>, z_fallback: f64) -> Point3 {
         let min_clearance = |p: Point3| -> f64 {
             let seat_d = (p.x - self.seat.x).hypot(p.y - self.seat.y) - 0.1;
             self.speakers.iter().map(|s| (p.x - s.pos.x).hypot(p.y - s.pos.y)).fold(seat_d, f64::min)
@@ -392,7 +393,7 @@ impl Layout {
     pub fn shift_contents(&mut self, old_room: RoomDims, dx: f64, dy: f64) {
         self.seat.x += dx;
         self.seat.y += dy;
-        for sp in &mut self.speakers {
+        for sp in self.speakers.iter_mut().chain(self.set_aside.iter_mut().map(|s| &mut s.speaker)) {
             sp.pos.x += dx;
             sp.pos.y += dy;
         }
