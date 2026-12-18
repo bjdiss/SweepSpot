@@ -24,6 +24,9 @@ struct Key {
 impl Key {
     fn from_layout(layout: &Layout, kind: MapKind, x_slice: f64, coarse: bool) -> Self {
         let mut norm = layout.clone();
+        // What no map of this kind reads (for the bass maps the floor covering) is no part of
+        // the key.
+        norm.keep_map_inputs(kind);
         if matches!(kind, MapKind::Seat) {
             // Vertical Seat slice evaluates every (y, z) at x_slice, so moving seat in (y, z)
             // within the same X plane produces an identical map.
@@ -32,6 +35,12 @@ impl Key {
         }
         Self { layout: norm, kind, x_mm: (x_slice * 1000.0).round() as i32, coarse }
     }
+}
+
+/// Whether `a` and `b` share one side-view slice map of `kind` at `x_slice`.
+#[cfg(test)]
+pub(super) fn same_key(a: &Layout, b: &Layout, kind: MapKind, x_slice: f64) -> bool {
+    Key::from_layout(a, kind, x_slice, false) == Key::from_layout(b, kind, x_slice, false)
 }
 
 struct Job {

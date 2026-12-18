@@ -30,6 +30,22 @@ fn vs_depth(@location(0) point: vec3<f32>, @location(2) material: vec3<f32>) -> 
     return scene.projection * vec4(point, 1.);
 }
 
+fn hash(p: vec2<f32>) -> f32 {
+    var q = fract(p.xyx * .1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+// Smooth value noise, 0..1, one cell per unit.
+fn noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3. - 2. * f);
+    let lo = mix(hash(i), hash(i + vec2(1., 0.)), u.x);
+    let hi = mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), u.x);
+    return mix(lo, hi, u.y);
+}
+
 @fragment
 fn fs(v: Vertex) -> @location(0) vec4<f32> {
     let xy = v.world.xy;
@@ -37,16 +53,26 @@ fn fs(v: Vertex) -> @location(0) vec4<f32> {
     let edge_d = max(abs(uv.x), abs(uv.y));
     // Compute screen-space derivatives in uniform control flow (WGSL uniformity rule).
     let fw_plank = fwidth(vec2(xy.x * 4.0, xy.y * 0.53));
+    let fw_xy = fwidth(xy);
     let fw_uv = fwidth(uv);
     let fw_uv_max = max(fw_uv.x, fw_uv.y);
     var c = v.color;
     let kind = v.material.z;
-    if kind == 1. {
-        let board = floor(xy.x * 4.0);
-        let plank = vec2(xy.x * 4.0, xy.y * .53 + fract(board * .618));
-        let seam = abs(fract(plank) - 0.5);
-        let edge = smoothstep(vec2(.49, .497) - fw_plank, vec2(.5), seam);
-        c *= .98 + .028 * cos(board * 46.) - .065 * max(edge.x, edge.y);
+    if kind == 1. || kind == 18. {
+        if kind == 1. {
+            let board = floor(xy.x * 4.0);
+            let plank = vec2(xy.x * 4.0, xy.y * .53 + fract(board * .618));
+            let seam = abs(fract(plank) - 0.5);
+            let edge = smoothstep(vec2(.49, .497) - fw_plank, vec2(.5), seam);
+            c *= .98 + .028 * cos(board * 46.) - .065 * max(edge.x, edge.y);
+        } else {
+            // Carpet: no seams, a fine pile grain (stronger for a deeper pile, uv.x = 1..3) over
+            // soft mottling. Each fades to its mean before its cells get smaller than a pixel.
+            let fw = max(fw_xy.x, fw_xy.y);
+            let grain = (noise(xy * 16.) - .5) * (1. - smoothstep(.25, .6, fw * 16.));
+            let mottle = (noise(xy * 2.5) - .5) * (1. - smoothstep(.25, .6, fw * 2.5));
+            c *= 1. + (.022 + .012 * uv.x) * grain + .03 * mottle;
+        }
         let gap = min(xy, scene.room.xy - xy);
         c *= .88 + .12 * smoothstep(0., .20, min(gap.x, gap.y));
         if scene.room.z > .5 && scene.room.z < 1.5 {

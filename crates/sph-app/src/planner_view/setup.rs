@@ -64,6 +64,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         heatmap_running: false,
         heatmap_cancel: Arc::new(AtomicBool::new(false)),
         heatmap_pending: None,
+        heatmap_asked: None,
         cached_heatmap: None,
         cached_ramp: None,
         cached_wave: None,
@@ -99,6 +100,9 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         let p = ui.global::<Planner>();
         let layout_presets: Vec<SharedString> = LAYOUT_PRESET_NAMES.iter().map(|s| (*s).into()).collect();
         p.set_layout_presets(ModelRc::new(VecModel::from(layout_presets)));
+        let (names, tips) = item_ops::floor_covering_choices();
+        p.set_floor_covering_names(ModelRc::new(VecModel::from(names)));
+        p.set_floor_covering_tips(ModelRc::new(VecModel::from(tips)));
         p.set_length_unit(units::field_unit().into());
         push_unit_texts(ui);
         p.set_items(ModelRc::from(items_model));
@@ -206,7 +210,13 @@ pub(super) fn commit_edit(
         patch.apply(&ui);
     }
     if changed {
-        request_heatmap(ctrl, false, true);
+        // An edit that no map reads (the floor covering for the bass maps) keeps the map that is
+        // shown or on its way.
+        if ctrl.borrow().map_is_current() {
+            request_acoustics(ctrl);
+        } else {
+            request_heatmap(ctrl, false, true);
+        }
         schedule_save(ctrl);
     }
     if let Some((kind, text)) = toast {

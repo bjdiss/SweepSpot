@@ -5,39 +5,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, TipArea, InfoTip, ElideText, GhostButton, Card } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
 import { PropField, PropChip } from "planner_item_card_parts.slint";
-
-// "Built-in" or one panel type in the chooser's list.
-component ChoiceRow inherits Rectangle {
-    in property <string> text;
-    in property <bool> current;
-    callback clicked();
-
-    height: 22px;
-    border-radius: 5px;
-    background: root.current ? Theme.accent-soft : touch.has-hover ? Theme.card-hover : transparent;
-    animate background { duration: 100ms; }
-
-    HorizontalLayout {
-        padding-left: 7px;
-        padding-right: 7px;
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            min-width: 0px;
-            ElideText {
-                text: root.text;
-                font-size: 10.5px;
-                font-weight: root.current ? 700 : 500;
-                text-color: root.current ? Theme.accent : Theme.text;
-            }
-        }
-    }
-
-    touch := TipArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
+import { ChoiceRow } from "planner_utils.slint";
 
 // Where a treatment piece (wall panel, ceiling panel or soffit) takes its absorption from: the built-in values of its kind or a
 // panel type. The list opens under the button, inside the card.

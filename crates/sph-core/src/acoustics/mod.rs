@@ -8,10 +8,10 @@
 //! bounce, a sofa or a bed shortens the reverberation, a desk top throws a strong reflection
 //! at the ears, a tall cabinet can stand in the way of the direct sound.
 //!
-//! The scene is the room box with its surfaces split by material (rugs are patches of the
-//! floor, [`Panel`]s, doorways and window glass patches of the walls) and the furniture as
-//! boxes (a desk is its top), each with octave-band absorption and a scattering coefficient. On
-//! it, per main speaker (subwoofers only play bass):
+//! The scene is the room box with its surfaces split by material (the floor has its covering,
+//! [`FloorCovering`]; rugs are patches of the floor, [`Panel`]s, doorways and window glass
+//! patches of the walls) and the furniture as boxes (a desk is its top), each with octave-band
+//! absorption and a scattering coefficient. On it, per main speaker (subwoofers only play bass):
 //!
 //! - **direct sound**, exact, with the speaker's directivity (aimed at the seat) and, when an
 //!   object is in the way, diffraction over or around it (Maekawa's barrier formula on the
@@ -46,6 +46,7 @@ pub use trace::simulate;
 use trace::trace;
 use trace::{db, dir_mean};
 
+use crate::floor_covering::FloorCovering;
 use crate::panel_type::PanelType;
 use crate::planner::{Liveliness, ObjectKind, RoomObject, Tip, Wall};
 use crate::room::{FloorBlockers, Point3, RoomDims};
@@ -253,45 +254,76 @@ pub(super) fn furnishings_per_m3_for_rt60(rt60_s: f64) -> Bands {
 
 /// What one piece of furniture, rug, or acoustic treatment adds to the room's sound absorption in
 /// `room`, m² per band (equivalent open-window area, net of any floor or wall it covers); `None`
-/// for a door or window. A treatment piece counts at the built-in values of its kind.
+/// for a door or window. A treatment piece counts at the built-in values of its kind, and the
+/// floor is the bare hard floor ([`object_absorption_on`] takes the panel types and the floor
+/// covering of a layout).
 pub fn object_absorption_in(room: RoomDims, o: &RoomObject) -> Option<Bands> {
-    object_absorption_typed(room, o, &[])
+    object_absorption_on(room, o, &[], FloorCovering::Hard)
 }
 
-/// [`object_absorption_in`] in a layout with the panel types `types`: a treatment piece with a
-/// panel type counts at the type's values. A wall panel with an air gap behind it counts the
-/// area of the flush panel at the values the gap gives it. A ceiling panel counts its underside
-/// and edge faces, net of the ceiling and any wall it covers.
-pub fn object_absorption_typed(room: RoomDims, o: &RoomObject, types: &[PanelType]) -> Option<Bands> {
+/// [`object_absorption_in`] in a layout with the panel types `types` and the floor covering
+/// `floor`: a treatment piece with a panel type counts at the type's values. A wall panel with
+/// an air gap behind it counts the area of the flush panel at the values the gap gives it. A
+/// ceiling panel counts its underside and edge faces, net of the ceiling and any wall it covers.
+/// The floor a piece covers is that covering's, and a rug absorbs as it does lying on it
+/// ([`FloorCovering::rug_material`]).
+pub fn object_absorption_on(
+    room: RoomDims,
+    o: &RoomObject,
+    types: &[PanelType],
+    floor: FloorCovering,
+) -> Option<Bands> {
     if o.kind.is_treatment() {
-        let m = crate::mounting::mounting(room, o);
-        let mat = crate::mounting::material_gap(o, types, m.gap)?;
-        if m.ceiling {
-            let (exposed, covered, covered_wall) = crate::treatment::ceiling_panel_areas(room, m.panel.0, m.panel.1);
-            return Some(std::array::from_fn(|b| {
-                exposed * mat.alpha[b] - covered * CEILING.alpha[b] - covered_wall * WALLS.alpha[b]
-            }));
-        }
-        let (lo, hi) = m.flush;
-        let (exposed, covered_wall) = crate::treatment::exposed_and_covered_areas(room, lo, hi);
-        let floor_cover = if lo[2] < 0.01 { (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0) } else { 0.0 };
+        return treatment_absorption_on(room, o, types, floor, &crate::mounting::mounting(room, o));
+    }
+    furniture_absorption(o, floor)
+}
+
+/// [`object_absorption_on`] for the treatment piece `o` whose mounting `m`
+/// ([`crate::mounting::mounting`]) is already worked out; `None` for anything else.
+pub fn treatment_absorption_on(
+    room: RoomDims,
+    o: &RoomObject,
+    types: &[PanelType],
+    floor: FloorCovering,
+    m: &crate::mounting::Mounting,
+) -> Option<Bands> {
+    if !o.kind.is_treatment() {
+        return None;
+    }
+    let floor_alpha = floor.material().alpha;
+    let mat = crate::mounting::material_gap(o, types, m.gap)?;
+    if m.ceiling {
+        let (exposed, covered, covered_wall) = crate::treatment::ceiling_panel_areas(room, m.panel.0, m.panel.1);
         return Some(std::array::from_fn(|b| {
-            exposed * mat.alpha[b] - covered_wall * WALLS.alpha[b] - floor_cover * FLOOR.alpha[b]
+            exposed * mat.alpha[b] - covered * CEILING.alpha[b] - covered_wall * WALLS.alpha[b]
         }));
     }
-    object_absorption(o)
+    let (lo, hi) = m.flush;
+    let (exposed, covered_wall) = crate::treatment::exposed_and_covered_areas(room, lo, hi);
+    let floor_cover = if lo[2] < 0.01 { (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0) } else { 0.0 };
+    Some(std::array::from_fn(|b| exposed * mat.alpha[b] - covered_wall * WALLS.alpha[b] - floor_cover * floor_alpha[b]))
 }
 
 /// What one piece of furniture or a rug adds to the room's sound absorption, m² per band
-/// (equivalent open-window area, net of the floor it covers); `None` for a door.
+/// (equivalent open-window area, net of the bare hard floor it covers); `None` for a door.
 pub fn object_absorption(o: &RoomObject) -> Option<Bands> {
-    let mat = object_material(o.kind)?;
+    furniture_absorption(o, FloorCovering::Hard)
+}
+
+/// [`object_absorption`] on a floor with the covering `floor`.
+fn furniture_absorption(o: &RoomObject, floor: FloorCovering) -> Option<Bands> {
+    let mat = match o.kind {
+        ObjectKind::Rug => floor.rug_material(),
+        _ => *object_material(o.kind)?,
+    };
+    let floor_alpha = floor.material().alpha;
     let (w, d) = (o.w.max(0.0), o.d.max(0.0));
     let h = o.height();
     Some(std::array::from_fn(|b| match o.kind {
-        ObjectKind::Rug => w * d * (mat.alpha[b] - FLOOR.alpha[b]),
+        ObjectKind::Rug => w * d * (mat.alpha[b] - floor_alpha[b]),
         ObjectKind::Desk => (2.0 * w * d + 2.0 * DESK_TOP_M * (w + d)) * mat.alpha[b],
-        _ => (w * d + 2.0 * h * (w + d)) * mat.alpha[b] - w * d * FLOOR.alpha[b],
+        _ => (w * d + 2.0 * h * (w + d)) * mat.alpha[b] - w * d * floor_alpha[b],
     }))
 }
 

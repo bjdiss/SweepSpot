@@ -448,6 +448,9 @@ pub(super) struct Controller {
     pub(super) heatmap_running: bool,
     pub(super) heatmap_cancel: Arc<AtomicBool>,
     pub(super) heatmap_pending: Option<HeatmapJobRequest>,
+    /// The map last asked for, while its job is running or waiting or its result is the one
+    /// shown ([`Self::map_is_current`]).
+    pub(super) heatmap_asked: Option<HeatmapJobRequest>,
     pub(super) cached_heatmap: Option<Heatmap>,
     pub(super) cached_ramp: Option<RampInfo>,
     pub(super) cached_wave: Option<WaveField>,
@@ -518,6 +521,21 @@ impl Controller {
             (MapKind::Clarity, MapKind::Clarity) => true,
             _ => false,
         })
+    }
+
+    /// Whether the map last asked for is the full map this layout needs: the same kind and
+    /// resolution, for a layout that differs from this one in nothing such a map reads
+    /// ([`Layout::same_map_as`]). An edit that leaves it so needs no new map.
+    pub(super) fn map_is_current(&self) -> bool {
+        match (self.current_map_kind(), &self.heatmap_asked) {
+            (Some(kind), Some(asked)) => {
+                asked.kind == kind
+                    && !asked.is_coarse
+                    && asked.cells_per_m == self.idle_cells_per_m()
+                    && asked.layout.same_map_as(&self.layout, kind)
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn idle_cells_per_m(&self) -> f64 {

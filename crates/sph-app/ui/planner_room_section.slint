@@ -1,11 +1,113 @@
 // Room geometry section (dimensions, L/U floor shape, Flat/Sloped/Gable/Attic ceiling)
 // extracted from planner_controls.slint for modularity.
 
-import { Theme, Segmented, InfoTip, CeilingDiagram, RoomShapeDiagram } from "widgets.slint";
+import { Theme, Icons, Segmented, InfoTip, TipArea, ElideText, CeilingDiagram, RoomShapeDiagram } from "widgets.slint";
 import { Planner } from "planner_api.slint";
-import { CollapsibleHeader, PlannerToggle, GlazingDrapes } from "planner_utils.slint";
+import { CollapsibleHeader, PlannerToggle, GlazingDrapes, ChoiceRow } from "planner_utils.slint";
 import { DimField } from "planner_control_parts.slint";
 import { PlannerBaySection } from "planner_bay_section.slint";
+
+// What covers the whole floor: the hard floor or a wall-to-wall carpet. The list opens under
+// the button.
+component FloorChooser inherits VerticalLayout {
+    private property <bool> open: false;
+    property <int> current: Planner.floor-covering-index;
+    property <string> current-name: root.current < Planner.floor-covering-names.length
+        ? Planner.floor-covering-names[root.current] : "";
+    property <string> current-tip: root.current < Planner.floor-covering-tips.length
+        ? Planner.floor-covering-tips[root.current] : "";
+
+    spacing: 3px;
+
+    HorizontalLayout {
+        spacing: 5px;
+        Text {
+            text: "FLOOR";
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            InfoTip {
+                text: "What covers the whole floor, wall to wall. A carpet shortens the reverberation in the mids and treble and softens the floor reflection; the bass doesn't change. A rug still lies on top of it.";
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    Rectangle {
+        height: 26px;
+        border-radius: 8px;
+        background: pick-touch.has-hover ? Theme.card-hover : Theme.sunken;
+        border-width: 1px;
+        border-color: root.open || pick-touch.has-hover ? Theme.accent.with-alpha(0.50) : Theme.line;
+        animate background, border-color { duration: 100ms; }
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 7px;
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                ElideText {
+                    text: root.current-name;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: Theme.muted;
+                    stroke-width: 1.7px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: root.open ? Icons.chevron-up : Icons.chevron-down;
+                }
+            }
+        }
+
+        pick-touch := TipArea {
+            tip: root.current-tip;
+            mouse-cursor: pointer;
+            clicked => { root.open = !root.open; }
+        }
+    }
+
+    if root.open: Rectangle {
+        height: choices.preferred-height;
+        border-radius: 6px;
+        background: Theme.sunken;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+
+        choices := VerticalLayout {
+            padding: 3px;
+            spacing: 1px;
+            for name[i] in Planner.floor-covering-names: ChoiceRow {
+                text: name;
+                tip: i < Planner.floor-covering-tips.length ? Planner.floor-covering-tips[i] : "";
+                tip-clear: (Planner.floor-covering-names.length - 1 - i) * 23px + 4px;
+                current: i == root.current;
+                clicked => {
+                    root.open = false;
+                    if (i != root.current) {
+                        Planner.floor-covering-chosen(i);
+                    }
+                }
+            }
+        }
+    }
+}
 
 export component PlannerRoomSection inherits VerticalLayout {
     in-out property <bool> collapsed: false;
@@ -504,5 +606,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                 }
             }
         }
+
+        FloorChooser {}
     }
 }

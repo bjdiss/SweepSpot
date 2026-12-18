@@ -1,6 +1,7 @@
 use super::*;
-use crate::acoustics::{object_absorption_typed, obstacle_box, Scene, CEILING, WALLS};
+use crate::acoustics::{object_absorption_on, obstacle_box, Scene, CEILING, WALLS};
 use crate::channels::Role;
+use crate::floor_covering::FloorCovering;
 use crate::mounting::{
     air_gap_limit, backing_wall, lf_alpha_gap, material_gap, mounting, occupied, CEILING_PANEL_MIN_UNDERSIDE_M,
 };
@@ -193,7 +194,7 @@ fn it_absorbs_with_its_underside_and_edges_and_covers_ceiling() {
     for gap in [None, Some(0.2)] {
         let p = ceiling_panel(gap);
         let mat = material_gap(&p, &[], gap.unwrap_or(0.0)).unwrap();
-        let got = object_absorption_typed(room, &p, &[]).unwrap();
+        let got = object_absorption_on(room, &p, &[], FloorCovering::Hard).unwrap();
         for b in 0..6 {
             let want = (face + edges) * mat.alpha[b] - face * CEILING.alpha[b];
             assert!(near(got[b], want), "band {b}: {} vs {want}", got[b]);
@@ -228,7 +229,7 @@ fn it_absorbs_with_its_underside_and_edges_and_covers_ceiling() {
     let corner = RoomObject { x: 0.0, y: 0.0, ..ceiling_panel(None) };
     let against = (0.6 + 1.2) * 0.10;
     let cornered = Scene::new(&layout_with(vec![corner])).absorption();
-    let got = object_absorption_typed(room, &corner, &[]).unwrap();
+    let got = object_absorption_on(room, &corner, &[], FloorCovering::Hard).unwrap();
     for b in 0..6 {
         assert!(near(row(&bare, WALLS.name)[b] - row(&cornered, WALLS.name)[b], against * WALLS.alpha[b]));
         assert!(near(row(&cornered, CEILING.name)[b], row(&with, CEILING.name)[b]));

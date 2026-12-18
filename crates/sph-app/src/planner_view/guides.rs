@@ -250,6 +250,7 @@ fn add_stereo_and_reflection_guides(
                 label: format!("{} reflection off the {off}", sp.role.short()).into(),
                 color: col,
                 treated: refl.treated,
+                on_rug: false,
                 neighbour: -1.0,
             });
             if angled {
@@ -284,7 +285,10 @@ fn add_stereo_and_reflection_guides(
                     kind: 3,
                     label: format!("{} floor reflection", sp.role.short()).into(),
                     color: speaker_color(&layout.speakers, f.speaker),
-                    treated: f.on_rug,
+                    treated: f.treated,
+                    // On a covering that softens the reflection as a rug does, the tooltip
+                    // names the carpet: a rug on it adds next to nothing there.
+                    on_rug: f.on_rug && !layout.floor_covering.treats_floor_reflection(),
                     neighbour: -1.0,
                 });
                 actions.push(MarkerAction::None);
@@ -300,6 +304,7 @@ fn add_stereo_and_reflection_guides(
                 label: format!("{} ceiling reflection", sp.role.short()).into(),
                 color: speaker_color(&layout.speakers, r.speaker),
                 treated: r.treated,
+                on_rug: false,
                 neighbour: -1.0,
             });
             actions.push(MarkerAction::ToggleCeilingPanel(*r));
@@ -406,6 +411,7 @@ fn add_selected_and_map_guides(
                     label: format!("Try here (+{pts})").into(),
                     color: green,
                     treated: false,
+                    on_rug: false,
                     neighbour: -1.0,
                 });
                 actions.push(MarkerAction::MoveItem { item_idx, x: sx, y: sy });
@@ -429,6 +435,7 @@ fn add_selected_and_map_guides(
                     label: label.into(),
                     color: color_rgb(QUALITY_HI),
                     treated: false,
+                    on_rug: false,
                     neighbour: -1.0,
                 });
                 actions.push(MarkerAction::MoveItem { item_idx, x: bx, y: by });

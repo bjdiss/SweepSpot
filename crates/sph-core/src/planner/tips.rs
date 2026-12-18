@@ -437,7 +437,9 @@ fn tip_reflections_and_room(
     if layout.objects.iter().any(|o| !o.disabled && o.kind == ObjectKind::Rug) {
         let front: Vec<&FloorReflection> =
             floor_reflections.iter().filter(|f| is_front_main(layout.speakers[f.speaker].role)).collect();
-        if !front.is_empty() && front.iter().all(|f| f.on_rug) {
+        // On a covering that softens them as a rug does, a rug adds next to nothing there.
+        let carpet_treats = layout.floor_covering.treats_floor_reflection();
+        if !front.is_empty() && front.iter().all(|f| f.on_rug) && !carpet_treats {
             items.push((
                 40.0,
                 Tip::new(
@@ -446,7 +448,8 @@ fn tip_reflections_and_room(
                     "It softens them in the mids and treble; the bass is unchanged.",
                 ),
             ));
-        } else if let Some(off) = front.iter().find(|f| !f.on_rug) {
+        } else if let Some(off) = front.iter().find(|f| !f.treated) {
+            // Not on a carpet that softens them wherever they land.
             items.push((
                 46.0,
                 Tip::new(

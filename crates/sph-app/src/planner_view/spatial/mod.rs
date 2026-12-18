@@ -264,12 +264,13 @@ impl Scene {
         }
     }
 
-    fn draw(&self, ui: &AppWindow, state: &mut State) -> Mesh {
-        let v = ui.global::<RoomView>();
+    /// The room, its floor covering and everything in it, before the markers, rays and tags.
+    fn mesh(&self) -> Mesh {
         let l = &self.layout;
         let projection = Projection::new(l.room, self.size, self.camera, self.mode == 2);
         let mut mesh = Mesh::new(l.room, projection);
-        interior::shell(&mut mesh, &self.layout.objects, self.dark, self.side_slice);
+        mesh.covering = l.floor_covering;
+        interior::shell(&mut mesh, &l.objects, self.dark, self.side_slice);
         interior::populate(&mut mesh, l, &self.selected);
         if self.mode == 1 && (self.slice_z.is_some() || self.slice_x.is_some()) {
             let hz = self.slice_z.filter(|_| self.horiz_map.size().width > 1);
@@ -278,6 +279,14 @@ impl Scene {
                 interior::cutting_planes(&mut mesh, self.dark, hz, vx);
             }
         }
+        mesh
+    }
+
+    fn draw(&self, ui: &AppWindow, state: &mut State) -> Mesh {
+        let v = ui.global::<RoomView>();
+        let l = &self.layout;
+        let mut mesh = self.mesh();
+        let projection = mesh.projection;
         state.tags.clear();
         let mut tag = |at: Vec3, offset: f32, item: i32, text: String, tint: u32| {
             let p = projection.screen(at);

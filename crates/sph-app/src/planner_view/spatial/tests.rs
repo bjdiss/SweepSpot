@@ -557,3 +557,225 @@ fn a_panel_with_an_air_gap_is_drawn_off_its_wall() {
     layout.objects[0].air_gap = None;
     assert_eq!(z, item_z_span(&layout, true, item));
 }
+
+fn floor_tris(m: &Mesh, material: f32) -> Vec<[mesh::Vertex; 3]> {
+    m.vertices.as_chunks::<3>().0.iter().filter(|tri| tri[0][8] == material).copied().collect()
+}
+
+fn shell_with(room: RoomDims, covering: sph_core::floor_covering::FloorCovering, dark: bool) -> Mesh {
+    let mut m = Mesh::new(room, projection(room, false));
+    m.covering = covering;
+    interior::shell(&mut m, &[], dark, None);
+    m
+}
+
+#[test]
+fn a_hard_floor_is_drawn_as_before() {
+    use sph_core::floor_covering::FloorCovering;
+    let room = RoomDims::new(4.5, 6., 2.6);
+    for (dark, hex) in [(false, 0xe2cbae), (true, 0xac9176)] {
+        // A mesh that was never told its covering has the hard floor.
+        let mut plain = Mesh::new(room, projection(room, false));
+        interior::shell(&mut plain, &[], dark, None);
+        let hard = shell_with(room, FloorCovering::Hard, dark);
+        assert_eq!(plain.vertices, hard.vertices);
+        assert_eq!(interior::floor_colour(FloorCovering::Hard, dark), rgb(hex));
+        // The one floor rectangle: two plank triangles at z = 0 in the wood tone.
+        let [r, g, b] = rgb(hex).to_array();
+        let corner = |x: f32, y: f32, u: f32, v: f32| [x, y, 0., r, g, b, u, v, 1.];
+        let (p0, p1) = (corner(0., 0., -1., -1.), corner(4.5, 0., 1., -1.));
+        let (p2, p3) = (corner(4.5, 6., 1., 1.), corner(0., 6., -1., 1.));
+        assert_eq!(floor_tris(&hard, mesh::MAT_FLOOR), [[p0, p1, p2], [p0, p2, p3]]);
+        assert!(floor_tris(&hard, mesh::MAT_CARPET).is_empty());
+        // A layout saved before floor coverings has the hard floor.
+        let old: Layout = serde_json::from_str("{}").unwrap();
+        assert_eq!(shell_with(room, old.floor_covering, dark).vertices, plain.vertices);
+    }
+    // The pile depth follows the order of the chooser.
+    let piles = FloorCovering::ALL.map(mesh::pile);
+    assert_eq!(piles, [0., 1., 2., 3.]);
+}
+
+#[test]
+fn a_carpeted_floor_is_drawn_as_carpet_over_the_same_outline() {
+    use sph_core::floor_covering::FloorCovering;
+    use sph_core::room::{Bay, SlopeWall};
+    let irregular = |footprint| RoomDims { footprint, ..RoomDims::double_gable(5., 6., 2.2, 3.8, 1.3) };
+    let rooms = [
+        (RoomDims::new(4.5, 6., 2.6), Some(27.)),
+        (irregular(Footprint::LShape { corner: CutoutCorner::BackRight, cut_width: 2., cut_length: 1. }), Some(28.)),
+        (
+            irregular(Footprint::UShape { side: SlopeWall::Back, notch_width: 2., notch_depth: 1., notch_offset: 0.3 }),
+            Some(28.),
+        ),
+        (RoomDims::new(4.5, 6.6, 2.4).with_bay(Some(Bay::new(SlopeWall::Back))).normalized(), None),
+    ];
+    for (room, area) in rooms {
+        for dark in [false, true] {
+            let hard = shell_with(room, FloorCovering::Hard, dark);
+            let planks = floor_tris(&hard, mesh::MAT_FLOOR);
+            assert!(!planks.is_empty());
+            let mut tints = vec![interior::floor_colour(FloorCovering::Hard, dark)];
+            for covering in [FloorCovering::ThinCarpet, FloorCovering::Carpet, FloorCovering::CarpetOnUnderlay] {
+                let m = shell_with(room, covering, dark);
+                let carpet = floor_tris(&m, mesh::MAT_CARPET);
+                assert!(floor_tris(&m, mesh::MAT_FLOOR).is_empty());
+                assert_eq!(carpet.len(), planks.len());
+                let tint = interior::floor_colour(covering, dark);
+                let pile = mesh::pile(covering);
+                let mut covered = 0.;
+                for (tri, plank) in carpet.iter().zip(&planks) {
+                    for (v, p) in tri.iter().zip(plank) {
+                        // The same place as the planks, the carpet's colour, the pile depth.
+                        assert_eq!(v[..3], p[..3]);
+                        assert_eq!(v[3..6], tint.to_array());
+                        assert_eq!(v[6..8], [pile, 0.]);
+                    }
+                    let [a, b, c] = [0, 1, 2].map(|i| vec2(tri[i][0], tri[i][1]));
+                    let mid = (a + b + c) / 3.;
+                    assert!(room.contains_xy(mid.x as f64, mid.y as f64));
+                    covered += (b - a).perp_dot(c - a).abs() * 0.5;
+                }
+                if let Some(area) = area {
+                    assert!((covered - area).abs() < 0.001, "{covered}");
+                }
+                // Nothing but the floor differs from the room with a hard floor.
+                assert_eq!(m.vertices.len(), hard.vertices.len());
+                for (v, h) in m.vertices.iter().zip(&hard.vertices) {
+                    assert!(v == h || (v[8] == mesh::MAT_CARPET && h[8] == mesh::MAT_FLOOR));
+                }
+                // A neutral grey, about as light as the wood, a little darker for a deeper pile.
+                let wood = tints[0];
+                assert!(tint.max_element() - tint.min_element() < 0.04);
+                assert!(wood.max_element() - wood.min_element() > 0.2);
+                let light = |c: Vec3| c.dot(vec3(0.2126, 0.7152, 0.0722));
+                assert!((light(tint) - light(wood)).abs() < 0.06);
+                assert!(tints[1..].iter().all(|&t| light(t) > light(tint) + 0.01));
+                assert!(tint.cmple(Vec3::ONE).all());
+                tints.push(tint);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rug_on_a_carpeted_floor_is_still_drawn_as_a_rug() {
+    use sph_core::floor_covering::FloorCovering;
+    let mut layout = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::Stereo);
+    layout.objects = vec![RoomObject::sized(ObjectKind::Rug, 1.2, 2., 2., 1.5)];
+    assert!(layout.set_floor_covering(FloorCovering::Carpet));
+    let item = object_item(&layout, 0);
+    let mut m = Mesh::new(layout.room, projection(layout.room, false));
+    m.covering = layout.floor_covering;
+    interior::shell(&mut m, &layout.objects, false, None);
+    interior::populate(&mut m, &layout, &[]);
+    assert!(floor_tris(&m, mesh::MAT_FLOOR).is_empty());
+    assert!(floor_tris(&m, mesh::MAT_CARPET).iter().flatten().all(|v| v[2] == 0.));
+    let rug: Vec<_> = m
+        .vertices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(m.item_ids())
+        .filter(|(tri, id)| tri[0][8] == mesh::MAT_RUG && **id == Some(item))
+        .map(|(tri, _)| *tri)
+        .collect();
+    // Its top lies above the carpet, inside its own outline, and can be told from the carpet.
+    let top: Vec<_> = rug.iter().filter(|tri| tri.iter().all(|v| v[2] > 0.01)).collect();
+    assert_eq!(top.len(), 2);
+    for v in top.iter().flat_map(|tri| tri.iter()) {
+        assert!(v[0] >= 1.2 - 1e-4 && v[0] <= 3.2 + 1e-4 && v[1] >= 2. - 1e-4 && v[1] <= 3.5 + 1e-4);
+        // In both themes, on each of the three carpets. The rug's colour does not follow the theme.
+        for dark in [false, true] {
+            for covering in [FloorCovering::ThinCarpet, FloorCovering::Carpet, FloorCovering::CarpetOnUnderlay] {
+                let carpet = interior::floor_colour(covering, dark);
+                assert!(vec3(v[3], v[4], v[5]).distance(carpet) > 0.1, "{covering:?} dark {dark}");
+            }
+        }
+    }
+    // A click on the rug picks the rug, a click beside it the floor (nothing).
+    assert_eq!(m.pick(m.projection.screen(vec3(1.4, 3.3, 0.014)).truncate()), Some(item));
+    assert_eq!(m.pick(m.projection.screen(vec3(0.6, 3.3, 0.)).truncate()), None);
+}
+
+#[test]
+fn a_new_floor_covering_redraws_the_scene_with_the_new_floor() {
+    use sph_core::floor_covering::FloorCovering;
+    let scene = |layout: &Layout, mode: i32| Scene {
+        layout: layout.clone(),
+        selected: Vec::new(),
+        dark: false,
+        imperial: false,
+        mode,
+        layer: 0,
+        size: vec2(850., 460.),
+        dpi: 1.,
+        camera: Camera::default(),
+        horiz_map: Image::default(),
+        vert_map: Image::default(),
+        surface_map_mode: 0.,
+        side_slice: None,
+        slice_z: None,
+        slice_x: None,
+        volume: None,
+        volume_phase_bits: 0,
+        ray: None,
+        blocked: false,
+        pending: false,
+    };
+    let hard = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::Stereo);
+    // The same scene is not drawn again; a scene that differs only in the covering is.
+    assert!(scene(&hard, 1) == scene(&hard, 1));
+    assert_eq!(floor_tris(&scene(&hard, 1).mesh(), mesh::MAT_FLOOR).len(), 2);
+    for covering in [FloorCovering::ThinCarpet, FloorCovering::Carpet, FloorCovering::CarpetOnUnderlay] {
+        let mut layout = hard.clone();
+        assert!(layout.set_floor_covering(covering));
+        assert!(scene(&layout, 1) != scene(&hard, 1));
+        let m = scene(&layout, 1).mesh();
+        assert!(floor_tris(&m, mesh::MAT_FLOOR).is_empty());
+        let carpet = floor_tris(&m, mesh::MAT_CARPET);
+        assert_eq!(carpet.len(), 2);
+        assert!(carpet.iter().flatten().all(|v| v[6] == mesh::pile(covering)));
+        // Back to the hard floor: the planks again.
+        assert!(layout.set_floor_covering(FloorCovering::Hard));
+        assert!(scene(&layout, 1) == scene(&hard, 1));
+        assert_eq!(scene(&layout, 1).mesh().vertices, scene(&hard, 1).mesh().vertices);
+    }
+    // The side view looks along the floor: its surface covers no pixels there, whatever it is.
+    let mut carpeted = hard.clone();
+    carpeted.set_floor_covering(FloorCovering::Carpet);
+    for layout in [&hard, &carpeted] {
+        let m = scene(layout, 2).mesh();
+        let floor = [floor_tris(&m, mesh::MAT_FLOOR), floor_tris(&m, mesh::MAT_CARPET)].concat();
+        assert_eq!(floor.len(), 2);
+        for tri in floor {
+            let [a, b, c] = tri.map(|v| m.projection.screen(vec3(v[0], v[1], v[2])).truncate());
+            assert!((b - a).perp_dot(c - a).abs() < 1e-3);
+        }
+    }
+}
+
+/// The slice maps and the standing-wave volume are kept by what they read: not (for the bass
+/// maps) the floor covering, and still everything else.
+#[test]
+fn slice_maps_are_kept_across_edits_they_do_not_read() {
+    use sph_core::floor_covering::FloorCovering;
+    let mut base = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::StereoSub);
+    base.objects.push(RoomObject::sized(ObjectKind::Door, 0.0, 2.0, 0.9, 0.9));
+    let mut carpet = base.clone();
+    carpet.set_floor_covering(FloorCovering::Carpet);
+    let mut open = base.clone();
+    open.objects[0].open = true;
+
+    let bass = [MapKind::Seat, MapKind::Speaker { index: 0, mirror: true }, MapKind::Frequency { hz: 50.0 }];
+    for kind in bass {
+        assert!(horiz_map::same_key(&base, &carpet, kind, 1.6), "{kind:?}");
+        assert!(side_map::same_key(&base, &carpet, kind, 1.2), "{kind:?}");
+        assert!(!horiz_map::same_key(&base, &open, kind, 1.6) && !side_map::same_key(&base, &open, kind, 1.2));
+    }
+    assert!(wave_vol::same_key(&base, &carpet, 50.0));
+    assert!(!wave_vol::same_key(&base, &open, 50.0));
+    // Clarity reads the covering.
+    assert!(!horiz_map::same_key(&base, &carpet, MapKind::Clarity, 1.6));
+    assert!(!side_map::same_key(&base, &carpet, MapKind::Clarity, 1.2));
+}

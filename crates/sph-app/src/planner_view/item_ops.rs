@@ -9,6 +9,7 @@ use crate::{AppWindow, Planner};
 use slint::{ComponentHandle, SharedString, TimerMode};
 use sph_core::ceiling_panel::CeilingToggle;
 use sph_core::channels::Role;
+use sph_core::floor_covering::FloorCovering;
 use sph_core::planner::{CeilingReflection, Layout, ObjectKind, PlannedSpeaker, RoomObject, Wall};
 use sph_core::room::RoomDims;
 use sph_core::treatment::{covers_wall_reflection, flush_walls, treatment_box, wall_panel_through};
@@ -422,11 +423,27 @@ pub(super) fn cancel_auto_place(ctrl: &Rc<RefCell<Controller>>) {
     }
 }
 
+/// The Floor chooser's entries and their tooltips, in its order.
+pub(super) fn floor_covering_choices() -> (Vec<SharedString>, Vec<SharedString>) {
+    let all = FloorCovering::ALL;
+    (all.iter().map(|f| f.name().into()).collect(), all.iter().map(|f| f.description().into()).collect())
+}
+
+/// Entry `index` of the Floor chooser was picked: the floor gets that covering. Returns whether
+/// that changed anything.
+pub(super) fn apply_floor_covering(c: &mut Controller, index: i32) -> bool {
+    let Some(&covering) = usize::try_from(index).ok().and_then(|i| FloorCovering::ALL.get(i)) else {
+        return false;
+    };
+    c.layout.set_floor_covering(covering)
+}
+
 /// Reset the room dimensions and layout to defaults (recorded as an undo step).
 pub(super) fn reset_room(ctrl: &Rc<RefCell<Controller>>) {
     let mut did_reset = false;
     commit_edit(ctrl, None, |c| {
-        // The panel types are kept: they are typed in by hand and no part of the room.
+        // The panel types are kept: they are typed in by hand and no part of the room. The floor
+        // covering is part of the room and goes back to the hard floor.
         let fresh = Layout {
             bass_shelf_db: c.layout.bass_shelf_db,
             panel_types: c.layout.panel_types.clone(),

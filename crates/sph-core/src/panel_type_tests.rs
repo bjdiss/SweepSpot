@@ -1,6 +1,7 @@
 use super::*;
-use crate::acoustics::{describe_surface, object_absorption_in, object_absorption_typed, simulate, Scene, SimOptions};
+use crate::acoustics::{describe_surface, object_absorption_in, object_absorption_on, simulate, Scene, SimOptions};
 use crate::acoustics::{Surface, WALLS};
+use crate::floor_covering::FloorCovering;
 use crate::planner::{analyze, LayoutPreset, Liveliness, ObjectKind};
 use crate::room::{ModalModel, RoomDims};
 use crate::treatment::{
@@ -324,15 +325,15 @@ fn a_typed_panel_absorbs_as_its_type_says_in_the_octave_bands() {
     let (lo, hi) = treatment_box(room(), &typed);
     let (exposed, covered) = exposed_and_covered_areas(room(), lo, hi);
     assert!((exposed - 1.08).abs() < 1e-9 && (covered - 0.72).abs() < 1e-9, "{exposed} {covered}");
-    let got = object_absorption_typed(room(), &typed, &types).unwrap();
+    let got = object_absorption_on(room(), &typed, &types, FloorCovering::Hard).unwrap();
     for b in 0..NB {
         let want = 1.08 * used[b] - 0.72 * WALLS.alpha[b];
         assert!((got[b] - want).abs() < 1e-9, "band {b}: {} vs {want}", got[b]);
     }
     assert!((got[0] - (1.08 * 2.05 / 3.0 - 0.72 * 0.12)).abs() < 1e-9);
     // Without the type, exactly what it was.
-    assert_eq!(object_absorption_typed(room(), &plain, &types), object_absorption_in(room(), &plain));
-    assert_eq!(object_absorption_typed(room(), &typed, &[]), object_absorption_in(room(), &plain));
+    assert_eq!(object_absorption_on(room(), &plain, &types, FloorCovering::Hard), object_absorption_in(room(), &plain));
+    assert_eq!(object_absorption_on(room(), &typed, &[], FloorCovering::Hard), object_absorption_in(room(), &plain));
     assert_eq!(object_absorption_in(room(), &typed), object_absorption_in(room(), &plain));
 }
 

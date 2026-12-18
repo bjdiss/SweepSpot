@@ -22,6 +22,8 @@ struct Key {
 impl Key {
     fn new(layout: &Layout, hz: f64, coarse: bool) -> Self {
         let mut norm = layout.clone();
+        // The standing-wave field does not read the floor covering.
+        norm.keep_map_inputs(MapKind::Frequency { hz });
         // Moving the listening seat does not change the acoustic standing-wave field
         // unless subwoofer delay alignment depends on seat distance.
         if !norm.sub_use_delay || !norm.speakers.iter().any(|s| s.is_active_sub()) {
@@ -29,6 +31,12 @@ impl Key {
         }
         Self { layout: norm, hz_bits: hz.to_bits(), coarse }
     }
+}
+
+/// Whether `a` and `b` share one standing-wave volume at `hz`.
+#[cfg(test)]
+pub(super) fn same_key(a: &Layout, b: &Layout, hz: f64) -> bool {
+    Key::new(a, hz, false) == Key::new(b, hz, false)
 }
 
 struct Job {

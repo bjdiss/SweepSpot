@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// The speaker preset `preset` in the room of `cur`, with its room-level settings.
+pub(super) fn preset_layout(cur: &Layout, preset: LayoutPreset) -> Layout {
+    let mut next = Layout::preset(cur.room, preset);
+    next.area = cur.area;
+    next.seat_style = cur.seat_style;
+    next.eq = cur.eq;
+    next.bass_shelf_db = cur.bass_shelf_db;
+    next.rt60_s = cur.rt60_s;
+    // The pieces go, the panel types they could use stay.
+    next.panel_types = cur.panel_types.clone();
+    next.floor_covering = cur.floor_covering;
+    next
+}
+
 pub(super) fn connect_shape_and_selection(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
     connect_shape_and_cutout_callbacks(&p, ctrl);
@@ -162,15 +176,7 @@ fn connect_selection_and_preset_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Con
                 c.banner_tip = None;
                 c.ghost_curve.clear();
                 let prev = c.layout.clone();
-                let mut next = Layout::preset(c.layout.room, preset);
-                next.area = c.layout.area;
-                next.seat_style = c.layout.seat_style;
-                next.eq = c.layout.eq;
-                next.bass_shelf_db = c.layout.bass_shelf_db;
-                next.rt60_s = c.layout.rt60_s;
-                // The pieces go, the panel types they could use stay.
-                next.panel_types = c.layout.panel_types.clone();
-                c.layout = next;
+                c.layout = preset_layout(&c.layout, preset);
                 c.axis_locks.clear();
                 let n = item_count(&c.layout);
                 c.selection.clamp_to_count(n);
