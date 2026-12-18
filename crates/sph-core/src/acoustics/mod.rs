@@ -645,3 +645,6 @@ impl Default for SimOptions {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod reverb_stability_tests;
