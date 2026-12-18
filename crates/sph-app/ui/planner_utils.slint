@@ -39,6 +39,44 @@ export global PlannerFmt {
     }
 }
 
+// One entry in the list a chooser opens (a panel type, a floor covering).
+export component ChoiceRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    in property <string> tip;
+    // Height of the list under this row: the tooltip is drawn below it, not over the rows.
+    in property <length> tip-clear: 0px;
+    callback clicked();
+
+    height: 22px;
+    border-radius: 5px;
+    background: root.current ? Theme.accent-soft : touch.has-hover ? Theme.card-hover : transparent;
+    animate background { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            ElideText {
+                text: root.text;
+                font-size: 10.5px;
+                font-weight: root.current ? 700 : 500;
+                text-color: root.current ? Theme.accent : Theme.text;
+            }
+        }
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        tip-clear: root.tip-clear;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // Smooth pill toggle switch for boolean options.
 export component PlannerToggle inherits Rectangle {
     in-out property <bool> checked;

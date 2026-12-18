@@ -1,4 +1,5 @@
 use glam::{vec2, vec3, Mat4, Vec2, Vec3};
+use sph_core::floor_covering::FloorCovering;
 use sph_core::room::{Point3, RoomDims};
 use std::f32::consts::FRAC_PI_2;
 
@@ -18,6 +19,14 @@ pub const MAT_CABINET: f32 = 14.;
 pub const MAT_GLASS: f32 = 15.;
 pub const MAT_DRAPE: f32 = 16.;
 pub const MAT_METAL: f32 = 17.;
+/// A carpeted floor. Drawn like `MAT_FLOOR` (wall shading, map on the floor) but without planks.
+pub const MAT_CARPET: f32 = 18.;
+
+/// How deep a covering's pile is drawn: 0 for the hard floor, then 1 to 3 in the order of the
+/// chooser, from the thin carpet to the carpet on underlay.
+pub fn pile(covering: FloorCovering) -> f32 {
+    covering.index() as f32
+}
 
 pub fn point(p: Point3) -> Vec3 {
     vec3(p.x as f32, p.y as f32, p.z as f32)
@@ -137,6 +146,8 @@ impl Block {
 pub struct Mesh {
     pub projection: Projection,
     pub room: RoomDims,
+    /// What covers the room's floor; a hard floor unless set.
+    pub covering: FloorCovering,
     pub vertices: Vec<Vertex>,
     pub slices: Vec<Vertex>,
     pub item: Option<usize>,
@@ -145,7 +156,15 @@ pub struct Mesh {
 
 impl Mesh {
     pub fn new(room: RoomDims, projection: Projection) -> Self {
-        Self { room, projection, vertices: Vec::new(), slices: Vec::new(), item: None, ids: Vec::new() }
+        Self {
+            room,
+            covering: FloorCovering::Hard,
+            projection,
+            vertices: Vec::new(),
+            slices: Vec::new(),
+            item: None,
+            ids: Vec::new(),
+        }
     }
 
     #[cfg(test)]
@@ -181,7 +200,20 @@ impl Mesh {
     }
 
     pub fn face(&mut self, p: [Vec3; 4], tint: Vec3, material: f32) {
-        let coords = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]];
+        self.face_coords(p, tint, [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]], material);
+    }
+
+    /// One face of the room's floor: planks for a hard floor, carpet otherwise. A carpet face
+    /// carries the pile depth (1 to 3) in place of the face coordinates, which a floor does not use.
+    pub fn floor_face(&mut self, p: [Vec3; 4], tint: Vec3) {
+        if self.covering.is_hard() {
+            self.face(p, tint, MAT_FLOOR);
+        } else {
+            self.face_coords(p, tint, [[pile(self.covering), 0.]; 4], MAT_CARPET);
+        }
+    }
+
+    fn face_coords(&mut self, p: [Vec3; 4], tint: Vec3, coords: [[f32; 2]; 4], material: f32) {
         for i in [0, 1, 2, 0, 2, 3] {
             let v = p[i];
             self.vertices.push([v.x, v.y, v.z, tint.x, tint.y, tint.z, coords[i][0], coords[i][1], material]);

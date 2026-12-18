@@ -147,8 +147,10 @@ export struct PlannerMarker {
     kind: int,
     label: string,
     color: color,
-    // Kinds 0, 3 and 6: a panel / the rug / a ceiling panel covers it.
+    // Kinds 0, 3 and 6: a panel / the rug or a carpet / a ceiling panel covers it.
     treated: bool,
+    // Kind 3: the rug lies under it.
+    on-rug: bool,
     // Kind 6: distance to the nearest wall, floor or furniture reflection marker, m; negative
     // with none. It is drawn beside one it would hide.
     neighbour: float,
@@ -433,6 +435,11 @@ export global Planner {
     in property <float> cut-y0: 0;
     in property <float> cut-x1: 0;
     in property <float> cut-y1: 0;
+    // What covers the whole floor: the Floor chooser's entries, their tooltips, and the one in use
+    // (0 = hard floor).
+    in property <[string]> floor-covering-names: ["Hard floor"];
+    in property <[string]> floor-covering-tips;
+    in property <int> floor-covering-index: 0;
     // 0 flat, 1 single-slope (slanted), 2 symmetric gable (cathedral), 3 double gable (4-way attic with flat top).
     in property <int> ceiling-kind: 0;
     // Sloped: 0 front wall high, 1 back wall high, 2 left wall high, 3 right wall high.
@@ -819,6 +826,7 @@ export global Planner {
     callback ceiling-changed(int, int, string); // (kind, dir, high/peak/flat height text)
     callback ceiling-angle-entered(string); // typed slope angle in degrees (updates high/peak height or attic slope run)
     callback ceiling-run-entered(string); // typed horizontal slope run for 4-way attic ceiling
+    callback floor-covering-chosen(int); // index into floor-covering-names
     callback export-layout(); // save room + layout to a file
     callback import-layout(); // load one
     callback layout-preset(int);

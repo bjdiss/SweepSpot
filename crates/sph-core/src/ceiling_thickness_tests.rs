@@ -1,4 +1,5 @@
-use crate::acoustics::{object_absorption_typed, simulate, SimOptions, BANDS_HZ};
+use crate::acoustics::{object_absorption_on, simulate, SimOptions, BANDS_HZ};
+use crate::floor_covering::FloorCovering;
 use crate::mounting::{air_gap_limit, gap_frequency_scale, lf_alpha_gap, material_gap, mounting};
 use crate::panel_type::PanelType;
 use crate::planner::{
@@ -272,7 +273,10 @@ fn the_thickness_is_ignored_on_every_other_object() {
         if kind.is_treatment() {
             assert_eq!(treatment_box(room, &set), treatment_box(room, &plain), "{kind:?}");
             assert_eq!(material_of(&set, &[]), material_of(&plain, &[]), "{kind:?}");
-            assert_eq!(object_absorption_typed(room, &set, &[]), object_absorption_typed(room, &plain, &[]));
+            assert_eq!(
+                object_absorption_on(room, &set, &[], FloorCovering::Hard),
+                object_absorption_on(room, &plain, &[], FloorCovering::Hard)
+            );
             for f in [40.0, 80.0, 160.0] {
                 assert_eq!(lf_alpha(&set, f), lf_alpha(&plain, f), "{kind:?}");
             }

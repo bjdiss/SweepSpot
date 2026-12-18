@@ -8,6 +8,9 @@ mod ceiling_panels;
 #[path = "ceiling_tools_tests.rs"]
 mod ceiling_tools_tests;
 
+#[path = "floor_covering_tests.rs"]
+mod floor_covering;
+
 #[test]
 fn door_items_and_cards_follow_the_wall_the_door_stands_against() {
     let mut lay = sample_layout();
@@ -993,6 +996,7 @@ fn test_controller(layout: Layout) -> Controller {
         heatmap_running: false,
         heatmap_cancel: Arc::new(AtomicBool::new(false)),
         heatmap_pending: None,
+        heatmap_asked: None,
         cached_heatmap: None,
         cached_ramp: None,
         cached_wave: None,

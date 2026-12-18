@@ -158,6 +158,7 @@ pub(super) fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<Plan
                 .into(),
                 color: col,
                 treated: r.level_db[4] < -6.0,
+                on_rug: false,
                 neighbour: -1.0,
             });
         }
@@ -406,6 +407,7 @@ pub(super) fn prepare_full_patch(c: &mut Controller, include_room: bool) -> UiPa
     patch.panels = Some(build_panels(&c.layout));
     c.panel_type_edit = panel_types::shown_panel_type(&c.layout, c.panel_type_edit);
     patch.panel_types = Some(panel_types::build_panel_types(&c.layout, c.panel_type_edit));
+    patch.floor_covering = Some(c.layout.floor_covering.index());
     patch.analysis = Some(prepare_analysis_patch(c));
     patch.ghost_curve = Some(c.ghost_curve.clone());
     patch.history = Some((c.undo.can_undo(), c.undo.can_redo()));

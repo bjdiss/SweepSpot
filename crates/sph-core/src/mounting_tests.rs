@@ -1,5 +1,6 @@
 use super::*;
-use crate::acoustics::{object_absorption_typed, obstacle_box, simulate, Scene, SimOptions};
+use crate::acoustics::{object_absorption_on, obstacle_box, simulate, Scene, SimOptions};
+use crate::floor_covering::FloorCovering;
 use crate::panel_type::report_type;
 use crate::planner::{analyze, Layout, LayoutPreset, Liveliness, ObjectKind};
 use crate::room::ModalModel;
@@ -271,7 +272,10 @@ fn a_panel_that_is_not_on_a_wall_ignores_its_gap() {
         assert_eq!(obstacle_box(room, &o), obstacle_box(room, &flush));
         assert_eq!(occupied(room, &o), o);
         assert_eq!(material_mounted(room, &o, &types), material_of(&flush, &types));
-        assert_eq!(object_absorption_typed(room, &o, &types), object_absorption_typed(room, &flush, &types));
+        assert_eq!(
+            object_absorption_on(room, &o, &types, FloorCovering::Hard),
+            object_absorption_on(room, &flush, &types, FloorCovering::Hard)
+        );
         for f in [40.0, 80.0, 125.0, 250.0] {
             assert_eq!(lf_alpha_mounted(room, &o, &types, f), lf_alpha_typed(&flush, &types, f));
         }
@@ -344,8 +348,8 @@ fn the_gap_raises_the_two_lowest_octave_bands_only() {
     // The piece counts the area of the flush panel: the bands from 500 Hz up are what they
     // were, the two below are up.
     let (with_gap, flush) = (
-        object_absorption_typed(room, &p, &[]).unwrap(),
-        object_absorption_typed(room, &left_wall_panel(None), &[]).unwrap(),
+        object_absorption_on(room, &p, &[], FloorCovering::Hard).unwrap(),
+        object_absorption_on(room, &left_wall_panel(None), &[], FloorCovering::Hard).unwrap(),
     );
     assert!(with_gap[0] > flush[0] + 0.05 && with_gap[1] > flush[1] + 0.05);
     assert_eq!(with_gap[2..], flush[2..]);
@@ -493,8 +497,8 @@ fn no_gap_gives_exactly_the_results_it_gave() {
             let room = other.room;
             assert_eq!(material_mounted(room, o, &other.panel_types), material_of(p, &plain.panel_types));
             assert_eq!(
-                object_absorption_typed(room, o, &other.panel_types),
-                object_absorption_typed(room, p, &plain.panel_types)
+                object_absorption_on(room, o, &other.panel_types, FloorCovering::Hard),
+                object_absorption_on(room, p, &plain.panel_types, FloorCovering::Hard)
             );
             assert_eq!(obstacle_box(room, o), obstacle_box(room, p));
             if o.kind.is_treatment() {
@@ -593,6 +597,7 @@ fn a_reflection_whose_path_passes_through_a_spaced_panel_stays_and_is_treated() 
 
 #[test]
 fn values_worked_out_from_a_mounting_at_hand_are_those_worked_out_from_the_object() {
+    use crate::acoustics::treatment_absorption_on;
     let attic = RoomDims::slanted(4.5, 6.0, 1.5, 2.6, crate::room::SlopeWall::Left);
     let types = [report_type(1)];
     let hung = RoomObject { air_gap: Some(0.05), ..RoomObject::ceiling_panel(ObjectKind::Panel10, 2.25, 3.0, true) };
@@ -608,6 +613,13 @@ fn values_worked_out_from_a_mounting_at_hand_are_those_worked_out_from_the_objec
     for room in [room(), attic] {
         for o in pieces {
             let m = mounting(room, &o);
+            for floor in [FloorCovering::Hard, FloorCovering::CarpetOnUnderlay] {
+                assert_eq!(
+                    treatment_absorption_on(room, &o, &types, floor, &m),
+                    object_absorption_on(room, &o, &types, floor),
+                    "{o:?}"
+                );
+            }
             // The bass curve behind the gap in effect: the flush curve read at a higher
             // frequency, as it is written in the module's description, at every frequency.
             let scale = scale_of(&o, m.gap);
@@ -622,6 +634,10 @@ fn values_worked_out_from_a_mounting_at_hand_are_those_worked_out_from_the_objec
             }
         }
     }
+    // Furniture has no mounting to work from.
+    let sofa = RoomObject::new(ObjectKind::Sofa, 2.25, 4.6);
+    assert_eq!(treatment_absorption_on(room(), &sofa, &[], FloorCovering::Hard, &mounting(room(), &sofa)), None);
+    assert!(object_absorption_on(room(), &sofa, &[], FloorCovering::Hard).is_some());
 
     // The ceiling panel over a point, from the faces worked out once or from the objects.
     let objects = [left_wall_panel(None), hung, RoomObject { disabled: true, ..hung }, RoomObject { x: 3.0, ..hung }];

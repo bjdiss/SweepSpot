@@ -1,4 +1,4 @@
-use super::mesh::{rgb, Block, Mesh, MAT_DRAPE, MAT_FLAT, MAT_FLOOR, MAT_GLASS, MAT_METAL, MAT_WALL, MAT_WOOD};
+use super::mesh::{rgb, Block, Mesh, MAT_DRAPE, MAT_FLAT, MAT_GLASS, MAT_METAL, MAT_WALL, MAT_WOOD};
 use glam::{vec2, vec3, Vec2, Vec3};
 use sph_core::openings::{bay_glass_z, door_hinge, door_leaf_box, door_wall, doorway_box, window_box, window_z};
 use sph_core::planner::{Drapes, ObjectKind, RoomObject, Wall};
@@ -126,13 +126,13 @@ pub(super) fn doorway_jamb(
     m.face([top_l, top_r, top_r + Vec3::Z * cw, top_l + Vec3::Z * cw], trim * 1.04, MAT_WOOD);
 }
 
-/// Draw the bay window floor slabs (with horizontal heatmap support via `MAT_FLOOR`) and outer
+/// Draw the bay window floor slabs (with horizontal heatmap support via the floor material) and outer
 /// skirt edges down to `-0.13` m for every active bay.
 pub(super) fn bay_floor(m: &mut Mesh, floor: Vec3, outline: Vec3) {
     for (_, q) in m.room.bay_outlines() {
         let top: [Vec3; 4] = q.map(|[x, y]| vec3(x as f32, y as f32, 0.0));
         let bot: [Vec3; 4] = q.map(|[x, y]| vec3(x as f32, y as f32, -0.13));
-        m.face(top, floor, MAT_FLOOR);
+        m.floor_face(top, floor);
         for (i, j) in [(0, 1), (1, 2), (2, 3)] {
             m.face([bot[i], bot[j], top[j], top[i]], outline * 0.85, MAT_FLAT);
         }

@@ -19,6 +19,9 @@ pub struct Scene {
     pub(super) obstacles: Vec<Obstacle>,
     /// Rugs: (x0, y0, x1, y1).
     pub(super) rugs: Vec<[f64; 4]>,
+    /// The floor with its covering, and a rug lying on it.
+    pub(super) floor: Material,
+    pub(super) rug: Material,
     panels: Vec<Panel>,
     /// Names of the panel types in use, for the absorption list ([`Obstacle::type_name`]).
     type_names: Vec<String>,
@@ -188,6 +191,8 @@ impl Scene {
             headers,
             obstacles,
             rugs,
+            floor: *layout.floor_covering.material(),
+            rug: layout.floor_covering.rug_material(),
             panels: layout.panels.clone(),
             type_names,
             furnishings,
@@ -210,6 +215,15 @@ impl Scene {
 
     pub(super) fn on_rug(&self, x: f64, y: f64) -> bool {
         self.rugs.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
+    }
+
+    /// The material of the floor at `(x, y)`: a rug, or the floor with its covering.
+    pub(super) fn floor_material(&self, x: f64, y: f64) -> &Material {
+        if self.on_rug(x, y) {
+            &self.rug
+        } else {
+            &self.floor
+        }
     }
 
     /// The material of wall `seg` at `p`: an absorbing panel, a bay's glass, or plain wall. A
@@ -290,7 +304,7 @@ impl Scene {
                 if self.shape.contains_xy(px, py) {
                     t_best = tc;
                     hit_nrm = [0.0, 0.0, 1.0];
-                    hit_mat = if self.on_rug(px, py) { &RUG } else { &FLOOR };
+                    hit_mat = self.floor_material(px, py);
                 }
             }
         }
@@ -487,8 +501,8 @@ impl Scene {
         }
         let mut surface = 0.0;
         let floor = (floor_total - footprint - rug_area).max(0.0);
-        add(FLOOR.name, floor, &FLOOR.alpha);
-        add(RUG.name, rug_area, &RUG.alpha);
+        add(self.floor.name, floor, &self.floor.alpha);
+        add(self.rug.name, rug_area, &self.rug.alpha);
         // Bay glass, with each bay's glazing and drapes, takes the place of that much wall.
         let bay_areas = self.bay_glass_areas();
         let glass: f64 = bay_areas.iter().map(|(_, a)| *a).sum();

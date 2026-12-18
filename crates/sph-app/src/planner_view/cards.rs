@@ -216,6 +216,11 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
         bass_panel::treatment_note(layout, &o, m.gap)
     } else {
         match o.kind {
+                ObjectKind::Rug if layout.floor_covering.treats_floor_reflection() => {
+                    "Speakers and the seat can stand on it. The carpet under it already softens the floor reflections (the \
+                     round dots) in the mids and treble as a rug does, so the rug adds next to nothing there; the bass \
+                     doesn't change."
+                }
                 ObjectKind::Rug => {
                     "Speakers and the seat can stand on it. Where it lies under a floor reflection (the round dots) it softens \
                      the mids and treble; the bass doesn't change."
@@ -273,7 +278,12 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
             format!("\n{text}")
         }
     } else {
-        acoustics::object_absorption_typed(layout.room, &o, &layout.panel_types)
+        let (types, floor) = (&layout.panel_types, layout.floor_covering);
+        let absorbs = match &mounted {
+            Some(m) => acoustics::treatment_absorption_on(room, &o, types, floor, m),
+            None => acoustics::object_absorption_on(room, &o, types, floor),
+        };
+        absorbs
             .map(|a| 0.5 * (a[2] + a[3]))
             .filter(|a| *a > 0.05)
             .map(|a| {

@@ -298,7 +298,8 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             }
         }
 
-        // kind 3: where a front speaker bounces off the floor (shown with a rug).
+        // kind 3: where a front speaker bounces off the floor (shown with a rug). It is treated on
+        // the rug, and anywhere on a carpet that softens the floor reflection.
         if m.kind == 3: Rectangle {
             width: 18px;
             height: 18px;
@@ -317,9 +318,11 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             }
 
             floor-tip := TipArea {
-                tip: m.treated
+                tip: m.on-rug
                     ? m.label + ": on the rug, which softens it in the mids and treble."
-                    : m.label + ": off the rug. Move the rug here to soften it.";
+                    : m.treated
+                        ? m.label + ": on the carpet, which softens it in the mids and treble."
+                        : m.label + ": off the rug. Move the rug here to soften it.";
                 mouse-cursor: help;
             }
         }
