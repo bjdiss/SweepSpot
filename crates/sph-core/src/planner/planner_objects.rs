@@ -258,9 +258,46 @@ pub struct RoomObject {
     /// the room ([`crate::openings::door_hinge`]). Ignored for every other kind.
     #[serde(default)]
     pub hinge_flip: bool,
+    /// What a closed door's leaf is made of. Only used while the layout's door trial is on
+    /// ([`super::Layout::door_trial`], [`crate::door_coupling`]). Ignored for every other kind.
+    #[serde(default, skip_serializing_if = "DoorBuild::is_default")]
+    pub door_build: DoorBuild,
     /// A window's glazing and drapes. Ignored for every other kind.
     #[serde(default)]
     pub window: WindowSpec,
+}
+
+/// What a closed door's leaf is made of, for the door trial ([`crate::door_coupling`]): the
+/// leaf moves as a mass, so a light leaf lets more bass through than a heavy one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DoorBuild {
+    /// Two thin skins over a light frame, with gaps around the leaf.
+    #[default]
+    HollowCore,
+    /// A leaf with a solid core.
+    Solid,
+    /// A heavy leaf with seals all round.
+    SealedHeavy,
+}
+
+impl DoorBuild {
+    /// In the order the UI numbers them (`build as i32`).
+    pub const ALL: [DoorBuild; 3] = [DoorBuild::HollowCore, DoorBuild::Solid, DoorBuild::SealedHeavy];
+
+    /// Whether this is the build a door has unless one is chosen (not written to a saved file).
+    pub const fn is_default(&self) -> bool {
+        matches!(self, DoorBuild::HollowCore)
+    }
+
+    /// Mass of the leaf per square metre of doorway, kg/m². Assumed round figures, not measured
+    /// ones: a leaf's mass varies with its maker and size.
+    pub const fn surface_mass_kg_m2(self) -> f64 {
+        match self {
+            DoorBuild::HollowCore => 6.0,
+            DoorBuild::Solid => 15.0,
+            DoorBuild::SealedHeavy => 40.0,
+        }
+    }
 }
 
 /// What hangs over a window.
@@ -352,6 +389,7 @@ impl RoomObject {
             side_wall: false,
             double_door: false,
             hinge_flip: false,
+            door_build: DoorBuild::HollowCore,
             window: WindowSpec::DEFAULT,
         }
     }
@@ -504,6 +542,13 @@ impl RoomObject {
     }
 
     /// The same object kept inside `room` (shrunk only if it does not fit inside any wing).
+    ///
+    /// A setting that changes what the object is on a kind that cannot have it is taken off: the
+    /// mount of anything but a 5/10/15 cm panel, the thickness of anything but a ceiling panel
+    /// (and a panel type on anything but treatment, in `Layout::sanitize_panel_types`). A
+    /// setting that is only read on the kinds that have it is kept on the others as it was
+    /// loaded, in its range, and written back unchanged: the height a panel is hung at, the air
+    /// gap and the door's build.
     pub fn clamped(&self, room: RoomDims) -> Self {
         let (x, y, w, d) = room.clamp_rect(self.x, self.y, self.w, self.d);
         let max_h = room.min_ceiling_over_rect(x, y, x + w, y + d);

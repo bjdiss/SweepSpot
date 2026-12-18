@@ -163,14 +163,18 @@ impl PrecomputedModal {
         let mut h_subs: Vec<Vec<[Complex64; FINE_POINTS]>> =
             (0..n_subs).map(|_| Vec::with_capacity(pts.len())).collect();
         let mut r_shp = vec![0.0; n_modes];
+        // Door trial: each source's side of the doors' part, once (empty with the trial off).
+        let d_main = if n_mains > 0 { kernel.door_sums(&w_main) } else { Vec::new() };
+        let d_subs: Vec<Vec<Complex64>> = w_subs.iter().map(|ws| kernel.door_sums(ws)).collect();
 
         for &pt in pts {
             kernel.shapes_into(pt, &mut r_shp, &mut tx, &mut ty, &mut tz);
+            let d_pt = kernel.door_sums(&r_shp);
             if n_mains > 0 {
-                h_main.push(sum_modes(kernel, &r_shp, &w_main, n_modes));
+                h_main.push(sum_modes(kernel, &r_shp, &w_main, n_modes, &d_pt, &d_main));
             }
             for (si, ws) in w_subs.iter().enumerate() {
-                let mut arr = sum_modes(kernel, &r_shp, ws, n_modes);
+                let mut arr = sum_modes(kernel, &r_shp, ws, n_modes, &d_pt, &d_subs[si]);
                 for (dst, &load) in arr.iter_mut().zip(&sub_loads[si]) {
                     *dst *= load;
                 }
@@ -182,7 +186,16 @@ impl PrecomputedModal {
     }
 }
 
-fn sum_modes(kernel: &RoomKernel, r_shp: &[f64], w: &[f64], n_modes: usize) -> [Complex64; FINE_POINTS] {
+/// `h[f] = Σₘ r_shp[m] · w[m] · K[f, m]`, less the doors' part for [`RoomKernel::door_sums`] of
+/// the receiver (`r_door`) and of the source weights (`s_door`).
+fn sum_modes(
+    kernel: &RoomKernel,
+    r_shp: &[f64],
+    w: &[f64],
+    n_modes: usize,
+    r_door: &[Complex64],
+    s_door: &[Complex64],
+) -> [Complex64; FINE_POINTS] {
     let mut arr = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, dst) in arr.iter_mut().enumerate() {
         let kr = &kernel.k_re[fi * n_modes..(fi + 1) * n_modes];
@@ -195,6 +208,7 @@ fn sum_modes(kernel: &RoomKernel, r_shp: &[f64], w: &[f64], n_modes: usize) -> [
         }
         *dst = Complex64::new(re, im);
     }
+    kernel.subtract_doors(r_door, s_door, &mut arr);
     arr
 }
 

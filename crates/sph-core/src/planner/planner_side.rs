@@ -36,6 +36,8 @@ pub fn side_heatmap_at(
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
+    let layout = map_layout(layout);
+    let layout: &Layout = &layout;
     let room = safe_room(layout.room);
     let res = if cells_per_m.is_finite() && cells_per_m > 0.0 { cells_per_m } else { 4.0 };
     let max_h = room.max_height();

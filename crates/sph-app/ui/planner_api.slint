@@ -309,6 +309,10 @@ export struct PlannerSelectedCard {
     openable: bool,
     open: bool,
     double-door: bool,
+    // Doors, trial: the layout's switch (the same on every door's card), and what the closed
+    // leaf is made of (0 hollow-core, 1 solid, 2 sealed and heavy).
+    door-trial: bool,
+    door-build: int,
     rotatable: bool,
     lock-x: bool,
     lock-y: bool,
@@ -769,6 +773,8 @@ export global Planner {
     callback item-toggle-open(int); // open / close a door
     callback item-toggle-double-door(int); // a single door / a pair of doors
     callback item-flip-hinge(int); // hinge a single door at the other end of its doorway
+    callback door-trial-toggled(); // the layout's door trial on / off (shown on every door's card)
+    callback item-door-build-chosen(int, int); // a closed door's leaf: 0 hollow-core, 1 solid, 2 sealed heavy
     callback item-toggle-double-glazed(int); // a window: single / double glazing
     callback item-drapes-chosen(int, int); // a window's drapes: 0 none, 1 light, 2 heavy
     callback item-toggle-drapes-closed(int); // a window's drapes: drawn across / gathered

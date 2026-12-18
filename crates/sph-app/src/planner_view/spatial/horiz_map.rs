@@ -54,8 +54,8 @@ struct Key {
 impl Key {
     fn new(layout: &Layout, kind: MapKind, z: f64, coarse: bool) -> Self {
         let mut norm = layout_at_z(layout, kind, z);
-        // What no map of this kind reads (for the bass maps the floor covering) is no part of
-        // the key.
+        // What no map of this kind reads (the door trial, a door's build, for the bass maps the
+        // floor covering) is no part of the key.
         norm.keep_map_inputs(kind);
         if matches!(kind, MapKind::Seat) {
             norm.seat.x = 0.0;

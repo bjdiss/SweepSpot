@@ -341,7 +341,7 @@ fn the_covering_leaves_the_bass_maps_as_they_are_and_changes_clarity() {
         assert!(format!("{v:?}") == format!("{v_hard:?}"));
 
         // Clarity and the simulation follow the covering.
-        assert!(!lay.same_map_as(&hard, MapKind::Clarity), "{covering:?}");
+        assert!(!lay.same_map_as(&hard, MapKind::Clarity) && !lay.same_simulation_as(&hard), "{covering:?}");
         assert!(
             bits(heatmap(&lay, MapKind::Clarity, 2.0, &cancel)) != bits(heatmap(&hard, MapKind::Clarity, 2.0, &cancel))
         );

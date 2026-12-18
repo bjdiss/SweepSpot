@@ -358,6 +358,12 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
 /// absorbs lower in frequency ([`crate::mounting`]). A ceiling panel counts the area of its
 /// underside, sampled where it hangs.
 pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject], types: &[PanelType]) {
+    apply_modal_damping_opts(model, objects, types, false);
+}
+
+/// [`apply_modal_damping_typed`], leaving out every door when `skip_doors` is set: the door
+/// trial ([`crate::door_coupling`]) accounts for the doors itself.
+pub fn apply_modal_damping_opts(model: &mut ModalModel, objects: &[RoomObject], types: &[PanelType], skip_doors: bool) {
     let room = model.room;
     enum Absorber<'a> {
         Object(&'a RoomObject),
@@ -368,7 +374,7 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
     type Entry<'a> = (f64, [Point3; 4], Absorber<'a>, Option<&'a PanelType>, f64);
     let absorbers: Vec<Entry<'_>> = objects
         .iter()
-        .filter(|o| !o.disabled)
+        .filter(|o| !o.disabled && !(skip_doors && o.kind == crate::planner::ObjectKind::Door))
         .filter_map(|o| {
             // A panel with an air gap: the area of the flush panel, sampled where it stands.
             let (area_box, (lo, hi), gap) = if o.kind.is_treatment() {

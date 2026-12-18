@@ -24,8 +24,8 @@ struct Key {
 impl Key {
     fn from_layout(layout: &Layout, kind: MapKind, x_slice: f64, coarse: bool) -> Self {
         let mut norm = layout.clone();
-        // What no map of this kind reads (for the bass maps the floor covering) is no part of
-        // the key.
+        // What no map of this kind reads (the door trial, a door's build, for the bass maps the
+        // floor covering) is no part of the key.
         norm.keep_map_inputs(kind);
         if matches!(kind, MapKind::Seat) {
             // Vertical Seat slice evaluates every (y, z) at x_slice, so moving seat in (y, z)

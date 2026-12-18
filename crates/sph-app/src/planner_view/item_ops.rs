@@ -443,7 +443,9 @@ pub(super) fn reset_room(ctrl: &Rc<RefCell<Controller>>) {
     let mut did_reset = false;
     commit_edit(ctrl, None, |c| {
         // The panel types are kept: they are typed in by hand and no part of the room. The floor
-        // covering is part of the room and goes back to the hard floor.
+        // covering is part of the room and goes back to the hard floor. The door trial is
+        // switched on a door's card and goes off with the doors: a new speaker preset
+        // (`preset_layout`) keeps the room as it is set up and so keeps both, a reset does not.
         let fresh = Layout {
             bass_shelf_db: c.layout.bass_shelf_db,
             panel_types: c.layout.panel_types.clone(),

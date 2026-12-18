@@ -158,7 +158,7 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
                 n: m.n,
                 label: kernel.model.mode_label(mi),
                 at_seat: kernel.model.mode_strength_at(mi, &seat),
-                t60_s: kernel.model.mode_t60_at(mi),
+                t60_s: kernel.listed_mode_t60(mi),
             }
         })
         .collect();
@@ -179,7 +179,7 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
         &occluded,
     );
 
-    let eff_rt60 = crate::treatment::effective_lf_rt60(&kernel.model);
+    let eff_rt60 = kernel.listed_lf_rt60();
     let schroeder_hz = 2000.0 * (eff_rt60 / room.volume()).sqrt();
     Analysis {
         scores,

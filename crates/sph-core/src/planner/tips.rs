@@ -496,14 +496,23 @@ fn tip_reflections_and_room(
     }
 
     if crate::openings::any_open_door(layout.room, &layout.objects) {
+        let detail = if layout.door_trial {
+            "The door trial is on: the bass curve and score take the opening as a doorway onto a large open \
+             space, which moves the room's bass resonances as well as damping them. The space behind the door \
+             has resonances of its own that this model does not include. The maps, the mode list's decay times \
+             and the Schroeder frequency keep the older model, in which a door only adds damping. \
+             Measure with the door as it will be when you listen."
+        } else {
+            "The bass prediction with a door open is a rough guide: the opening is counted as a perfect \
+             absorber, but the room behind it changes the bass modes in ways this model does not include. \
+             Measure with the door as it will be when you listen."
+        };
         items.push((
             45.0,
             Tip::new(
                 TipKind::Info,
                 "An open door lets sound out into the next room: shorter echo, a little less bass ringing.",
-                "The bass prediction with a door open is a rough guide: the opening is counted as a perfect \
-                 absorber, but the room behind it changes the bass modes in ways this model does not include. \
-                 Measure with the door as it will be when you listen.",
+                detail,
             ),
         ));
     }

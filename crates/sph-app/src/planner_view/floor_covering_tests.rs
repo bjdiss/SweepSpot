@@ -229,7 +229,7 @@ fn a_new_floor_covering_keeps_the_bass_maps_and_renews_clarity() {
         for index in [3, 1, 2] {
             assert!(item_ops::apply_floor_covering(&mut c, index));
             assert!(c.map_is_current(), "map {map_mode}, covering {index}");
-            assert!(c.acoustics_for.as_ref() != Some(&c.layout));
+            assert!(!c.acoustics_current_for(&c.layout));
         }
         // Another edit next to the covering needs a new map.
         c.layout.speakers[0].pos.x += 0.2;
@@ -238,7 +238,7 @@ fn a_new_floor_covering_keeps_the_bass_maps_and_renews_clarity() {
     c.layout = hard.clone();
     ask(&mut c, MAP_CLARITY);
     assert!(item_ops::apply_floor_covering(&mut c, 3));
-    assert!(!c.map_is_current() && c.acoustics_for.as_ref() != Some(&c.layout));
+    assert!(!c.map_is_current() && !c.acoustics_current_for(&c.layout));
     // The analysis follows the covering: carpet on underlay treats the floor reflections.
     let before = c.analysis.clone();
     c.run_analyze();

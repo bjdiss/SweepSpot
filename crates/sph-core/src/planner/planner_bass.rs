@@ -105,10 +105,13 @@ impl PlannerBassContext {
 
         let mut r_shp = vec![0.0; n_modes];
         let mut raw = Vec::with_capacity(pts.len());
+        // Door trial: each speaker's side of the doors' part, once (empty with the trial off).
+        let sp_door: Vec<Vec<Complex64>> = sp_shapes.iter().map(|s| kernel.door_sums(s)).collect();
         for &pt in pts {
             kernel.shapes_into(pt, &mut r_shp, &mut tx, &mut ty, &mut tz);
+            let pt_door = kernel.door_sums(&r_shp);
             let mut pt_comp = Vec::with_capacity(active_indices.len());
-            for (s, load) in sp_shapes.iter().zip(&sp_loads) {
+            for ((s, load), s_door) in sp_shapes.iter().zip(&sp_loads).zip(&sp_door) {
                 let mut arr = [Complex64::new(0.0, 0.0); FINE_POINTS];
                 for fi in 0..FINE_POINTS {
                     let kr = &kernel.k_re[fi * n_modes..(fi + 1) * n_modes];
@@ -119,11 +122,13 @@ impl PlannerBassContext {
                         re += c * kr[m];
                         im += c * ki[m];
                     }
-                    let mut h = Complex64::new(re, im);
-                    if let Some(l) = load {
-                        h *= l[fi];
+                    arr[fi] = Complex64::new(re, im);
+                }
+                kernel.subtract_doors(&pt_door, s_door, &mut arr);
+                if let Some(l) = load {
+                    for (h, &lf) in arr.iter_mut().zip(l) {
+                        *h *= lf;
                     }
-                    arr[fi] = h;
                 }
                 pt_comp.push(arr);
             }
@@ -549,6 +554,13 @@ pub(super) fn compute_planner_components(
         kernel.shapes_into(pt, &mut r_shp, &mut tx, &mut ty, &mut tz);
         r_shapes.push(r_shp);
     }
+    // Door trial: each listening point's side of the doors' part, once (empty with the trial
+    // off, and for a point that carries no weight).
+    let r_door: Vec<Vec<Complex64>> = r_shapes
+        .iter()
+        .zip(&seat_w)
+        .map(|(r_shp, &w_pt)| if w_pt > 0.0 { kernel.door_sums(r_shp) } else { Vec::new() })
+        .collect();
 
     let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
@@ -580,6 +592,7 @@ pub(super) fn compute_planner_components(
         let is_sub = sp.role.is_sub();
         let pos = speaker_bass_pos_in(room, &walls, axis, sp);
         kernel.shapes_into(pos, &mut sp_shp, &mut tx, &mut ty, &mut tz);
+        let sp_door = kernel.door_sums(&sp_shp);
 
         let mut factor = g_main;
         if is_sub {
@@ -599,7 +612,8 @@ pub(super) fn compute_planner_components(
             if w_pt <= 0.0 {
                 continue;
             }
-            for fi in 0..FINE_POINTS {
+            let mut h = [Complex64::new(0.0, 0.0); FINE_POINTS];
+            for (fi, dst) in h.iter_mut().enumerate() {
                 let kr = &kernel.k_re[fi * n_modes..(fi + 1) * n_modes];
                 let ki = &kernel.k_im[fi * n_modes..(fi + 1) * n_modes];
                 let (mut re, mut im) = (0.0, 0.0);
@@ -608,7 +622,11 @@ pub(super) fn compute_planner_components(
                     re += c * kr[m];
                     im += c * ki[m];
                 }
-                let p = Complex64::new(re, im) * factor[fi];
+                *dst = Complex64::new(re, im);
+            }
+            kernel.subtract_doors(&r_door[pi], &sp_door, &mut h);
+            for fi in 0..FINE_POINTS {
+                let p = h[fi] * factor[fi];
                 comp_pow[fi] += p.norm_sqr() * w_pt;
             }
         }

@@ -608,7 +608,9 @@ export component PlannerItemCard inherits Rectangle {
             if root.card.openable: ToggleRow {
                 label: "Open";
                 note: root.card.open ? "Sound escapes into the next room" : "Closed";
-                note-tip: "Open: the doorway absorbs everything that reaches it. Shortens the echo; the bass prediction gets less reliable (the room next door isn't modelled). Only a door whose whole width is flush with one stretch of wall counts; in a corner, Rotate 90° picks which wall.";
+                note-tip: root.card.door-trial
+                    ? "Open, with the trial below switched on: for the bass curve and the bass score the doorway is an opening onto a large space, which moves the room's bass resonances as well as damping them; the space beyond has resonances of its own that aren't modelled. For the echo, the maps and the mode list's decay times the doorway absorbs everything that reaches it. Only a door whose whole width is flush with one stretch of wall counts; in a corner, Rotate 90° picks which wall."
+                    : "Open: the doorway absorbs everything that reaches it. Shortens the echo; the bass prediction gets less reliable (the room next door isn't modelled). Only a door whose whole width is flush with one stretch of wall counts; in a corner, Rotate 90° picks which wall.";
                 note-color: root.card.open ? Theme.amber : Theme.faint;
                 tip: "Open or close this door.";
                 checked: root.card.open;
@@ -627,6 +629,29 @@ export component PlannerItemCard inherits Rectangle {
                 label: "Flip hinge";
                 tip: "Hinge the door at the other end of its doorway (it then opens against the other side)";
                 clicked => { Planner.item-flip-hinge(root.card.item-index); }
+            }
+            // Door trial: one switch for the whole layout, and what this door's leaf is made of.
+            if root.card.openable: ToggleRow {
+                label: "Opening changes room modes (trial)";
+                note: root.card.door-trial ? "On" : "Off";
+                note-tip: "A trial, for every door in this layout. On: an open door is an opening onto a large space and a closed door is a leaf with mass, so a door moves the room's bass resonances as well as damping them. Off: a door only adds damping. It changes the bass curve, the per-speaker curves and the bass score; the maps, the mode list's decay times and the Schroeder frequency keep the older model, in which a door only adds damping. The space beyond the door is taken as large and open: its own resonances are not modelled.";
+                note-color: root.card.door-trial ? Theme.amber : Theme.faint;
+                tip: "Trial: model every door as an opening or a leaf that changes the room's bass resonances, not only their damping.";
+                checked: root.card.door-trial;
+                toggled => { Planner.door-trial-toggled(); }
+            }
+            if root.card.openable && root.card.door-trial: Segmented {
+                small: true;
+                controlled: true;
+                enabled: !root.card.open;
+                items: ["Hollow-core", "Solid", "Sealed, heavy"];
+                tips: [
+                    "A light leaf (taken as 6 kg/m²): lets the most bass through when closed",
+                    "A solid-core leaf (taken as 15 kg/m²)",
+                    "A heavy leaf with seals all round (taken as 40 kg/m²): closest to a wall"
+                ];
+                current: root.card.door-build;
+                changed(i) => { Planner.item-door-build-chosen(root.card.item-index, i); }
             }
 
             // Window: sill, glazing and drapes.

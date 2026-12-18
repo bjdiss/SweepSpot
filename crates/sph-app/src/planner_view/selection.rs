@@ -375,6 +375,8 @@ pub(super) fn build_selected_cards(
             openable: door.is_some(),
             open: door.is_some_and(|o| o.open),
             double_door: door.is_some_and(|o| o.double_door),
+            door_trial: layout.door_trial,
+            door_build: door.map_or(0, |o| o.door_build as i32),
             rotatable: card.rotatable,
             lock_x: card.lock_x,
             lock_y: card.lock_y,

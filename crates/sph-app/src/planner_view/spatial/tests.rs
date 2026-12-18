@@ -755,13 +755,18 @@ fn a_new_floor_covering_redraws_the_scene_with_the_new_floor() {
     }
 }
 
-/// The slice maps and the standing-wave volume are kept by what they read: not (for the bass
-/// maps) the floor covering, and still everything else.
+/// The slice maps and the standing-wave volume are kept by what they read: not the door trial,
+/// a door's build or (for the bass maps) the floor covering, and still everything else.
 #[test]
 fn slice_maps_are_kept_across_edits_they_do_not_read() {
     use sph_core::floor_covering::FloorCovering;
+    use sph_core::planner::DoorBuild;
     let mut base = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::StereoSub);
     base.objects.push(RoomObject::sized(ObjectKind::Door, 0.0, 2.0, 0.9, 0.9));
+    let mut tried = base.clone();
+    tried.door_trial = true;
+    let mut solid = tried.clone();
+    solid.objects[0].door_build = DoorBuild::Solid;
     let mut carpet = base.clone();
     carpet.set_floor_covering(FloorCovering::Carpet);
     let mut open = base.clone();
@@ -769,13 +774,19 @@ fn slice_maps_are_kept_across_edits_they_do_not_read() {
 
     let bass = [MapKind::Seat, MapKind::Speaker { index: 0, mirror: true }, MapKind::Frequency { hz: 50.0 }];
     for kind in bass {
-        assert!(horiz_map::same_key(&base, &carpet, kind, 1.6), "{kind:?}");
-        assert!(side_map::same_key(&base, &carpet, kind, 1.2), "{kind:?}");
+        for other in [&tried, &solid, &carpet] {
+            assert!(horiz_map::same_key(&base, other, kind, 1.6), "{kind:?}");
+            assert!(side_map::same_key(&base, other, kind, 1.2), "{kind:?}");
+        }
         assert!(!horiz_map::same_key(&base, &open, kind, 1.6) && !side_map::same_key(&base, &open, kind, 1.2));
     }
-    assert!(wave_vol::same_key(&base, &carpet, 50.0));
+    for other in [&tried, &solid, &carpet] {
+        assert!(wave_vol::same_key(&base, other, 50.0));
+    }
     assert!(!wave_vol::same_key(&base, &open, 50.0));
-    // Clarity reads the covering.
+    // Clarity reads the covering, and not the door trial.
     assert!(!horiz_map::same_key(&base, &carpet, MapKind::Clarity, 1.6));
     assert!(!side_map::same_key(&base, &carpet, MapKind::Clarity, 1.2));
+    assert!(horiz_map::same_key(&base, &solid, MapKind::Clarity, 1.6));
+    assert!(side_map::same_key(&base, &solid, MapKind::Clarity, 1.2));
 }

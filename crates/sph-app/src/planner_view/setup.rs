@@ -210,8 +210,8 @@ pub(super) fn commit_edit(
         patch.apply(&ui);
     }
     if changed {
-        // An edit that no map reads (the floor covering for the bass maps) keeps the map that is
-        // shown or on its way.
+        // An edit that no map reads (the door trial, a door's build; the floor covering for the
+        // bass maps) keeps the map that is shown or on its way.
         if ctrl.borrow().map_is_current() {
             request_acoustics(ctrl);
         } else {

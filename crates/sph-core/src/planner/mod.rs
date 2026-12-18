@@ -31,6 +31,8 @@ mod reflections;
 mod tips;
 
 #[cfg(test)]
+mod door_trial_tests;
+#[cfg(test)]
 mod extra_tests;
 #[cfg(test)]
 mod tests;
@@ -44,8 +46,8 @@ pub use optimize::blocked_by_objects;
 pub use optimize_search::optimize;
 pub use planner_bass::{PlannerBassComponent, PlannerBassContext, SeatSpread};
 pub use planner_objects::{
-    Drapes, Mount, ObjectKind, Panel, RoomObject, SeatStyle, WindowSpec, AIR_GAP_MAX_M, CEILING_PANEL_SIZE_M,
-    CEILING_PANEL_THICKNESS_RANGE_M, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M,
+    DoorBuild, Drapes, Mount, ObjectKind, Panel, RoomObject, SeatStyle, WindowSpec, AIR_GAP_MAX_M,
+    CEILING_PANEL_SIZE_M, CEILING_PANEL_THICKNESS_RANGE_M, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M,
 };
 pub use planner_orient::{
     auto_sub_facing, clamp_speaker_pos, speaker_axis_3d, speaker_bass_pos, speaker_dir_xy, speaker_toe_deg,
@@ -282,6 +284,13 @@ pub struct Layout {
     /// What covers the whole floor: the bare hard floor unless set.
     #[serde(default, skip_serializing_if = "crate::floor_covering::FloorCovering::is_hard")]
     pub floor_covering: crate::floor_covering::FloorCovering,
+    /// Trial, off unless set: every door on a wall is modelled as a patch of wall that moves
+    /// (an opening onto a large space when open, a leaf with mass when closed), which changes
+    /// the room's resonances as well as their damping ([`crate::door_coupling`]). Applies to the
+    /// bass curve, the per-speaker curves and the bass score; the maps, the mode list's decay times
+    /// and the Schroeder frequency keep the older model (a door only adds damping).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub door_trial: bool,
 }
 
 /// How much the room's furnishings soak up bass ringing, in words: each sets [`Layout::rt60_s`].

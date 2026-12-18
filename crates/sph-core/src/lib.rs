@@ -32,6 +32,7 @@ pub mod channels;
 pub mod codec;
 pub mod crossover;
 pub mod deconv;
+pub mod door_coupling;
 pub mod fft;
 pub mod filters;
 pub mod floor_covering;

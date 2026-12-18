@@ -22,7 +22,8 @@ struct Key {
 impl Key {
     fn new(layout: &Layout, hz: f64, coarse: bool) -> Self {
         let mut norm = layout.clone();
-        // The standing-wave field does not read the floor covering.
+        // The standing-wave field reads neither the door trial, a door's build nor the floor
+        // covering.
         norm.keep_map_inputs(MapKind::Frequency { hz });
         // Moving the listening seat does not change the acoustic standing-wave field
         // unless subwoofer delay alignment depends on seat distance.

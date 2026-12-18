@@ -314,28 +314,58 @@ pub(super) struct KernelCacheKey {
     damping_objects: Vec<RoomObject>,
     /// The values of each panel type those objects use, in the order they first use it.
     panel_types: Vec<(u32, PanelAlpha)>,
+    /// The door trial is on and one of those objects is a door on a wall ([`Layout::door_trial`]).
+    door_trial: bool,
 }
 
 type PanelAlpha = [Option<f64>; crate::panel_type::PANEL_TYPE_POINTS];
 
+/// The objects in `objects` that add damping to the room's modes.
+fn damping_objects(objects: &[RoomObject]) -> Vec<RoomObject> {
+    objects
+        .iter()
+        .filter(|o| !o.disabled && (o.kind.is_treatment() || matches!(o.kind, ObjectKind::Door | ObjectKind::Window)))
+        .cloned()
+        .collect()
+}
+
+/// The key of the kernel with the door trial off. A door's build is no part of it: only the
+/// door trial reads it, so without the trial doors of any build share one kernel.
 pub(super) fn kernel_cache_key(
     room: RoomDims,
     rt60_s: f64,
     objects: &[RoomObject],
     types: &[PanelType],
 ) -> KernelCacheKey {
-    let damping_objects: Vec<RoomObject> = objects
-        .iter()
-        .filter(|o| !o.disabled && (o.kind.is_treatment() || matches!(o.kind, ObjectKind::Door | ObjectKind::Window)))
-        .cloned()
-        .collect();
+    let mut damping_objects = damping_objects(objects);
+    for o in &mut damping_objects {
+        o.door_build = DoorBuild::default();
+    }
     let mut panel_types: Vec<(u32, PanelAlpha)> = Vec::new();
     for t in damping_objects.iter().filter_map(|o| crate::panel_type::panel_type_of(types, o)) {
         if !panel_types.iter().any(|(id, _)| *id == t.id) {
             panel_types.push((t.id, t.alpha));
         }
     }
-    KernelCacheKey { room: safe_room(room), rt60_bits: safe_rt60(rt60_s).to_bits(), damping_objects, panel_types }
+    KernelCacheKey {
+        room: safe_room(room),
+        rt60_bits: safe_rt60(rt60_s).to_bits(),
+        damping_objects,
+        panel_types,
+        door_trial: false,
+    }
+}
+
+/// [`kernel_cache_key`] for `layout` in `room`, with its door trial switch.
+pub(super) fn layout_kernel_cache_key(room: RoomDims, layout: &Layout) -> KernelCacheKey {
+    let mut key = kernel_cache_key(room, layout.rt60_s, &layout.objects, &layout.panel_types);
+    key.door_trial =
+        layout.door_trial && key.damping_objects.iter().any(|o| crate::openings::doorway_box(key.room, o).is_some());
+    if key.door_trial {
+        // The trial reads each door's build.
+        key.damping_objects = damping_objects(&layout.objects);
+    }
+    key
 }
 
 /// Precomputed modal kernel for a room and RT60 on [`BassGrid`].
@@ -347,6 +377,32 @@ pub(super) struct RoomKernel {
     /// `K[f * n_modes + m] = scale / (lambda_m * (omega_m^2 - w^2 + 2j*delta_m*w))`
     pub(super) k_re: Vec<f64>,
     pub(super) k_im: Vec<f64>,
+    /// The door trial's corrections, when it is on and the room has a door on a wall
+    /// ([`crate::door_coupling`]). Applied by [`Self::correct_for_doors`]; `k_re` and `k_im`
+    /// then hold the room without its doors.
+    pub(super) door: Option<crate::door_coupling::DoorKernel>,
+    /// With [`Self::door`]: the older door model's values, for what the trial does not cover
+    /// (the mode list's decay times and the reverberation of the bass modes).
+    older: Option<OlderDoors>,
+}
+
+/// The older door model (a door only adds damping) for a kernel that has the door trial on.
+struct OlderDoors {
+    /// Each mode's damping constant with the doors' damping in it, 1/s.
+    delta: Vec<f64>,
+    /// [`crate::treatment::effective_lf_rt60`] with the doors' damping in it, s.
+    lf_rt60: f64,
+}
+
+/// `layout` as the maps work with it. The door trial does not cover the maps (plan, side view
+/// and 3D wave view), so they are worked out with the trial off: every map of a layout with the
+/// trial on is the map of the same layout with it off.
+pub(super) fn map_layout(layout: &Layout) -> std::borrow::Cow<'_, Layout> {
+    if layout.door_trial {
+        std::borrow::Cow::Owned(Layout { door_trial: false, ..layout.clone() })
+    } else {
+        std::borrow::Cow::Borrowed(layout)
+    }
 }
 
 impl RoomKernel {
@@ -354,7 +410,7 @@ impl RoomKernel {
         type Entry = (KernelCacheKey, Arc<RoomKernel>);
         static CACHE: OnceLock<Mutex<Vec<Entry>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
-        let key = kernel_cache_key(room, layout.rt60_s, &layout.objects, &layout.panel_types);
+        let key = layout_kernel_cache_key(room, layout);
         if let Ok(mut guard) = cache.lock() {
             if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
                 let entry = guard.remove(pos);
@@ -363,7 +419,8 @@ impl RoomKernel {
                 return hit;
             }
         }
-        let built = Arc::new(Self::new_with_types(room, layout.rt60_s, &layout.objects, &layout.panel_types, grid));
+        let built =
+            Arc::new(Self::new_for(room, layout.rt60_s, &layout.objects, &layout.panel_types, key.door_trial, grid));
         if let Ok(mut guard) = cache.lock() {
             if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
                 guard.remove(pos);
@@ -375,23 +432,36 @@ impl RoomKernel {
         built
     }
 
-    /// [`Self::new_with_types`] with every treatment piece at the built-in values of its kind.
+    /// [`Self::new_for`] with every treatment piece at the built-in values of its kind and the
+    /// door trial off.
     #[cfg(test)]
     pub(super) fn new_with_objects(room: RoomDims, rt60_s: f64, objects: &[RoomObject], grid: &BassGrid) -> Self {
-        Self::new_with_types(room, rt60_s, objects, &[], grid)
+        Self::new_for(room, rt60_s, objects, &[], false, grid)
     }
 
-    pub(super) fn new_with_types(
+    /// The kernel for a room and what is in it. With `door_trial`, the doors on a wall are left
+    /// out of the modes' damping and kept as corrections instead ([`Self::door`]).
+    pub(super) fn new_for(
         room: RoomDims,
         rt60_s: f64,
         objects: &[RoomObject],
         types: &[PanelType],
+        door_trial: bool,
         grid: &BassGrid,
     ) -> Self {
         let room = safe_room(room);
         let rt60 = safe_rt60(rt60_s);
         let mut model = ModalModel::new(room, MODAL_MAX_HZ, rt60, SPEED_OF_SOUND);
-        crate::treatment::apply_modal_damping_typed(&mut model, objects, types);
+        let coupling = if door_trial { crate::door_coupling::DoorCoupling::for_objects(&model, objects) } else { None };
+        let older = coupling.as_ref().map(|_| {
+            let mut with_doors = model.clone();
+            crate::treatment::apply_modal_damping_opts(&mut with_doors, objects, types, false);
+            OlderDoors {
+                delta: with_doors.modes.iter().map(|m| m.delta).collect(),
+                lf_rt60: crate::treatment::effective_lf_rt60(&with_doors),
+            }
+        });
+        crate::treatment::apply_modal_damping_opts(&mut model, objects, types, coupling.is_some());
         let n_modes = model.modes.len();
         let nx_count = model.ix_count();
         let ny_count = model.iy_count();
@@ -413,7 +483,57 @@ impl RoomKernel {
                 k_im[base + mi] = -factor * im_den;
             }
         }
-        Self { model, nx_count, ny_count, nz_count, k_re, k_im }
+        let door =
+            coupling.map(|cp| crate::door_coupling::DoorKernel::new(&cp, SPEED_OF_SOUND, &grid.fine, &k_re, &k_im));
+        Self { model, nx_count, ny_count, nz_count, k_re, k_im, door, older }
+    }
+
+    /// Time mode `idx` of [`Self::model`] takes to decay by 60 dB, s, for the mode list. With
+    /// the door trial on it is the older door model's value: the trial corrects transfers and
+    /// gives no decay time for a single mode.
+    pub(super) fn listed_mode_t60(&self, idx: usize) -> f64 {
+        match &self.older {
+            Some(older) => 6.91 / older.delta[idx].max(1e-6),
+            None => self.model.mode_t60_at(idx),
+        }
+    }
+
+    /// [`crate::treatment::effective_lf_rt60`] of the room, s; with the door trial on, the older
+    /// door model's value (as [`Self::listed_mode_t60`]).
+    pub(super) fn listed_lf_rt60(&self) -> f64 {
+        match &self.older {
+            Some(older) => older.lf_rt60,
+            None => crate::treatment::effective_lf_rt60(&self.model),
+        }
+    }
+
+    /// Subtract the doors' part (door trial) from `h[f] = Σₘ r_shp[m] · s_w[m] · K[f, m]`; does
+    /// nothing while the trial is off or the room has no door on a wall. It works out the sums
+    /// of both ends for this one pair; [`Self::door_sums`] and [`Self::subtract_doors`] do the
+    /// same for many pairs.
+    #[cfg(test)]
+    pub(super) fn correct_for_doors(&self, r_shp: &[f64], s_w: &[f64], h: &mut [Complex64; FINE_POINTS]) {
+        if let Some(door) = &self.door {
+            door.correct(r_shp, s_w, h);
+        }
+    }
+
+    /// What [`Self::subtract_doors`] needs of one end of a transfer: of a listening point with
+    /// the mode shapes `shapes`, or of a source (or a sum of sources) with those weights. Worked
+    /// out once for each point and each source. Empty while the trial is off or the room has no
+    /// door on a wall.
+    pub(super) fn door_sums(&self, shapes: &[f64]) -> Vec<Complex64> {
+        self.door.as_ref().map_or_else(Vec::new, |door| door.project(shapes))
+    }
+
+    /// Subtract the doors' part (door trial) from `h[f] = Σₘ r_shp[m] · s_w[m] · K[f, m]`, given
+    /// [`Self::door_sums`] of the receiver's mode shapes and of the source weights; does nothing
+    /// while the trial is off or the room has no door on a wall.
+    #[inline]
+    pub(super) fn subtract_doors(&self, r_sums: &[Complex64], s_sums: &[Complex64], h: &mut [Complex64; FINE_POINTS]) {
+        if let Some(door) = &self.door {
+            door.combine(r_sums, s_sums, h);
+        }
     }
 
     pub(super) fn shapes_into(&self, p: Point3, out: &mut [f64], tx: &mut [f64], ty: &mut [f64], tz: &mut [f64]) {

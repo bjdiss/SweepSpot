@@ -83,6 +83,7 @@ impl Layout {
             panels: Vec::new(),
             panel_types: Vec::new(),
             floor_covering: crate::floor_covering::FloorCovering::Hard,
+            door_trial: false,
         };
         layout.clamp_into_room();
         layout
@@ -663,12 +664,30 @@ impl Layout {
     }
 
     /// Put what no map of `kind` reads back to its default ([`heatmap`], [`side_heatmap_at`],
-    /// [`wave_volume`]): for every map but [`MapKind::Clarity`] the floor covering (the bass model
+    /// [`wave_volume`]): the door trial and every door's build (the maps keep the older door
+    /// model), and for every map but [`MapKind::Clarity`] the floor covering (the bass model
     /// does not use it). Two layouts that are equal after this have the same map.
     pub fn keep_map_inputs(&mut self, kind: MapKind) {
+        self.keep_simulation_inputs();
         if kind != MapKind::Clarity {
             self.floor_covering = crate::floor_covering::FloorCovering::Hard;
         }
+    }
+
+    /// Put what the 3D simulation ([`crate::acoustics::simulate`]) does not read back to its
+    /// default: the door trial and every door's build. Two layouts that are equal after this
+    /// have the same simulation.
+    pub fn keep_simulation_inputs(&mut self) {
+        self.door_trial = false;
+        for o in &mut self.objects {
+            o.door_build = DoorBuild::default();
+        }
+    }
+
+    /// Whether `other` differs from this layout in the door trial or in a door's build.
+    fn door_model_differs(&self, other: &Layout) -> bool {
+        self.door_trial != other.door_trial
+            || !self.objects.iter().map(|o| o.door_build).eq(other.objects.iter().map(|o| o.door_build))
     }
 
     /// Whether a map of `kind` is the same for `other` as for this layout: they are equal in
@@ -678,12 +697,27 @@ impl Layout {
             return true;
         }
         let covering = kind != MapKind::Clarity && self.floor_covering != other.floor_covering;
-        if !covering {
+        if !covering && !self.door_model_differs(other) {
             return false;
         }
         let (mut a, mut b) = (self.clone(), other.clone());
         a.keep_map_inputs(kind);
         b.keep_map_inputs(kind);
+        a == b
+    }
+
+    /// Whether the 3D simulation is the same for `other` as for this layout: they are equal in
+    /// everything it reads ([`Self::keep_simulation_inputs`]).
+    pub fn same_simulation_as(&self, other: &Layout) -> bool {
+        if self == other {
+            return true;
+        }
+        if !self.door_model_differs(other) {
+            return false;
+        }
+        let (mut a, mut b) = (self.clone(), other.clone());
+        a.keep_simulation_inputs();
+        b.keep_simulation_inputs();
         a == b
     }
 }

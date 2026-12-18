@@ -253,7 +253,7 @@ pub(super) fn on_heatmap_finished(
 pub(super) fn request_acoustics(ctrl: &Rc<RefCell<Controller>>) {
     let (ui_weak, launch, busy) = {
         let mut c = ctrl.borrow_mut();
-        if c.acoustics_for.as_ref() == Some(&c.layout) {
+        if c.acoustics_current_for(&c.layout) {
             if c.ac_running {
                 c.ac_cancel.store(true, Ordering::Relaxed);
             }
@@ -312,7 +312,7 @@ pub(super) fn on_acoustics_finished(
             // The bass caption quotes the simulation's transition frequency.
             patch.analysis = Some(prepare_analysis_patch(&c));
         }
-        let next = c.ac_pending.take().filter(|l| c.acoustics_for.as_ref() != Some(l)).map(|l| {
+        let next = c.ac_pending.take().filter(|l| !c.acoustics_current_for(l)).map(|l| {
             let cancel = Arc::new(AtomicBool::new(false));
             c.ac_cancel = cancel.clone();
             c.ac_running = true;

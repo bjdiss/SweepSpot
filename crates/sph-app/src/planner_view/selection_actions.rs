@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
-use sph_core::planner::{Drapes, ObjectKind, RoomObject, WindowSpec};
+use sph_core::planner::{DoorBuild, Drapes, ObjectKind, RoomObject, WindowSpec};
 use sph_core::sub_config::parse_phase_deg;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -191,6 +191,21 @@ fn edit_object(c: &mut Controller, idx: usize, kind: ObjectKind, f: impl FnOnce(
     *o != before
 }
 
+/// Turn the layout's door trial on or off ([`sph_core::planner::Layout::door_trial`]).
+pub(super) fn toggle_door_trial(c: &mut Controller) -> bool {
+    c.layout.door_trial = !c.layout.door_trial;
+    true
+}
+
+/// Give the door at item `idx` the leaf build at `index` (0 hollow-core, 1 solid, 2 sealed and
+/// heavy); whether that changed it.
+pub(super) fn apply_door_build(c: &mut Controller, idx: usize, index: i32) -> bool {
+    let Some(&build) = usize::try_from(index).ok().and_then(|i| DoorBuild::ALL.get(i)) else {
+        return false;
+    };
+    edit_object(c, idx, ObjectKind::Door, |o| o.door_build = build)
+}
+
 pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
 
@@ -362,6 +377,16 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
     p.on_item_flip_hinge(on_item(ctrl, |c, idx| {
         edit_object(c, idx, ObjectKind::Door, |o| o.hinge_flip = !o.hinge_flip)
     }));
+    let weak = Rc::downgrade(ctrl);
+    p.on_door_trial_toggled(move || {
+        let Some(ctrl) = weak.upgrade() else { return };
+        commit_edit(&ctrl, None, toggle_door_trial);
+    });
+    let weak = Rc::downgrade(ctrl);
+    p.on_item_door_build_chosen(move |index, build| {
+        let (Some(ctrl), Ok(idx)) = (weak.upgrade(), usize::try_from(index)) else { return };
+        commit_edit(&ctrl, None, |c| apply_door_build(c, idx, build));
+    });
     let window = |f: fn(&mut WindowSpec)| {
         on_item(ctrl, move |c, idx| edit_object(c, idx, ObjectKind::Window, |o| f(&mut o.window)))
     };

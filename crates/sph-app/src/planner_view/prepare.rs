@@ -63,7 +63,7 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
     let (mut guides, mut markers, mut actions) =
         build_guides_and_markers(&c.layout, &c.analysis, c.selection.primary(), c.show_reflections, active.as_ref());
     // The simulation's shadows and furniture reflections, once it is up to date (not mid-drag).
-    if c.show_reflections && c.acoustics_for.as_ref() == Some(&c.layout) {
+    if c.show_reflections && c.acoustics_current_for(&c.layout) {
         if let Some(a) = &c.acoustics {
             let (g, m) = build_acoustic_guides(&c.layout, a);
             let red = color_rgb(QUALITY_LO);

@@ -538,6 +538,12 @@ impl Controller {
         }
     }
 
+    /// Whether the 3D simulation's result is that of `layout`: it was worked out for a layout
+    /// that differs from it in nothing the simulation reads ([`Layout::same_simulation_as`]).
+    pub(super) fn acoustics_current_for(&self, layout: &Layout) -> bool {
+        self.acoustics_for.as_ref().is_some_and(|l| l.same_simulation_as(layout))
+    }
+
     pub(super) fn idle_cells_per_m(&self) -> f64 {
         if self.last_drag_map_duration > SLOW_MAP_THRESHOLD {
             DRAG_CELLS_PER_M

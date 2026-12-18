@@ -235,7 +235,7 @@ impl Scene {
         set_str_if_changed(v.get_map_3d_caption(), &caption_3d, |s| v.set_map_3d_caption(s));
         set_str_if_changed(v.get_map_3d_tip(), &tip_3d, |s| v.set_map_3d_tip(s));
 
-        let acoustics = c.acoustics.as_ref().filter(|_| c.acoustics_for.as_ref() == Some(layout));
+        let acoustics = c.acoustics.as_ref().filter(|_| c.acoustics_current_for(layout));
         let ray = acoustics.and_then(|a| reflection(layout, a, c.selection.primary(), kind, v.get_path_row()));
         let blocked = ray
             .and_then(|r| acoustics?.speakers.iter().find(|s| s.speaker == r.speaker))
@@ -403,7 +403,7 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
         let Some(ui) = weak.upgrade() else { return };
         with_active(|ctrl| {
             let c = ctrl.borrow();
-            let Some(a) = c.acoustics.as_ref().filter(|_| c.acoustics_for.as_ref() == Some(&c.layout)) else { return };
+            let Some(a) = c.acoustics.as_ref().filter(|_| c.acoustics_current_for(&c.layout)) else { return };
             let Some(r) = ranked(a).get(row as usize).copied() else { return };
             let v = ui.global::<RoomView>();
             v.set_layer(layer(&c.layout, r.surface));

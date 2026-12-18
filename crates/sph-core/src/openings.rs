@@ -21,7 +21,9 @@
 //!   it replaces. An open door is taken as a perfect absorber (α = 1, the open-window definition
 //!   of the sabin) at every frequency. That is an upper bound in the bass: a doorway reflects
 //!   part of a long wavelength, and the room next door couples to this one, changing its modes,
-//!   which this model does not do. The planner says so in a tip.
+//!   which this model does not do. The planner says so in a tip. A trial that does change the
+//!   modes, for the bass curve and score only, is behind [`crate::planner::Layout::door_trial`]
+//!   ([`crate::door_coupling`]).
 //!
 //! ## Windows
 //!

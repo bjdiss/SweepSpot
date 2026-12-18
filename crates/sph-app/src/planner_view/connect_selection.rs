@@ -13,6 +13,7 @@ pub(super) fn preset_layout(cur: &Layout, preset: LayoutPreset) -> Layout {
     // The pieces go, the panel types they could use stay.
     next.panel_types = cur.panel_types.clone();
     next.floor_covering = cur.floor_covering;
+    next.door_trial = cur.door_trial;
     next
 }
 

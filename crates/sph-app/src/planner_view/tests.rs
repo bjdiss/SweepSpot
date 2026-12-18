@@ -8,6 +8,9 @@ mod ceiling_panels;
 #[path = "ceiling_tools_tests.rs"]
 mod ceiling_tools_tests;
 
+#[path = "door_trial_tests.rs"]
+mod door_trial;
+
 #[path = "floor_covering_tests.rs"]
 mod floor_covering;
 
