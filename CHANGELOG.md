@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Deleting several selected items at once shows how many were deleted and that Ctrl+Z brings them back.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

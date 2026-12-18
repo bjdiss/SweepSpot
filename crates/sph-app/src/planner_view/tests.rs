@@ -1028,3 +1028,11 @@ fn run_analyze_leaves_solving_a_new_room_shape_to_a_worker_thread() {
     assert!(!c.modes_pending);
     assert_eq!(c.analysis, analyze(&c.layout));
 }
+
+#[test]
+fn deleting_several_items_notes_how_many_and_that_ctrl_z_undoes_it() {
+    assert_eq!(selection_actions::multi_delete_note(0), None);
+    assert_eq!(selection_actions::multi_delete_note(1), None, "one item needs no note");
+    assert_eq!(selection_actions::multi_delete_note(2).as_deref(), Some("Deleted 2 items (Ctrl+Z to undo)"));
+    assert_eq!(selection_actions::multi_delete_note(27).as_deref(), Some("Deleted 27 items (Ctrl+Z to undo)"));
+}
