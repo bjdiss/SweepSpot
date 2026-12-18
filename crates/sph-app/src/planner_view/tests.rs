@@ -1049,3 +1049,33 @@ fn saved_speakers_taken_away_by_a_layout_switch_load_cleaned() {
     let five = back.layout.with_speaker_preset(LayoutPreset::Surround51);
     assert_eq!(five.speakers.len(), 6);
 }
+
+#[test]
+fn a_layout_switch_keeps_the_same_items_selected() {
+    let mut stereo = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    stereo.objects = vec![RoomObject::new(ObjectKind::Sofa, 2.25, 4.5), RoomObject::new(ObjectKind::Rug, 2.25, 3.0)];
+    // Stereo: seat 0, L 1, R 2, sofa 3, rug 4. Select the sofa, the rug and R, the sofa last.
+    let mut sel = SelectionState::single(2);
+    sel.toggle_item(4);
+    sel.toggle_item(3);
+    sel.toggle_collapsed(4);
+
+    let five = stereo.with_speaker_preset(LayoutPreset::Surround51);
+    sel.remap(&item_map_after_speaker_switch(&stereo, &five));
+    let sofa = object_item(&five, 0);
+    let rug = object_item(&five, 1);
+    assert_eq!(five.objects[0].kind, ObjectKind::Sofa);
+    assert_eq!(sel.primary(), Some(sofa));
+    assert_eq!(five.speakers[sel.items()[0] - 1], stereo.speakers[1]);
+    assert_eq!(&sel.items()[1..], &[rug, sofa]);
+    assert!(sel.is_collapsed(rug));
+
+    // Back to stereo: the extra speakers go; a selected centre is dropped, the rest follow.
+    sel.toggle_item(3);
+    assert_eq!(five.speakers[2].role, sph_core::channels::Role::Center);
+    let back = five.with_speaker_preset(LayoutPreset::Stereo);
+    sel.remap(&item_map_after_speaker_switch(&five, &back));
+    assert_eq!(sel.items(), &[2, 4, 3]);
+    assert_eq!(sel.primary(), Some(3), "the centre was primary, so the last remaining item is");
+    assert!(sel.is_collapsed(4));
+}

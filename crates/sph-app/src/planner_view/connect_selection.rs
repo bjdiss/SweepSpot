@@ -168,8 +168,10 @@ fn connect_selection_and_preset_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Con
                 c.ghost_curve.clear();
                 let prev = std::mem::replace(&mut c.layout, next);
                 c.axis_locks.clear();
-                let n = item_count(&c.layout);
-                c.selection.clamp_to_count(n);
+                // Objects move to new item indices when the speaker count changes; keep the
+                // same things selected.
+                let map = item_map_after_speaker_switch(&prev, &c.layout);
+                c.selection.remap(&map);
                 c.push_undo_step(prev);
                 c.run_analyze();
                 let mut patch = prepare_full_patch(&mut c, false);

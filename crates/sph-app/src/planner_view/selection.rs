@@ -165,6 +165,15 @@ impl SelectionState {
         }
     }
 
+    /// Move every selected and collapsed item to its index in `map`; an item mapped to `None`
+    /// (or past the end of `map`) is dropped.
+    pub fn remap(&mut self, map: &[Option<usize>]) {
+        let to = |i: usize| map.get(i).copied().flatten();
+        self.items = self.items.iter().filter_map(|&i| to(i)).collect();
+        self.collapsed = self.collapsed.iter().filter_map(|&i| to(i)).collect();
+        self.primary = self.primary.and_then(to).or_else(|| self.items.last().copied());
+    }
+
     pub fn on_item_inserted(&mut self, at: usize) {
         for i in &mut self.items {
             if *i >= at {
@@ -203,6 +212,28 @@ impl SelectionState {
             }
         }
     }
+}
+
+/// Where each item of `old` is in `new` after a layout switch that changed only the speakers
+/// ([`Layout::with_speaker_preset`]): the seat stays item 0, a speaker that was kept goes to its
+/// new place, a speaker that was taken away has none, and the objects keep their order after the
+/// new speakers.
+pub(super) fn item_map_after_speaker_switch(old: &Layout, new: &Layout) -> Vec<Option<usize>> {
+    let mut map = Vec::with_capacity(item_count(old));
+    map.push(Some(0));
+    // Kept speakers are unchanged and keep their order, so match them in order.
+    let mut next = 0;
+    for sp in &old.speakers {
+        match new.speakers[next..].iter().position(|n| n == sp) {
+            Some(k) => {
+                map.push(Some(1 + next + k));
+                next += k + 1;
+            }
+            None => map.push(None),
+        }
+    }
+    map.extend((0..old.objects.len()).map(|k| (k < new.objects.len()).then(|| 1 + new.speakers.len() + k)));
+    map
 }
 
 fn item_kind_and_color(layout: &Layout, idx: usize) -> (i32, Color) {

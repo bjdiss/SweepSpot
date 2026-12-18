@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- **Speaker layout chips keep the room**: choosing Stereo, Stereo + sub, Stereo + 2 subs or 5.1 now changes only the speakers. The seat, furniture and treatment stay, speakers both layouts share stay where they are, new ones are placed relative to the seat and the main pair, and speakers taken away are remembered (also after a restart), so switching back restores them as they were. Choosing the layout already in use changes nothing.
+- **Speaker layout chips keep the room**: choosing Stereo, Stereo + sub, Stereo + 2 subs or 5.1 now changes only the speakers. The seat, furniture and treatment stay, speakers both layouts share stay where they are, new ones are placed relative to the seat and the main pair, and speakers taken away are remembered (also after a restart), so switching back restores them as they were. What was selected stays selected (a speaker taken away drops out of the selection). Choosing the layout already in use changes nothing.
 
 ## [0.2.0] - 2026-12-15
 

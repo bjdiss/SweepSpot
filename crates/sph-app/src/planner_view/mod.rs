@@ -54,7 +54,7 @@ use guides::*;
 use items::*;
 use patch::*;
 use prepare::*;
-use selection::{build_selected_cards, SelectionState};
+use selection::{build_selected_cards, item_map_after_speaker_switch, SelectionState};
 use setup::*;
 use shape::*;
 use workers::*;
