@@ -23,12 +23,26 @@ struct ConfirmText {
     can_cancel: bool,
 }
 
-fn objects_phrase(n: usize) -> String {
+fn count_phrase(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
-        "1 object".to_string()
+        format!("1 {one}")
     } else {
-        format!("{n} objects")
+        format!("{n} {many}")
     }
+}
+
+/// What Reset or Import takes away with the room: "3 objects", "8 wall panels", "3 objects and
+/// 8 wall panels", or "" when the room holds neither.
+fn removed_phrase(current: &Layout) -> String {
+    let mut parts = Vec::new();
+    if !current.objects.is_empty() {
+        parts.push(count_phrase(current.objects.len(), "object", "objects"));
+    }
+    if !current.panels.is_empty() {
+        parts.push(count_phrase(current.panels.len(), "wall panel", "wall panels"));
+    }
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    join_with_and(&parts)
 }
 
 /// "a", "a and b", "a, b and c".
@@ -46,7 +60,8 @@ fn fresh_layout(current: &Layout) -> Layout {
 }
 
 /// What resetting `current` to `fresh` removes or puts back, or `None` when the room holds no
-/// objects and its room, speakers and seat are the defaults (then Reset acts at once).
+/// objects or wall panels and its room, speakers and seat are the defaults (then Reset acts at
+/// once).
 pub(super) fn reset_warning(current: &Layout, fresh: &Layout) -> Option<String> {
     let mut resets = Vec::new();
     if current.room != fresh.room {
@@ -58,22 +73,22 @@ pub(super) fn reset_warning(current: &Layout, fresh: &Layout) -> Option<String> 
     if current.seat != fresh.seat {
         resets.push("the seat");
     }
-    let n = current.objects.len();
-    if n == 0 && resets.is_empty() {
+    let removed = removed_phrase(current);
+    if removed.is_empty() && resets.is_empty() {
         return None;
     }
     let mut text = String::from("This ");
-    if n > 0 {
-        text += &format!("removes {}", objects_phrase(n));
+    if !removed.is_empty() {
+        text += &format!("removes {removed}");
         if !resets.is_empty() {
-            text += " and ";
+            text += if removed.contains(" and ") { ", and " } else { " and " };
         }
     }
     if !resets.is_empty() {
         text += "resets ";
         text += &join_with_and(&resets);
     }
-    text += ". Ctrl+Z undoes this.";
+    text += " (Ctrl+Z to undo).";
     Some(text)
 }
 
@@ -84,14 +99,11 @@ pub(super) fn import_warning(current: &Layout, imported: &Layout, file_name: &st
         return None;
     }
     reset_warning(current, &fresh_layout(current))?;
-    let n = current.objects.len();
-    Some(if n > 0 {
-        format!(
-            "Importing {file_name} replaces the current room, including its {}. Ctrl+Z undoes this.",
-            objects_phrase(n)
-        )
+    let removed = removed_phrase(current);
+    Some(if removed.is_empty() {
+        format!("Importing {file_name} replaces the current room, its speakers and its seat (Ctrl+Z to undo).")
     } else {
-        format!("Importing {file_name} replaces the current room, its speakers and its seat. Ctrl+Z undoes this.")
+        format!("Importing {file_name} replaces the current room, including its {removed} (Ctrl+Z to undo).")
     })
 }
 
@@ -128,7 +140,8 @@ fn hide(ctrl: &Rc<RefCell<Controller>>) -> Option<PendingConfirm> {
     pending
 }
 
-/// Reset the room, first asking when that removes objects or resets the room, speakers or seat.
+/// Reset the room, first asking when that removes objects or wall panels or resets the room,
+/// speakers or seat.
 pub(super) fn request_reset(ctrl: &Rc<RefCell<Controller>>) {
     let warning = {
         let c = ctrl.borrow();

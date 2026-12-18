@@ -1034,8 +1034,8 @@ fn run_analyze_leaves_solving_a_new_room_shape_to_a_worker_thread() {
 fn deleting_several_items_notes_how_many_and_that_ctrl_z_undoes_it() {
     assert_eq!(selection_actions::multi_delete_note(0), None);
     assert_eq!(selection_actions::multi_delete_note(1), None, "one item needs no note");
-    assert_eq!(selection_actions::multi_delete_note(2).as_deref(), Some("Deleted 2 items (Ctrl+Z to undo)"));
-    assert_eq!(selection_actions::multi_delete_note(27).as_deref(), Some("Deleted 27 items (Ctrl+Z to undo)"));
+    assert_eq!(selection_actions::multi_delete_note(2).as_deref(), Some("Deleted 2 items (Ctrl+Z to undo)."));
+    assert_eq!(selection_actions::multi_delete_note(27).as_deref(), Some("Deleted 27 items (Ctrl+Z to undo)."));
 }
 
 #[test]
@@ -1054,7 +1054,7 @@ fn reset_asks_first_only_when_it_would_remove_or_reset_something() {
     }
     assert_eq!(
         confirm::reset_warning(&furnished, &fresh).as_deref(),
-        Some("This removes 27 objects. Ctrl+Z undoes this.")
+        Some("This removes 27 objects (Ctrl+Z to undo).")
     );
 
     let mut one = fresh.clone();
@@ -1062,7 +1062,7 @@ fn reset_asks_first_only_when_it_would_remove_or_reset_something() {
     one.room = RoomDims::new(5.0, 7.0, 2.6);
     assert_eq!(
         confirm::reset_warning(&one, &fresh).as_deref(),
-        Some("This removes 1 object and resets the room. Ctrl+Z undoes this.")
+        Some("This removes 1 object and resets the room (Ctrl+Z to undo).")
     );
 
     let mut moved = fresh.clone();
@@ -1071,7 +1071,28 @@ fn reset_asks_first_only_when_it_would_remove_or_reset_something() {
     moved.seat.y -= 0.4;
     assert_eq!(
         confirm::reset_warning(&moved, &fresh).as_deref(),
-        Some("This resets the room, the speakers and the seat. Ctrl+Z undoes this.")
+        Some("This resets the room, the speakers and the seat (Ctrl+Z to undo).")
+    );
+
+    // Wall panels alone ask too, and are named with the objects.
+    let mut paneled = fresh.clone();
+    for k in 0..8 {
+        paneled.panels.push(sph_core::planner::Panel {
+            wall: Wall::Left,
+            at: 0.5 + 0.6 * k as f64,
+            width: 0.6,
+            coord: None,
+        });
+    }
+    assert_eq!(
+        confirm::reset_warning(&paneled, &fresh).as_deref(),
+        Some("This removes 8 wall panels (Ctrl+Z to undo).")
+    );
+    paneled.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
+    paneled.seat.y -= 0.4;
+    assert_eq!(
+        confirm::reset_warning(&paneled, &fresh).as_deref(),
+        Some("This removes 1 object and 8 wall panels, and resets the seat (Ctrl+Z to undo).")
     );
 }
 
@@ -1086,7 +1107,7 @@ fn import_asks_first_unless_the_room_is_the_default_one() {
     furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 2.0));
     assert_eq!(
         confirm::import_warning(&furnished, &imported, "room.json").as_deref(),
-        Some("Importing room.json replaces the current room, including its 2 objects. Ctrl+Z undoes this.")
+        Some("Importing room.json replaces the current room, including its 2 objects (Ctrl+Z to undo).")
     );
     assert_eq!(confirm::import_warning(&furnished, &furnished, "room.json"), None, "nothing would change");
 
@@ -1094,7 +1115,14 @@ fn import_asks_first_unless_the_room_is_the_default_one() {
     moved.seat.y -= 0.4;
     assert_eq!(
         confirm::import_warning(&moved, &imported, "room.json").as_deref(),
-        Some("Importing room.json replaces the current room, its speakers and its seat. Ctrl+Z undoes this.")
+        Some("Importing room.json replaces the current room, its speakers and its seat (Ctrl+Z to undo).")
+    );
+
+    let mut paneled = fresh.clone();
+    paneled.panels.push(sph_core::planner::Panel { wall: Wall::Back, at: 2.0, width: 0.6, coord: None });
+    assert_eq!(
+        confirm::import_warning(&paneled, &imported, "room.json").as_deref(),
+        Some("Importing room.json replaces the current room, including its 1 wall panel (Ctrl+Z to undo).")
     );
 }
 
@@ -1150,7 +1178,8 @@ fn startup_load_keeps_an_unreadable_room_file_and_the_backup_aside() {
     assert_eq!(std::fs::read(&earlier).unwrap(), std::fs::read(&backup).unwrap());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"layout\": [not json", "loading leaves the file as it is");
     let text = note.message();
-    assert!(text.contains("default room is open"));
+    assert!(text.starts_with("The default room is open instead."));
+    assert!(!text.contains("could not be read"), "the title already says that");
     assert!(text.contains(&kept.display().to_string()));
     assert!(text.contains(&earlier.display().to_string()) && text.contains("Import"));
 

@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 /// The note shown after deleting several items at once (one item needs none).
 pub(super) fn multi_delete_note(count: usize) -> Option<String> {
-    (count >= 2).then(|| format!("Deleted {count} items (Ctrl+Z to undo)"))
+    (count >= 2).then(|| format!("Deleted {count} items (Ctrl+Z to undo)."))
 }
 
 pub(super) fn remove_items_in_order(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize>) {

@@ -205,7 +205,7 @@ pub(super) struct UnreadableRoom {
 impl UnreadableRoom {
     /// The message shown when the app opens.
     pub(super) fn message(&self) -> String {
-        let mut text = String::from("The saved room could not be read, so the default room is open.");
+        let mut text = String::from("The default room is open instead.");
         match &self.kept {
             Some(kept) => text += &format!(" The unreadable file was kept unchanged as {}.", kept.display()),
             None => {
