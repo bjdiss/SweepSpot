@@ -187,6 +187,11 @@ pub struct RoomObject {
     /// kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bottom: Option<f64>,
+    /// The panel type a treatment object takes its absorption from
+    /// ([`crate::panel_type::PanelType::id`]); `None` = the built-in values of its kind. Ignored
+    /// for every other kind, and when the layout has no such type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_type: Option<u32>,
     /// Temporarily disabled (greyed out): kept on the plan so the user can toggle it back on,
     /// but ignored by Auto-place, heatmaps, line-of-sight, reflections and 3D acoustics.
     #[serde(default)]
@@ -279,6 +284,7 @@ impl RoomObject {
             d,
             h: 0.0,
             bottom: None,
+            panel_type: None,
             disabled: false,
             open: false,
             side_wall: false,

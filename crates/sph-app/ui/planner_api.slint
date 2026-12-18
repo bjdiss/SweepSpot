@@ -238,6 +238,23 @@ export struct PlannerSeatWeight {
     is-center: bool,
 }
 
+// A named panel type (absorption coefficients typed in from a test report) in the editor's list.
+export struct PlannerPanelType {
+    id: int,
+    name: string,
+    // "Used by 2 pieces" / "Not used".
+    note: string,
+}
+
+// One frequency of the panel type shown in the editor.
+export struct PlannerPanelTypePoint {
+    // "125 Hz", "1.25 kHz".
+    label: string,
+    // The absorption coefficient as typed ("" = left blank).
+    value: string,
+    required: bool,
+}
+
 // One selected item's editable properties card in the docked Properties side panel.
 export struct PlannerSelectedCard {
     item-index: int,
@@ -290,6 +307,10 @@ export struct PlannerSelectedCard {
     // Wall panels: the bottom edge above the floor (current units) and a "Top at …" line.
     panel-bottom-text: string,
     panel-top-text: string,
+    // Wall panels and soffits: where the absorption comes from, as an index into
+    // `Planner.panel-type-choices` (0 = the built-in values of its kind).
+    is-treatment: bool,
+    panel-type-index: int,
     is-sub: bool,
     sub-facing-auto: bool,
     sub-facing-label: string,
@@ -452,6 +473,19 @@ export global Planner {
     in property <[PlannerGuide]> guides;
     in property <[PlannerMarker]> markers;
     in property <[PlannerPanel]> panels;
+    // ---- Panel types ----
+    // The chooser on a treatment piece's card: "Built-in", then the name of each panel type.
+    in property <[string]> panel-type-choices: ["Built-in"];
+    in property <[PlannerPanelType]> panel-types;
+    // The panel-type editor: shown or not, and the type it shows (its row in `panel-types`,
+    // -1 = there is none; its id; its name; its 21 values, 50 Hz to 5 kHz).
+    in-out property <bool> panel-editor-open: false;
+    in property <int> panel-type-edit-index: -1;
+    in property <int> panel-type-edit-id;
+    in property <string> panel-type-edit-name;
+    in property <[PlannerPanelTypePoint]> panel-type-points;
+    // "Octave bands as calculated: 125 Hz 0.68 · 250 Hz 0.99 · …"
+    in property <string> panel-type-summary;
     // Card for the selected item: "Left speaker", "0.62 m from front wall · 0.85 m from left
     // wall", "Boundary dip ≈ 138 Hz". Empty when nothing is selected.
     in property <string> selected-title;
@@ -654,6 +688,14 @@ export global Planner {
     callback item-panel-thickness-chosen(int, int); // (item_idx, 0 = 5cm/2", 1 = 10cm/4", 2 = 15cm/6")
     callback item-panel-bottom-entered(int, string); // a wall panel's bottom edge above the floor (current units)
     callback item-panel-centre-on-ear(int); // centre a wall panel on the seat's ear height
+    callback item-panel-type-chosen(int, int); // (item_idx, index into panel-type-choices; 0 = built-in)
+    callback item-panel-type-edit(int); // open the panel-type editor on that item's type
+    callback panel-type-picked(int); // show the panel type with this id in the editor
+    callback panel-type-add();
+    callback panel-type-duplicate(int); // id
+    callback panel-type-delete(int); // id; the pieces that use it go back to the built-in values
+    callback panel-type-renamed(int, string); // (id, name)
+    callback panel-type-point-entered(int, int, string); // (id, position 0..20 from 50 Hz up, typed value)
     callback item-duplicate(int); // duplicate a specific item (speaker, sub, furniture, treatment)
     callback duplicate-selected(); // duplicate all currently selected duplicable items
     callback item-center(int, int); // (item_idx, axis: 0 X, 1 Y)

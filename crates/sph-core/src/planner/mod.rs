@@ -273,6 +273,10 @@ pub struct Layout {
     pub objects: Vec<RoomObject>,
     /// Absorbing panels on the walls ([`Reflection::treated`]).
     pub panels: Vec<Panel>,
+    /// Named panel types with typed-in absorption values, for treatment objects to use
+    /// ([`RoomObject::panel_type`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panel_types: Vec<crate::panel_type::PanelType>,
 }
 
 /// How much the room's furnishings soak up bass ringing, in words: each sets [`Layout::rt60_s`].

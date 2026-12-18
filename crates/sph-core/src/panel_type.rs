@@ -1,0 +1,350 @@
+//! Named panel types: absorption coefficients typed in from a test report, shared by any number
+//! of treatment objects ([`RoomObject::panel_type`]).
+//!
+//! The values describe the panel mounted flush on its backing surface. A treatment object with a
+//! type takes its absorption from the type instead of the built-in table of its kind; its size
+//! and thickness stay geometry only.
+//! As for a built-in panel, the values count on every exposed face of the piece, edges included.
+
+use crate::acoustics::{Bands, NB};
+use crate::planner::{Layout, RoomObject};
+use serde::{Deserialize, Serialize};
+
+/// Number of frequencies a panel type can have a value at.
+pub const PANEL_TYPE_POINTS: usize = 21;
+/// The third-octave centre frequencies a panel type can have a value at, Hz.
+pub const PANEL_TYPE_HZ: [f64; PANEL_TYPE_POINTS] = [
+    50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0,
+    2000.0, 2500.0, 3150.0, 4000.0, 5000.0,
+];
+/// Positions in [`PANEL_TYPE_HZ`] of the octave centres 125 Hz to 4 kHz
+/// ([`crate::acoustics::BANDS_HZ`]): a type needs a value at each of them.
+pub const PANEL_TYPE_OCTAVE_POINTS: [usize; NB] = [4, 7, 10, 13, 16, 19];
+/// Lowest and highest absorption coefficient a type accepts (test reports give values above 1).
+pub const PANEL_TYPE_ALPHA_RANGE: (f64, f64) = (0.0, 1.5);
+/// The most absorption counted in a calculation, as for the built-in materials.
+pub const PANEL_TYPE_ALPHA_LIMIT: f64 = 0.99;
+/// Highest id a type can have.
+pub const PANEL_TYPE_MAX_ID: u32 = i32::MAX as u32;
+/// First entry of the Panel type chooser: the absorption of the piece's kind, no panel type. A
+/// type cannot have it as its name (in any letter case).
+pub const PANEL_TYPE_BUILT_IN: &str = "Built-in";
+
+/// A named set of absorption coefficients.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedPanelType", into = "SavedPanelType")]
+pub struct PanelType {
+    /// What objects refer to it by ([`RoomObject::panel_type`]): unique in a layout, from 1 to
+    /// [`PANEL_TYPE_MAX_ID`], and kept when the type is renamed or edited.
+    pub id: u32,
+    pub name: String,
+    /// Absorption coefficient at each of [`PANEL_TYPE_HZ`] as typed, `None` where left blank.
+    pub alpha: [Option<f64>; PANEL_TYPE_POINTS],
+}
+
+/// A [`PanelType`] as saved: only the values entered, each with its frequency.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedPanelType {
+    id: u32,
+    name: String,
+    /// `[Hz, absorption coefficient]`.
+    points: Vec<[f64; 2]>,
+}
+
+impl From<PanelType> for SavedPanelType {
+    fn from(t: PanelType) -> Self {
+        let points = PANEL_TYPE_HZ.iter().zip(t.alpha).filter_map(|(&hz, a)| a.map(|a| [hz, a])).collect();
+        Self { id: t.id, name: t.name, points }
+    }
+}
+
+impl From<SavedPanelType> for PanelType {
+    /// Values at a frequency that is not one of [`PANEL_TYPE_HZ`] are dropped; values out of
+    /// range are brought into it.
+    fn from(s: SavedPanelType) -> Self {
+        let mut alpha = [None; PANEL_TYPE_POINTS];
+        for [hz, a] in s.points {
+            let at = PANEL_TYPE_HZ.iter().position(|&c| hz > 0.0 && (hz / c).ln().abs() < 0.06);
+            if let (Some(i), true) = (at, a.is_finite()) {
+                alpha[i] = Some(a.clamp(PANEL_TYPE_ALPHA_RANGE.0, PANEL_TYPE_ALPHA_RANGE.1));
+            }
+        }
+        Self { id: s.id, name: s.name, alpha }
+    }
+}
+
+/// The text of a value field is not a number from 0 to 1.5 ([`PanelType::parse_point`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotAnAlpha;
+
+impl PanelType {
+    /// A type with `octave` at the six octave centres and every other frequency blank.
+    pub fn new(id: u32, name: &str, octave: Bands) -> Self {
+        let mut alpha = [None; PANEL_TYPE_POINTS];
+        for (&i, a) in PANEL_TYPE_OCTAVE_POINTS.iter().zip(octave) {
+            alpha[i] = Some(a);
+        }
+        Self { id, name: name.to_string(), alpha }
+    }
+
+    /// Whether the value at position `i` of [`PANEL_TYPE_HZ`] must be filled in.
+    pub fn is_required(i: usize) -> bool {
+        PANEL_TYPE_OCTAVE_POINTS.contains(&i)
+    }
+
+    /// Whether `a` is an absorption coefficient a type accepts.
+    pub fn accepts(a: f64) -> bool {
+        a.is_finite() && (PANEL_TYPE_ALPHA_RANGE.0..=PANEL_TYPE_ALPHA_RANGE.1).contains(&a)
+    }
+
+    /// Whether the type can be used: an id, every octave centre filled in, every value in range.
+    pub fn is_valid(&self) -> bool {
+        (1..=PANEL_TYPE_MAX_ID).contains(&self.id)
+            && PANEL_TYPE_OCTAVE_POINTS.iter().all(|&i| self.alpha[i].is_some())
+            && self.alpha.iter().flatten().all(|&a| Self::accepts(a))
+    }
+
+    /// Set (or with `None` blank) the value at position `i` of [`PANEL_TYPE_HZ`]. Refused
+    /// (`false`, nothing changed) for a value out of range or blanking an octave centre.
+    pub fn set_point(&mut self, i: usize, value: Option<f64>) -> bool {
+        let ok = match value {
+            Some(a) => Self::accepts(a),
+            None => !Self::is_required(i),
+        };
+        if i >= PANEL_TYPE_POINTS || !ok {
+            return false;
+        }
+        // Minus zero is zero.
+        self.alpha[i] = value.map(|a| a + 0.0);
+        true
+    }
+
+    /// The text of a value field as a point: `Ok(None)` for a blank field, `Err` for anything
+    /// that is not a number in range. A decimal comma is accepted.
+    pub fn parse_point(text: &str) -> Result<Option<f64>, NotAnAlpha> {
+        let t = text.trim();
+        if t.is_empty() {
+            return Ok(None);
+        }
+        match t.replace(',', ".").parse::<f64>() {
+            // Minus zero ("-0") is zero.
+            Ok(a) if Self::accepts(a) => Ok(Some(a + 0.0)),
+            _ => Err(NotAnAlpha),
+        }
+    }
+
+    /// The name shown for the type: its name, or "Panel type 3" if that is blank.
+    pub fn label(&self) -> String {
+        match self.name.trim() {
+            "" => format!("Panel type {}", self.id),
+            name => name.to_string(),
+        }
+    }
+
+    /// The values entered: `(Hz, absorption coefficient)`, lowest frequency first.
+    fn points(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        PANEL_TYPE_HZ.iter().zip(&self.alpha).filter_map(|(&hz, a)| a.map(|a| (hz, a)))
+    }
+
+    /// Absorption per octave band as typed (it can be above 1): the mean of the values entered
+    /// at the band's centre and at the third-octave either side of it. `None` if an octave
+    /// centre is blank.
+    pub fn octave_alpha_typed(&self) -> Option<Bands> {
+        let mut out = [0.0; NB];
+        for (o, &c) in out.iter_mut().zip(&PANEL_TYPE_OCTAVE_POINTS) {
+            self.alpha[c]?;
+            let (sum, n) = self.alpha[c - 1..=c + 1].iter().flatten().fold((0.0, 0.0), |(s, n), &a| (s + a, n + 1.0));
+            *o = sum / n;
+        }
+        Some(out)
+    }
+
+    /// Absorption per octave band as the calculations use it: [`Self::octave_alpha_typed`]
+    /// limited to [`PANEL_TYPE_ALPHA_LIMIT`].
+    pub fn octave_alpha(&self) -> Option<Bands> {
+        self.octave_alpha_typed().map(|a| a.map(|v| v.clamp(0.0, PANEL_TYPE_ALPHA_LIMIT)))
+    }
+
+    /// Absorption at `f_hz` for modal damping: a straight line on a log-frequency axis between
+    /// the values entered, falling as `f²` below the lowest of them and level above the highest,
+    /// limited to [`PANEL_TYPE_ALPHA_LIMIT`].
+    pub fn bass_alpha(&self, f_hz: f64) -> f64 {
+        if !f_hz.is_finite() || f_hz <= 0.0 {
+            return 0.0;
+        }
+        let mut below: Option<(f64, f64)> = None;
+        let mut value = None;
+        for (hz, a) in self.points() {
+            if f_hz <= hz {
+                value = Some(match below {
+                    Some((hz0, a0)) => a0 + (f_hz / hz0).ln() / (hz / hz0).ln() * (a - a0),
+                    None => a * (f_hz / hz).powi(2),
+                });
+                break;
+            }
+            below = Some((hz, a));
+        }
+        value.or(below.map(|(_, a)| a)).unwrap_or(0.0).clamp(0.0, PANEL_TYPE_ALPHA_LIMIT)
+    }
+}
+
+/// The type the treatment object `o` takes its absorption from: `None` (the built-in values of
+/// its kind) if it has none, is not a treatment object, or its type is missing from `types` or
+/// not valid.
+pub fn panel_type_of<'a>(types: &'a [PanelType], o: &RoomObject) -> Option<&'a PanelType> {
+    let id = o.panel_type.filter(|_| o.kind.is_treatment())?;
+    types.iter().find(|t| t.id == id).filter(|t| t.is_valid())
+}
+
+/// A panel type for the tests, with the values of a test report at every frequency from 50 Hz
+/// to 5 kHz.
+#[cfg(test)]
+pub(crate) fn report_type(id: u32) -> PanelType {
+    let values = [
+        0.09, 0.14, 0.14, 0.57, 0.64, 0.84, 1.08, 1.19, 1.22, 1.24, 1.24, 1.12, 1.15, 1.09, 1.07, 1.07, 1.03, 1.05,
+        1.04, 1.04, 1.04,
+    ];
+    PanelType { id, name: "Report".into(), alpha: values.map(Some) }
+}
+
+impl Layout {
+    /// The panel type with `id`.
+    pub fn panel_type(&self, id: u32) -> Option<&PanelType> {
+        self.panel_types.iter().find(|t| t.id == id)
+    }
+
+    /// The type object `o` takes its absorption from ([`panel_type_of`]).
+    pub fn panel_type_of(&self, o: &RoomObject) -> Option<&PanelType> {
+        panel_type_of(&self.panel_types, o)
+    }
+
+    /// How many objects use the panel type `id`.
+    pub fn panel_type_users(&self, id: u32) -> usize {
+        self.objects.iter().filter(|o| o.panel_type == Some(id)).count()
+    }
+
+    /// Whether a type other than the one at position `skip` of [`Layout::panel_types`] is shown
+    /// under `name` ([`PanelType::label`]), or `name` is the chooser's own entry
+    /// ([`PANEL_TYPE_BUILT_IN`]).
+    fn panel_type_name_taken(&self, name: &str, skip: Option<usize>) -> bool {
+        name.eq_ignore_ascii_case(PANEL_TYPE_BUILT_IN)
+            || self.panel_types.iter().enumerate().any(|(at, t)| Some(at) != skip && t.label() == name)
+    }
+
+    /// `base`, or `base` with the first number after it that makes a name no type but the one
+    /// at position `skip` is shown under.
+    fn free_panel_type_name(&self, base: &str, skip: Option<usize>) -> String {
+        if !self.panel_type_name_taken(base, skip) {
+            return base.to_string();
+        }
+        (2..).map(|n| format!("{base} {n}")).find(|name| !self.panel_type_name_taken(name, skip)).unwrap_or_default()
+    }
+
+    /// An id no type has: one above the highest, or the lowest free one once that is used up.
+    fn next_panel_type_id(&self) -> u32 {
+        let taken = |id: u32| self.panel_types.iter().any(|t| t.id == id);
+        match self.panel_types.iter().map(|t| t.id).max().unwrap_or(0).checked_add(1) {
+            Some(id) if id <= PANEL_TYPE_MAX_ID => id,
+            _ => (1..=PANEL_TYPE_MAX_ID).find(|&id| !taken(id)).unwrap_or(0),
+        }
+    }
+
+    /// Add a panel type named `name` (blank: "Panel type"; a number is added if the name is
+    /// taken) and return its id. It starts with the octave values of the built-in 10 cm panel.
+    pub fn add_panel_type(&mut self, name: &str) -> u32 {
+        let id = self.next_panel_type_id();
+        let base = match name.trim() {
+            "" => "Panel type",
+            name => name,
+        };
+        let name = self.free_panel_type_name(base, None);
+        self.panel_types.push(PanelType::new(id, &name, crate::treatment::PANEL_10_MAT.alpha));
+        id
+    }
+
+    /// Add a copy of the panel type `id`, placed after it, and return the copy's id.
+    pub fn duplicate_panel_type(&mut self, id: u32) -> Option<u32> {
+        let at = self.panel_types.iter().position(|t| t.id == id)?;
+        let new_id = self.next_panel_type_id();
+        let name = self.free_panel_type_name(&format!("{} copy", self.panel_types[at].label()), None);
+        let copy = PanelType { id: new_id, name, ..self.panel_types[at].clone() };
+        self.panel_types.insert(at + 1, copy);
+        Some(new_id)
+    }
+
+    /// Rename the panel type `id`. Refused (`false`) for a blank name, one another type is
+    /// shown under ([`PanelType::label`]) and the chooser's own entry ([`PANEL_TYPE_BUILT_IN`]).
+    pub fn rename_panel_type(&mut self, id: u32, name: &str) -> bool {
+        let name = name.trim();
+        let Some(at) = self.panel_types.iter().position(|t| t.id == id) else { return false };
+        if name.is_empty() || self.panel_type_name_taken(name, Some(at)) {
+            return false;
+        }
+        self.panel_types[at].name = name.to_string();
+        true
+    }
+
+    /// Set or blank one value of the panel type `id` ([`PanelType::set_point`]).
+    pub fn set_panel_type_point(&mut self, id: u32, i: usize, value: Option<f64>) -> bool {
+        self.panel_types.iter_mut().find(|t| t.id == id).is_some_and(|t| t.set_point(i, value))
+    }
+
+    /// Delete the panel type `id`; the objects that used it go back to their built-in values.
+    pub fn delete_panel_type(&mut self, id: u32) -> bool {
+        let n = self.panel_types.len();
+        self.panel_types.retain(|t| t.id != id);
+        self.sanitize_panel_types();
+        self.panel_types.len() != n
+    }
+
+    /// Give the object at `index` the panel type `id` (`None`: its built-in values). Refused
+    /// (`false`) for an object that is not a treatment piece or a type that does not exist.
+    pub fn set_object_panel_type(&mut self, index: usize, id: Option<u32>) -> bool {
+        let known = id.is_none_or(|id| self.panel_type(id).is_some());
+        match self.objects.get_mut(index) {
+            Some(o) if known && o.kind.is_treatment() => {
+                o.panel_type = id;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Make the panel types safe to use (after loading a file): types that are not valid or
+    /// repeat an earlier id are dropped, and objects forget a type that does not exist or that
+    /// their kind cannot have. Names lose the spaces around them, and a type shown under the
+    /// name of an earlier one, or under the chooser's own entry ([`PANEL_TYPE_BUILT_IN`]), gets a
+    /// number after its name, as a new type does; ids stay as they are.
+    pub fn sanitize_panel_types(&mut self) {
+        if self.panel_types.is_empty() && self.objects.iter().all(|o| o.panel_type.is_none()) {
+            return;
+        }
+        let mut seen = Vec::with_capacity(self.panel_types.len());
+        self.panel_types.retain(|t| {
+            let keep = t.is_valid() && !seen.contains(&t.id);
+            if keep {
+                seen.push(t.id);
+            }
+            keep
+        });
+        for at in 0..self.panel_types.len() {
+            let label = self.panel_types[at].label();
+            let repeats = label.eq_ignore_ascii_case(PANEL_TYPE_BUILT_IN)
+                || self.panel_types[..at].iter().any(|t| t.label() == label);
+            if repeats {
+                self.panel_types[at].name = self.free_panel_type_name(&label, Some(at));
+            } else if self.panel_types[at].name.trim().len() != self.panel_types[at].name.len() {
+                self.panel_types[at].name = self.panel_types[at].name.trim().to_string();
+            }
+        }
+        let types = &self.panel_types;
+        for o in &mut self.objects {
+            o.panel_type = o.panel_type.filter(|&id| o.kind.is_treatment() && types.iter().any(|t| t.id == id));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "panel_type_tests.rs"]
+mod tests;

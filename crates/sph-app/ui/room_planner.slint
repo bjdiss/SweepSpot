@@ -10,6 +10,7 @@ import { PlannerControls } from "planner_controls.slint";
 import { PlannerPropertiesPanel } from "planner_properties.slint";
 import { PlannerCanvas } from "planner_canvas.slint";
 import { PlannerInspector } from "planner_inspector.slint";
+import { PanelTypeEditor } from "planner_panel_types.slint";
 
 component VerticalSplitter inherits Rectangle {
     in property <bool> active: true;
@@ -67,6 +68,18 @@ export component RoomPlanner inherits Rectangle {
 
             if (event.text == Key.Shift || event.text == Key.Alt || event.text == Key.Control) {
                 return reject;
+            }
+
+            // The panel-type editor is on top: Esc closes it, and only undo and redo reach the plan.
+            if (Planner.panel-editor-open) {
+                if (event.text == Key.Escape) {
+                    Planner.panel-editor-open = false;
+                    return accept;
+                }
+                if (!event.modifiers.control
+                    || !(event.text == "z" || event.text == "Z" || event.text == "y" || event.text == "Y")) {
+                    return reject;
+                }
             }
 
             if (event.modifiers.control && (event.text == "a" || event.text == "A")) {
@@ -236,6 +249,15 @@ export component RoomPlanner inherits Rectangle {
                 horizontal-stretch: 0;
                 panel-width: root.eff-right-w;
                 allow-pin-split: root.wide-enough-for-split;
+            }
+        }
+
+        if Planner.panel-editor-open: PanelTypeEditor {
+            width: parent.width;
+            height: parent.height;
+            close => {
+                Planner.panel-editor-open = false;
+                planner-focus.focus();
             }
         }
     }

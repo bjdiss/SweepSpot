@@ -1,0 +1,539 @@
+use super::*;
+use crate::acoustics::{describe_surface, object_absorption_in, object_absorption_typed, simulate, Scene, SimOptions};
+use crate::acoustics::{Surface, WALLS};
+use crate::planner::{analyze, LayoutPreset, Liveliness, ObjectKind};
+use crate::room::{ModalModel, RoomDims};
+use crate::treatment::{
+    apply_modal_damping, apply_modal_damping_typed, exposed_and_covered_areas, lf_alpha, lf_alpha_typed, material_of,
+    treatment_box, PANEL_10_MAT,
+};
+use std::f64::consts::PI;
+use std::sync::atomic::AtomicBool;
+
+/// A 10 cm panel, 60 cm wide and 1.2 m tall, flush with the left wall.
+fn left_wall_panel(panel_type: Option<u32>) -> RoomObject {
+    RoomObject { panel_type, ..RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.10, 0.60) }
+}
+
+fn room() -> RoomDims {
+    RoomDims::new(4.5, 6.0, 2.6)
+}
+
+/// A bare stereo room with `objects` and `types`.
+fn layout_with(objects: Vec<RoomObject>, types: Vec<PanelType>) -> Layout {
+    let mut lay = Layout::preset(room(), LayoutPreset::Stereo);
+    lay.rt60_s = Liveliness::Bare.rt60_s();
+    lay.objects = objects;
+    lay.panel_types = types;
+    lay
+}
+
+/// `lay` as it comes back from a file (reading a file can move a number by its last digit).
+fn reloaded(lay: &Layout) -> Layout {
+    serde_json::from_str(&serde_json::to_string(lay).unwrap()).unwrap()
+}
+
+#[test]
+fn octave_values_and_the_bass_curve_follow_the_typed_points() {
+    let t = report_type(1);
+    assert!(t.is_valid());
+    // Each octave: the mean of its centre and the third-octaves either side, as typed.
+    let typed = t.octave_alpha_typed().unwrap();
+    let by_hand = [
+        (0.57 + 0.64 + 0.84) / 3.0,
+        (1.08 + 1.19 + 1.22) / 3.0,
+        (1.24 + 1.24 + 1.12) / 3.0,
+        (1.15 + 1.09 + 1.07) / 3.0,
+        (1.07 + 1.03 + 1.05) / 3.0,
+        (1.04 + 1.04 + 1.04) / 3.0,
+    ];
+    for (a, b) in typed.iter().zip(by_hand) {
+        assert!((a - b).abs() < 1e-12, "{typed:?}");
+    }
+    assert!((typed[0] - 0.683).abs() < 5e-4, "{}", typed[0]);
+    // The calculations count at most 0.99.
+    let used = t.octave_alpha().unwrap();
+    assert!((used[0] - typed[0]).abs() < 1e-12);
+    assert_eq!(used[1..], [PANEL_TYPE_ALPHA_LIMIT; 5]);
+
+    // The bass curve goes through the points, straight on a log-frequency axis between them,
+    // and falls as f² below the lowest.
+    assert!((t.bass_alpha(63.0) - 0.14).abs() < 1e-12);
+    assert!((t.bass_alpha(50.0) - 0.09).abs() < 1e-12);
+    assert!((t.bass_alpha(40.0) - 0.0576).abs() < 1e-12);
+    assert!((t.bass_alpha(25.0) - 0.0225).abs() < 1e-12);
+    let mid = (100.0_f64 * 125.0).sqrt();
+    assert!((t.bass_alpha(mid) - 0.5 * (0.57 + 0.64)).abs() < 1e-12);
+    assert!((t.bass_alpha(160.0) - 0.84).abs() < 1e-12);
+    assert_eq!(t.bass_alpha(250.0), PANEL_TYPE_ALPHA_LIMIT);
+    assert_eq!(t.bass_alpha(600.0), PANEL_TYPE_ALPHA_LIMIT);
+    assert_eq!(t.bass_alpha(0.0), 0.0);
+    assert_eq!(t.bass_alpha(f64::NAN), 0.0);
+}
+
+#[test]
+fn a_type_with_only_the_octave_centres_uses_them_as_they_are() {
+    let t = PanelType::new(3, "Octaves", [0.2, 0.5, 0.8, 0.9, 0.85, 0.8]);
+    assert!(t.is_valid());
+    assert_eq!(t.octave_alpha_typed(), Some([0.2, 0.5, 0.8, 0.9, 0.85, 0.8]));
+    // One neighbour entered: the mean of the two.
+    let mut one = t.clone();
+    assert!(one.set_point(5, Some(0.4)));
+    let o = one.octave_alpha_typed().unwrap();
+    assert!((o[0] - 0.3).abs() < 1e-12 && (o[1] - 0.5).abs() < 1e-12, "{o:?}");
+    // Below 125 Hz: 0.2·(f/125)²; between centres a straight line in log-frequency; level
+    // above the highest point.
+    assert!((t.bass_alpha(62.5) - 0.05).abs() < 1e-12);
+    assert!((t.bass_alpha((125.0_f64 * 250.0).sqrt()) - 0.35).abs() < 1e-12);
+    assert!((t.bass_alpha(8000.0) - 0.8).abs() < 1e-12);
+}
+
+#[test]
+fn points_are_refused_when_out_of_range_or_required() {
+    let mut t = report_type(1);
+    assert!(PanelType::is_required(4) && !PanelType::is_required(3));
+    assert_eq!(PANEL_TYPE_OCTAVE_POINTS.map(|i| PANEL_TYPE_HZ[i]), crate::acoustics::BANDS_HZ);
+    let before = t.clone();
+    for bad in [Some(-0.01), Some(1.51), Some(f64::NAN), Some(f64::INFINITY)] {
+        assert!(!t.set_point(4, bad), "{bad:?}");
+    }
+    assert!(!t.set_point(4, None), "an octave centre cannot be blank");
+    assert!(!t.set_point(PANEL_TYPE_POINTS, Some(0.5)));
+    assert_eq!(t, before);
+    assert!(t.set_point(3, None) && t.set_point(4, Some(1.5)) && t.set_point(0, Some(0.0)));
+    assert_eq!((t.alpha[3], t.alpha[4], t.alpha[0]), (None, Some(1.5), Some(0.0)));
+    assert!(t.is_valid());
+
+    // Field text: blank, a decimal point or comma, and what is refused.
+    assert_eq!(PanelType::parse_point(""), Ok(None));
+    assert_eq!(PanelType::parse_point("  "), Ok(None));
+    assert_eq!(PanelType::parse_point("0.57"), Ok(Some(0.57)));
+    assert_eq!(PanelType::parse_point(" 1,24 "), Ok(Some(1.24)));
+    assert_eq!(PanelType::parse_point("1.5"), Ok(Some(1.5)));
+    // Minus zero is zero: stored and shown without a sign.
+    for zero in ["-0", "-0.0", "-0,00"] {
+        let a = PanelType::parse_point(zero).unwrap().unwrap();
+        assert!(a == 0.0 && a.is_sign_positive(), "{zero}");
+    }
+    assert!(t.set_point(0, Some(-0.0)) && t.alpha[0].is_some_and(|a| a.is_sign_positive()));
+    for bad in ["abc", "1.51", "-0.1", "0.5.1", "nan", "inf", "1e400"] {
+        assert_eq!(PanelType::parse_point(bad), Err(NotAnAlpha), "{bad}");
+    }
+
+    // Not valid: no id, a blank octave centre, a value out of range.
+    assert!(!PanelType { id: 0, ..report_type(1) }.is_valid());
+    let mut blank = report_type(1);
+    blank.alpha[10] = None;
+    assert!(!blank.is_valid() && blank.octave_alpha().is_none());
+    let mut high = report_type(1);
+    high.alpha[2] = Some(2.0);
+    assert!(!high.is_valid());
+}
+
+#[test]
+fn a_layout_that_uses_no_panel_type_is_saved_and_loaded_as_before() {
+    // A layout saved before panel types existed: no key for them anywhere.
+    let mut lay = layout_with(vec![left_wall_panel(None), RoomObject::new(ObjectKind::Soffit, 0.21, 0.21)], vec![]);
+    let sofa = lay.new_object(ObjectKind::Sofa);
+    lay.objects.push(sofa);
+    let lay = reloaded(&lay);
+    let old = serde_json::to_string(&lay).unwrap();
+    assert!(!old.contains("panel_type"), "{old}");
+    let loaded: Layout = serde_json::from_str(&old).unwrap();
+    assert_eq!(loaded, lay);
+    assert!(loaded.panel_types.is_empty() && loaded.objects.iter().all(|o| o.panel_type.is_none()));
+    assert_eq!(serde_json::to_string(&loaded).unwrap(), old);
+    assert_eq!(serde_json::to_string_pretty(&loaded).unwrap(), serde_json::to_string_pretty(&lay).unwrap());
+    // Making it safe to use changes nothing either.
+    let mut safe = loaded.clone();
+    safe.clamp_into_room();
+    assert_eq!(serde_json::to_string(&safe).unwrap(), old);
+
+    // An object written out by hand as it was saved before.
+    let old_object = r#"{"kind":"Panel10","x":0.0,"y":2.0,"w":0.1,"d":0.6,"h":0.0,"disabled":false,"open":false,"side_wall":false,"double_door":false,"hinge_flip":false,"window":{"double":false,"drapes":"None","drapes_closed":false,"sill":0.9}}"#;
+    let o: RoomObject = serde_json::from_str(old_object).unwrap();
+    assert_eq!(o, left_wall_panel(None));
+    assert_eq!(serde_json::to_string(&o).unwrap(), old_object);
+}
+
+#[test]
+fn panel_types_are_saved_with_the_layout() {
+    let mut lay = layout_with(vec![left_wall_panel(Some(7))], vec![report_type(7)]);
+    lay.panel_types.push(PanelType::new(8, "Octaves", [0.2, 0.5, 0.8, 0.9, 0.85, 0.8]));
+    let lay = reloaded(&lay);
+    let json = serde_json::to_string(&lay).unwrap();
+    assert!(json.contains(r#""panel_type":7"#), "{json}");
+    assert!(json.contains(r#""panel_types":[{"id":7,"name":"Report","points":[[50.0,0.09],[63.0,0.14],"#), "{json}");
+    // Blank frequencies are left out.
+    assert!(json.contains(r#"{"id":8,"name":"Octaves","points":[[125.0,0.2],[250.0,0.5],"#), "{json}");
+    let loaded: Layout = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded, lay);
+    let mut safe = loaded.clone();
+    safe.clamp_into_room();
+    assert_eq!(safe.panel_types, lay.panel_types);
+    assert_eq!(safe.objects[0].panel_type, Some(7));
+}
+
+#[test]
+fn a_damaged_file_loads_with_bad_types_and_references_dropped() {
+    let mut lay = layout_with(
+        vec![left_wall_panel(Some(1)), left_wall_panel(Some(2)), left_wall_panel(Some(9))],
+        vec![report_type(1)],
+    );
+    lay.objects.push(RoomObject { panel_type: Some(1), ..RoomObject::new(ObjectKind::Sofa, 2.0, 4.0) });
+    let mut value = serde_json::to_value(&lay).unwrap();
+    let types = value["panel_types"].as_array_mut().unwrap();
+    // No 500 Hz value; a second type 1; a frequency that is not on the list and a value out of
+    // range; a type with nothing but a name.
+    types.push(serde_json::json!({"id": 2, "name": "Half", "points": [[125.0, 0.2], [250.0, 0.5]]}));
+    types.push(serde_json::json!({"id": 1, "name": "Again", "points": [[125.0, 0.2]]}));
+    types.push(serde_json::json!({"id": 3, "name": "Odd", "points":
+        [[125, 0.2], [250, 0.5], [500, 0.8], [1000, 0.9], [2000, 7.0], [4000, 0.8], [140, 0.3], [0, 0.3], [-125, 0.3]]}));
+    types.push(serde_json::json!({"name": "Empty"}));
+    let mut loaded: Layout = serde_json::from_value(value).unwrap();
+    assert_eq!(loaded.panel_types.len(), 5);
+    // Before it is made safe, a missing or unusable type already counts as none.
+    assert!(loaded.panel_type_of(&loaded.objects[0]).is_some());
+    assert!((1..4).all(|k| loaded.panel_type_of(&loaded.objects[k]).is_none()));
+    loaded.clamp_into_room();
+    assert_eq!(loaded.panel_types.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(loaded.panel_types[0], report_type(1));
+    let odd = &loaded.panel_types[1];
+    assert_eq!(odd.alpha.iter().flatten().count(), 6);
+    assert_eq!(odd.alpha[16], Some(PANEL_TYPE_ALPHA_RANGE.1));
+    assert_eq!(loaded.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [Some(1), None, None, None]);
+}
+
+#[test]
+fn names_read_from_a_file_are_made_unique_and_ids_stay() {
+    let named = |id: u32, name: &str| PanelType { name: name.into(), ..report_type(id) };
+    let types = vec![
+        named(1, "Foam"),
+        named(2, "Foam"),
+        named(3, " Foam "),
+        named(4, "Foam 2"),
+        named(5, ""),
+        named(6, "Panel type 5"),
+        named(7, "built-in"),
+        named(8, "  Wool  "),
+    ];
+    let objects = (1..=8).map(|id| left_wall_panel(Some(id))).collect();
+    let mut loaded = reloaded(&layout_with(objects, types));
+    loaded.clamp_into_room();
+    assert_eq!(loaded.panel_types.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(
+        loaded.panel_types.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+        ["Foam", "Foam 3", "Foam 4", "Foam 2", "", "Panel type 5 2", "built-in 2", "Wool"]
+    );
+    // What the chooser and the lists show has no repeats, and every piece keeps its type.
+    let mut labels: Vec<String> = loaded.panel_types.iter().map(PanelType::label).collect();
+    labels.sort();
+    labels.dedup();
+    assert_eq!(labels.len(), 8);
+    assert_eq!(loaded.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), (1..=8).map(Some).collect::<Vec<_>>());
+    // Nothing more changes the next time, and a type can be renamed to the name it has.
+    let once = loaded.clone();
+    loaded.clamp_into_room();
+    assert_eq!(loaded, once);
+    assert!(loaded.rename_panel_type(1, "Foam") && !loaded.rename_panel_type(1, "Foam 3"));
+    // A blank name is shown with the id; a new type does not take that.
+    assert_eq!(loaded.panel_types[4].label(), "Panel type 5");
+    assert!(!loaded.rename_panel_type(1, "Panel type 5"));
+}
+
+#[test]
+fn types_are_added_copied_renamed_and_deleted() {
+    let mut lay = layout_with(vec![left_wall_panel(None), left_wall_panel(None)], vec![]);
+    let a = lay.add_panel_type("");
+    let b = lay.add_panel_type("  Wool 10  ");
+    let c = lay.add_panel_type("");
+    assert_eq!((a, b, c), (1, 2, 3));
+    assert_eq!(
+        lay.panel_types.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+        ["Panel type", "Wool 10", "Panel type 2"]
+    );
+    // A new type is valid: the octave values of the built-in 10 cm panel.
+    assert!(lay.panel_types.iter().all(PanelType::is_valid));
+    assert_eq!(lay.panel_type(a).unwrap().octave_alpha_typed(), Some(PANEL_10_MAT.alpha));
+
+    assert!(lay.set_panel_type_point(b, 0, Some(0.09)) && !lay.set_panel_type_point(b, 4, None));
+    assert!(!lay.set_panel_type_point(99, 0, Some(0.09)));
+    let copy = lay.duplicate_panel_type(b).unwrap();
+    assert_eq!(copy, 4);
+    assert_eq!(lay.panel_types[2].id, copy, "the copy comes after the type copied");
+    assert_eq!(lay.panel_types[2].name, "Wool 10 copy");
+    assert_eq!(lay.panel_types[2].alpha, lay.panel_types[1].alpha);
+    assert_eq!(lay.duplicate_panel_type(99), None);
+
+    assert!(lay.rename_panel_type(copy, " Foam 5 "));
+    assert_eq!(lay.panel_type(copy).unwrap().name, "Foam 5");
+    assert!(!lay.rename_panel_type(copy, "  "), "a blank name is refused");
+    assert!(!lay.rename_panel_type(copy, "Wool 10"), "a name another type has is refused");
+    assert!(lay.rename_panel_type(copy, "Foam 5") && !lay.rename_panel_type(99, "x"));
+    assert_eq!(lay.panel_type(copy).unwrap().name, "Foam 5");
+    // The chooser's own entry is not a name, and neither is what another type is shown under.
+    for taken in [PANEL_TYPE_BUILT_IN, " built-in ", "Panel type", "Panel type 2"] {
+        assert!(!lay.rename_panel_type(copy, taken), "{taken}");
+    }
+    assert_eq!(lay.panel_type(copy).unwrap().name, "Foam 5");
+    assert_eq!(lay.clone().add_panel_type(PANEL_TYPE_BUILT_IN), 5);
+    let mut named = lay.clone();
+    let id = named.add_panel_type(PANEL_TYPE_BUILT_IN);
+    assert_eq!(named.panel_type(id).unwrap().name, "Built-in 2");
+
+    // Assigning: only to treatment pieces, only types that exist.
+    lay.objects.push(RoomObject::new(ObjectKind::Sofa, 2.0, 4.0));
+    assert!(lay.set_object_panel_type(0, Some(b)) && lay.set_object_panel_type(1, Some(b)));
+    assert!(!lay.set_object_panel_type(1, Some(99)) && !lay.set_object_panel_type(2, Some(b)));
+    assert!(!lay.set_object_panel_type(7, None));
+    assert_eq!(lay.panel_type_users(b), 2);
+    assert!(lay.set_object_panel_type(1, Some(copy)));
+
+    // Deleting a type puts the objects that used it back on their built-in values, and leaves
+    // the others alone.
+    let before = lay.clone();
+    assert!(lay.delete_panel_type(b));
+    assert!(lay.panel_type(b).is_none());
+    assert_eq!(lay.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [None, Some(copy), None]);
+    assert!(!lay.delete_panel_type(b));
+    // The layout as it was (one undo step) has both the type and the assignments.
+    assert_eq!(before.panel_type_users(b), 1);
+    assert_eq!(before.panel_type_of(&before.objects[0]).map(|t| t.id), Some(b));
+    // Typing a size leaves the type as it is.
+    let types = lay.panel_types.clone();
+    lay.objects[1].w = 0.25;
+    lay.objects[1].h = 2.0;
+    lay.clamp_into_room();
+    assert_eq!(lay.panel_types, types);
+    assert_eq!(lay.objects[1].panel_type, Some(copy));
+}
+
+#[test]
+fn a_typed_panel_absorbs_as_its_type_says_in_the_octave_bands() {
+    let types = [report_type(1)];
+    let (plain, typed) = (left_wall_panel(None), left_wall_panel(Some(1)));
+    let used = types[0].octave_alpha().unwrap();
+
+    // Its material: the type's values, the name and scattering of its kind.
+    let mat = material_of(&typed, &types).unwrap();
+    assert_eq!((mat.name, mat.scattering, mat.alpha), (PANEL_10_MAT.name, PANEL_10_MAT.scattering, used));
+    assert_eq!(material_of(&plain, &types), Some(PANEL_10_MAT));
+    assert_eq!(material_of(&typed, &[]), Some(PANEL_10_MAT));
+    assert_eq!(material_of(&RoomObject::new(ObjectKind::Sofa, 2.0, 4.0), &types), None);
+    // A soffit keeps its own scattering.
+    let soffit = RoomObject { panel_type: Some(1), ..RoomObject::new(ObjectKind::Soffit, 0.21, 0.21) };
+    let s_mat = material_of(&soffit, &types).unwrap();
+    assert_eq!((s_mat.scattering, s_mat.alpha), (crate::treatment::SOFFIT_MAT.scattering, used));
+
+    // What it adds to the room: 0.72 m² of face, two 0.12 m² sides, top and bottom 0.06 m² each
+    // at the type's values, less the 0.72 m² of wall it covers.
+    let (lo, hi) = treatment_box(room(), &typed);
+    let (exposed, covered) = exposed_and_covered_areas(room(), lo, hi);
+    assert!((exposed - 1.08).abs() < 1e-9 && (covered - 0.72).abs() < 1e-9, "{exposed} {covered}");
+    let got = object_absorption_typed(room(), &typed, &types).unwrap();
+    for b in 0..NB {
+        let want = 1.08 * used[b] - 0.72 * WALLS.alpha[b];
+        assert!((got[b] - want).abs() < 1e-9, "band {b}: {} vs {want}", got[b]);
+    }
+    assert!((got[0] - (1.08 * 2.05 / 3.0 - 0.72 * 0.12)).abs() < 1e-9);
+    // Without the type, exactly what it was.
+    assert_eq!(object_absorption_typed(room(), &plain, &types), object_absorption_in(room(), &plain));
+    assert_eq!(object_absorption_typed(room(), &typed, &[]), object_absorption_in(room(), &plain));
+    assert_eq!(object_absorption_in(room(), &typed), object_absorption_in(room(), &plain));
+}
+
+#[test]
+fn the_absorption_list_has_one_row_per_panel_type() {
+    let mut second = left_wall_panel(Some(1));
+    second.y = 3.5;
+    let mut third = left_wall_panel(None);
+    third.y = 0.8;
+    let lay = layout_with(vec![left_wall_panel(Some(1)), second, third], vec![report_type(1)]);
+    let (rows, _) = Scene::new(&lay).absorption();
+    let row = |name: &str| rows.iter().find(|(n, _)| n == name).map(|(_, a)| *a);
+    let used = report_type(1).octave_alpha().unwrap();
+    // Two panels of the type in one row under its name; the third in its kind's row.
+    let typed = row("Report").expect("a row for the type");
+    let built_in = row(PANEL_10_MAT.name).expect("a row for the built-in panel");
+    for b in 0..NB {
+        assert!((typed[b] - 2.0 * 1.08 * used[b]).abs() < 1e-9, "band {b}: {}", typed[b]);
+        assert!((built_in[b] - 1.08 * PANEL_10_MAT.alpha[b]).abs() < 1e-9, "band {b}: {}", built_in[b]);
+    }
+    assert_eq!(rows.iter().filter(|(n, _)| n == "Report").count(), 1);
+
+    // The same room with the type not assigned: no such row, and a different reverberation time.
+    let mut plain = lay.clone();
+    plain.objects.iter_mut().for_each(|o| o.panel_type = None);
+    let (plain_rows, _) = Scene::new(&plain).absorption();
+    assert!(plain_rows.iter().all(|(n, _)| n != "Report"));
+    let (e_typed, e_plain) = (Scene::new(&lay).eyring(), Scene::new(&plain).eyring());
+    assert!(e_typed[0] < e_plain[0], "more absorption at 125 Hz: {} vs {}", e_typed[0], e_plain[0]);
+
+    // A type named like a row that is already there keeps a row of its own.
+    let mut clash = lay.clone();
+    clash.panel_types[0].name = "Walls".into();
+    let (clash_rows, _) = Scene::new(&clash).absorption();
+    let walls = |r: &[(String, Bands)]| r.iter().find(|(n, _)| n == "Walls").map(|(_, a)| *a);
+    assert_eq!(walls(&clash_rows), walls(&rows));
+    assert_eq!(clash_rows.iter().find(|(n, _)| n == "Walls (panel type)").map(|(_, a)| *a), Some(typed));
+    assert_eq!(Scene::new(&clash).eyring(), e_typed);
+}
+
+#[test]
+fn a_typed_panel_changes_the_ray_trace_and_the_reflection_off_it() {
+    let opts = SimOptions { rays: 1500, seed: 3 };
+    let run = |lay: &Layout| simulate(lay, &opts, &AtomicBool::new(false)).unwrap();
+    // A panel at each side-wall first reflection.
+    let mut plain = layout_with(vec![], vec![]);
+    for _ in 0..2 {
+        let p = plain.new_object(ObjectKind::Panel5);
+        plain.objects.push(p);
+    }
+    // A type that reflects nearly everything.
+    let mut typed = plain.clone();
+    typed.panel_types = vec![PanelType::new(4, "Hard board", [0.02; NB])];
+    typed.objects.iter_mut().for_each(|o| o.panel_type = Some(4));
+    let (a_plain, a_typed) = (run(&plain), run(&typed));
+    assert!(a_typed.rt60[3] > a_plain.rt60[3], "1 kHz: {} vs {}", a_typed.rt60[3], a_plain.rt60[3]);
+    assert!(a_typed.absorption.iter().any(|(n, _)| n == "Hard board"));
+
+    // The bounce off the panel: louder by the difference in what is reflected, and described by
+    // the type's name.
+    let off_panel = |a: &crate::acoustics::Acoustics| {
+        a.speakers
+            .iter()
+            .flat_map(|s| &s.reflections)
+            .find(|r| matches!(r.surface, Surface::Object { index: 0, top: false }))
+            .cloned()
+            .expect("a reflection off the first panel")
+    };
+    let (r_plain, r_typed) = (off_panel(&a_plain), off_panel(&a_typed));
+    let mat = crate::treatment::PANEL_5_MAT;
+    for b in 0..NB {
+        let want = 10.0 * ((1.0 - 0.02) / (1.0 - mat.alpha[b])).log10();
+        let got = r_typed.level_db[b] - r_plain.level_db[b];
+        assert!((got - want).abs() < 1e-6, "band {b}: {got} vs {want}");
+    }
+    assert_eq!(r_typed.material, mat.name);
+    assert_eq!(describe_surface(&typed, &r_typed), "side of the Hard board");
+    assert_eq!(describe_surface(&plain, &r_plain), format!("side of the {}", ObjectKind::Panel5.name().to_lowercase()));
+
+    // Whether the wall bounce behind it counts as treated does not depend on the type.
+    let treated = |lay: &Layout| analyze(lay).reflections.iter().map(|r| r.treated).collect::<Vec<_>>();
+    assert_eq!(treated(&typed), treated(&plain));
+    assert!(treated(&typed).iter().any(|t| *t));
+}
+
+#[test]
+fn a_typed_panel_damps_the_modes_as_its_bass_curve_says() {
+    let types = [report_type(1)];
+    let (plain, typed) = (left_wall_panel(None), left_wall_panel(Some(1)));
+    let model = |objects: &[RoomObject], types: &[PanelType]| {
+        let mut m = ModalModel::new(room(), 300.0, 0.7, crate::SPEED_OF_SOUND);
+        apply_modal_damping_typed(&mut m, objects, types);
+        m
+    };
+    let (bare, built_in, with_type) = (model(&[], &[]), model(&[plain], &types), model(&[typed], &types));
+    // Each mode's added damping is in proportion to the absorption at the mode's frequency:
+    // the type's bass curve in place of the built-in curve, the geometry being the same.
+    let mut checked = 0;
+    for ((m0, m1), m2) in bare.modes.iter().zip(&built_in.modes).zip(&with_type.modes) {
+        let f = m0.omega / (2.0 * PI);
+        let (add_built_in, add_typed) = (m1.delta - m0.delta, m2.delta - m0.delta);
+        if add_built_in < 1e-9 {
+            continue;
+        }
+        let want = add_built_in * types[0].bass_alpha(f) / lf_alpha(&plain, f);
+        assert!((add_typed - want).abs() < 1e-9 * want.max(1.0), "{f:.1} Hz: {add_typed} vs {want}");
+        checked += 1;
+    }
+    assert!(checked > 20, "{checked}");
+    // The type is weaker than the built-in 10 cm panel at 40 Hz and stronger at 200 Hz.
+    assert!(lf_alpha_typed(&typed, &types, 40.0) < lf_alpha(&plain, 40.0));
+    assert!(lf_alpha_typed(&typed, &types, 200.0) > lf_alpha(&plain, 200.0));
+    assert!((lf_alpha_typed(&typed, &types, 40.0) - 0.0576).abs() < 1e-12);
+
+    // Thickness and size do not scale a type's curve, as they do the built-in one.
+    let thick = RoomObject { w: 0.25, d: 1.2, ..typed };
+    for f in [40.0, 63.0, 100.0, 200.0, 400.0] {
+        assert_eq!(lf_alpha_typed(&thick, &types, f), lf_alpha_typed(&typed, &types, f));
+        assert_eq!(lf_alpha_typed(&thick, &types, f), types[0].bass_alpha(f));
+        assert!(lf_alpha(&thick, f) > lf_alpha(&plain, f));
+        // No type, a missing type, a type that is not valid: the built-in curve.
+        assert_eq!(lf_alpha_typed(&plain, &types, f), lf_alpha(&plain, f));
+        assert_eq!(lf_alpha_typed(&typed, &[], f), lf_alpha(&plain, f));
+        let mut broken = report_type(1);
+        broken.alpha[10] = None;
+        assert_eq!(lf_alpha_typed(&typed, &[broken], f), lf_alpha(&plain, f));
+    }
+
+    // The planner's mode list follows: corner soffits of a type that absorbs almost nothing in
+    // the bass leave the lowest mode ringing longer than built-in soffits do.
+    let mut soffits = layout_with(vec![], vec![PanelType::new(2, "Thin", [0.05, 0.3, 0.8, 0.9, 0.9, 0.9])]);
+    for _ in 0..4 {
+        let s = soffits.new_object(ObjectKind::Soffit);
+        soffits.objects.push(s);
+    }
+    let t_built_in = analyze(&soffits).modes[0].t60_s;
+    soffits.objects.iter_mut().for_each(|o| o.panel_type = Some(2));
+    let t_typed = analyze(&soffits).modes[0].t60_s;
+    assert!(t_typed > t_built_in + 0.05, "{t_typed} vs {t_built_in}");
+}
+
+#[test]
+fn an_object_without_a_type_gives_exactly_the_results_it_gave() {
+    let mut plain = layout_with(vec![left_wall_panel(None)], vec![]);
+    for kind in [ObjectKind::Soffit, ObjectKind::Panel15, ObjectKind::Sofa] {
+        let o = plain.new_object(kind);
+        plain.objects.push(o);
+    }
+    // Types that nothing uses, and objects pointing at a type that is not there.
+    let mut unused = plain.clone();
+    unused.panel_types = vec![report_type(1), PanelType::new(2, "Octaves", [0.2, 0.5, 0.8, 0.9, 0.85, 0.8])];
+    let mut dangling = unused.clone();
+    dangling.objects.iter_mut().for_each(|o| o.panel_type = Some(9));
+
+    // Modal damping: the same as through the call that knows no types.
+    let damped = |objects: &[RoomObject], types: Option<&[PanelType]>| {
+        let mut m = ModalModel::new(room(), 300.0, 0.7, crate::SPEED_OF_SOUND);
+        match types {
+            Some(t) => apply_modal_damping_typed(&mut m, objects, t),
+            None => apply_modal_damping(&mut m, objects),
+        }
+        m.modes.iter().map(|m| m.delta.to_bits()).collect::<Vec<_>>()
+    };
+    let reference = damped(&plain.objects, None);
+    assert_eq!(damped(&plain.objects, Some(&unused.panel_types)), reference);
+    assert_eq!(damped(&dangling.objects, Some(&dangling.panel_types)), reference);
+
+    let opts = SimOptions { rays: 1200, seed: 5 };
+    let (a, s) = (analyze(&plain), simulate(&plain, &opts, &AtomicBool::new(false)).unwrap());
+    for other in [&unused, &dangling] {
+        let b = analyze(other);
+        assert_eq!((&b.curve, &b.modes, &b.reflections), (&a.curve, &a.modes, &a.reflections));
+        assert_eq!(b.scores.rough_db.to_bits(), a.scores.rough_db.to_bits());
+        assert_eq!(simulate(other, &opts, &AtomicBool::new(false)).unwrap(), s);
+        assert_eq!(Scene::new(other).absorption(), Scene::new(&plain).absorption());
+    }
+}
+
+#[test]
+fn ids_stay_in_range() {
+    // A type whose id is out of range is dropped on load, and its objects go back to built-in.
+    let big = PANEL_TYPE_MAX_ID + 1;
+    let mut lay = layout_with(
+        vec![left_wall_panel(Some(u32::MAX)), left_wall_panel(Some(big)), left_wall_panel(Some(PANEL_TYPE_MAX_ID))],
+        vec![report_type(u32::MAX), report_type(big), report_type(PANEL_TYPE_MAX_ID)],
+    );
+    lay.sanitize_panel_types();
+    assert_eq!(lay.panel_types.iter().map(|t| t.id).collect::<Vec<_>>(), [PANEL_TYPE_MAX_ID]);
+    assert_eq!(lay.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [None, None, Some(PANEL_TYPE_MAX_ID)]);
+
+    // With the highest id taken, a new type gets the lowest free one.
+    assert_eq!(lay.add_panel_type(""), 1);
+    assert_eq!(lay.duplicate_panel_type(PANEL_TYPE_MAX_ID), Some(2));
+    assert!(lay.panel_types.iter().all(PanelType::is_valid));
+    // Even before the types are made safe, adding one does not overflow.
+    let mut raw = layout_with(vec![], vec![report_type(u32::MAX)]);
+    assert_eq!(raw.add_panel_type(""), 1);
+}

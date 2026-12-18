@@ -3,6 +3,7 @@
 //! Morse & Ingard position-dependent modal bass damping, and wall-reflection coverage.
 
 use crate::acoustics::Material;
+use crate::panel_type::{panel_type_of, PanelType};
 use crate::planner::{ObjectKind, RoomObject, Wall};
 use crate::room::{ModalModel, Point3, RoomDims, SlopeWall};
 use std::f64::consts::PI;
@@ -45,6 +46,15 @@ pub const fn material_for(kind: ObjectKind) -> Option<&'static Material> {
         ObjectKind::Panel15 => Some(&PANEL_15_MAT),
         _ => None,
     }
+}
+
+/// Octave-band material of the treatment object `o`: its panel type's absorption if it has one
+/// of `types` ([`panel_type_of`]), with the name and scattering of the built-in material of its
+/// kind; else that built-in material. `None` for non-treatment objects.
+pub fn material_of(o: &RoomObject, types: &[PanelType]) -> Option<Material> {
+    let built_in = *material_for(o.kind)?;
+    let typed = panel_type_of(types, o).and_then(PanelType::octave_alpha);
+    Some(typed.map_or(built_in, |alpha| Material { alpha, ..built_in }))
 }
 
 /// Highest a treatment piece can reach under a ceiling `max_h`, m: 2 cm under it.
@@ -192,6 +202,20 @@ pub fn lf_alpha(o: &RoomObject, f_hz: f64) -> f64 {
     (a_max * r / (1.0 + r)).clamp(0.0, 0.99)
 }
 
+/// Low-frequency absorption coefficient `α(f)` of the treatment object `o`: from its panel type
+/// if it has one of `types` ([`PanelType::bass_alpha`], whatever its size), else [`lf_alpha`].
+pub fn lf_alpha_typed(o: &RoomObject, types: &[PanelType], f_hz: f64) -> f64 {
+    match panel_type_of(types, o) {
+        Some(t) => t.bass_alpha(f_hz),
+        None => lf_alpha(o, f_hz),
+    }
+}
+
+/// [`apply_modal_damping_typed`] with every treatment piece at the built-in values of its kind.
+pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
+    apply_modal_damping_typed(model, objects, &[]);
+}
+
 /// Apply Morse & Ingard first-order modal perturbation damping from every active acoustic
 /// treatment component in `objects` directly onto `model`'s room modes.
 ///
@@ -203,14 +227,17 @@ pub fn lf_alpha(o: &RoomObject, f_hz: f64) -> f64 {
 /// Doors and windows on a wall, and a bay's glass panes, count the same way, with their
 /// absorption above the wall they replace ([`crate::openings::opening_lf_alpha`]): little for a
 /// closed door, a lot for an open one, some for single glazing.
-pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
+///
+/// A treatment piece with one of the panel types `types` absorbs as that type says
+/// ([`lf_alpha_typed`]).
+pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject], types: &[PanelType]) {
     let room = model.room;
     enum Absorber<'a> {
         Object(&'a RoomObject),
         Bay(crate::room::Bay),
     }
     // Every absorber as (exposed area, four sample points, the object or bay glass).
-    let absorbers: Vec<(f64, [Point3; 4], Absorber<'_>)> = objects
+    let absorbers: Vec<(f64, [Point3; 4], Absorber<'_>, Option<&PanelType>)> = objects
         .iter()
         .filter(|o| !o.disabled)
         .filter_map(|o| {
@@ -220,7 +247,7 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
             let at = |i: usize, t: f64| lo[i] + t * (hi[i] - lo[i]);
             let samples = [(0.25, 0.25, 0.25), (0.75, 0.75, 0.25), (0.25, 0.75, 0.75), (0.75, 0.25, 0.75)]
                 .map(|(u, v, w)| Point3::new(at(0, u), at(1, v), at(2, w)));
-            Some((exposed_and_covered_areas(room, lo, hi).0, samples, Absorber::Object(o)))
+            Some((exposed_and_covered_areas(room, lo, hi).0, samples, Absorber::Object(o), panel_type_of(types, o)))
         })
         // Every bay's glass panes, each sampled at four points 2 cm into the room.
         .chain(room.wall_segments().into_iter().filter(|s| s.bay).filter_map(|s| {
@@ -235,6 +262,7 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
                 s.len() * (z1 - z0),
                 [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)],
                 Absorber::Bay(b),
+                None,
             ))
         }))
         .collect();
@@ -247,7 +275,7 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
     let mut shapes = vec![0.0; n_modes];
     let mut delta_add = vec![0.0; n_modes];
 
-    for (s_eff, samples, abs) in absorbers {
+    for (s_eff, samples, abs, panel_type) in absorbers {
         if s_eff <= 1e-4 {
             continue;
         }
@@ -265,6 +293,7 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
             }
             let f_m = m.omega / (2.0 * PI);
             let alpha = match abs {
+                Absorber::Object(_) if panel_type.is_some() => panel_type.map_or(0.0, |t| t.bass_alpha(f_m)),
                 Absorber::Object(o) if o.kind.is_treatment() => lf_alpha(o, f_m),
                 Absorber::Object(o) => crate::openings::opening_lf_alpha(o, f_m),
                 Absorber::Bay(b) => crate::openings::bay_lf_alpha(&b, f_m),

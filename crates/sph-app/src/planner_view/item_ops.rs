@@ -327,7 +327,12 @@ pub(super) fn cancel_auto_place(ctrl: &Rc<RefCell<Controller>>) {
 pub(super) fn reset_room(ctrl: &Rc<RefCell<Controller>>) {
     let mut did_reset = false;
     commit_edit(ctrl, None, |c| {
-        let fresh = Layout { bass_shelf_db: c.layout.bass_shelf_db, ..Layout::default() };
+        // The panel types are kept: they are typed in by hand and no part of the room.
+        let fresh = Layout {
+            bass_shelf_db: c.layout.bass_shelf_db,
+            panel_types: c.layout.panel_types.clone(),
+            ..Layout::default()
+        };
         if c.layout == fresh {
             return false;
         }

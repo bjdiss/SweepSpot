@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::channels::Role;
+use crate::panel_type::PanelType;
 use crate::preference::TargetCurve;
 use crate::room::{Ceiling, ModalModel, Point3, RoomDims};
 use crate::score::{bass_target_roughness, ramp, EqPlan};
@@ -305,19 +306,34 @@ pub(super) fn layout_points(room: RoomDims, layout: &Layout) -> ([Point3; 5], us
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, PartialEq)]
-struct KernelCacheKey {
+pub(super) struct KernelCacheKey {
     room: RoomDims,
     rt60_bits: u64,
     damping_objects: Vec<RoomObject>,
+    /// The values of each panel type those objects use, in the order they first use it.
+    panel_types: Vec<(u32, PanelAlpha)>,
 }
 
-fn kernel_cache_key(room: RoomDims, rt60_s: f64, objects: &[RoomObject]) -> KernelCacheKey {
-    let damping_objects = objects
+type PanelAlpha = [Option<f64>; crate::panel_type::PANEL_TYPE_POINTS];
+
+pub(super) fn kernel_cache_key(
+    room: RoomDims,
+    rt60_s: f64,
+    objects: &[RoomObject],
+    types: &[PanelType],
+) -> KernelCacheKey {
+    let damping_objects: Vec<RoomObject> = objects
         .iter()
         .filter(|o| !o.disabled && (o.kind.is_treatment() || matches!(o.kind, ObjectKind::Door | ObjectKind::Window)))
         .cloned()
         .collect();
-    KernelCacheKey { room: safe_room(room), rt60_bits: safe_rt60(rt60_s).to_bits(), damping_objects }
+    let mut panel_types: Vec<(u32, PanelAlpha)> = Vec::new();
+    for t in damping_objects.iter().filter_map(|o| crate::panel_type::panel_type_of(types, o)) {
+        if !panel_types.iter().any(|(id, _)| *id == t.id) {
+            panel_types.push((t.id, t.alpha));
+        }
+    }
+    KernelCacheKey { room: safe_room(room), rt60_bits: safe_rt60(rt60_s).to_bits(), damping_objects, panel_types }
 }
 
 /// Precomputed modal kernel for a room and RT60 on [`BassGrid`].
@@ -336,7 +352,7 @@ impl RoomKernel {
         type Entry = (KernelCacheKey, Arc<RoomKernel>);
         static CACHE: OnceLock<Mutex<Vec<Entry>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
-        let key = kernel_cache_key(room, layout.rt60_s, &layout.objects);
+        let key = kernel_cache_key(room, layout.rt60_s, &layout.objects, &layout.panel_types);
         if let Ok(mut guard) = cache.lock() {
             if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
                 let entry = guard.remove(pos);
@@ -345,7 +361,7 @@ impl RoomKernel {
                 return hit;
             }
         }
-        let built = Arc::new(Self::new_with_objects(room, layout.rt60_s, &layout.objects, grid));
+        let built = Arc::new(Self::new_with_types(room, layout.rt60_s, &layout.objects, &layout.panel_types, grid));
         if let Ok(mut guard) = cache.lock() {
             if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
                 guard.remove(pos);
@@ -357,11 +373,23 @@ impl RoomKernel {
         built
     }
 
+    /// [`Self::new_with_types`] with every treatment piece at the built-in values of its kind.
+    #[cfg(test)]
     pub(super) fn new_with_objects(room: RoomDims, rt60_s: f64, objects: &[RoomObject], grid: &BassGrid) -> Self {
+        Self::new_with_types(room, rt60_s, objects, &[], grid)
+    }
+
+    pub(super) fn new_with_types(
+        room: RoomDims,
+        rt60_s: f64,
+        objects: &[RoomObject],
+        types: &[PanelType],
+        grid: &BassGrid,
+    ) -> Self {
         let room = safe_room(room);
         let rt60 = safe_rt60(rt60_s);
         let mut model = ModalModel::new(room, MODAL_MAX_HZ, rt60, SPEED_OF_SOUND);
-        crate::treatment::apply_modal_damping(&mut model, objects);
+        crate::treatment::apply_modal_damping_typed(&mut model, objects, types);
         let n_modes = model.modes.len();
         let nx_count = model.ix_count();
         let ny_count = model.iy_count();

@@ -46,6 +46,7 @@ pub use trace::simulate;
 use trace::trace;
 use trace::{db, dir_mean};
 
+use crate::panel_type::PanelType;
 use crate::planner::{Liveliness, ObjectKind, RoomObject, Tip, Wall};
 use crate::room::{FloorBlockers, Point3, RoomDims};
 
@@ -204,6 +205,16 @@ pub fn object_material(kind: ObjectKind) -> Option<&'static Material> {
     }
 }
 
+/// The material of the object `o` in a layout with the panel types `types`: as
+/// [`object_material`], but a treatment piece with a panel type absorbs as the type says
+/// ([`crate::treatment::material_of`]). Its name stays that of its kind.
+pub fn object_material_typed(o: &RoomObject, types: &[PanelType]) -> Option<Material> {
+    if o.kind.is_treatment() {
+        return crate::treatment::material_of(o, types);
+    }
+    object_material(o.kind).copied()
+}
+
 /// Equivalent absorption per m³ of room volume of what the plan doesn't draw (curtains away
 /// from a drawn window, shelves, cushions, people…) for each *Room sound* setting, m²/m³.
 pub const fn furnishings_per_m3(l: Liveliness) -> Bands {
@@ -242,9 +253,15 @@ pub(super) fn furnishings_per_m3_for_rt60(rt60_s: f64) -> Bands {
 
 /// What one piece of furniture, rug, or acoustic treatment adds to the room's sound absorption in
 /// `room`, m² per band (equivalent open-window area, net of any floor or wall it covers); `None`
-/// for a door or window.
+/// for a door or window. A treatment piece counts at the built-in values of its kind.
 pub fn object_absorption_in(room: RoomDims, o: &RoomObject) -> Option<Bands> {
-    let mat = object_material(o.kind)?;
+    object_absorption_typed(room, o, &[])
+}
+
+/// [`object_absorption_in`] in a layout with the panel types `types`: a treatment piece with a
+/// panel type counts at the type's values.
+pub fn object_absorption_typed(room: RoomDims, o: &RoomObject, types: &[PanelType]) -> Option<Bands> {
+    let mat = object_material_typed(o, types)?;
     if o.kind.is_treatment() {
         let (lo, hi) = crate::treatment::treatment_box(room, o);
         let (exposed, covered_wall) = crate::treatment::exposed_and_covered_areas(room, lo, hi);
@@ -332,8 +349,10 @@ pub enum Surface {
 pub(super) struct Obstacle {
     pub(super) lo: V3,
     pub(super) hi: V3,
-    pub(super) mat: &'static Material,
+    pub(super) mat: Material,
     object: usize,
+    /// Its panel type, if it has one: the position of the type's name in `Scene::type_names`.
+    pub(super) type_name: Option<usize>,
 }
 
 impl Obstacle {
@@ -537,7 +556,8 @@ pub struct EarlyReflection {
     /// Index into `Layout::speakers`.
     pub speaker: usize,
     pub surface: Surface,
-    /// What it bounced off: "Walls", "Rug", "Desk"…
+    /// What it bounced off: "Walls", "Rug", "Desk"… A treatment piece keeps the name of its kind
+    /// when it has a panel type ([`describe_surface`] gives the type's name).
     pub material: &'static str,
     /// Where it bounced, m.
     pub point: Point3,

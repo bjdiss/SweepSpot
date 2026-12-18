@@ -211,7 +211,7 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
         "Disabled: ignored by Auto-place, heatmaps, modal bass and 3D acoustics. Toggle back on anytime to compare."
             .to_string()
     } else if o.kind.is_treatment() {
-        bass_panel::treatment_selection_note(layout.room, &o)
+        bass_panel::treatment_note(layout, &o)
     } else {
         match o.kind {
                 ObjectKind::Rug => {
@@ -268,7 +268,7 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
             format!("\n{text}")
         }
     } else {
-        acoustics::object_absorption_in(layout.room, &o)
+        acoustics::object_absorption_typed(layout.room, &o, &layout.panel_types)
             .map(|a| 0.5 * (a[2] + a[3]))
             .filter(|a| *a > 0.05)
             .map(|a| {

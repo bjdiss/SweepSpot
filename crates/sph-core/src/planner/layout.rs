@@ -81,6 +81,7 @@ impl Layout {
             rt60_s: 0.4,
             objects: Vec::new(),
             panels: Vec::new(),
+            panel_types: Vec::new(),
         };
         layout.clamp_into_room();
         layout
@@ -424,6 +425,7 @@ impl Layout {
         for o in &mut self.objects {
             *o = o.clamped(room);
         }
+        self.sanitize_panel_types();
         let segs = room.wall_segments();
         self.panels.retain_mut(|p| {
             let side = match p.wall {
