@@ -12,7 +12,7 @@ export struct PlannerItem {
     // 0 seat (listener + mic), 1 main speaker (L, R, C, surrounds, full range), 2 subwoofer,
     // 3 furniture (bed, desk, cabinet, sofa), 4 rug, 5 door, 6 soffit bass trap,
     // 7 acoustic wall panel (5/10/15 cm), 8 window. Objects (3..8) are drawn under everything else;
-    // their x, y is their centre.
+    // their x, y is their centre. A panel under the ceiling is kind 7 with `ceiling` set.
     kind: int,
     // Short label drawn on the icon: "L", "R", "C", "Sub", "SL"… (seat: "").
     label: string,
@@ -40,6 +40,9 @@ export struct PlannerItem {
     // is mounted, flush on its wall), m. 0 for the rest.
     gap-x: float,
     gap-y: float,
+    // A 5/10/15 cm panel under the ceiling: width and depth are its face seen from below. It is
+    // drawn above everything else and may lie over other items.
+    ceiling: bool,
     // Objects only: temporarily disabled (greyed out; ignored by Auto-place, maps & acoustics).
     disabled: bool,
     // Doors only: standing open (drawn swung into the room) instead of closed.
@@ -138,12 +141,17 @@ export struct PlannerMarker {
     // 0 first-reflection point on a wall (clickable: puts an absorbing panel there or takes it
     // away), 1 best spot on the current map, 2 suggested next spot for the selected item
     // (clickable: moves it there), 3 floor reflection point (shown when there is a rug), 4
-    // first-reflection point on a bay window's angled pane (not clickable: no panel goes there).
+    // first-reflection point on a bay window's angled pane (not clickable: no panel goes there),
+    // 5 reflection off furniture, 6 first-reflection point on the ceiling (clickable: puts a
+    // ceiling panel there or takes away the one covering it).
     kind: int,
     label: string,
     color: color,
-    // Kinds 0 and 3: a panel / the rug covers it.
+    // Kinds 0, 3 and 6: a panel / the rug / a ceiling panel covers it.
     treated: bool,
+    // Kind 6: distance to the nearest wall, floor or furniture reflection marker, m; negative
+    // with none. It is drawn beside one it would hide.
+    neighbour: float,
 }
 
 // A part score (0..100) in the score panel.
@@ -259,6 +267,25 @@ export struct PlannerPanelTypePoint {
     required: bool,
 }
 
+// The card for a selection of two or more ceiling panels and nothing else.
+export struct PlannerCeilingGroup {
+    // How many are selected (0: there is no such selection), and the item index of the first.
+    count: int,
+    first-item: int,
+    // Changes with the selection: says which panels a value typed in a field was typed for.
+    tag: int,
+    all-disabled: bool,
+    // The value all of them share (as their own cards show it), or "mixed".
+    thickness-text: string,
+    air-gap-text: string,
+    // Index into `Planner.panel-type-choices`; -1 when they differ.
+    panel-type-index: int,
+    // What the Arrange as grid pop-up starts with.
+    grid-rows: int,
+    grid-spacing-text: string,
+    grid-along-length: bool,
+}
+
 // One selected item's editable properties card in the docked Properties side panel.
 export struct PlannerSelectedCard {
     item-index: int,
@@ -306,13 +333,18 @@ export struct PlannerSelectedCard {
     toe-text: string,
     toe-label: string,
     height-text: string,
+    // A 5/10/15 cm panel, on a wall or under the ceiling (then `is-ceiling-panel` too).
     is-wall-panel: bool,
+    is-ceiling-panel: bool,
     panel-thickness-index: int,
+    // Ceiling panels: the thickness as a small length ("2.5 cm", "1″").
+    thickness-text: string,
     // Wall panels: the bottom edge above the floor (current units) and a "Top at …" line.
     panel-bottom-text: string,
     panel-top-text: string,
     // Wall panels: the air gap behind the panel (current units), whether the panel is on a wall
-    // so that it can have one, and a short note shown next to the field.
+    // so that it can have one, and a short note shown next to the field. Ceiling panels: the air
+    // gap above the panel, and "Underside at …" as the note.
     air-gap-text: string,
     air-gap-enabled: bool,
     air-gap-note: string,
@@ -444,6 +476,7 @@ export global Planner {
     in property <[string]> object-labels;
     in property <[string]> object-sizes;
     in property <string> seat-pitch-text: "55 cm"; // distance between neighbouring seats
+    in property <string> ceiling-panel-size: "60 cm × 120 cm"; // face of a new ceiling panel
 
     // ---- Things on the plan ----
     in property <[PlannerItem]> items;
@@ -495,6 +528,12 @@ export global Planner {
     in property <[PlannerPanelTypePoint]> panel-type-points;
     // "Octave bands as calculated: 125 Hz 0.68 · 250 Hz 0.99 · …"
     in property <string> panel-type-summary;
+    // ---- Ceiling panels ----
+    // The layout has a ceiling panel.
+    in property <bool> has-ceiling-panels: false;
+    in property <PlannerCeilingGroup> ceiling-group;
+    // The Arrange as grid pop-up is shown.
+    in-out property <bool> grid-popup-open: false;
     // Card for the selected item: "Left speaker", "0.62 m from front wall · 0.85 m from left
     // wall", "Boundary dip ≈ 138 Hz". Empty when nothing is selected.
     in property <string> selected-title;
@@ -697,7 +736,16 @@ export global Planner {
     callback item-panel-thickness-chosen(int, int); // (item_idx, 0 = 5cm/2", 1 = 10cm/4", 2 = 15cm/6")
     callback item-panel-bottom-entered(int, string); // a wall panel's bottom edge above the floor (current units)
     callback item-panel-centre-on-ear(int); // centre a wall panel on the seat's ear height
-    callback item-air-gap-entered(int, string); // the air gap behind a wall panel (current units)
+    callback item-air-gap-entered(int, string); // the air gap behind a wall panel or above a ceiling panel (current units)
+    callback item-thickness-entered(int, string); // a ceiling panel's thickness (a small length: "1 in", "2.5 cm", "25 mm")
+    callback group-thickness-entered(int, string); // the thickness of every selected ceiling panel
+    callback group-air-gap-entered(int, string); // the air gap above every selected ceiling panel
+    callback group-panel-type-chosen(int); // every selected ceiling panel's type (index into panel-type-choices)
+    callback select-ceiling-panels(); // select every ceiling panel and nothing else
+    // Lay the selected ceiling panels out as a grid: (rows and spacing as typed, long side along
+    // the room's length, centred on the listening area instead of where they are). Returns ""
+    // when done, else a note saying why nothing changed.
+    callback arrange-grid(string, string, bool, bool) -> string;
     callback item-panel-type-chosen(int, int); // (item_idx, index into panel-type-choices; 0 = built-in)
     callback item-panel-type-edit(int); // open the panel-type editor on that item's type
     callback panel-type-picked(int); // show the panel type with this id in the editor
@@ -743,6 +791,10 @@ export global Planner {
     callback bass-shelf-changed(int); // preference curve bass shelf changed (0..=10 dB)
     callback add-item(int); // 0 main speaker (Rust picks the role: L, R, C, …), 1 subwoofer
     callback add-object(int); // 0 bed, 1 desk, 2 cabinet, 3 door, 4 rug, 5 sofa, 6 soffit, 7 5cm, 8 10cm, 9 15cm, 10 window
+    callback add-ceiling-panel(); // a 10 cm panel under the ceiling, between the main speakers and the seat
+    // The floor object (item index, -1 for none) under the point x, y (metres), within the given
+    // distance of its edge: what a click on an already selected ceiling panel reaches.
+    callback floor-item-under(float, float, float) -> int;
     callback bass-view-changed(int); // 0 Sum, 1 All overlay, >= 2 solo component (mode - 2)
     callback seat-weight-preset-picked(int); // 0 Equal, 1 Center 50%/40%, 2 Center 60%/50%
     callback seat-weight-entered(int, string); // (canonical seat_index, typed percent)

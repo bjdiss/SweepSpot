@@ -1,0 +1,293 @@
+// Several ceiling panels at once: the card the Properties panel shows for a selection of two or
+// more ceiling panels, and the Arrange as grid pop-up.
+
+import { Theme, Segmented, GhostButton, PrimaryButton, Card } from "widgets.slint";
+import { Planner, PlannerCeilingGroup } from "planner_api.slint";
+import { PropField, PropChip } from "planner_item_card_parts.slint";
+import { PanelTypeChooser } from "planner_panel_types.slint";
+
+// What the selected ceiling panels share, edited for all of them at once.
+export component CeilingGroupCard inherits Rectangle {
+    property <PlannerCeilingGroup> g: Planner.ceiling-group;
+
+    height: col.preferred-height;
+    border-radius: 9px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.green.with-alpha(Theme.dark ? 0.45 : 0.40);
+
+    col := VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        VerticalLayout {
+            spacing: 1px;
+            Text {
+                text: root.g.count + " ceiling panels" + (root.g.all-disabled ? " (disabled)" : "");
+                font-size: 12.5px;
+                font-weight: 700;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: "A change here goes to all of them";
+                font-size: 9.5px;
+                color: Theme.faint;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 5px;
+            PropField {
+                width: (parent.width - parent.spacing) / 2;
+                label: "THICKNESS";
+                unit: "";
+                tip: Planner.imperial
+                    ? "Thickness of every selected panel, 0.8″ to 11.8″ (Enter to apply; a number alone is inches; 1/8 in, 2.5 cm or 25 mm work too)"
+                    : "Thickness of every selected panel, 2 to 30 cm (Enter to apply; a number alone is centimetres; 25 mm or 1 in work too)";
+                value: root.g.thickness-text;
+                tag: root.g.tag;
+                commit => { Planner.group-thickness-entered(self.edit-tag, self.text); }
+            }
+            PropField {
+                width: (parent.width - parent.spacing) / 2;
+                label: "AIR GAP";
+                unit: "";
+                tip: Planner.imperial
+                    ? "Air space between every selected panel and the ceiling above it (Enter to apply; a number alone is inches; 1/8 in or 10 cm work too)"
+                    : "Air space between every selected panel and the ceiling above it (Enter to apply; a number alone is centimetres; 25 mm or 4 in work too)";
+                value: root.g.air-gap-text;
+                tag: root.g.tag;
+                commit => { Planner.group-air-gap-entered(self.edit-tag, self.text); }
+            }
+        }
+
+        PanelTypeChooser {
+            group: true;
+            item-index: root.g.first-item;
+            type-index: root.g.panel-type-index;
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                height: 24px;
+                label: root.g.all-disabled ? "Enable" : "Disable";
+                tip: root.g.all-disabled
+                    ? "Count the selected panels again in every calculation (Hotkey: D)"
+                    : "Leave the selected panels out of every calculation without deleting them (Hotkey: D)";
+                clicked => { Planner.toggle-disable-selected(); }
+            }
+            PropChip {
+                // The longest label of the three.
+                horizontal-stretch: 2;
+                preferred-width: 0px;
+                height: 24px;
+                label: "Arrange as grid…";
+                tip: "Give the selected panels one size and lay them out in even rows";
+                clicked => { Planner.grid-popup-open = true; }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                height: 24px;
+                label: "Remove";
+                tip: "Remove the selected panels from the room (Hotkey: Del)";
+                clicked => { Planner.remove-selected(); }
+            }
+        }
+    }
+}
+
+// Arrange as grid, drawn over the Room planner.
+export component CeilingGridPopup inherits Rectangle {
+    callback close();
+
+    property <PlannerCeilingGroup> g: Planner.ceiling-group;
+    property <string> rows-text;
+    property <string> spacing-text;
+    property <int> long-side;
+    property <int> centre-on;
+    property <string> note;
+
+    background: Theme.window.with-alpha(Theme.dark ? 0.62 : 0.45);
+
+    init => {
+        self.rows-text = "" + self.g.grid-rows;
+        self.spacing-text = self.g.grid-spacing-text;
+        self.long-side = self.g.grid-along-length ? 0 : 1;
+        keys.focus();
+    }
+
+    // Apply after a moment: a value still being typed is taken first, when its field loses
+    // the focus.
+    function apply() {
+        keys.focus();
+        apply-timer.running = true;
+    }
+
+    apply-timer := Timer {
+        interval: 40ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.note = Planner.arrange-grid(root.rows-text, root.spacing-text, root.long-side == 0, root.centre-on == 1);
+            if (root.note == "") {
+                root.close();
+            }
+        }
+    }
+
+    TouchArea {
+        clicked => { root.close(); }
+        scroll-event(ev) => { return accept; }
+    }
+
+    Card {
+        width: Math.min(380px, parent.width - 48px);
+        height: body.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.dark ? #00000080 : #0f172a2e;
+
+        // Absorb clicks on card interior; a click there also ends the edit of a field.
+        TouchArea {
+            clicked => { keys.focus(); }
+            scroll-event(ev) => { return accept; }
+        }
+
+        keys := FocusScope {
+            width: 0px;
+            height: 0px;
+            key-pressed(ev) => {
+                if (ev.text == Key.Escape) {
+                    root.close();
+                    return accept;
+                }
+                if (ev.text == Key.Return) {
+                    root.apply();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        body := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Arrange as grid";
+                    font-size: 16px;
+                    font-weight: 750;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.g.count + " ceiling panels, each the size of the first one selected, in rows across the room's width";
+                    font-size: 10.5px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                PropField {
+                    width: (parent.width - parent.spacing) / 2;
+                    label: "ROWS";
+                    unit: "";
+                    tip: "How many rows; the panels in a row follow from the count. A last row that is not full is centred";
+                    value: root.rows-text;
+                    commit => { root.rows-text = self.text; }
+                    done => { keys.focus(); }
+                }
+                PropField {
+                    width: (parent.width - parent.spacing) / 2;
+                    label: "SPACING";
+                    unit: "";
+                    tip: Planner.imperial
+                        ? "Space between neighbouring panels; 0 puts them edge to edge (a number alone is inches)"
+                        : "Space between neighbouring panels; 0 puts them edge to edge (a number alone is centimetres)";
+                    value: root.spacing-text;
+                    commit => { root.spacing-text = self.text; }
+                    done => { keys.focus(); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "LONG SIDE";
+                    font-size: 9px;
+                    font-weight: 700;
+                    letter-spacing: 0.3px;
+                    color: Theme.faint;
+                }
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    height: 24px;
+                    items: ["Along room length", "Along room width"];
+                    tips: [
+                        "Every panel's long side runs front to back",
+                        "Every panel's long side runs left to right"
+                    ];
+                    current: root.long-side;
+                    changed(i) => { root.long-side = i; }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "CENTRE ON";
+                    font-size: 9px;
+                    font-weight: 700;
+                    letter-spacing: 0.3px;
+                    color: Theme.faint;
+                }
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    height: 24px;
+                    items: ["Where they are now", "Listening area"];
+                    tips: [
+                        "The middle of the grid goes where the middle of the selected panels is now",
+                        "The middle of the grid goes halfway between the main speakers and the seat, where a new ceiling panel is put"
+                    ];
+                    current: root.centre-on;
+                    changed(i) => { root.centre-on = i; }
+                }
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                font-size: 10.5px;
+                color: Theme.amber;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                GhostButton {
+                    text: "Cancel";
+                    tint: Theme.muted;
+                    clicked => { root.close(); }
+                }
+                PrimaryButton {
+                    text: "Apply";
+                    tip: "Lay the panels out; where the grid would leave the room it is moved the least distance that makes it fit";
+                    clicked => { root.apply(); }
+                }
+            }
+        }
+    }
+}

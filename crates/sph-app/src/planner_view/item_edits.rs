@@ -1,5 +1,5 @@
 //! Pure per-item layout mutation helpers (position, centering, rotation, pinning, kind, heights,
-//! how high a wall panel hangs, the air gap behind it).
+//! how high a wall panel hangs, the air gap behind it or above a ceiling panel).
 
 use super::{apply_item_move, object_index, parse_len, Controller, WALL_MARGIN_M};
 use sph_core::mounting::backing_wall;
@@ -15,7 +15,7 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
     let from_front = |text: &str, cur: f64| parse_len(text, cur - my, -my, room.length - my).map(|v| v + my);
     if let Some(k) = object_index(&c.layout, idx) {
         let o = c.layout.objects[k];
-        let min_dim = if o.kind.is_wall_panel() { 0.02 } else { 0.1 };
+        let min_dim = if o.is_wall_panel() { 0.02 } else { 0.1 };
         let parsed = (
             from_left(x, o.x),
             from_front(y, o.y),
@@ -26,11 +26,12 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
         // A wall panel on the right or the back wall keeps the edge on its wall when its size
         // changes and no new place was typed for it, so it stays mounted.
         // With that size unchanged it stays exactly where it is.
-        let wall = if o.kind.is_wall_panel() { backing_wall(room, &o) } else { None };
+        let wall = if o.is_wall_panel() { backing_wall(room, &o) } else { None };
         let same = |text: &str, shown: f64| text.trim() == units::field(shown);
         let nx = if wall == Some(Wall::Right) && same(x, o.x - mx) && nw != o.w { o.x + o.w - nw } else { nx };
         let ny = if wall == Some(Wall::Back) && same(y, o.y - my) && nd != o.d { o.y + o.d - nd } else { ny };
-        let kind = if o.kind.is_wall_panel() { ObjectKind::wall_panel_for_thickness(nw.min(nd)) } else { o.kind };
+        // A wall panel's kind goes by its thinner side; a ceiling panel keeps its kind.
+        let kind = o.kind_for_footprint(nw, nd);
         let next = RoomObject { kind, x: nx, y: ny, w: nw, d: nd, ..o }.clamped(room);
         // A panel hung at a set height whose new size puts it under a lower ceiling hangs lower.
         let next = if (next.w, next.d) != (o.w, o.d) { next.with_bottom_under_ceiling(room) } else { next };
@@ -218,33 +219,20 @@ pub(super) fn panel_z(room: RoomDims, o: &RoomObject) -> (f64, f64) {
     sph_core::mounting::mounting(room, o).panel_z()
 }
 
-/// An air gap as typed, m, before it is brought into its range; `cur` is the one shown now. A
-/// bare number from 1 up is centimetres (inches in imperial): 5 is 5 cm. A smaller one is metres
-/// (feet), as the field shows them.
-pub(super) fn parse_air_gap(text: &str, cur: f64, imperial: bool) -> Option<f64> {
-    let max = sph_core::planner::AIR_GAP_MAX_M;
-    let parse = |t: &str, lo: f64, hi: f64| sph_core::units::parse_field_range_in(t, cur, lo, hi, imperial);
-    let small = if imperial { "in" } else { "cm" };
-    let bare = text.trim();
-    let whole = bare.parse::<f64>().ok().filter(|v| *v >= 1.0);
-    parse(text, 0.0, max)
-        .or_else(|| whole.and_then(|_| parse(&format!("{bare} {small}"), 0.0, max)))
-        // Any other length is still a length: the caller limits it.
-        .or_else(|| parse(text, -100.0, 100.0))
-}
-
 /// The air gap behind a wall panel typed in the Properties panel: from none up to the largest
 /// the room leaves space for ([`sph_core::mounting::air_gap_limit`]). Only a panel on a wall
-/// has one to set.
+/// has one to set, or a ceiling panel, where it is the space between the ceiling and the panel.
+/// A number without a unit is centimetres (inches in imperial), as the field shows them: 5 is
+/// 5 cm, 0.5 is half a centimetre ([`sph_core::units::parse_small`]).
 pub(super) fn apply_air_gap_for_item(c: &mut Controller, idx: usize, text: &str) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
     let o = c.layout.objects[k];
     let room = c.layout.room;
-    if !o.kind.is_wall_panel() || sph_core::mounting::backing_wall(room, &o).is_none() {
+    if !o.is_ceiling_panel() && sph_core::mounting::backing_wall(room, &o).is_none() {
         return false;
     }
     let cur = sph_core::mounting::mounting(room, &o).gap;
-    let Some(typed) = parse_air_gap(text, cur, sph_core::units::imperial()) else { return false };
+    let Some(typed) = units::parse_small(text, cur) else { return false };
     let gap = typed.clamp(0.0, sph_core::mounting::air_gap_limit(room, &o));
     // What the field already shows.
     if (gap - cur).abs() < 1e-9 {
@@ -259,7 +247,7 @@ pub(super) fn apply_air_gap_for_item(c: &mut Controller, idx: usize, text: &str)
 pub(super) fn apply_panel_bottom_for_item(c: &mut Controller, idx: usize, text: &str) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
     let o = c.layout.objects[k];
-    if !o.kind.is_wall_panel() {
+    if !o.is_wall_panel() {
         return false;
     }
     let room = c.layout.room;
@@ -284,7 +272,7 @@ pub(super) fn apply_panel_bottom_for_item(c: &mut Controller, idx: usize, text: 
 pub(super) fn apply_panel_centre_on_ear(c: &mut Controller, idx: usize) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
     let o = c.layout.objects[k];
-    if !o.kind.is_wall_panel() {
+    if !o.is_wall_panel() {
         return false;
     }
     let room = c.layout.room;
@@ -300,9 +288,10 @@ pub(super) fn apply_panel_centre_on_ear(c: &mut Controller, idx: usize) -> bool 
 
 /// The new height of `o` typed as `text` in its height field, or `None` if it does not parse or
 /// is what the field shows ([`super::shown_height`]). A window's height is the top of its glass,
-/// which stays 2 cm under the ceiling, and so does the top of a wall panel.
+/// which stays 2 cm under the ceiling, and so does the top of a wall panel. A ceiling panel has
+/// no height to set.
 pub(super) fn parse_item_height(room: RoomDims, o: &RoomObject, text: &str) -> Option<f64> {
-    if !o.kind.has_height() {
+    if !o.kind.has_height() || o.is_ceiling_panel() {
         return None;
     }
     let (lo, hi) = sph_core::planner::OBJECT_HEIGHT_RANGE_M;
@@ -310,7 +299,7 @@ pub(super) fn parse_item_height(room: RoomDims, o: &RoomObject, text: &str) -> O
     let ceiling = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
     let max_h = if o.kind == ObjectKind::Window {
         ceiling - sph_core::openings::GLASS_CEILING_GAP_M
-    } else if o.kind.is_wall_panel() {
+    } else if o.is_wall_panel() {
         sph_core::treatment::ceiling_limit(ceiling)
     } else {
         ceiling

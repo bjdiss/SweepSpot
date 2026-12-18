@@ -24,6 +24,10 @@ pub const PANEL_10_MAT: Material =
 pub const PANEL_15_MAT: Material =
     Material { name: "15 cm acoustic panel", alpha: [0.72, 0.95, 0.99, 0.99, 0.97, 0.95], scattering: 0.10 };
 
+/// Name of the material of a porous panel that is not 5, 10 or 15 cm thick
+/// ([`material_for_thickness`]).
+pub const OTHER_THICKNESS_NAME: &str = "Acoustic panel, other thickness";
+
 /// Wall-flush tolerance (m): a treatment face within this distance of a wall counts as mounted on it.
 pub(crate) const WALL_FLUSH_M: f64 = 0.035;
 /// Nominal ear-height centre for wall-hung acoustic panels, m.
@@ -35,6 +39,8 @@ pub enum TreatmentZone {
     Corner,
     Wall,
     Freestanding,
+    /// A panel under the ceiling.
+    Ceiling,
 }
 
 /// Octave-band material for a treatment [`ObjectKind`], or `None` for non-treatment objects.
@@ -48,13 +54,92 @@ pub const fn material_for(kind: ObjectKind) -> Option<&'static Material> {
     }
 }
 
+/// The built-in 5/10/15 cm panels: thickness (m), the frequency at which the bass curve
+/// reaches half its top value (Hz), that top value, and the octave-band material.
+const PANEL_POINTS: [(f64, f64, f64, &Material); 3] =
+    [(0.05, 235.0, 0.98, &PANEL_5_MAT), (0.10, 128.0, 0.99, &PANEL_10_MAT), (0.15, 80.0, 0.99, &PANEL_15_MAT)];
+
+/// `(f0, a_max)` of the bass curve of a porous panel `thickness_m` thick: between the built-in
+/// 5, 10 and 15 cm panels, interpolated in log-thickness (`f0` in log-frequency); thinner than
+/// 5 cm or thicker than 15 cm, `f0` in proportion to 1 / thickness from the nearest of them.
+/// The top value is the built-in panels' own, so that the curve passes through them: 0.98 up to
+/// 5 cm, rising to 0.99 at 10 cm, and 0.99 from there.
+fn panel_curve_for_thickness(thickness_m: f64) -> (f64, f64) {
+    let t = thickness_m.max(1e-3);
+    let (first, last) = (PANEL_POINTS[0], PANEL_POINTS[2]);
+    if t <= first.0 {
+        return (first.1 * first.0 / t, first.2);
+    }
+    if t >= last.0 {
+        return (last.1 * last.0 / t, last.2);
+    }
+    let k = if t < PANEL_POINTS[1].0 { 0 } else { 1 };
+    let (a, b) = (PANEL_POINTS[k], PANEL_POINTS[k + 1]);
+    let u = (t / a.0).ln() / (b.0 / a.0).ln();
+    (a.1 * (b.1 / a.1).powf(u), a.2 + u * (b.2 - a.2))
+}
+
+/// Low-frequency absorption coefficient `α(f)` of a porous panel `thickness_m` thick that is
+/// not one of the built-in 5/10/15 cm panels: the built-in curves continued to other
+/// thicknesses, not a measured value.
+pub fn lf_alpha_for_thickness(thickness_m: f64, f_hz: f64) -> f64 {
+    if !f_hz.is_finite() || f_hz <= 0.0 || !thickness_m.is_finite() {
+        return 0.0;
+    }
+    let (f0, a_max) = panel_curve_for_thickness(thickness_m);
+    let r = (f_hz / f0).powi(2);
+    (a_max * r / (1.0 + r)).clamp(0.0, 0.99)
+}
+
+/// Octave-band material of a porous panel `thickness_m` thick that is not one of the built-in
+/// 5/10/15 cm panels: the built-in materials continued to other thicknesses, not a measured
+/// value. Between 5 and 15 cm each band is interpolated in log-thickness; a thinner panel has
+/// the 5 cm bands lowered as its bass curve is lower at the band's centre
+/// ([`lf_alpha_for_thickness`]); a thicker one has the 15 cm bands. The scattering is that of
+/// the nearest built-in panel; the name is [`OTHER_THICKNESS_NAME`], so that these panels get a
+/// row of their own in the absorption list.
+pub fn material_for_thickness(thickness_m: f64) -> Material {
+    let t = if thickness_m.is_finite() { thickness_m.max(1e-3) } else { PANEL_POINTS[1].0 };
+    let nearest = *material_for(ObjectKind::wall_panel_for_thickness(t)).unwrap_or(&PANEL_10_MAT);
+    let (first, last) = (PANEL_POINTS[0], PANEL_POINTS[2]);
+    let alpha = if t <= first.0 {
+        std::array::from_fn(|b| {
+            let fc = crate::acoustics::BANDS_HZ[b];
+            let ratio = lf_alpha_for_thickness(t, fc) / lf_alpha_for_thickness(first.0, fc).max(1e-9);
+            first.3.alpha[b] * ratio.clamp(0.0, 1.0)
+        })
+    } else if t >= last.0 {
+        last.3.alpha
+    } else {
+        let k = if t < PANEL_POINTS[1].0 { 0 } else { 1 };
+        let (a, b) = (PANEL_POINTS[k], PANEL_POINTS[k + 1]);
+        let u = (t / a.0).ln() / (b.0 / a.0).ln();
+        std::array::from_fn(|i| a.3.alpha[i] + u * (b.3.alpha[i] - a.3.alpha[i]))
+    };
+    Material { name: OTHER_THICKNESS_NAME, alpha, ..nearest }
+}
+
 /// Octave-band material of the treatment object `o`: its panel type's absorption if it has one
 /// of `types` ([`panel_type_of`]), with the name and scattering of the built-in material of its
-/// kind; else that built-in material. `None` for non-treatment objects.
+/// kind; else that built-in material. A ceiling panel with a thickness of its own
+/// ([`RoomObject::thickness`]) and no panel type has the material of that thickness
+/// ([`material_for_thickness`]). A ceiling panel's bands are never below the bare ceiling's.
+/// `None` for non-treatment objects.
 pub fn material_of(o: &RoomObject, types: &[PanelType]) -> Option<Material> {
-    let built_in = *material_for(o.kind)?;
+    let built_in = match o.thickness_override() {
+        Some(t) => material_for_thickness(t),
+        None => *material_for(o.kind)?,
+    };
     let typed = panel_type_of(types, o).and_then(PanelType::octave_alpha);
-    Some(typed.map_or(built_in, |alpha| Material { alpha, ..built_in }))
+    let mut mat = typed.map_or(built_in, |alpha| Material { alpha, ..built_in });
+    if o.is_ceiling_panel() {
+        // A panel on the ceiling never absorbs less than the ceiling it covers: the ceiling's own
+        // low-frequency absorption is still there behind a thin panel.
+        for (a, bare) in mat.alpha.iter_mut().zip(crate::acoustics::CEILING.alpha) {
+            *a = a.max(bare);
+        }
+    }
+    Some(mat)
 }
 
 /// Highest a treatment piece can reach under a ceiling `max_h`, m: 2 cm under it.
@@ -92,10 +177,16 @@ pub fn z_bounds(kind: ObjectKind, height_m: f64, bottom: Option<f64>, max_h: f64
     }
 }
 
-/// 3D bounding box `(lo, hi)` of a treatment object in `room`.
+/// 3D bounding box `(lo, hi)` of a treatment object in `room`. A ceiling panel lies flat against
+/// the lowest point of the ceiling over it; where it hangs with an air gap is worked out from
+/// this box ([`crate::mounting::mounting`]).
 pub fn treatment_box(room: RoomDims, o: &RoomObject) -> ([f64; 3], [f64; 3]) {
     let c = o.clamped(room);
     let max_h = room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d);
+    if c.is_ceiling_panel() {
+        let lo_z = (max_h - c.panel_thickness_m()).max(0.0);
+        return ([c.x, c.y, lo_z], [c.x + c.w, c.y + c.d, max_h]);
+    }
     let (lo_z, hi_z) = z_bounds(c.kind, c.height(), c.bottom, max_h);
     ([c.x, c.y, lo_z], [c.x + c.w, c.y + c.d, hi_z])
 }
@@ -173,9 +264,34 @@ pub fn exposed_and_covered_areas(room: RoomDims, lo: [f64; 3], hi: [f64; 3]) -> 
     (exposed, covered_wall)
 }
 
+/// `(absorbing_area_m2, covered_ceiling_area_m2, covered_wall_area_m2)` of a ceiling panel that
+/// is the box `[lo, hi]` in `room`: its underside and its edge faces absorb (not its top face,
+/// nor the sides of an air space above it), and it covers the ceiling over its face (more than
+/// the face under a slope). An edge face against a wall covers that much wall instead of
+/// absorbing.
+pub fn ceiling_panel_areas(room: RoomDims, lo: [f64; 3], hi: [f64; 3]) -> (f64, f64, f64) {
+    let w = (hi[0] - lo[0]).max(0.0);
+    let d = (hi[1] - lo[1]).max(0.0);
+    let t = (hi[2] - lo[2]).max(0.0);
+    let [left, right, front, back] = flush_walls(room, lo, hi);
+    let mut exposed = w * d;
+    let mut covered_wall = 0.0;
+    for (is_flush, area) in [(left, d * t), (right, d * t), (front, w * t), (back, w * t)] {
+        if is_flush {
+            covered_wall += area;
+        } else {
+            exposed += area;
+        }
+    }
+    (exposed, room.ceiling_area_over_rect(lo[0], lo[1], hi[0], hi[1]).max(w * d), covered_wall)
+}
+
 /// Classify whether a treatment piece sits in a corner (two perpendicular walls), along a wall,
-/// or freestanding in the room.
+/// freestanding in the room, or under the ceiling.
 pub fn placement_zone(room: RoomDims, o: &RoomObject) -> TreatmentZone {
+    if o.is_ceiling_panel() {
+        return TreatmentZone::Ceiling;
+    }
     let (lo, hi) = treatment_box(room, o);
     let [l, r, f, b] = flush_walls(room, lo, hi);
     let has_x = l || r;
@@ -190,15 +306,19 @@ pub fn placement_zone(room: RoomDims, o: &RoomObject) -> TreatmentZone {
 }
 
 /// Continuous low-frequency absorption coefficient `α(f)` (0..1) for a porous treatment piece,
-/// scaling with its physical thickness when resized by the user.
+/// scaling with its physical thickness when resized by the user. A ceiling panel with a
+/// thickness of its own ([`RoomObject::thickness`]) absorbs as [`lf_alpha_for_thickness`] says.
 pub fn lf_alpha(o: &RoomObject, f_hz: f64) -> f64 {
     if !f_hz.is_finite() || f_hz <= 0.0 || !o.kind.is_treatment() {
         return 0.0;
     }
+    if let Some(t) = o.thickness_override() {
+        return lf_alpha_for_thickness(t, f_hz);
+    }
     let (f0_nom, p, a_max, nom_thick, actual_thick) = match o.kind {
-        ObjectKind::Panel5 => (235.0, 2.0, 0.98, 0.05, o.w.min(o.d).max(0.02)),
-        ObjectKind::Panel10 => (128.0, 2.0, 0.99, 0.10, o.w.min(o.d).max(0.02)),
-        ObjectKind::Panel15 => (80.0, 2.0, 0.99, 0.15, o.w.min(o.d).max(0.02)),
+        ObjectKind::Panel5 => (235.0, 2.0, 0.98, 0.05, o.panel_thickness_m().max(0.02)),
+        ObjectKind::Panel10 => (128.0, 2.0, 0.99, 0.10, o.panel_thickness_m().max(0.02)),
+        ObjectKind::Panel15 => (80.0, 2.0, 0.99, 0.15, o.panel_thickness_m().max(0.02)),
         ObjectKind::Soffit => (48.0, 1.6, 0.99, 0.42, (o.w.max(0.1) * o.d.max(0.1)).sqrt()),
         _ => return 0.0,
     };
@@ -235,7 +355,8 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
 ///
 /// A treatment piece with one of the panel types `types` absorbs as that type says
 /// ([`lf_alpha_typed`]). A wall panel with an air gap behind it is sampled where it stands and
-/// absorbs lower in frequency ([`crate::mounting`]).
+/// absorbs lower in frequency ([`crate::mounting`]). A ceiling panel counts the area of its
+/// underside, sampled where it hangs.
 pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject], types: &[PanelType]) {
     let room = model.room;
     enum Absorber<'a> {
@@ -261,7 +382,11 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
             let at = |i: usize, t: f64| lo[i] + t * (hi[i] - lo[i]);
             let samples = [(0.25, 0.25, 0.25), (0.75, 0.75, 0.25), (0.25, 0.75, 0.75), (0.75, 0.25, 0.75)]
                 .map(|(u, v, w)| Point3::new(at(0, u), at(1, v), at(2, w)));
-            let area = exposed_and_covered_areas(room, area_box.0, area_box.1).0;
+            let area = if o.is_ceiling_panel() {
+                (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0)
+            } else {
+                exposed_and_covered_areas(room, area_box.0, area_box.1).0
+            };
             Some((area, samples, Absorber::Object(o), panel_type_of(types, o), gap))
         })
         // Every bay's glass panes, each sampled at four points 2 cm into the room.
@@ -372,7 +497,7 @@ pub fn covers_wall_reflection(
     z: f64,
 ) -> Option<usize> {
     for (idx, o) in objects.iter().enumerate() {
-        if o.disabled || !o.kind.is_treatment() {
+        if o.disabled || !o.kind.is_treatment() || o.is_ceiling_panel() {
             continue;
         }
         let (lo, hi) = treatment_box(room, o);
@@ -405,9 +530,37 @@ pub fn covers_wall_reflection(
 pub fn wall_panel_through(room: RoomDims, objects: &[RoomObject], through: Option<usize>, wall: Wall) -> Option<usize> {
     through.filter(|&k| {
         objects.get(k).is_some_and(|o| {
-            !o.disabled && o.kind.is_wall_panel() && crate::mounting::mounting(room, o).backing == Some(wall)
+            !o.disabled && o.is_wall_panel() && crate::mounting::mounting(room, o).backing == Some(wall)
         })
     })
+}
+
+/// Return the index into `objects` of an active ceiling panel whose face covers the point
+/// `(x, y)` of the ceiling, if any.
+pub fn covers_ceiling_reflection(room: RoomDims, objects: &[RoomObject], x: f64, y: f64) -> Option<usize> {
+    ceiling_face_over(&ceiling_panel_faces(room, objects), x, y)
+}
+
+/// The face of every active ceiling panel of `objects` as it lies in `room`, in their order:
+/// the object's index and `[x0, y0, x1, y1]`, m. For callers that ask about many points
+/// ([`ceiling_face_over`]).
+pub(crate) fn ceiling_panel_faces(room: RoomDims, objects: &[RoomObject]) -> Vec<(usize, [f64; 4])> {
+    let active = objects.iter().enumerate().filter(|(_, o)| !o.disabled && o.is_ceiling_panel());
+    active
+        .map(|(k, o)| {
+            let c = o.clamped(room);
+            (k, [c.x, c.y, c.x + c.w, c.y + c.d])
+        })
+        .collect()
+}
+
+/// The first of `faces` ([`ceiling_panel_faces`]) that covers the point `(x, y)` of the ceiling,
+/// to within 2 cm: its object's index.
+pub(crate) fn ceiling_face_over(faces: &[(usize, [f64; 4])], x: f64, y: f64) -> Option<usize> {
+    faces
+        .iter()
+        .find(|(_, f)| x >= f[0] - 0.02 && x <= f[2] + 0.02 && y >= f[1] - 0.02 && y <= f[3] + 0.02)
+        .map(|&(k, _)| k)
 }
 
 /// Smart initial placement for a new treatment object:

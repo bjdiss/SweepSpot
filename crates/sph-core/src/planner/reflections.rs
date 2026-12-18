@@ -462,6 +462,64 @@ pub(super) fn compute_floor_reflections(
         .collect()
 }
 
+/// Where each main speaker's sound bounces off the ceiling on its way to the ears, and whether a
+/// ceiling panel hangs there: the mirror image of the tweeter in each ceiling facet (one for a
+/// flat or slanted ceiling, several for a gable), as the 3D simulation does it
+/// ([`crate::acoustics`]), kept where the bounce point is on the ceiling. Skips bounces with
+/// either leg blocked in plan by an inner room wall (L/U cutout). The faces above a bay's
+/// opening are not included.
+pub(super) fn compute_ceiling_reflections(
+    room: RoomDims,
+    seat: Point3,
+    speakers: &[PlannedSpeaker],
+    objects: &[RoomObject],
+) -> Vec<CeilingReflection> {
+    let planes = room.ceiling_planes();
+    let shape = crate::room::RoomShape::new(room);
+    let r = [seat.x, seat.y, seat.z];
+    // The face of each active ceiling panel, worked out once for all the speakers and planes.
+    let faces = crate::treatment::ceiling_panel_faces(room, objects);
+    let mut out = Vec::new();
+    for (idx, sp) in speakers.iter().enumerate().filter(|(_, sp)| !sp.role.is_sub()) {
+        let s = [sp.pos.x, sp.pos.y, sp.pos.z];
+        for pl in &planes {
+            if pl.signed_dist(s) <= 1e-6 || pl.signed_dist(r) <= 1e-6 {
+                continue;
+            }
+            let image = pl.reflect_point(s);
+            let to_seat = [r[0] - image[0], r[1] - image[1], r[2] - image[2]];
+            let denom = pl.normal[0] * to_seat[0] + pl.normal[1] * to_seat[1] + pl.normal[2] * to_seat[2];
+            if denom.abs() < 1e-9 {
+                continue;
+            }
+            let t = -pl.signed_dist(image) / denom;
+            if !(0.0..=1.0).contains(&t) {
+                continue;
+            }
+            let p = [image[0] + t * to_seat[0], image[1] + t * to_seat[1], image[2] + t * to_seat[2]];
+            if !shape.on_ceiling(&planes, p)
+                || room.segment_blocked_2d(s[0], s[1], p[0], p[1])
+                || room.segment_blocked_2d(p[0], p[1], r[0], r[1])
+            {
+                continue;
+            }
+            let covering = crate::treatment::ceiling_face_over(&faces, p[0], p[1]);
+            let path = (to_seat[0] * to_seat[0] + to_seat[1] * to_seat[1] + to_seat[2] * to_seat[2]).sqrt();
+            let extra_m = (path - sp.pos.dist(&seat)).max(0.0);
+            out.push(CeilingReflection {
+                speaker: idx,
+                x: p[0],
+                y: p[1],
+                z: p[2],
+                extra_m,
+                delay_ms: extra_m / SPEED_OF_SOUND * 1000.0,
+                treated: covering.is_some(),
+            });
+        }
+    }
+    out
+}
+
 /// Two room dimensions within 5 % of a whole-number ratio (1:1, 1:2, 1:3…) put the first axial
 /// mode of the longer one's m-th harmonic on top of the shorter one's first: `(Hz, mode a, mode
 /// b)` for the lowest such pair below 150 Hz. Coinciding modes reinforce each other into one

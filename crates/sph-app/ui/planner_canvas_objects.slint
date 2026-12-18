@@ -32,7 +32,8 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
             height: 0px;
             z: it.kind == 4 ? 0 : 1;
 
-            if it.kind >= 3: obj := Rectangle {
+            // A ceiling panel is drawn in its own layer, above everything else.
+            if it.kind >= 3 && !it.ceiling: obj := Rectangle {
                 property <bool> is-dragging: CanvasState.drag-moved && CanvasState.drag-index == i;
                 property <bool> is-selected: it.selected || Planner.selected == i;
                 property <float> cx: self.is-dragging ? CanvasState.drag-x : it.x;

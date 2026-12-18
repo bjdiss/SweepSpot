@@ -63,8 +63,12 @@ struct Scene {
     pending: bool,
 }
 
-fn layer(surface: Surface) -> i32 {
+/// The 3D and side views' layer a reflection belongs to. A reflection off a ceiling panel is the
+/// ceiling reflection of that speaker (the panel stands in the way of the one off the ceiling
+/// itself), so it goes with the ceiling and not with the furniture.
+fn layer(layout: &Layout, surface: Surface) -> i32 {
     match surface {
+        Surface::Object { index, .. } if layout.objects.get(index).is_some_and(|o| o.is_ceiling_panel()) => 1,
         Surface::Ceiling => 1,
         Surface::Floor => 2,
         Surface::Wall(_) | Surface::Bay => 3,
@@ -78,7 +82,13 @@ pub(super) fn ranked(a: &Acoustics) -> Vec<&acoustics::EarlyReflection> {
     rays
 }
 
-fn reflection(a: &Acoustics, selected: Option<usize>, kind: i32, row: i32) -> Option<&acoustics::EarlyReflection> {
+fn reflection<'a>(
+    layout: &Layout,
+    a: &'a Acoustics,
+    selected: Option<usize>,
+    kind: i32,
+    row: i32,
+) -> Option<&'a acoustics::EarlyReflection> {
     if row >= 0 {
         return ranked(a).get(row as usize).copied();
     }
@@ -86,7 +96,7 @@ fn reflection(a: &Acoustics, selected: Option<usize>, kind: i32, row: i32) -> Op
     source
         .reflections
         .iter()
-        .filter(|r| layer(r.surface) == kind)
+        .filter(|r| layer(layout, r.surface) == kind)
         .max_by(|x, y| x.level_db[4].total_cmp(&y.level_db[4]))
 }
 
@@ -226,7 +236,7 @@ impl Scene {
         set_str_if_changed(v.get_map_3d_tip(), &tip_3d, |s| v.set_map_3d_tip(s));
 
         let acoustics = c.acoustics.as_ref().filter(|_| c.acoustics_for.as_ref() == Some(layout));
-        let ray = acoustics.and_then(|a| reflection(a, c.selection.primary(), kind, v.get_path_row()));
+        let ray = acoustics.and_then(|a| reflection(layout, a, c.selection.primary(), kind, v.get_path_row()));
         let blocked = ray
             .and_then(|r| acoustics?.speakers.iter().find(|s| s.speaker == r.speaker))
             .is_some_and(|s| s.wall_blocked || !s.blocked_by.is_empty());
@@ -387,7 +397,7 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             let Some(a) = c.acoustics.as_ref().filter(|_| c.acoustics_for.as_ref() == Some(&c.layout)) else { return };
             let Some(r) = ranked(a).get(row as usize).copied() else { return };
             let v = ui.global::<RoomView>();
-            v.set_layer(layer(r.surface));
+            v.set_layer(layer(&c.layout, r.surface));
             v.set_path_row(row);
             v.set_mode(1);
             ui.window().request_redraw();

@@ -255,6 +255,9 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
             units::len(z0),
             units::len(z1)
         )
+    } else if o.is_ceiling_panel() {
+        // Its face seen from below, and how thick it is.
+        format!("{} × {}, {} thick", units::len(o.w), units::len(o.d), o.thickness_text())
     } else if o.kind.has_height() {
         format!("{} × {} × {} high", units::len(o.w), units::len(o.d), units::len(o.height()))
     } else {
@@ -293,14 +296,24 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
             y: units::field(o.y - my),
             z: units::field(o.w),
             depth: units::field(o.d),
-            labels: ["LEFT EDGE".into(), "FRONT EDGE".into(), "WIDTH".into(), "DEPTH".into()],
+            labels: [
+                "LEFT EDGE".into(),
+                "FRONT EDGE".into(),
+                "WIDTH".into(),
+                if o.is_ceiling_panel() { "LENGTH" } else { "DEPTH" }.into(),
+            ],
             tips: [
                 "Distance from the left wall to its left edge (Enter to apply; supports math like 4.5/2 and units like 90cm)".into(),
                 "Distance from the front wall to its front edge (Enter to apply; supports math and units)".into(),
                 "Its size across the room, left to right (e.g. 1.6, 160cm, 60in)".into(),
                 "Its size along the room, front to back (e.g. 0.9, 90cm, 36in)".into(),
             ],
-            height: if o.kind.has_height() { units::field(shown_height(layout.room, &o)) } else { String::new() },
+            // A ceiling panel has no height to set: its thickness has its own field.
+            height: if o.kind.has_height() && !o.is_ceiling_panel() {
+                units::field(shown_height(layout.room, &o))
+            } else {
+                String::new()
+            },
             disableable: true,
             disabled: o.disabled,
             // A door only rotates in a corner, to the other wall of it.

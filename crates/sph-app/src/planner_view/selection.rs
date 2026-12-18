@@ -1,5 +1,6 @@
 //! Multi-selection state and docked Properties-panel card projection for the Room planner.
 
+use super::ceiling_tools::{apply_ceiling_tools, build_ceiling_tools, CeilingTools};
 use super::{
     build_selection_card_with_locks, item_count, object_index, seat_color, speaker_color, sub_controls, Controller,
 };
@@ -15,10 +16,17 @@ pub(super) enum CardsUpdate {
     Replace(Rc<VecModel<PlannerSelectedCard>>),
 }
 
-pub(super) fn prepare_cards_update(c: &mut Controller) -> (i32, CardsUpdate) {
+/// What goes with the cards: how many items are selected, and the ceiling panels' state.
+pub(super) struct CardsHead {
+    sel_count: i32,
+    ceiling: CeilingTools,
+}
+
+pub(super) fn prepare_cards_update(c: &mut Controller) -> (CardsHead, CardsUpdate) {
     let rows =
         build_selected_cards(&c.layout, &c.analysis, &c.selection, c.properties_show_all, c.mirror_lock, &c.axis_locks);
-    let sel_count = c.selection.len() as i32;
+    let sel_count =
+        CardsHead { sel_count: c.selection.len() as i32, ceiling: build_ceiling_tools(&c.layout, &c.selection) };
     let same_keys = rows.len() == c.cards_model.row_count()
         && rows.iter().enumerate().all(|(i, r)| {
             c.cards_model.row_data(i).is_some_and(|old| old.item_index == r.item_index && old.kind == r.kind)
@@ -32,8 +40,9 @@ pub(super) fn prepare_cards_update(c: &mut Controller) -> (i32, CardsUpdate) {
     }
 }
 
-pub(super) fn apply_cards_update(p: &Planner, sel_count: i32, upd: CardsUpdate) {
-    p.set_selected_count(sel_count);
+pub(super) fn apply_cards_update(p: &Planner, head: CardsHead, upd: CardsUpdate) {
+    p.set_selected_count(head.sel_count);
+    apply_ceiling_tools(p, head.ceiling);
     match upd {
         CardsUpdate::InPlace { model, rows } => {
             for (i, row) in rows.into_iter().enumerate() {
@@ -246,6 +255,8 @@ fn item_subtitle(layout: &Layout, idx: usize) -> String {
         let dims = if o.kind == ObjectKind::Window {
             let (z0, z1) = sph_core::openings::window_z(room, &o);
             format!("{} wide · glass {} tall", units::len(o.w.max(o.d)), units::len(z1 - z0))
+        } else if o.is_ceiling_panel() {
+            format!("{} × {} · under the ceiling", units::len(o.w), units::len(o.d))
         } else if o.kind.has_height() {
             format!("{} × {} × {}", units::len(o.w), units::len(o.d), units::len(o.height()))
         } else {
@@ -273,20 +284,25 @@ fn stable_title(layout: &Layout, idx: usize, fallback: &str) -> String {
     }
 }
 
-/// A wall panel's Air gap field: its text, whether it can be edited (the panel is on a wall),
+/// A wall panel's Air gap field: its text (a small length, [`units::small`]), whether it can be edited (the panel is on a wall),
 /// and the note next to it. On a wall the field shows the gap in effect, which a tight room can
-/// make smaller than the one set; off a wall, the gap that is set and has no effect there.
+/// make smaller than the one set; off a wall, the gap that is set and has no effect there. A
+/// ceiling panel always has one to set (a low ceiling can make it smaller); its note says how
+/// high its underside is above the floor.
 fn air_gap_fields(o: &RoomObject, m: &sph_core::mounting::Mounting) -> (String, bool, String) {
+    if m.ceiling {
+        return (units::small(m.gap), true, format!("Underside at {}", units::len(m.panel.0[2])));
+    }
     if m.backing.is_none() {
         let set = o.air_gap.filter(|g| g.is_finite()).map_or(0.0, |g| g.clamp(0.0, sph_core::planner::AIR_GAP_MAX_M));
-        return (units::field(set), false, "Not on a wall".to_string());
+        return (units::small(set), false, "Not on a wall".to_string());
     }
     let note = if m.gap > 0.0 {
-        format!("Front face {} from the wall", units::short(m.gap + o.panel_thickness_m()))
+        format!("Front face {} from the wall", units::small(m.gap + o.panel_thickness_m()))
     } else {
         "Flush on the wall".to_string()
     };
-    (units::field(m.gap), true, note)
+    (units::small(m.gap), true, note)
 }
 
 pub(super) fn build_selected_cards(
@@ -310,6 +326,7 @@ pub(super) fn build_selected_cards(
         let window = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.kind == ObjectKind::Window);
         let (is_sub, sub_delay_ms, sub_gain_db, sub_invert, sub_phase_deg, sub_hw) =
             sub_controls::sub_card_fields(layout, analysis, idx);
+        // A 5/10/15 cm panel, on a wall or under the ceiling: it has a thickness to choose.
         let (is_wall_panel, panel_thickness_index) = object_index(layout, idx)
             .map(|k| {
                 let o = layout.objects[k];
@@ -328,8 +345,10 @@ pub(super) fn build_selected_cards(
             .filter(|o| o.kind.is_wall_panel())
             .map(|o| (o, sph_core::mounting::mounting(layout.room, &o)));
         // A wall panel's bottom and top edge above the floor as it hangs now.
-        let panel_z = mounted.map(|(_, m)| m.panel_z());
+        let panel_z = mounted.filter(|(o, _)| o.is_wall_panel()).map(|(_, m)| m.panel_z());
         let air_gap = mounted.map(|(o, m)| air_gap_fields(&o, &m));
+        let ceiling_panel = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.is_ceiling_panel());
+        let is_ceiling_panel = ceiling_panel.is_some();
         let full_detail = if card.reference.is_empty() {
             card.detail.clone()
         } else if card.detail.is_empty() {
@@ -382,7 +401,9 @@ pub(super) fn build_selected_cards(
             toe_label: card.toe_label.into(),
             height_text: card.height.into(),
             is_wall_panel,
+            is_ceiling_panel,
             panel_thickness_index,
+            thickness_text: ceiling_panel.map(|o| o.thickness_text()).unwrap_or_default().into(),
             panel_bottom_text: panel_z.map(|(lo, _)| units::field(lo)).unwrap_or_default().into(),
             panel_top_text: panel_z.map(|(_, hi)| format!("Top at {}", units::len(hi))).unwrap_or_default().into(),
             air_gap_text: air_gap.as_ref().map(|g| g.0.clone()).unwrap_or_default().into(),

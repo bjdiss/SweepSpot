@@ -243,17 +243,22 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
         }
     }
 
-    // ---- Markers (kind 0 reflection wall diamonds, kind 1 best spot, kind 2 clickable suggestion) ----
+    // ---- Markers (kind 0 reflection wall diamonds, kind 1 best spot, kind 2 clickable suggestion,
+    // kind 6 ceiling reflection triangles) ----
     for m[i] in Planner.markers: Rectangle {
-        visible: (m.kind != 0 && m.kind != 3 && m.kind != 4) || Planner.show-reflections;
+        visible: (m.kind != 0 && m.kind != 3 && m.kind != 4 && m.kind != 6) || Planner.show-reflections;
         property <color> mcol: m.color == transparent
-            ? (m.kind == 0 || m.kind == 4 ? Theme.amber : m.kind == 1 ? Theme.gold : Theme.green)
+            ? (m.kind == 0 || m.kind == 4 || m.kind == 6 ? Theme.amber : m.kind == 1 ? Theme.gold : Theme.green)
             : m.color;
+        property <bool> small: m.kind == 0 || m.kind == 3 || m.kind == 4 || m.kind == 5 || m.kind == 6;
+        // A ceiling marker that would hide another reflection marker (or lie under one) is
+        // drawn above its point, with a short line down to it.
+        property <length> lift: m.kind == 6 && m.neighbour >= 0 && m.neighbour * root.ppm < 14px ? 16px : 0px;
 
         x: m.x * root.ppm - self.width / 2;
-        y: m.y * root.ppm - self.height / 2;
-        width: m.kind == 0 || m.kind == 3 || m.kind == 4 || m.kind == 5 ? 18px : 32px;
-        height: m.kind == 0 || m.kind == 3 || m.kind == 4 || m.kind == 5 ? 18px : 32px;
+        y: m.y * root.ppm - self.height / 2 - self.lift;
+        width: self.small ? 18px : 32px;
+        height: self.small ? 18px : 32px;
 
         // kind 0: first-reflection point diamond on a wall; kind 4: the same on a bay window's
         // angled pane, where no panel goes (it does nothing when clicked).
@@ -316,6 +321,56 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
                     ? m.label + ": on the rug, which softens it in the mids and treble."
                     : m.label + ": off the rug. Move the rug here to soften it.";
                 mouse-cursor: help;
+            }
+        }
+
+        // kind 6: where a speaker bounces off the ceiling: a triangle in a ring, unlike the
+        // wall diamond and the floor dot. Click to put a ceiling panel there or take it away.
+        if m.kind == 6: Rectangle {
+            width: 18px;
+            height: 18px;
+
+            if lift > 0: Rectangle {
+                x: 8.3px;
+                y: 18px;
+                width: 1.4px;
+                height: lift - 13px;
+                background: m.treated ? Theme.green : mcol;
+            }
+
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: Theme.card.with-alpha(0.85);
+                border-width: 1.4px;
+                border-color: m.treated ? Theme.green : mcol;
+                transform-scale: ceil-tip.has-hover ? 1.25 : 1.0;
+                drop-shadow-blur: ceil-tip.has-hover ? 8px : 4px;
+                drop-shadow-color: mcol.with-alpha(0.55);
+                animate transform-scale { duration: 110ms; }
+
+                Path {
+                    x: 4px;
+                    y: 3.5px;
+                    width: 10px;
+                    height: 9px;
+                    viewbox-width: 10;
+                    viewbox-height: 9;
+                    fill: m.treated ? Theme.green : mcol;
+                    commands: "M 5 0 L 10 9 L 0 9 Z";
+                }
+            }
+
+            ceil-tip := TipArea {
+                tip: m.treated
+                    ? m.label + ": a ceiling panel covers it. Click to remove the panel."
+                    : m.label + ": click to place a ceiling panel here (treats reflection & damps room decay).";
+                mouse-cursor: pointer;
+                clicked => {
+                    root.request-focus();
+                    Planner.marker-clicked(i);
+                }
             }
         }
 

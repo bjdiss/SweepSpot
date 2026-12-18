@@ -50,7 +50,9 @@ fn near(a: f64, b: f64) -> bool {
 
 #[test]
 fn a_layout_saved_before_the_air_gap_loads_and_saves_unchanged() {
-    // An object as it was saved before: no key for the gap.
+    // An object as it was saved before: no key for the gap, nor for anything else added since
+    // (the mount, the thickness, the panel type, the height it hangs at): read, it is the plain
+    // wall panel, and it is written back letter for letter.
     let old_object = r#"{"kind":"Panel10","x":0.0,"y":2.0,"w":0.1,"d":0.6,"h":0.0,"disabled":false,"open":false,"side_wall":false,"double_door":false,"hinge_flip":false,"window":{"double":false,"drapes":"None","drapes_closed":false,"sill":0.9}}"#;
     let o: RoomObject = serde_json::from_str(old_object).unwrap();
     assert_eq!(o, left_wall_panel(None));
@@ -593,11 +595,14 @@ fn a_reflection_whose_path_passes_through_a_spaced_panel_stays_and_is_treated() 
 fn values_worked_out_from_a_mounting_at_hand_are_those_worked_out_from_the_object() {
     let attic = RoomDims::slanted(4.5, 6.0, 1.5, 2.6, crate::room::SlopeWall::Left);
     let types = [report_type(1)];
+    let hung = RoomObject { air_gap: Some(0.05), ..RoomObject::ceiling_panel(ObjectKind::Panel10, 2.25, 3.0, true) };
     let pieces = [
         left_wall_panel(None),
         left_wall_panel(Some(0.10)),
         RoomObject { panel_type: Some(1), bottom: Some(0.2), h: 1.0, ..left_wall_panel(Some(0.30)) },
         free_panel(Some(0.10)),
+        hung,
+        hung.with_thickness(Some(0.025)),
         RoomObject::new(ObjectKind::Soffit, 0.21, 0.21),
     ];
     for room in [room(), attic] {
@@ -616,5 +621,19 @@ fn values_worked_out_from_a_mounting_at_hand_are_those_worked_out_from_the_objec
                 assert_eq!(lf_alpha_scaled(&o, panel_type_of(&types, &o), scale, f), direct, "{o:?} at {f} Hz");
             }
         }
+    }
+
+    // The ceiling panel over a point, from the faces worked out once or from the objects.
+    let objects = [left_wall_panel(None), hung, RoomObject { disabled: true, ..hung }, RoomObject { x: 3.0, ..hung }];
+    let faces = crate::treatment::ceiling_panel_faces(room(), &objects);
+    assert_eq!(faces.iter().map(|f| f.0).collect::<Vec<_>>(), [1, 3]);
+    for (x, y) in [(2.25, 3.0), (1.94, 3.0), (1.92, 3.0), (3.3, 3.0), (3.61, 3.61), (0.5, 0.5)] {
+        let over = objects.iter().position(|o| {
+            let c = o.clamped(room());
+            let inside = x >= c.x - 0.02 && x <= c.x + c.w + 0.02 && y >= c.y - 0.02 && y <= c.y + c.d + 0.02;
+            !o.disabled && o.is_ceiling_panel() && inside
+        });
+        assert_eq!(crate::treatment::ceiling_face_over(&faces, x, y), over, "{x} {y}");
+        assert_eq!(crate::treatment::covers_ceiling_reflection(room(), &objects, x, y), over, "{x} {y}");
     }
 }

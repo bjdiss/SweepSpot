@@ -41,7 +41,7 @@ pub(super) struct UiPatch {
     pub(super) orientation: Option<Orientation>,
     pub(super) selected: Option<i32>,
     pub(super) selection_card: Option<SelectionCard>,
-    pub(super) cards_update: Option<(i32, selection::CardsUpdate)>,
+    pub(super) cards_update: Option<(selection::CardsHead, selection::CardsUpdate)>,
     pub(super) guides: Option<Vec<PlannerGuide>>,
     pub(super) markers: Option<Vec<PlannerMarker>>,
     pub(super) panels: Option<Vec<PlannerPanel>>,
@@ -188,8 +188,8 @@ impl UiPatch {
             );
             p.set_selected_pinnable(card.pinnable);
         }
-        if let Some((sel_count, upd)) = self.cards_update {
-            selection::apply_cards_update(&p, sel_count, upd);
+        if let Some((head, upd)) = self.cards_update {
+            selection::apply_cards_update(&p, head, upd);
         }
         if let Some(panels) = self.panels {
             sync_model(p.get_panels(), |m| p.set_panels(m), panels);

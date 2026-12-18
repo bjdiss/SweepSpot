@@ -1,5 +1,5 @@
 //! Higher-level Room planner item operations: wall-panel thickness switching, item duplication,
-//! unified reflection-marker panel toggling, cancel Auto-place, room reset, and canvas toasts.
+//! unified reflection-marker panel toggling (walls and ceiling), cancel Auto-place, room reset, and canvas toasts.
 
 use super::{
     commit_edit, item_count, object_index, object_item, pick_next_main_role, prepare_full_patch, request_heatmap,
@@ -7,8 +7,9 @@ use super::{
 };
 use crate::{AppWindow, Planner};
 use slint::{ComponentHandle, SharedString, TimerMode};
+use sph_core::ceiling_panel::CeilingToggle;
 use sph_core::channels::Role;
-use sph_core::planner::{Layout, ObjectKind, PlannedSpeaker, RoomObject, Wall};
+use sph_core::planner::{CeilingReflection, Layout, ObjectKind, PlannedSpeaker, RoomObject, Wall};
 use sph_core::room::RoomDims;
 use sph_core::treatment::{covers_wall_reflection, flush_walls, treatment_box, wall_panel_through};
 use std::cell::RefCell;
@@ -78,7 +79,8 @@ fn resize_panel_thickness(room: RoomDims, o: RoomObject, kind: ObjectKind, new_t
     RoomObject { kind, x: nx, y: ny, w: nw, d: nd, ..o }.clamped(room)
 }
 
-/// Switch a wall panel between 5 cm (`0`), 10 cm (`1`), and 15 cm (`2`) thickness presets.
+/// Switch a wall panel between 5 cm (`0`), 10 cm (`1`), and 15 cm (`2`) thickness presets. A
+/// ceiling panel gets that thickness and its kind: its footprint is its face, not its thickness.
 pub(super) fn apply_panel_thickness(c: &mut Controller, idx: usize, thickness_idx: i32) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
     let o = c.layout.objects[k];
@@ -91,15 +93,33 @@ pub(super) fn apply_panel_thickness(c: &mut Controller, idx: usize, thickness_id
         2 => (ObjectKind::Panel15, 0.15),
         _ => return false,
     };
-    let next = resize_panel_thickness(c.layout.room, o, kind, thick);
+    let next = if o.is_ceiling_panel() {
+        o.with_thickness(Some(thick)).clamped(c.layout.room)
+    } else {
+        resize_panel_thickness(c.layout.room, o, kind, thick)
+    };
     c.layout.objects[k] = next;
     next != o
 }
 
-/// Place a duplicated room object cleanly, preserving custom dimensions and height.
+/// Space left between a ceiling panel and its copy, m.
+const CEILING_COPY_GAP_M: f64 = 0.05;
+
+/// The step that takes copies of the ceiling panels among `sources` together to the nearest
+/// place where none of them lies over a ceiling panel of `layout` (the ones they are copied
+/// from among them), so the copies keep their places among themselves. `None` when none of
+/// `sources` is a ceiling panel or there is no such place; each copy is then placed alone
+/// ([`duplicate_object_in_layout`]).
+fn ceiling_copy_step(layout: &Layout, sources: &[RoomObject]) -> Option<(f64, f64)> {
+    let panels: Vec<RoomObject> = sources.iter().copied().filter(RoomObject::is_ceiling_panel).collect();
+    layout.ceiling_free_offset(&panels, CEILING_COPY_GAP_M, None)
+}
+
+/// Place a duplicated room object cleanly, preserving custom dimensions and height. A copy of a
+/// ceiling panel stays under the ceiling, a step away from the original.
 fn duplicate_object_in_layout(layout: &Layout, src: RoomObject) -> RoomObject {
     let room = layout.room;
-    if src.kind.is_treatment() {
+    if src.kind.is_treatment() && !src.is_ceiling_panel() {
         let placed = layout.new_object(src.kind);
         let (lo, hi) = treatment_box(room, &placed);
         let [flush_l, flush_r, flush_f, flush_b] = flush_walls(room, lo, hi);
@@ -134,6 +154,23 @@ fn duplicate_object_in_layout(layout: &Layout, src: RoomObject) -> RoomObject {
     let dx = if src.x + src.w + step <= room.width { step } else { -step };
     let dy = if src.y + src.d + step <= room.length { step } else { -step };
     RoomObject { x: src.x + dx, y: src.y + dy, ..src }.clamped(room)
+}
+
+/// Add a copy of each of `sources` to `layout`; returns where the copies are in
+/// [`Layout::objects`], in the order of `sources`. Copies of ceiling panels go together to a
+/// place clear of the ceiling panels there are ([`ceiling_copy_step`]) when there is one.
+pub(super) fn duplicate_objects_in_layout(layout: &mut Layout, sources: &[RoomObject]) -> Vec<usize> {
+    let ceiling_step = ceiling_copy_step(layout, sources);
+    let mut added = Vec::with_capacity(sources.len());
+    for &src in sources {
+        let copy = match ceiling_step.filter(|_| src.is_ceiling_panel()) {
+            Some((dx, dy)) => RoomObject { x: src.x + dx, y: src.y + dy, ..src },
+            None => duplicate_object_in_layout(layout, src),
+        };
+        added.push(layout.objects.len());
+        layout.objects.push(copy);
+    }
+    added
 }
 
 /// Duplicate the given item indices (speakers, subwoofers, furniture, treatment) as one undo step.
@@ -192,12 +229,9 @@ pub(super) fn duplicate_items(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize
             single_label = role.name().to_string();
         }
 
-        for obj in obj_sources {
-            let copy = duplicate_object_in_layout(&c.layout, obj);
-            let k = c.layout.objects.len();
-            c.layout.objects.push(copy);
+        for k in duplicate_objects_in_layout(&mut c.layout, &obj_sources) {
             new_indices.push(object_item(&c.layout, k));
-            single_label = copy.display_name();
+            single_label = c.layout.objects[k].display_name();
         }
 
         c.layout.clamp_into_room();
@@ -311,6 +345,66 @@ pub(super) fn toggle_reflection_panel(
     if !toast_msg.is_empty() {
         show_toast(ctrl, 1, toast_msg);
     }
+}
+
+/// Put a ceiling panel under the ceiling first-reflection point `r`, or take away the one that
+/// covers it, as one undo step.
+pub(super) fn toggle_ceiling_reflection_panel(ctrl: &Rc<RefCell<Controller>>, r: CeilingReflection) {
+    let mut toast_msg = String::new();
+    commit_edit(ctrl, None, |c| {
+        toast_msg = toggle_ceiling_panel_in_controller(c, &r);
+        true
+    });
+    show_toast(ctrl, 1, toast_msg);
+}
+
+/// The edit of [`toggle_ceiling_reflection_panel`]: changes the layout and the selection, and
+/// returns the message to show.
+pub(super) fn toggle_ceiling_panel_in_controller(c: &mut Controller, r: &CeilingReflection) -> String {
+    // The name of the panel that goes, read before it is gone.
+    let covering = c.layout.ceiling_panel_over(r.x, r.y).map(|k| c.layout.objects[k].display_name());
+    match c.layout.toggle_ceiling_panel(r) {
+        CeilingToggle::Removed(obj_k) => {
+            // Its item index as it was: the objects follow the speakers.
+            let item_idx = object_item(&c.layout, obj_k);
+            shift_axis_locks_removed(&mut c.axis_locks, item_idx);
+            c.selection.on_item_removed(item_idx);
+            format!("Removed {}.", covering.unwrap_or_else(|| "ceiling panel".to_string()))
+        }
+        CeilingToggle::Added(obj_k) => {
+            let item_idx = object_item(&c.layout, obj_k);
+            c.selection.select_single(item_idx);
+            format!("Placed {} (adjust thickness in Props).", c.layout.objects[obj_k].display_name())
+        }
+    }
+}
+
+/// Add a ceiling panel from the treatment picker: above the point halfway between the main
+/// speakers and the seat ([`Layout::new_ceiling_panel`]).
+pub(super) fn add_ceiling_panel(c: &mut Controller) -> bool {
+    let panel = c.layout.new_ceiling_panel();
+    c.layout.objects.push(panel);
+    let idx = object_item(&c.layout, c.layout.objects.len() - 1);
+    c.selection.select_single(idx);
+    true
+}
+
+/// The floor object under the point `(x, y)`, as an item index: the one drawn on top there (a
+/// rug lies under the rest, later objects over earlier ones). Ceiling panels are not looked at.
+/// `tol` m is how far outside an object's edge still counts (a thin panel is drawn wider than it
+/// is). A wall panel with an air gap is looked for where it is drawn, off its wall.
+pub(super) fn floor_object_under(layout: &Layout, x: f64, y: f64, tol: f64) -> Option<usize> {
+    let tol = if tol.is_finite() { tol.clamp(0.0, 0.5) } else { 0.0 };
+    let hit = |o: &RoomObject| {
+        if o.is_ceiling_panel() {
+            return false;
+        }
+        let (gx, gy) = super::items::plan_gap_offset(layout.room, o);
+        let (ox, oy) = (o.x + gx, o.y + gy);
+        x >= ox - tol && x <= ox + o.w + tol && y >= oy - tol && y <= oy + o.d + tol
+    };
+    let top = |rug: bool| layout.objects.iter().rposition(|o| (o.kind == ObjectKind::Rug) == rug && hit(o));
+    top(false).or_else(|| top(true)).map(|k| object_item(layout, k))
 }
 
 /// Cancel an in-progress Auto-place background optimization.
@@ -481,6 +575,30 @@ mod tests {
         let m = sph_core::mounting::mounting(room, &thick);
         assert_eq!(m.backing, Some(sph_core::planner::Wall::Right));
         assert!((m.panel.1[0] - (room.width - 0.10)).abs() < 1e-9 && (m.solid.1[0] - room.width).abs() < 1e-9);
+    }
+
+    #[test]
+    fn duplicating_a_ceiling_panel_keeps_it_under_the_ceiling() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let src = RoomObject {
+            air_gap: Some(0.10),
+            panel_type: Some(3),
+            ..RoomObject::ceiling_panel(ObjectKind::Panel15, 2.25, 3.0, false)
+        };
+        lay.objects.push(src);
+        let copy = duplicate_object_in_layout(&lay, src);
+        // The same panel, a step away: not moved to a wall or made as thin as its kind.
+        assert!(copy.is_ceiling_panel());
+        assert_eq!(copy, RoomObject { x: src.x + 0.25, y: src.y + 0.25, ..src });
+        let m = sph_core::mounting::mounting(room, &copy);
+        assert!(m.ceiling && (m.panel.1[2] - 2.5).abs() < 1e-9 && (m.panel.0[2] - 2.35).abs() < 1e-9);
+        // In the corner the copy steps back into the room.
+        let corner = RoomObject::ceiling_panel(ObjectKind::Panel10, 4.2, 5.4, true).clamped(room);
+        let copy = duplicate_object_in_layout(&lay, corner);
+        assert!(copy.is_ceiling_panel() && copy.kind == ObjectKind::Panel10);
+        assert_eq!((copy.w, copy.d), (corner.w, corner.d));
+        assert!((copy.x - (corner.x - 0.25)).abs() < 1e-9 && (copy.y - (corner.y - 0.25)).abs() < 1e-9);
     }
 
     #[test]

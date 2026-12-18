@@ -34,7 +34,8 @@ fn object(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
     let h = o.height().min(top) as f32;
     let b = Block::aligned(vec3(x, y, 0.), vec3(x + w, y + d, h));
     let full = [0., 1.];
-    if !matches!(o.kind, ObjectKind::Rug | ObjectKind::Door | ObjectKind::Window) {
+    // A ceiling panel stands on nothing.
+    if !matches!(o.kind, ObjectKind::Rug | ObjectKind::Door | ObjectKind::Window) && !o.is_ceiling_panel() {
         m.shadow(b);
     }
     match o.kind {
@@ -85,7 +86,8 @@ fn object(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
         ObjectKind::Door => return openings::door(m, &o, b, color),
         ObjectKind::Window => return openings::window(m, &o, color),
         _ => {
-            // Where it stands: a wall panel with an air gap is off its wall by the gap.
+            // Where it stands: a wall panel with an air gap is off its wall by the gap, a
+            // ceiling panel hangs under the ceiling.
             let (lo, hi) = mounting(m.room, &o).panel;
             let panel = Block::aligned(Vec3::from_array(lo.map(|x| x as f32)), Vec3::from_array(hi.map(|x| x as f32)));
             m.block_mat(panel, color.unwrap_or(rgb(0x3f9686)), MAT_ACOUSTIC);

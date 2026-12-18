@@ -81,8 +81,14 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
                     guides.push(guide);
                 }
             }
+            // The furniture markers are new neighbours of the ceiling markers; without any, the
+            // neighbours found when the markers were built still hold.
+            let added = !m.is_empty();
             actions.extend(m.iter().map(|_| MarkerAction::None));
             markers.extend(m);
+            if added {
+                set_ceiling_marker_neighbours(&mut markers);
+            }
         }
     }
     c.marker_actions = actions;
@@ -117,11 +123,15 @@ pub(super) fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<Plan
             matches!(r.surface, Surface::Object { index, .. }
                 if layout.objects.get(index).is_some_and(|o| o.kind == ObjectKind::Door && !o.open))
         };
-        for r in s
-            .reflections
-            .iter()
-            .filter(|r| matches!(r.surface, Surface::Object { .. }) && r.level_db[4] > -10.0 && !closed_door(r))
-        {
+        // A ceiling panel's reflection is at the ceiling reflection point, which has its own
+        // marker (and a click there takes the panel away).
+        let ceiling_panel = |r: &acoustics::EarlyReflection| {
+            matches!(r.surface, Surface::Object { index, .. }
+                if layout.objects.get(index).is_some_and(RoomObject::is_ceiling_panel))
+        };
+        for r in s.reflections.iter().filter(|r| {
+            matches!(r.surface, Surface::Object { .. }) && r.level_db[4] > -10.0 && !closed_door(r) && !ceiling_panel(r)
+        }) {
             for (x1, y1, x2, y2) in [(sp.pos.x, sp.pos.y, r.point.x, r.point.y), (r.point.x, r.point.y, seat.x, seat.y)]
             {
                 guides.push(PlannerGuide {
@@ -148,6 +158,7 @@ pub(super) fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<Plan
                 .into(),
                 color: col,
                 treated: r.level_db[4] < -6.0,
+                neighbour: -1.0,
             });
         }
     }

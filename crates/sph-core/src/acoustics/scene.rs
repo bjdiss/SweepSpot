@@ -98,10 +98,26 @@ impl Scene {
             if let Some(((lo, hi), mat)) =
                 crate::openings::opening_box(room, &o).zip(crate::openings::opening_material(&o))
             {
-                obstacles.push(Obstacle { lo, hi, mat: *mat, object: k, type_name: None, area_box: None });
+                obstacles.push(Obstacle {
+                    lo,
+                    hi,
+                    mat: *mat,
+                    object: k,
+                    type_name: None,
+                    area_box: None,
+                    ceiling: false,
+                });
                 // An open single door's leaf stands in the room.
                 if let Some((lo, hi)) = crate::openings::door_leaf_box(room, &o) {
-                    obstacles.push(Obstacle { lo, hi, mat: DOOR, object: k, type_name: None, area_box: None });
+                    obstacles.push(Obstacle {
+                        lo,
+                        hi,
+                        mat: DOOR,
+                        object: k,
+                        type_name: None,
+                        area_box: None,
+                        ceiling: false,
+                    });
                 }
                 continue;
             }
@@ -117,8 +133,13 @@ impl Scene {
                 // the panel does there; only the area sums leave them out.
                 let m = crate::mounting::mounting(room, &o);
                 let (lo, hi) = m.solid;
-                let (mat, area_box) = if m.gap > 0.0 {
-                    (crate::mounting::material_gap(&o, &layout.panel_types, m.gap).unwrap_or(mat), Some(m.flush))
+                // A ceiling panel takes up the space from the ceiling down to its underside in
+                // the same way, and its areas are those of the panel where it hangs.
+                let gap_mat = || crate::mounting::material_gap(&o, &layout.panel_types, m.gap).unwrap_or(mat);
+                let (mat, area_box) = if m.ceiling {
+                    (gap_mat(), Some(m.panel))
+                } else if m.gap > 0.0 {
+                    (gap_mat(), Some(m.flush))
                 } else {
                     (mat, None)
                 };
@@ -130,7 +151,7 @@ impl Scene {
                         type_ids.len() - 1
                     })
                 });
-                obstacles.push(Obstacle { lo, hi, mat, object: k, type_name, area_box });
+                obstacles.push(Obstacle { lo, hi, mat, object: k, type_name, area_box, ceiling: m.ceiling });
                 continue;
             }
             let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
@@ -146,6 +167,7 @@ impl Scene {
                 object: k,
                 type_name: None,
                 area_box: None,
+                ceiling: false,
             });
         }
         let per_m3 = furnishings_per_m3_for_rt60(layout.rt60_s);
@@ -408,8 +430,13 @@ impl Scene {
         };
         // The floor each floor-standing piece covers; for a panel with an air gap that of the
         // flush panel, as its other areas are.
-        let floor_obs: Vec<([f64; 3], [f64; 3])> =
-            self.obstacles.iter().map(|o| o.area_box.unwrap_or((o.lo, o.hi))).filter(|(lo, _)| lo[2] < 0.01).collect();
+        let floor_obs: Vec<([f64; 3], [f64; 3])> = self
+            .obstacles
+            .iter()
+            .filter(|o| !o.ceiling)
+            .map(|o| o.area_box.unwrap_or((o.lo, o.hi)))
+            .filter(|(lo, _)| lo[2] < 0.01)
+            .collect();
         let footprint: f64 =
             floor_obs.iter().map(|(lo, hi)| (hi[0] - lo[0]) * (hi[1] - lo[1])).sum::<f64>().min(floor_total);
         // Subtract any floor-standing furniture footprint sitting on top of a rug so exposed rug
@@ -443,8 +470,17 @@ impl Scene {
             .sum();
         let mut ob_areas: Vec<(f64, f64)> = Vec::with_capacity(self.obstacles.len());
         let mut wall_covered_by_obs = 0.0;
+        // The ceiling that panels hung under it cover.
+        let mut ceiling_covered = 0.0;
         for ob in &self.obstacles {
             let (lo, hi) = ob.area_box.unwrap_or((ob.lo, ob.hi));
+            if ob.ceiling {
+                let (exp, cov, wall_cov) = crate::treatment::ceiling_panel_areas(self.dims, lo, hi);
+                ob_areas.push((exp, wall_cov));
+                ceiling_covered += cov;
+                wall_covered_by_obs += wall_cov;
+                continue;
+            }
             let (exp, cov) = crate::treatment::exposed_and_covered_areas(self.dims, lo, hi);
             ob_areas.push((exp, cov));
             wall_covered_by_obs += cov;
@@ -462,7 +498,7 @@ impl Scene {
         for (mat, area) in bay_areas {
             add(&bay_glass_name(mat), area, &mat.alpha);
         }
-        let ceil = self.dims.ceiling_area();
+        let ceil = (self.dims.ceiling_area() - ceiling_covered).max(0.0);
         add(CEILING.name, ceil, &CEILING.alpha);
         surface += floor + rug_area + walls + panel_area + glass + ceil;
         // One row per panel type, after the built-in rows so that a type named like one of them

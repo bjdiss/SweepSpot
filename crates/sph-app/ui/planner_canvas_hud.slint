@@ -96,7 +96,7 @@ component PlanLayers inherits HorizontalLayout {
     HudPillBtn {
         text: "Rays";
         active: Planner.show-reflections;
-        tip: "Show first-reflection rays & clickable wall panel markers";
+        tip: "Show first-reflection rays & clickable wall and ceiling panel markers";
         clicked => {
             Planner.show-reflections = !Planner.show-reflections;
             Planner.options-changed();
