@@ -538,7 +538,17 @@ fn a_reflection_behind_a_panel_with_a_gap_is_still_treated() {
         spaced.iter().map(|r| r.treated).collect::<Vec<_>>(),
         flush.iter().map(|r| r.treated).collect::<Vec<_>>()
     );
-    assert_eq!(spaced, flush);
+    // Each treated one is on the front face of its panel, 10 cm from the wall flush and 30 cm
+    // with the gap; the others are as they were.
+    let off_wall = |r: &crate::planner::Reflection| (r.x - r.wall_x).abs();
+    for (f, s) in flush.iter().zip(&spaced) {
+        if f.treated {
+            assert!(f.panel.is_some() && f.panel == s.panel);
+            assert!(near(off_wall(f), 0.10) && near(off_wall(s), 0.30), "{f:?} {s:?}");
+        } else {
+            assert_eq!(s, f);
+        }
+    }
 }
 
 #[test]
@@ -570,16 +580,18 @@ fn a_reflection_whose_path_passes_through_a_spaced_panel_stays_and_is_treated() 
     assert_eq!(spaced.len(), bare.len());
     let q = same(&spaced).expect("the reflection is still listed");
     assert!(q.treated && q.level_db < r.level_db);
-    // It names the panel that takes it, so that a click can remove it.
-    assert_eq!(q.through, Some(0));
-    // Flush, the 10 cm panel is still in the way of the sound to the bounce: the reflection is
-    // treated, and the panel is the one that takes it.
+    // It names the panel that takes it, off its face or not, so that a click can remove it.
+    assert_eq!(q.panel.or(q.through), Some(0));
+    assert!(q.panel.is_none() || q.through.is_none());
+    // Flush, the 10 cm panel is still in the way of the sound to the bounce, which misses its
+    // face: the reflection is treated, on the wall, and the panel is the one that takes it.
     lay.objects[0].air_gap = None;
     let q = same(&analyze(&lay).reflections).expect("the reflection is still listed");
-    assert!(q.treated && q.through == Some(0), "{q:?}");
+    assert!(q.treated && q.panel.is_none() && q.through == Some(0), "{q:?}");
+    assert!((q.x, q.y) == (q.wall_x, q.wall_y));
     let coord = if r.wall == Wall::Left { 0.0 } else { room.width };
     let treating = |objects: &[RoomObject]| {
-        covers_wall_reflection(room, objects, q.wall, coord, q.x, q.y, 1.1)
+        crate::treatment::wall_panel_treating(room, objects, q.panel, q.wall, coord, q.wall_x, q.wall_y, q.z)
             .or_else(|| crate::treatment::wall_panel_through(room, objects, q.through, q.wall))
     };
     assert_eq!(treating(&lay.objects), Some(0));

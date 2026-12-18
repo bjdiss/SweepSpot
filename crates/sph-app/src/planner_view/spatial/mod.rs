@@ -65,10 +65,13 @@ struct Scene {
 
 /// The 3D and side views' layer a reflection belongs to. A reflection off a ceiling panel is the
 /// ceiling reflection of that speaker (the panel stands in the way of the one off the ceiling
-/// itself), so it goes with the ceiling and not with the furniture.
-fn layer(layout: &Layout, surface: Surface) -> i32 {
+/// itself), so it goes with the ceiling and not with the furniture. In the same way a reflection
+/// off a panel mounted on a wall goes with the walls; treatment that stands free stays with the
+/// furniture.
+pub(super) fn layer(layout: &Layout, surface: Surface) -> i32 {
     match surface {
         Surface::Object { index, .. } if layout.objects.get(index).is_some_and(|o| o.is_ceiling_panel()) => 1,
+        Surface::Object { .. } if acoustics::surface_wall(layout, surface).is_some() => 3,
         Surface::Ceiling => 1,
         Surface::Floor => 2,
         Surface::Wall(_) | Surface::Bay => 3,

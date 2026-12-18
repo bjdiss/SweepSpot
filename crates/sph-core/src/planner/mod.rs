@@ -33,6 +33,8 @@ mod tips;
 #[cfg(test)]
 mod extra_tests;
 #[cfg(test)]
+mod panel_face_tests;
+#[cfg(test)]
 mod tests;
 
 pub use analyze::{analyze, analyze_drag, analyze_ready, prepare_analyze};
@@ -363,16 +365,27 @@ pub enum Wall {
 }
 
 /// First-reflection point of one speaker on one wall (mirror-image method), as heard at the seat.
+///
+/// Where a wall panel mounted on that wall takes the reflection, the point is on the panel's
+/// front face, as the 3D simulation has it ([`crate::acoustics`]); `panel` says which panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reflection {
     pub speaker: usize,
     pub wall: Wall,
-    /// The point on the wall (z ignored), m.
+    /// The bounce point, m: on the wall, or on the front face of `panel`.
     pub x: f64,
     pub y: f64,
-    /// The wall panel on this wall that takes the reflection (index into `Layout::objects`): the
-    /// one covering the wall's point, or else one a leg of the path passes through. `None` when
-    /// no panel takes it.
+    /// Its height above the floor, m.
+    pub z: f64,
+    /// The point of the wall behind the bounce, m: the bounce point itself when it is on the wall.
+    pub wall_x: f64,
+    pub wall_y: f64,
+    /// The wall panel whose front face the sound bounces off (index into `Layout::objects`);
+    /// `None` when it bounces off the wall itself.
+    pub panel: Option<usize>,
+    /// The wall panel on this wall that takes the reflection when there is no bounce off a
+    /// panel's face (index into `Layout::objects`): the one covering the wall's point, or else
+    /// one a leg of the path passes through. `None` with `panel` set or when no panel takes it.
     pub through: Option<usize>,
     /// Extra path length vs the direct sound, m.
     pub extra_m: f64,
@@ -407,19 +420,31 @@ pub struct FloorReflection {
 
 /// Where the sound of one speaker bounces off the ceiling on its way to the seat (mirror image of
 /// the tweeter in the ceiling).
+///
+/// Where a ceiling panel takes the reflection, the point is on the panel's underside, as the 3D
+/// simulation has it ([`crate::acoustics`]); `panel` says which panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CeilingReflection {
     pub speaker: usize,
-    /// The point on the ceiling, m.
+    /// The bounce point, m: on the ceiling, or on the underside of `panel`.
     pub x: f64,
     pub y: f64,
-    /// Height of the ceiling there, m.
+    /// Its height above the floor, m.
     pub z: f64,
+    /// The ceiling panel whose underside the sound bounces off (index into `Layout::objects`);
+    /// `None` when it bounces off the ceiling itself.
+    pub panel: Option<usize>,
+    /// The ceiling panel a leg of the path passes through when there is no bounce off a panel's
+    /// underside (index into `Layout::objects`): it takes the reflection, as a wall panel in a
+    /// leg of a wall reflection does ([`Reflection::through`]). `None` with `panel` set.
+    pub through: Option<usize>,
     /// Extra path length vs the direct sound, m.
     pub extra_m: f64,
     /// Arrival after the direct sound, ms.
     pub delay_ms: f64,
-    /// A ceiling panel hangs under the point ([`crate::treatment::covers_ceiling_reflection`]).
+    /// A ceiling panel hangs under the ceiling's point
+    /// ([`crate::treatment::covers_ceiling_reflection`]) or takes the reflection: the sound
+    /// bounces off its underside, or a leg of the path passes through it.
     pub treated: bool,
 }
 

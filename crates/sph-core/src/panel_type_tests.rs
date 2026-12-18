@@ -410,8 +410,18 @@ fn a_typed_panel_changes_the_ray_trace_and_the_reflection_off_it() {
         assert!((got - want).abs() < 1e-6, "band {b}: {got} vs {want}");
     }
     assert_eq!(r_typed.material, mat.name);
-    assert_eq!(describe_surface(&typed, &r_typed), "side of the Hard board");
-    assert_eq!(describe_surface(&plain, &r_plain), format!("side of the {}", ObjectKind::Panel5.name().to_lowercase()));
+    // A panel mounted on a wall is named with its wall, as it is shown with the walls.
+    let wall = crate::acoustics::surface_wall(&typed, r_typed.surface).expect("mounted on a wall").name();
+    assert_eq!(describe_surface(&typed, &r_typed), format!("Hard board on the {wall}"));
+    assert_eq!(
+        describe_surface(&plain, &r_plain),
+        format!("{} on the {wall}", ObjectKind::Panel5.name().to_lowercase())
+    );
+    // Standing free in the room it is met on its side.
+    let mut free = plain.clone();
+    free.objects[0].x = 2.0;
+    assert_eq!(crate::acoustics::surface_wall(&free, r_plain.surface), None);
+    assert_eq!(describe_surface(&free, &r_plain), format!("side of the {}", ObjectKind::Panel5.name().to_lowercase()));
 
     // Whether the wall bounce behind it counts as treated does not depend on the type.
     let treated = |lay: &Layout| analyze(lay).reflections.iter().map(|r| r.treated).collect::<Vec<_>>();

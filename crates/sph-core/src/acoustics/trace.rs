@@ -303,25 +303,7 @@ pub(super) fn first_reflections(
                 if ax == 2 && !high && ob.lo[2] < 0.01 {
                     continue; // standing on the floor
                 }
-                let (plane, sign) = if high { (ob.hi[ax], 1.0) } else { (ob.lo[ax], -1.0) };
-                if (s[ax] - plane) * sign <= 1e-6 || (r[ax] - plane) * sign <= 1e-6 {
-                    continue;
-                }
-                let mut image = s;
-                image[ax] = 2.0 * plane - s[ax];
-                let denom = r[ax] - image[ax];
-                if denom.abs() < 1e-9 {
-                    continue;
-                }
-                let t = (plane - image[ax]) / denom;
-                if !(0.0..=1.0).contains(&t) {
-                    continue;
-                }
-                let p = lerp3(image, r, t);
-                let inside = (0..3).filter(|&i| i != ax).all(|i| p[i] >= ob.lo[i] - 1e-9 && p[i] <= ob.hi[i] + 1e-9);
-                if !inside {
-                    continue;
-                }
+                let Some((image, p)) = box_face_bounce(s, r, ob.lo, ob.hi, ax, high) else { continue };
                 let surface = Surface::Object { index: ob.object, top: ax == 2 && high };
                 if let Some(refl) = emit(surface, &ob.mat, image, p) {
                     out.push(refl);

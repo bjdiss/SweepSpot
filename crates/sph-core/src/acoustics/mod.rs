@@ -38,7 +38,7 @@ mod report;
 mod scene;
 mod trace;
 
-pub use report::{clarity_map, clarity_side_map, describe_surface, rt_target};
+pub use report::{clarity_map, clarity_side_map, describe_surface, rt_target, surface_wall};
 use scene::safe_room;
 pub use scene::Scene;
 pub use trace::simulate;
@@ -452,6 +452,29 @@ pub(super) fn clip_2d(a: V3, b: V3, lo: V3, hi: V3) -> Option<(f64, f64)> {
         }
     }
     (u0 <= u1).then_some((u0, u1))
+}
+
+/// Where sound from `s` heard at `r` bounces off one face of the box `[lo, hi]`: the face across
+/// axis `ax` at `hi[ax]` (`high`) or at `lo[ax]`. Gives the mirror image of `s` in the face's
+/// plane and the bounce point, when both ends are in front of the face and the point is on it.
+pub(crate) fn box_face_bounce(s: V3, r: V3, lo: V3, hi: V3, ax: usize, high: bool) -> Option<(V3, V3)> {
+    let (plane, sign) = if high { (hi[ax], 1.0) } else { (lo[ax], -1.0) };
+    if (s[ax] - plane) * sign <= 1e-6 || (r[ax] - plane) * sign <= 1e-6 {
+        return None;
+    }
+    let mut image = s;
+    image[ax] = 2.0 * plane - s[ax];
+    let denom = r[ax] - image[ax];
+    if denom.abs() < 1e-9 {
+        return None;
+    }
+    let t = (plane - image[ax]) / denom;
+    if !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    let p = lerp3(image, r, t);
+    let inside = (0..3).filter(|&i| i != ax).all(|i| p[i] >= lo[i] - 1e-9 && p[i] <= hi[i] + 1e-9);
+    inside.then_some((image, p))
 }
 
 /// 3D bounding box `(lo, hi)` of a furniture or treatment object that interacts with sound

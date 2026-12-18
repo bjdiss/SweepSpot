@@ -4,7 +4,7 @@ use super::{
     barrier_loss_db, db, dir_mean, dist, dot, mid, p3, safe_room, sub, unit3, Acoustics, Bands, EarlyReflection, Scene,
     Surface, WallDetour, AIR_M, B2K, B4K, BANDS_HZ, C, FLOOR, MID, PANELS, PANEL_Z_M, RUG, SOFA, V3, WALLS,
 };
-use crate::planner::{speaker_axis_3d, Layout, ObjectKind, PlannedSpeaker, Tip, TipKind};
+use crate::planner::{speaker_axis_3d, Layout, ObjectKind, PlannedSpeaker, Tip, TipKind, Wall};
 use crate::sim::directivity;
 use crate::units::len;
 use std::f64::consts::PI;
@@ -189,6 +189,9 @@ fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {
                 name
             } else if top {
                 format!("{name} top")
+            } else if let Some(wall) = surface_wall(layout, s) {
+                // A panel mounted on a wall is met on its front face: shown with the walls.
+                format!("{name} on the {}", wall.name())
             } else {
                 format!("side of the {name}")
             }
@@ -199,6 +202,20 @@ fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {
 /// A short description of where a reflection comes from: "desk top", "rug", "left wall".
 pub fn describe_surface(layout: &Layout, r: &EarlyReflection) -> String {
     surface_label(layout, r.surface, r.material)
+}
+
+/// The wall a reflection off `surface` belongs to: the wall itself, or the wall that the wall
+/// panel it bounced off is mounted on ([`crate::mounting::backing_wall`]). `None` for the floor,
+/// the ceiling, a bay's pane, a ceiling panel and anything that stands free in the room.
+pub fn surface_wall(layout: &Layout, surface: Surface) -> Option<Wall> {
+    match surface {
+        Surface::Wall(wall) => Some(wall),
+        Surface::Object { index, .. } => {
+            let o = layout.objects.get(index)?;
+            crate::mounting::backing_wall(super::scene::safe_room(layout.room), o)
+        }
+        Surface::Bay | Surface::Floor | Surface::Ceiling => None,
+    }
 }
 
 /// Plain-language hints from the simulation, most important first (at most 4).

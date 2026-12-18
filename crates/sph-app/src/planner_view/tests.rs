@@ -11,6 +11,9 @@ mod ceiling_tools_tests;
 #[path = "floor_covering_tests.rs"]
 mod floor_covering;
 
+#[path = "panel_face_tests.rs"]
+mod panel_faces;
+
 #[test]
 fn door_items_and_cards_follow_the_wall_the_door_stands_against() {
     let mut lay = sample_layout();
