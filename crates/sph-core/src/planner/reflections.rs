@@ -48,7 +48,7 @@ pub(super) fn reflection_level_db(
 /// panel's own thickness, with the air gap it has in `room` ([`crate::mounting::material_gap`]).
 /// A built-in piece with neither is [`crate::acoustics::PANELS`], as a panel drawn on the wall
 /// is ([`Panel`]).
-fn taker_material(
+pub(super) fn taker_material(
     room: RoomDims,
     o: &RoomObject,
     types: &[crate::panel_type::PanelType],
@@ -512,8 +512,10 @@ pub(super) fn compute_reflections(
             // With no bounce off a face, the panel that takes it: the one a click removes.
             let through = if panel.is_none() { takers.first().copied() } else { None };
             // What the sound meets: a panel drawn on the wall (the one a click removes first),
-            // else the piece that takes the reflection, else the bare wall.
-            let taker = panel.or(through).or(treat_obj).filter(|_| !drawn);
+            // else the piece that takes the reflection, in the order a click removes them (the
+            // panel it bounces off, the piece over the wall's point, a panel in a leg of the
+            // path), else the bare wall.
+            let taker = panel.or(treat_obj).or(through).filter(|_| !drawn);
             let mat = match taker {
                 Some(k) => taker_material(room, &objects[k], types),
                 None if covered => crate::acoustics::PANELS,

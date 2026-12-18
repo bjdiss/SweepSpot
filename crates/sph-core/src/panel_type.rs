@@ -8,6 +8,7 @@
 
 use crate::acoustics::{Bands, NB};
 use crate::planner::{Layout, RoomObject};
+use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
@@ -51,16 +52,19 @@ struct SavedPanelType {
     /// 0, which no type can have.
     #[serde(deserialize_with = "saved_id")]
     id: u32,
+    /// Anything in a file that is not text is read as no name.
+    #[serde(deserialize_with = "saved_name")]
     name: String,
     /// `[Hz, absorption coefficient]`. An entry in a file that is not two numbers is skipped.
     #[serde(deserialize_with = "saved_points")]
     points: Vec<[f64; 2]>,
 }
 
-/// A value of any shape read from a file, kept only as far as a panel type id or its points
+/// A value of any shape read from a file, kept only as far as a panel type's id, name or points
 /// need it: a wrongly typed value there must not make the whole file unreadable.
 enum Loose {
     Number(f64),
+    Text(String),
     List(Vec<Loose>),
     Other,
 }
@@ -108,8 +112,8 @@ impl<'de> Deserialize<'de> for Loose {
             fn visit_bool<E>(self, _: bool) -> Result<Loose, E> {
                 Ok(Loose::Other)
             }
-            fn visit_str<E>(self, _: &str) -> Result<Loose, E> {
-                Ok(Loose::Other)
+            fn visit_str<E>(self, s: &str) -> Result<Loose, E> {
+                Ok(Loose::Text(s.to_string()))
             }
             fn visit_unit<E>(self) -> Result<Loose, E> {
                 Ok(Loose::Other)
@@ -142,6 +146,14 @@ fn saved_id<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     Ok(Loose::deserialize(d)?.id().unwrap_or(0))
 }
 
+/// [`SavedPanelType::name`] from a file.
+fn saved_name<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match Loose::deserialize(d)? {
+        Loose::Text(name) => name,
+        _ => String::new(),
+    })
+}
+
 /// [`SavedPanelType::points`] from a file.
 fn saved_points<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<[f64; 2]>, D::Error> {
     Ok(match Loose::deserialize(d)? {
@@ -154,6 +166,72 @@ fn saved_points<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<[f64; 2]>, D::Err
 /// [`PANEL_TYPE_MAX_ID`] is read as no type.
 pub(crate) fn saved_reference<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     Ok(Loose::deserialize(d)?.id())
+}
+
+/// An entry of the list of panel types in a file: a panel type if it is written as an object,
+/// nothing for anything else.
+struct SavedEntry(Option<PanelType>);
+
+impl<'de> Deserialize<'de> for SavedEntry {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct EntryVisitor;
+
+        impl<'de> Visitor<'de> for EntryVisitor {
+            type Value = SavedEntry;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any value")
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<SavedEntry, E> {
+                Ok(SavedEntry(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<SavedEntry, E> {
+                Ok(SavedEntry(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<SavedEntry, E> {
+                Ok(SavedEntry(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<SavedEntry, E> {
+                Ok(SavedEntry(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<SavedEntry, E> {
+                Ok(SavedEntry(None))
+            }
+            fn visit_unit<E>(self) -> Result<SavedEntry, E> {
+                Ok(SavedEntry(None))
+            }
+            fn visit_none<E>(self) -> Result<SavedEntry, E> {
+                Ok(SavedEntry(None))
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<SavedEntry, D::Error> {
+                SavedEntry::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<SavedEntry, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(SavedEntry(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<SavedEntry, A::Error> {
+                PanelType::deserialize(MapAccessDeserializer::new(map)).map(|t| SavedEntry(Some(t)))
+            }
+        }
+
+        d.deserialize_any(EntryVisitor)
+    }
+}
+
+/// [`Layout::panel_types`] from a file: the entries of a list that are written as objects.
+/// Anything else than a list is read as no panel types.
+pub(crate) fn saved_types<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PanelType>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        List(Vec<SavedEntry>),
+        Other(IgnoredAny),
+    }
+    Ok(match Saved::deserialize(d)? {
+        Saved::List(entries) => entries.into_iter().filter_map(|SavedEntry(entry)| entry).collect(),
+        Saved::Other(_) => Vec::new(),
+    })
 }
 
 impl From<PanelType> for SavedPanelType {

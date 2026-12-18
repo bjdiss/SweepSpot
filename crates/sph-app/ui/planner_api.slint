@@ -67,15 +67,15 @@ export struct PlannerItem {
     lock-y: bool,
 }
 
-// A bay window on the plan, in metres: the parts of the bounding box beside it (blanked out),
-// the stretches of outer wall there to hide (padded outward by the wall's thickness on the
-// flagged sides), and the walls and glass panes to draw.
 // A point on the plan, m.
 export struct PlannerPoint {
     x: float,
     y: float,
 }
 
+// A bay window on the plan, in metres: the parts of the bounding box beside it (blanked out),
+// the stretches of outer wall there to hide (padded outward by the wall's thickness on the
+// flagged sides), and the walls and glass panes to draw.
 export struct BayPoly {
     ax: float,
     ay: float,

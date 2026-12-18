@@ -200,16 +200,89 @@ fn a_ceiling_panel_that_absorbs_little_leaves_its_reflection_untreated() {
 
 #[test]
 fn a_ceiling_panel_of_its_own_thickness_is_judged_by_that_thickness() {
+    // Every thickness a ceiling panel can have (2 to 30 cm) absorbs more than a rug does from
+    // 500 Hz up, so the marker of a ceiling reflection is the same for all of them. What the
+    // thickness changes is the material the panel is judged by.
     let bare = stereo();
-    for thickness in [0.02, 0.03, 0.05, 0.08, 0.20, 0.30] {
-        let mut lay = with_ceiling_panels(&bare, None);
-        lay.objects = lay.objects.iter().map(|o| o.with_thickness(Some(thickness))).collect();
-        let mat = crate::treatment::material_of(&lay.objects[0], &[]).unwrap();
-        for c in &analyze(&lay).ceiling_reflections {
-            assert!(c.covered, "{thickness} {c:?}");
-            assert_eq!(c.treated, treats_reflection(mat.alpha), "{thickness} {c:?}");
+    let from_500_hz = |alpha: Bands| alpha[2..].to_vec();
+    for gap in [None, Some(0.10)] {
+        let built_in = with_ceiling_panels(&bare, gap);
+        assert_eq!(taker_material(built_in.room, &built_in.objects[0], &[]), PANELS);
+        for thickness in [0.02, 0.03, 0.08, 0.20, 0.30] {
+            let mut lay = built_in.clone();
+            lay.objects = lay.objects.iter().map(|o| o.with_thickness(Some(thickness))).collect();
+            let o = &lay.objects[0];
+            assert!(o.thickness_override().is_some(), "{thickness}");
+            // The material of that thickness, with the air gap the panel has.
+            let mat = taker_material(lay.room, o, &[]);
+            let in_effect = crate::mounting::mounting(lay.room, o).gap;
+            assert_eq!(Some(mat), crate::mounting::material_gap(o, &[], in_effect), "{thickness}");
+            let flush = crate::treatment::material_of(o, &[]).unwrap();
+            assert_eq!(from_500_hz(mat.alpha), from_500_hz(flush.alpha), "{thickness}");
+            assert_ne!(from_500_hz(mat.alpha), from_500_hz(PANELS.alpha), "{thickness}");
+            assert!(treats_reflection(mat.alpha), "{thickness} {mat:?}");
+            for c in &analyze(&lay).ceiling_reflections {
+                assert!(c.covered && c.treated, "{thickness} {c:?}");
+            }
         }
-        // From 5 cm up a porous panel treats it.
-        assert!(thickness < 0.05 || treats_reflection(mat.alpha), "{thickness} {mat:?}");
     }
+    // The thinnest panel absorbs less from 500 Hz up than the thickest.
+    let thick = |t: f64| built_in_ceiling_panel(&bare).with_thickness(Some(t));
+    let mean = |o: RoomObject| from_500_hz(taker_material(bare.room, &o, &[]).alpha).iter().sum::<f64>() / 4.0;
+    assert!(mean(thick(0.02)) < mean(thick(0.30)) - 0.05, "{} {}", mean(thick(0.02)), mean(thick(0.30)));
+}
+
+/// One of the 10 cm ceiling panels over the ceiling bounces of `bare`.
+fn built_in_ceiling_panel(bare: &Layout) -> RoomObject {
+    with_ceiling_panels(bare, None).objects[0]
+}
+
+#[test]
+fn the_piece_over_a_wall_bounce_is_judged_before_a_panel_in_a_leg_of_the_path() {
+    let bare = stereo();
+    let was = analyze(&bare).reflections[0];
+    assert!(matches!(was.wall, Wall::Left | Wall::Right));
+    // A soffit over the wall's point, on the side away from the speaker, and beside it, 3 cm
+    // from the point on the speaker's side, a wall panel: the sound from the speaker passes
+    // through the panel, and the wall's point is under the soffit.
+    let towards = (bare.speakers[was.speaker].pos.y - was.y).signum();
+    let mut soffit = RoomObject::new(ObjectKind::Soffit, 0.0, 0.0);
+    soffit.x = if was.wall == Wall::Left { 0.0 } else { bare.room.width - soffit.w };
+    soffit.y = if towards > 0.0 { was.y + 0.01 - soffit.d } else { was.y - 0.01 };
+    let mut panel = panel_at(&was);
+    panel.y = if towards > 0.0 { was.y + 0.03 } else { was.y - 0.03 - panel.d };
+    let mut lay = bare.clone();
+    lay.objects = vec![soffit, panel];
+    lay.panel_types = vec![weak_type(1), report_type(2)];
+    let the_reflection = |lay: &Layout| {
+        let all = analyze(lay).reflections;
+        *all.iter().find(|r| r.speaker == was.speaker && r.wall == was.wall).expect("the reflection is still listed")
+    };
+    let level_with = |lay: &Layout, r: &Reflection, mat: &crate::acoustics::Material| {
+        let (sp, seat) = (&lay.speakers[r.speaker], lay.seat);
+        let path = sp.pos.dist(&seat) + r.extra_m;
+        reflection_level_db(sp.pos, lay.speaker_axis_3d(r.speaker), seat, Point3::new(r.x, r.y, r.z), path, mat)
+    };
+    // The piece a click on the marker removes is the soffit.
+    let clicked = |lay: &Layout, r: &Reflection| {
+        crate::treatment::covers_wall_reflection(lay.room, &lay.objects, r.wall, r.wall_x, r.wall_x, r.wall_y, r.z)
+    };
+
+    // A built-in soffit and a panel that absorbs little: treated, at the soffit's level.
+    lay.objects[1].panel_type = Some(1);
+    let r = the_reflection(&lay);
+    assert!(r.panel.is_none() && r.through == Some(1) && clicked(&lay, &r) == Some(0), "{r:?}");
+    assert!(r.covered && r.treated, "{r:?}");
+    assert!(close(r.level_db, level_with(&lay, &r, &PANELS)), "{r:?}");
+
+    // A soffit that absorbs little and a panel that absorbs well: covered, not treated, at the
+    // level of the soffit's panel type.
+    lay.objects[0].panel_type = Some(1);
+    lay.objects[1].panel_type = Some(2);
+    let r = the_reflection(&lay);
+    assert!(r.panel.is_none() && r.through == Some(1) && clicked(&lay, &r) == Some(0), "{r:?}");
+    assert!(r.covered && !r.treated, "{r:?}");
+    let weak = taker_material(lay.room, &lay.objects[0], &lay.panel_types);
+    assert_eq!(weak.alpha, weak_type(1).octave_alpha().unwrap());
+    assert!(close(r.level_db, level_with(&lay, &r, &weak)), "{r:?}");
 }

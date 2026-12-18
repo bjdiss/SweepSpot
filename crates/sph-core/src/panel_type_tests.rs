@@ -234,6 +234,45 @@ fn a_wrongly_typed_id_or_reference_drops_the_type_not_the_file() {
 }
 
 #[test]
+fn a_wrongly_typed_name_entry_or_list_of_panel_types_does_not_fail_the_file() {
+    let lay = layout_with(vec![left_wall_panel(Some(1)), left_wall_panel(Some(2))], vec![]);
+    let octaves = "[[125,0.2],[250,0.5],[500,0.8],[1000,0.9],[2000,0.85],[4000,0.8]]";
+    let good = format!(r#"{{"id":1,"name":"Good","points":{octaves}}}"#);
+    // A name that is not text: the type is kept, with no name.
+    for name in ["5", "null", "true", "[\"A\"]", "{\"en\":\"A\"}"] {
+        let types = format!(r#"[{good},{{"id":2,"name":{name},"points":{octaves}}}]"#);
+        let mut loaded: Layout =
+            serde_json::from_str(&hand_edited(&lay, &types, "1")).unwrap_or_else(|e| panic!("name {name}: {e}"));
+        loaded.clamp_into_room();
+        let labels: Vec<_> = loaded.panel_types.iter().map(|t| t.label()).collect();
+        assert_eq!(labels, ["Good", "Panel type 2"], "name {name}");
+        assert_eq!(loaded.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [Some(1), Some(2)]);
+    }
+    // An entry that is not an object is left out; the types around it are kept.
+    for entry in ["null", "7", "\"Good\"", "true", "[]", "[2,\"B\",[[125,0.2]]]"] {
+        let types = format!(r#"[{entry},{good},{entry}]"#);
+        let mut loaded: Layout =
+            serde_json::from_str(&hand_edited(&lay, &types, "1")).unwrap_or_else(|e| panic!("entry {entry}: {e}"));
+        assert_eq!(loaded.panel_types, [PanelType::new(1, "Good", [0.2, 0.5, 0.8, 0.9, 0.85, 0.8])], "entry {entry}");
+        loaded.clamp_into_room();
+        assert_eq!(loaded.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [Some(1), None], "entry {entry}");
+    }
+    // Panel types that are not a list at all: no panel types, and the rest of the room is kept.
+    for types in ["null", "3", "\"none\"", "false", r#"{"id":1,"name":"Good","points":[]}"#] {
+        let mut loaded: Layout =
+            serde_json::from_str(&hand_edited(&lay, types, "1")).unwrap_or_else(|e| panic!("types {types}: {e}"));
+        assert!(loaded.panel_types.is_empty(), "types {types}");
+        assert_eq!((loaded.room, &loaded.speakers, loaded.objects.len()), (lay.room, &lay.speakers, 2));
+        loaded.clamp_into_room();
+        assert!(loaded.objects.iter().all(|o| o.panel_type.is_none()), "types {types}");
+    }
+    // The same when the file is read as a value first, as the app reads it.
+    let value: serde_json::Value = serde_json::from_str(&hand_edited(&lay, &format!("[null,{good}]"), "1")).unwrap();
+    let loaded: Layout = serde_json::from_value(value).unwrap();
+    assert_eq!(loaded.panel_types.len(), 1);
+}
+
+#[test]
 fn a_point_that_is_not_two_numbers_is_skipped() {
     let lay = layout_with(vec![left_wall_panel(Some(1))], vec![]);
     // Among the six octave values: one number, three numbers, text, nothing, a missing value, a

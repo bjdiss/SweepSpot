@@ -281,7 +281,7 @@ pub struct Layout {
     pub panels: Vec<Panel>,
     /// Named panel types with typed-in absorption values, for treatment objects to use
     /// ([`RoomObject::panel_type`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::panel_type::saved_types")]
     pub panel_types: Vec<crate::panel_type::PanelType>,
     /// What covers the whole floor: the bare hard floor unless set.
     #[serde(default, skip_serializing_if = "crate::floor_covering::FloorCovering::is_hard")]
