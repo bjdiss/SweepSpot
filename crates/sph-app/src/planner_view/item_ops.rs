@@ -386,7 +386,7 @@ pub(super) fn connect_item_ops_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Contr
         let weak = Rc::downgrade(ctrl);
         p.on_reset_room(move || {
             let Some(ctrl) = weak.upgrade() else { return };
-            reset_room(&ctrl);
+            super::confirm::request_reset(&ctrl);
         });
     }
     {

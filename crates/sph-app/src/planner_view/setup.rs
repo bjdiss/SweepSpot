@@ -53,6 +53,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         current_curve: initial_curve,
         ghost_curve: String::new(),
         banner_tip: None,
+        pending_confirm: None,
         dragging: None,
         drag_start_layout: None,
         sub_drag_start_layout: None,
@@ -134,6 +135,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     selection_actions::connect_selection_callbacks(ui, &ctrl);
     bay::connect_bay_callbacks(ui, &ctrl);
     item_ops::connect_item_ops_callbacks(ui, &ctrl);
+    confirm::connect_confirm_callbacks(ui, &ctrl);
     sub_controls::connect_sub_callbacks(ui, &ctrl);
 
     // Kick off the initial background heatmap and acoustics without blocking startup.

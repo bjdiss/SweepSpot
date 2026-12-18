@@ -948,6 +948,7 @@ fn test_controller(layout: Layout) -> Controller {
         current_curve: String::new(),
         ghost_curve: String::new(),
         banner_tip: None,
+        pending_confirm: None,
         dragging: None,
         drag_start_layout: None,
         sub_drag_start_layout: None,
@@ -1035,4 +1036,64 @@ fn deleting_several_items_notes_how_many_and_that_ctrl_z_undoes_it() {
     assert_eq!(selection_actions::multi_delete_note(1), None, "one item needs no note");
     assert_eq!(selection_actions::multi_delete_note(2).as_deref(), Some("Deleted 2 items (Ctrl+Z to undo)"));
     assert_eq!(selection_actions::multi_delete_note(27).as_deref(), Some("Deleted 27 items (Ctrl+Z to undo)"));
+}
+
+#[test]
+fn reset_asks_first_only_when_it_would_remove_or_reset_something() {
+    let fresh = Layout::default();
+    assert_eq!(confirm::reset_warning(&fresh, &fresh), None, "a default room resets at once");
+
+    // Other settings alone do not ask.
+    let mut tuned = fresh.clone();
+    tuned.crossover_hz = 100.0;
+    assert_eq!(confirm::reset_warning(&tuned, &fresh), None);
+
+    let mut furnished = fresh.clone();
+    for k in 0..27 {
+        furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 0.5 + 0.1 * k as f64));
+    }
+    assert_eq!(
+        confirm::reset_warning(&furnished, &fresh).as_deref(),
+        Some("This removes 27 objects. Ctrl+Z undoes this.")
+    );
+
+    let mut one = fresh.clone();
+    one.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
+    one.room = RoomDims::new(5.0, 7.0, 2.6);
+    assert_eq!(
+        confirm::reset_warning(&one, &fresh).as_deref(),
+        Some("This removes 1 object and resets the room. Ctrl+Z undoes this.")
+    );
+
+    let mut moved = fresh.clone();
+    moved.room = RoomDims::new(5.0, 7.0, 2.6);
+    moved.speakers[0].pos.x += 0.3;
+    moved.seat.y -= 0.4;
+    assert_eq!(
+        confirm::reset_warning(&moved, &fresh).as_deref(),
+        Some("This resets the room, the speakers and the seat. Ctrl+Z undoes this.")
+    );
+}
+
+#[test]
+fn import_asks_first_unless_the_room_is_the_default_one() {
+    let fresh = Layout::default();
+    let imported = Layout::preset(RoomDims::new(5.0, 7.0, 2.6), LayoutPreset::Stereo);
+    assert_eq!(confirm::import_warning(&fresh, &imported, "room.json"), None, "a default room is replaced at once");
+
+    let mut furnished = fresh.clone();
+    furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
+    furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 2.0));
+    assert_eq!(
+        confirm::import_warning(&furnished, &imported, "room.json").as_deref(),
+        Some("Importing room.json replaces the current room, including its 2 objects. Ctrl+Z undoes this.")
+    );
+    assert_eq!(confirm::import_warning(&furnished, &furnished, "room.json"), None, "nothing would change");
+
+    let mut moved = fresh.clone();
+    moved.seat.y -= 0.4;
+    assert_eq!(
+        confirm::import_warning(&moved, &imported, "room.json").as_deref(),
+        Some("Importing room.json replaces the current room, its speakers and its seat. Ctrl+Z undoes this.")
+    );
 }

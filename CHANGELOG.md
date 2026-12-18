@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Reset and Import in the Room planner ask first when the room holds objects or a changed room, speakers or seat, and say what will be removed or replaced; a default room is still reset or replaced at once.
 - Deleting several selected items at once shows how many were deleted and that Ctrl+Z brings them back.
 
 ## [0.2.0] - 2026-12-15

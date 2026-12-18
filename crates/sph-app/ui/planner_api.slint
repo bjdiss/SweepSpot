@@ -618,6 +618,13 @@ export global Planner {
     // Transient toast feedback shown on the canvas (auto-dismisses after a few seconds).
     in property <string> toast-text: "";
     in property <int> toast-kind: 0; // 0 info, 1 good, 2 warning
+    // Pop-up that asks before Reset or Import replaces the room, or shows a message to read
+    // (hidden while the title is empty; without Cancel when it only informs).
+    in property <string> confirm-title: "";
+    in property <string> confirm-text: "";
+    in property <string> confirm-label: "OK";
+    in property <bool> confirm-danger: false;
+    in property <bool> confirm-can-cancel: true;
     // Shown once for a first-time user; set false by the view when dismissed.
     in-out property <bool> show-intro: true;
 
@@ -735,6 +742,7 @@ export global Planner {
     callback cancel-auto-place();
     callback reset-room();
     callback dismiss-toast();
+    callback confirm-chosen(bool); // true: the confirm button; false: Cancel, Escape or a click beside it
     callback undo();
     callback redo();
     callback intro-dismissed();
