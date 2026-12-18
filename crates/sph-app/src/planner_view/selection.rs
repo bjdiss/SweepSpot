@@ -1,10 +1,11 @@
 //! Multi-selection state and docked Properties-panel card projection for the Room planner.
 
-use super::ceiling_tools::{apply_ceiling_tools, build_ceiling_tools, CeilingTools};
+use super::ceiling_tools::has_ceiling_panels;
+use super::group_tools::{apply_group_card, build_group_card, GroupCard};
 use super::{
     build_selection_card_with_locks, item_count, object_index, seat_color, speaker_color, sub_controls, Controller,
 };
-use crate::{Planner, PlannerSelectedCard};
+use crate::{Planner, PlannerGroup, PlannerSelectedCard};
 use slint::{Color, Model, ModelRc, VecModel};
 use sph_core::planner::{Analysis, Layout, ObjectKind, RoomObject};
 use sph_core::units;
@@ -16,17 +17,19 @@ pub(super) enum CardsUpdate {
     Replace(Rc<VecModel<PlannerSelectedCard>>),
 }
 
-/// What goes with the cards: how many items are selected, and the ceiling panels' state.
+/// What goes with the cards: how many items are selected, whether the layout has a ceiling
+/// panel, and the group card.
 pub(super) struct CardsHead {
     sel_count: i32,
-    ceiling: CeilingTools,
+    has_ceiling_panels: bool,
+    group: GroupCard,
 }
 
 pub(super) fn prepare_cards_update(c: &mut Controller) -> (CardsHead, CardsUpdate) {
-    let rows =
-        build_selected_cards(&c.layout, &c.analysis, &c.selection, c.properties_show_all, c.mirror_lock, &c.axis_locks);
+    let mut group = build_group_card(&c.layout, &c.selection);
+    let rows = visible_cards(c, &mut group.group);
     let sel_count =
-        CardsHead { sel_count: c.selection.len() as i32, ceiling: build_ceiling_tools(&c.layout, &c.selection) };
+        CardsHead { sel_count: c.selection.len() as i32, has_ceiling_panels: has_ceiling_panels(&c.layout), group };
     let same_keys = rows.len() == c.cards_model.row_count()
         && rows.iter().enumerate().all(|(i, r)| {
             c.cards_model.row_data(i).is_some_and(|old| old.item_index == r.item_index && old.kind == r.kind)
@@ -40,9 +43,24 @@ pub(super) fn prepare_cards_update(c: &mut Controller) -> (CardsHead, CardsUpdat
     }
 }
 
+/// The cards the Properties panel lists. While the group card `group` is shown and the panel
+/// lists the selection only, the selected objects' own cards are left out until they are asked
+/// for ([`SelectionState::toggle_group_cards`]); `group.cards_shown` is set to whether they
+/// were. Another group starts with its cards left out.
+pub(super) fn visible_cards(c: &mut Controller, group: &mut PlannerGroup) -> Vec<PlannerSelectedCard> {
+    let tag = (group.count >= 2).then_some(group.tag);
+    c.selection.keep_group_cards(tag);
+    group.cards_shown = tag.is_some_and(|t| c.selection.group_cards_shown(t));
+    if tag.is_some() && !group.cards_shown && !c.properties_show_all {
+        return Vec::new();
+    }
+    build_selected_cards(&c.layout, &c.analysis, &c.selection, c.properties_show_all, c.mirror_lock, &c.axis_locks)
+}
+
 pub(super) fn apply_cards_update(p: &Planner, head: CardsHead, upd: CardsUpdate) {
     p.set_selected_count(head.sel_count);
-    apply_ceiling_tools(p, head.ceiling);
+    p.set_has_ceiling_panels(head.has_ceiling_panels);
+    apply_group_card(p, head.group);
     match upd {
         CardsUpdate::InPlace { model, rows } => {
             for (i, row) in rows.into_iter().enumerate() {
@@ -62,12 +80,14 @@ pub(super) struct SelectionState {
     items: Vec<usize>,
     primary: Option<usize>,
     collapsed: HashSet<usize>,
+    /// The tag of the group card whose objects' own cards are listed under it.
+    group_cards: Option<i32>,
 }
 
 impl SelectionState {
     #[cfg(test)]
     pub fn single(idx: usize) -> Self {
-        Self { items: vec![idx], primary: Some(idx), collapsed: HashSet::new() }
+        Self { items: vec![idx], primary: Some(idx), ..Self::default() }
     }
 
     pub fn primary(&self) -> Option<usize> {
@@ -92,6 +112,29 @@ impl SelectionState {
 
     pub fn is_collapsed(&self, idx: usize) -> bool {
         self.collapsed.contains(&idx)
+    }
+
+    /// Whether the own cards of the objects of the group card with the tag `tag` are listed.
+    pub fn group_cards_shown(&self, tag: i32) -> bool {
+        self.group_cards == Some(tag)
+    }
+
+    /// List the own cards of the objects of the group card with the tag `tag`.
+    pub fn show_group_cards(&mut self, tag: i32) {
+        self.group_cards = Some(tag);
+    }
+
+    /// List the own cards of the objects of the group card with the tag `tag`, or fold them.
+    pub fn toggle_group_cards(&mut self, tag: i32) {
+        self.group_cards = if self.group_cards == Some(tag) { None } else { Some(tag) };
+    }
+
+    /// The group card now has the tag `tag` (`None`: there is none): the cards asked for under
+    /// another group card are folded again.
+    pub fn keep_group_cards(&mut self, tag: Option<i32>) {
+        if self.group_cards != tag {
+            self.group_cards = None;
+        }
     }
 
     pub fn select_single(&mut self, idx: usize) {

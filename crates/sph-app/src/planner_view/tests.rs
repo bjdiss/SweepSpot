@@ -11,6 +11,9 @@ mod ceiling_tools_tests;
 #[path = "floor_covering_tests.rs"]
 mod floor_covering;
 
+#[path = "group_tools_tests.rs"]
+mod group_tools_tests;
+
 #[path = "panel_face_tests.rs"]
 mod panel_faces;
 

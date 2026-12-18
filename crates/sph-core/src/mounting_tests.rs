@@ -610,6 +610,7 @@ fn a_reflection_whose_path_passes_through_a_spaced_panel_stays_and_is_treated() 
 #[test]
 fn values_worked_out_from_a_mounting_at_hand_are_those_worked_out_from_the_object() {
     use crate::acoustics::treatment_absorption_on;
+    use crate::object_group::{shown_height, shown_height_mounted};
     let attic = RoomDims::slanted(4.5, 6.0, 1.5, 2.6, crate::room::SlopeWall::Left);
     let types = [report_type(1)];
     let hung = RoomObject { air_gap: Some(0.05), ..RoomObject::ceiling_panel(ObjectKind::Panel10, 2.25, 3.0, true) };
@@ -632,6 +633,8 @@ fn values_worked_out_from_a_mounting_at_hand_are_those_worked_out_from_the_objec
                     "{o:?}"
                 );
             }
+            assert_eq!(shown_height_mounted(room, &o, Some(&m)), shown_height(room, &o), "{o:?}");
+            assert_eq!(shown_height_mounted(room, &o, None), shown_height(room, &o), "{o:?}");
             // The bass curve behind the gap in effect: the flush curve read at a higher
             // frequency, as it is written in the module's description, at every frequency.
             let scale = scale_of(&o, m.gap);

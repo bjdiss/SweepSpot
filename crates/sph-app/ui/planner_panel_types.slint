@@ -11,7 +11,7 @@ import { ChoiceRow } from "planner_utils.slint";
 // panel type. The list opens under the button, inside the card.
 export component PanelTypeChooser inherits VerticalLayout {
     in property <PlannerSelectedCard> card;
-    // For a selection of ceiling panels instead of one piece: the choice goes to all of them.
+    // For a selection of treatment pieces instead of one piece: the choice goes to all of them.
     in property <bool> group: false;
     in property <int> item-index: root.card.item-index;
     // Index into `Planner.panel-type-choices`; -1 where the pieces of a group differ.
@@ -21,7 +21,7 @@ export component PanelTypeChooser inherits VerticalLayout {
     private property <int> shown-item: root.item-index;
     changed shown-item => { root.open = false; }
     property <string> current-name: root.type-index < 0
-        ? "mixed"
+        ? Planner.mixed-text
         : root.type-index < Planner.panel-type-choices.length ? Planner.panel-type-choices[root.type-index] : "";
 
     spacing: 2px;
@@ -79,7 +79,7 @@ export component PanelTypeChooser inherits VerticalLayout {
 
             pick-touch := TipArea {
                 tip: root.group
-                    ? "Where the selected panels' absorption comes from: the built-in values for their thickness, or a panel type with the values of a test report"
+                    ? "Where the selected pieces' absorption comes from: the built-in values for their kind and thickness, or a panel type with the values of a test report"
                     : "Where this piece's absorption comes from: the built-in values for its kind and thickness, or a panel type with the values of a test report";
                 mouse-cursor: pointer;
                 clicked => { root.open = !root.open; }

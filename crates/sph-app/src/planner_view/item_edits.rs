@@ -3,6 +3,7 @@
 
 use super::{apply_item_move, object_index, parse_len, Controller, WALL_MARGIN_M};
 use sph_core::mounting::backing_wall;
+use sph_core::object_group::{height_limits, shown_air_gap, size_limits, with_air_gap, with_height};
 use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind, Wall};
 use sph_core::room::RoomDims;
 use sph_core::units;
@@ -15,16 +16,16 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
     let from_front = |text: &str, cur: f64| parse_len(text, cur - my, -my, room.length - my).map(|v| v + my);
     if let Some(k) = object_index(&c.layout, idx) {
         let o = c.layout.objects[k];
-        let min_dim = if o.is_wall_panel() { 0.02 } else { 0.1 };
+        let (min_dim, max_w, max_d) = size_limits(room, &o);
         let parsed = (
             from_left(x, o.x),
             from_front(y, o.y),
-            parse_len(z, o.w, min_dim, room.width),
-            parse_len(depth, o.d, min_dim, room.length),
+            parse_len(z, o.w, min_dim, max_w),
+            parse_len(depth, o.d, min_dim, max_d),
         );
         let (Some(nx), Some(ny), Some(nw), Some(nd)) = parsed else { return false };
         // A wall panel on the right or the back wall keeps the edge on its wall when its size
-        // changes and no new place was typed for it, so it stays mounted.
+        // changes and no new place was typed for it, as on the group card, so it stays mounted.
         // With that size unchanged it stays exactly where it is.
         let wall = if o.is_wall_panel() { backing_wall(room, &o) } else { None };
         let same = |text: &str, shown: f64| text.trim() == units::field(shown);
@@ -210,7 +211,8 @@ pub(super) fn apply_height_for_item(c: &mut Controller, idx: usize, text: &str) 
     let Some(h) = parse_item_height(room, &o, text) else { return false };
     // A panel hung at a set height keeps its bottom edge, unless the taller panel would then
     // reach the ceiling. One hung at the usual height stays centred there.
-    c.layout.objects[k] = RoomObject { h, ..o }.with_bottom_under_ceiling(room);
+    let Some(next) = with_height(room, &o, h) else { return false };
+    c.layout.objects[k] = next;
     true
 }
 
@@ -231,14 +233,10 @@ pub(super) fn apply_air_gap_for_item(c: &mut Controller, idx: usize, text: &str)
     if !o.is_ceiling_panel() && sph_core::mounting::backing_wall(room, &o).is_none() {
         return false;
     }
-    let cur = sph_core::mounting::mounting(room, &o).gap;
-    let Some(typed) = units::parse_small(text, cur) else { return false };
-    let gap = typed.clamp(0.0, sph_core::mounting::air_gap_limit(room, &o));
-    // What the field already shows.
-    if (gap - cur).abs() < 1e-9 {
-        return false;
-    }
-    c.layout.objects[k].air_gap = (gap > 0.0).then_some(gap);
+    let Some(typed) = units::parse_small(text, shown_air_gap(room, &o)) else { return false };
+    // Nothing to do when it is what the field already shows.
+    let Some(next) = with_air_gap(room, &o, typed) else { return false };
+    c.layout.objects[k] = next;
     true
 }
 
@@ -291,20 +289,9 @@ pub(super) fn apply_panel_centre_on_ear(c: &mut Controller, idx: usize) -> bool 
 /// which stays 2 cm under the ceiling, and so does the top of a wall panel. A ceiling panel has
 /// no height to set.
 pub(super) fn parse_item_height(room: RoomDims, o: &RoomObject, text: &str) -> Option<f64> {
-    if !o.kind.has_height() || o.is_ceiling_panel() {
-        return None;
-    }
-    let (lo, hi) = sph_core::planner::OBJECT_HEIGHT_RANGE_M;
+    let (lo, hi) = height_limits(room, o)?;
     let cur = super::shown_height(room, o);
-    let ceiling = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
-    let max_h = if o.kind == ObjectKind::Window {
-        ceiling - sph_core::openings::GLASS_CEILING_GAP_M
-    } else if o.is_wall_panel() {
-        sph_core::treatment::ceiling_limit(ceiling)
-    } else {
-        ceiling
-    };
-    let h = parse_len(text, cur, lo, hi.min(max_h))?;
+    let h = parse_len(text, cur, lo, hi)?;
     ((h - cur).abs() >= 1e-9).then_some(h)
 }
 

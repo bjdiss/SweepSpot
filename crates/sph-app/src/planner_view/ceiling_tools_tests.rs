@@ -2,6 +2,10 @@
 //! as grid, moving together), and how long the plan takes to build with many of them.
 
 use super::ceiling_tools::*;
+use super::group_tools::{
+    apply_group_air_gap, apply_group_panel_type, apply_group_thickness, build_group, move_dragged, move_selection,
+    MIXED,
+};
 use super::*;
 use sph_core::planner::Mount;
 
@@ -190,25 +194,25 @@ fn the_marquee_and_the_buttons_select_ceiling_panels() {
     let panels: Vec<usize> = picked.iter().copied().filter(|&i| i >= first).collect();
     assert_eq!(panels, (first..first + 5).collect::<Vec<_>>(), "the first row of the cloud");
     // With a speaker in the selection there is no card for the panels as a group.
-    assert_eq!(build_ceiling_tools(&c.layout, &c.selection).group.count, 0);
+    assert_eq!(build_group(&c.layout, &c.selection).count, 0);
 
     // Select all ceiling panels: those 20 and nothing else, in their order.
     select_ceiling_panels(&mut c);
     assert_eq!(c.selection.items(), (first..first + 20).collect::<Vec<_>>().as_slice());
-    let tools = build_ceiling_tools(&c.layout, &c.selection);
-    assert!(tools.has_panels);
-    assert_eq!((tools.group.count, tools.group.first_item), (20, first as i32));
-    assert_eq!(tools.group.grid_rows, 4);
+    assert!(has_ceiling_panels(&c.layout));
+    let group = build_group(&c.layout, &c.selection);
+    assert_eq!((group.count, group.first_item), (20, first as i32));
+    assert_eq!(group.grid_rows, 4);
     // Ctrl-click takes one out and puts it back.
     c.selection.toggle_item(first + 3);
-    assert_eq!(build_ceiling_tools(&c.layout, &c.selection).group.count, 19);
+    assert_eq!(build_group(&c.layout, &c.selection).count, 19);
     c.selection.toggle_item(first + 3);
-    assert_eq!(build_ceiling_tools(&c.layout, &c.selection).group.count, 20);
+    assert_eq!(build_group(&c.layout, &c.selection).count, 20);
     // One ceiling panel alone, or a room without any: no group, and no button without any.
     c.selection.select_single(first);
-    assert_eq!(build_ceiling_tools(&c.layout, &c.selection).group.count, 0);
-    let none = build_ceiling_tools(&cloud_layout(0), &SelectionState::default());
-    assert!(!none.has_panels && none.group.count == 0);
+    assert_eq!(build_group(&c.layout, &c.selection).count, 0);
+    let none = cloud_layout(0);
+    assert!(!has_ceiling_panels(&none) && build_group(&none, &SelectionState::default()).count == 0);
 }
 
 #[test]
@@ -222,8 +226,7 @@ fn a_selection_of_ceiling_panels_is_disabled_enabled_and_deleted_together() {
     // Disable: all 20 in one undo step, drawn as disabled and left out of the calculations.
     assert!(edit(&mut c, selection_actions::toggle_disable_selected));
     assert!(c.layout.objects[2..].iter().all(|o| o.disabled) && !c.layout.objects[0].disabled);
-    let tools = build_ceiling_tools(&c.layout, &c.selection);
-    assert!(tools.has_panels && tools.group.all_disabled);
+    assert!(has_ceiling_panels(&c.layout) && build_group(&c.layout, &c.selection).all_disabled);
     let items = build_items(&c.layout, None);
     assert!(items[first..].iter().all(|it| it.ceiling && it.disabled && it.name.ends_with("(disabled)")));
     let off = analyze(&c.layout);
@@ -248,7 +251,7 @@ fn a_selection_of_ceiling_panels_is_disabled_enabled_and_deleted_together() {
     c.push_undo_step(prev);
     assert_eq!(c.layout.objects, cloud_layout(0).objects);
     assert!(c.selection.is_empty() && c.selection.primary().is_none());
-    assert!(!build_ceiling_tools(&c.layout, &c.selection).has_panels);
+    assert!(!has_ceiling_panels(&c.layout));
     undo(&mut c);
     assert_eq!(c.layout.objects.len(), 22);
 }
@@ -318,7 +321,7 @@ fn the_group_card_edits_every_selected_ceiling_panel_in_one_undo_step() {
     let start = lay.clone();
     let mut c = cloud_controller(lay);
     let panels = |c: &Controller| c.layout.objects[2..].to_vec();
-    let group = |c: &Controller| build_ceiling_tools(&c.layout, &c.selection).group;
+    let group = |c: &Controller| build_group(&c.layout, &c.selection);
     let g = group(&c);
     assert_eq!((g.thickness_text.as_str(), g.air_gap_text.as_str(), g.panel_type_index), ("10 cm", "0 cm", 0));
     assert!(!g.all_disabled && g.grid_along_length);
@@ -535,11 +538,12 @@ fn dragging_a_selected_ceiling_panel_moves_the_selection_with_it() {
     move_dragged(&mut c, dragged, px + 0.30, py);
     assert!((centre(&c.layout, dragged).0 - px - 0.30).abs() < 1e-9);
     assert_eq!(centre(&c.layout, first), centre(&start, first));
-    // So does a floor object dragged while several items are selected.
+    // So does a floor object dragged while the seat is among the selected items.
     c.layout = start.clone();
     select_ceiling_panels(&mut c);
     let sofa = object_item(&c.layout, 0);
     c.selection.toggle_item(sofa);
+    c.selection.toggle_item(0);
     let (sx, sy) = centre(&c.layout, sofa);
     move_dragged(&mut c, sofa, sx - 0.4, sy);
     assert!((centre(&c.layout, sofa).0 - sx + 0.4).abs() < 1e-9);
@@ -609,7 +613,7 @@ fn plan_timings_with_many_ceiling_panels() {
                 &mut || drop(build_selected_cards(&c.layout, &c.analysis, &c.selection, false, false, &c.axis_locks)),
                 20,
             );
-            let group_ms = ms(&mut || drop(build_ceiling_tools(&c.layout, &c.selection)), 50);
+            let group_ms = ms(&mut || drop(build_group(&c.layout, &c.selection)), 50);
             let dragged = item_count(&lay) - 1;
             let (px, py) = lay.objects[moved].centre();
             let items: Vec<usize> = c.selection.items().to_vec();
@@ -630,32 +634,6 @@ fn plan_timings_with_many_ceiling_panels() {
         }
     }
     println!("* analyze and drag: with a treatment piece moved since the last run");
-}
-
-#[test]
-fn a_value_typed_on_the_group_card_goes_only_to_the_selection_it_was_typed_for() {
-    let _units = test_units::metric();
-    let mut c = test_controller(cloud_layout(4));
-    let first = object_item(&c.layout, 2);
-    for i in 0..2 {
-        c.selection.toggle_item(first + i);
-    }
-    let tag = build_ceiling_tools(&c.layout, &c.selection).group.tag;
-    assert!(group_is(&c, tag));
-    // Another panel joins the selection before the typed value arrives: it is not theirs.
-    c.selection.toggle_item(first + 2);
-    assert!(!group_is(&c, tag));
-    assert_ne!(build_ceiling_tools(&c.layout, &c.selection).group.tag, tag);
-    // Back to the two it was typed for.
-    c.selection.toggle_item(first + 2);
-    assert!(group_is(&c, tag));
-    // Two others, or no group at all.
-    c.selection.clear();
-    assert!(!group_is(&c, tag));
-    for i in 2..4 {
-        c.selection.toggle_item(first + i);
-    }
-    assert!(!group_is(&c, tag));
 }
 
 #[test]

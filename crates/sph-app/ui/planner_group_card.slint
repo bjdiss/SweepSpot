@@ -1,0 +1,183 @@
+// Several room objects at once: the card the Properties panel shows for a selection of two or
+// more objects, with the settings all of them have, and the line that lists their own cards.
+
+import { Theme, Segmented } from "widgets.slint";
+import { Planner, PlannerGroup } from "planner_api.slint";
+import { PropField, PropChip } from "planner_item_card_parts.slint";
+import { PanelTypeChooser } from "planner_panel_types.slint";
+
+// What the selected objects share, edited for all of them at once.
+export component GroupCard inherits Rectangle {
+    property <PlannerGroup> g: Planner.group;
+
+    height: col.preferred-height;
+    border-radius: 9px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.green.with-alpha(Theme.dark ? 0.45 : 0.40);
+
+    col := VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        VerticalLayout {
+            spacing: 1px;
+            Text {
+                text: root.g.title + (root.g.all-disabled ? " (disabled)" : "");
+                font-size: 12.5px;
+                font-weight: 700;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: "A change here goes to all of them";
+                font-size: 9.5px;
+                color: Theme.faint;
+                overflow: elide;
+            }
+        }
+
+        // Wall panels: the thickness selector of their own cards.
+        if root.g.has-thickness-choice: VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "THICKNESS";
+                font-size: 9px;
+                font-weight: 700;
+                letter-spacing: 0.3px;
+                color: Theme.faint;
+            }
+            Segmented {
+                small: true;
+                controlled: true;
+                height: 24px;
+                items: Planner.imperial ? ["2″", "4″", "6″"] : ["5 cm", "10 cm", "15 cm"];
+                tips: Planner.imperial
+                    ? [
+                        "Make every selected panel 2″ (5 cm) thick",
+                        "Make every selected panel 4″ (10 cm) thick",
+                        "Make every selected panel 6″ (15 cm) thick"
+                    ]
+                    : [
+                        "Make every selected panel 5 cm thick",
+                        "Make every selected panel 10 cm thick",
+                        "Make every selected panel 15 cm thick"
+                    ];
+                current: root.g.thickness-choice-index;
+                changed(i) => { Planner.group-thickness-chosen(i); }
+            }
+        }
+
+        if root.g.has-size: HorizontalLayout {
+            spacing: 5px;
+            fw := PropField {
+                width: (parent.width - parent.spacing) / 2;
+                label: "WIDTH";
+                tip: "Size across the room, left to right, of every selected item; each keeps its left edge, a panel on the right wall the edge on its wall (Enter to apply; supports math and units like 160cm or 60in)";
+                value: root.g.width-text;
+                tag: root.g.tag;
+                commit => { Planner.group-size-entered(self.edit-tag, fw.text, fd.text); }
+            }
+            fd := PropField {
+                width: (parent.width - parent.spacing) / 2;
+                label: root.g.depth-label;
+                tip: "Size along the room, front to back, of every selected item; each keeps its front edge, a panel on the back wall the edge on its wall (Enter to apply; supports math and units like 90cm or 36in)";
+                value: root.g.depth-text;
+                tag: root.g.tag;
+                commit => { Planner.group-size-entered(self.edit-tag, fw.text, fd.text); }
+            }
+        }
+
+        if root.g.has-thickness || root.g.has-height || root.g.has-air-gap: HorizontalLayout {
+            spacing: 5px;
+            alignment: start;
+            if root.g.has-thickness: PropField {
+                width: (parent.width - parent.spacing) / 2;
+                label: "THICKNESS";
+                unit: "";
+                tip: Planner.imperial
+                    ? "Thickness of every selected panel, 0.8″ to 11.8″ (Enter to apply; a number alone is inches; 1/8 in, 2.5 cm or 25 mm work too)"
+                    : "Thickness of every selected panel, 2 to 30 cm (Enter to apply; a number alone is centimetres; 25 mm or 1 in work too)";
+                value: root.g.thickness-text;
+                tag: root.g.tag;
+                commit => { Planner.group-thickness-entered(self.edit-tag, self.text); }
+            }
+            if root.g.has-height: PropField {
+                width: (parent.width - parent.spacing) / 2;
+                label: root.g.height-label;
+                tip: root.g.height-label == "TOP"
+                    ? "Height of the top of the glass of every selected window above the floor (Enter to apply; supports math like 210cm or 84in)"
+                    : root.g.height-label == "PANEL HEIGHT"
+                        ? "Height of every selected panel itself, bottom edge to top edge (Enter to apply; supports math like 120cm or 48in)"
+                        : "Height of the top of every selected item above the floor (Enter to apply; supports math like 90cm or 36in)";
+                value: root.g.height-text;
+                tag: root.g.tag;
+                commit => { Planner.group-height-entered(self.edit-tag, self.text); }
+            }
+            if root.g.has-air-gap: PropField {
+                width: (parent.width - parent.spacing) / 2;
+                label: "AIR GAP";
+                unit: "";
+                tip: (root.g.has-grid
+                    ? "Air space between every selected panel and the ceiling above it"
+                    : "Air space between every selected panel and the wall behind it")
+                    + (Planner.imperial
+                        ? " (Enter to apply; a number alone is inches; 1/8 in or 10 cm work too)"
+                        : " (Enter to apply; a number alone is centimetres; 25 mm or 4 in work too)");
+                value: root.g.air-gap-text;
+                tag: root.g.tag;
+                commit => { Planner.group-air-gap-entered(self.edit-tag, self.text); }
+            }
+        }
+
+        if root.g.has-panel-type: PanelTypeChooser {
+            group: true;
+            item-index: root.g.first-item;
+            type-index: root.g.panel-type-index;
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                height: 24px;
+                label: root.g.all-disabled ? "Enable" : "Disable";
+                tip: root.g.all-disabled
+                    ? "Count the selected " + root.g.noun + " again in every calculation (Hotkey: D)"
+                    : "Leave the selected " + root.g.noun + " out of every calculation without deleting them (Hotkey: D)";
+                clicked => { Planner.toggle-disable-selected(); }
+            }
+            if root.g.has-grid: PropChip {
+                // The longest label of the three.
+                horizontal-stretch: 2;
+                preferred-width: 0px;
+                height: 24px;
+                label: "Arrange as grid…";
+                tip: "Give the selected panels one size and lay them out in even rows";
+                clicked => { Planner.grid-popup-open = true; }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                height: 24px;
+                label: "Remove";
+                tip: "Remove the selected " + root.g.noun + " from the room (Hotkey: Del)";
+                clicked => { Planner.remove-selected(); }
+            }
+        }
+    }
+}
+
+// Under the group card: lists the selected objects' own cards, or folds them away again.
+export component GroupCardsToggle inherits PropChip {
+    property <PlannerGroup> g: Planner.group;
+
+    height: 24px;
+    label: "Show the " + root.g.count + " single cards";
+    active: root.g.cards-shown;
+    tip: root.g.cards-shown
+        ? "The card of each selected item is listed below. Click to fold them away"
+        : "List the card of each selected item below, to change one of them alone";
+    clicked => { Planner.group-cards-toggled(); }
+}
