@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Wall panel height above the floor**: set how high a 5/10/15 cm wall panel hangs with the new Above floor field, or centre it on the listening seat's ear height in one click; reflections, absorption, and the 3D/Side views follow. A panel moved under a lower part of the ceiling hangs lower there and is back at the height that was set when it is moved away again.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

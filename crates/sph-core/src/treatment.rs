@@ -47,12 +47,35 @@ pub const fn material_for(kind: ObjectKind) -> Option<&'static Material> {
     }
 }
 
+/// Highest a treatment piece can reach under a ceiling `max_h`, m: 2 cm under it.
+pub fn ceiling_limit(max_h: f64) -> f64 {
+    (max_h - 0.02).max(0.10)
+}
+
+/// Highest a wall panel `height_m` tall can have its bottom edge under a ceiling `max_h`, m
+/// above the floor: where its top reaches 2 cm under the ceiling.
+pub fn panel_bottom_max(height_m: f64, max_h: f64) -> f64 {
+    let ceil = ceiling_limit(max_h);
+    (ceil - height_m.clamp(0.10, ceil)).max(0.0)
+}
+
+/// Highest the bottom edge of the wall panel `o` can be set in `room`, m above the floor
+/// ([`RoomObject::bottom`]).
+pub fn panel_bottom_limit(room: RoomDims, o: &RoomObject) -> f64 {
+    let c = o.clamped(room);
+    panel_bottom_max(c.height(), room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d))
+}
+
 /// Vertical `[lo_z, hi_z]` bounds of a treatment object inside a room with ceiling `max_h`, m.
-pub fn z_bounds(kind: ObjectKind, height_m: f64, max_h: f64) -> (f64, f64) {
-    let ceil = (max_h - 0.02).max(0.10);
+/// A wall panel `height_m` tall starts at `bottom` above the floor ([`RoomObject::bottom`]), or
+/// is centred near ear level when that is `None`; either way it is kept between the floor and
+/// the ceiling. A soffit runs from the floor up.
+pub fn z_bounds(kind: ObjectKind, height_m: f64, bottom: Option<f64>, max_h: f64) -> (f64, f64) {
+    let ceil = ceiling_limit(max_h);
     let h = height_m.clamp(0.10, ceil);
     if kind.is_wall_panel() {
-        let lo = (PANEL_CENTER_Z_M - 0.5 * h).clamp(0.0, (ceil - h).max(0.0));
+        let auto = PANEL_CENTER_Z_M - 0.5 * h;
+        let lo = bottom.filter(|b| b.is_finite()).unwrap_or(auto).clamp(0.0, (ceil - h).max(0.0));
         (lo, (lo + h).min(ceil))
     } else {
         (0.0, h)
@@ -63,7 +86,7 @@ pub fn z_bounds(kind: ObjectKind, height_m: f64, max_h: f64) -> (f64, f64) {
 pub fn treatment_box(room: RoomDims, o: &RoomObject) -> ([f64; 3], [f64; 3]) {
     let c = o.clamped(room);
     let max_h = room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d);
-    let (lo_z, hi_z) = z_bounds(c.kind, c.height(), max_h);
+    let (lo_z, hi_z) = z_bounds(c.kind, c.height(), c.bottom, max_h);
     ([c.x, c.y, lo_z], [c.x + c.w, c.y + c.d, hi_z])
 }
 
@@ -497,5 +520,150 @@ mod tests {
             rt_bare > rt_5 && rt_5 > rt_10 && rt_10 > rt_15 && rt_15 > rt_sof,
             "125 Hz Eyring RT60: bare={rt_bare:.3} 5cm={rt_5:.3} 10cm={rt_10:.3} 15cm={rt_15:.3} soffit={rt_sof:.3}"
         );
+    }
+
+    /// A 60 cm wide panel `h` tall flush with the left wall, its bottom edge at `bottom`.
+    fn left_wall_panel(h: f64, bottom: Option<f64>) -> RoomObject {
+        RoomObject { h, bottom, ..RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.10, 0.60) }
+    }
+
+    #[test]
+    fn a_panel_without_a_set_bottom_is_centred_as_before() {
+        // The rule before the bottom edge could be set: centred on 1.10 m, kept between the floor
+        // and 2 cm under the ceiling.
+        let old = |h: f64, max_h: f64| {
+            let ceil = (max_h - 0.02).max(0.10);
+            let h = h.clamp(0.10, ceil);
+            let lo = (1.10 - 0.5 * h).clamp(0.0, (ceil - h).max(0.0));
+            (lo, (lo + h).min(ceil))
+        };
+        for max_h in [1.2, 1.9, 2.4, 2.6, 3.5] {
+            for h in [0.05, 0.3, 0.6, 1.2, 1.8, 2.4, 2.6] {
+                for kind in [ObjectKind::Panel5, ObjectKind::Panel10, ObjectKind::Panel15] {
+                    assert_eq!(z_bounds(kind, h, None, max_h), old(h, max_h), "h={h} ceiling={max_h}");
+                }
+                let room = RoomDims::new(4.5, 6.0, max_h);
+                let (lo, hi) = treatment_box(room, &left_wall_panel(h, None));
+                let o = left_wall_panel(h, None).clamped(room);
+                assert_eq!((lo[2], hi[2]), old(o.height(), max_h), "h={h} ceiling={max_h}");
+            }
+        }
+        // The default panel: 1.20 m tall, from 0.50 to 1.70 m.
+        let (lo, hi) = treatment_box(RoomDims::new(4.5, 6.0, 2.6), &left_wall_panel(0.0, None));
+        assert!((lo[2] - 0.50).abs() < 1e-12 && (hi[2] - 1.70).abs() < 1e-12);
+        // A soffit runs from the floor up, whatever its bottom says.
+        assert_eq!(z_bounds(ObjectKind::Soffit, 2.4, Some(0.8), 2.6), (0.0, 2.4));
+    }
+
+    #[test]
+    fn a_set_bottom_places_the_panel_between_the_floor_and_the_ceiling() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let z = |h: f64, bottom: f64| {
+            let (lo, hi) = treatment_box(room, &left_wall_panel(h, Some(bottom)));
+            (lo[2], hi[2])
+        };
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+        assert!(near(z(1.2, 0.0), (0.0, 1.2)));
+        assert!(near(z(1.2, 0.9), (0.9, 2.1)));
+        assert!(near(z(0.6, 1.5), (1.5, 2.1)));
+        // Below the floor: on the floor. Too high: its top 2 cm under the ceiling.
+        assert!(near(z(1.2, -0.4), (0.0, 1.2)));
+        assert!(near(z(1.2, 2.0), (1.38, 2.58)));
+        assert!((panel_bottom_limit(room, &left_wall_panel(1.2, None)) - 1.38).abs() < 1e-9);
+        // Not a number: as if it was not set.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(near(z(1.2, bad), (0.5, 1.7)), "{bad}");
+            assert_eq!(left_wall_panel(1.2, Some(bad)).clamped(room).bottom, None);
+        }
+        // Under a sloped ceiling the limit is the lowest ceiling over the panel.
+        let attic = RoomDims::slanted(4.5, 6.0, 1.5, 2.6, SlopeWall::Right);
+        let low = attic.min_ceiling_over_rect(0.0, 2.0, 0.10, 2.60);
+        assert!(low < 1.6, "{low}");
+        let (lo, hi) = treatment_box(attic, &left_wall_panel(0.6, Some(2.0)));
+        assert!((hi[2] - (low - 0.02)).abs() < 1e-9 && (hi[2] - lo[2] - 0.6).abs() < 1e-9, "{lo:?} {hi:?}");
+    }
+
+    #[test]
+    fn a_set_bottom_is_kept_and_the_box_stays_under_the_ceiling_when_the_panel_grows() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let p = left_wall_panel(0.6, Some(1.8)).clamped(room);
+        assert_eq!(p.bottom, Some(1.8));
+        // Taller: the panel hangs lower so its top stays under the ceiling. Keeping it in the
+        // room leaves the height that was set; an edit of its height or size brings it down.
+        let taller = RoomObject { h: 1.5, ..p }.clamped(room);
+        assert_eq!(taller.bottom, Some(1.8));
+        let (lo, hi) = treatment_box(room, &taller);
+        assert!((lo[2] - 1.08).abs() < 1e-9 && (hi[2] - 2.58).abs() < 1e-9, "{lo:?} {hi:?}");
+        assert!((taller.with_bottom_under_ceiling(room).bottom.unwrap() - 1.08).abs() < 1e-9);
+        assert_eq!(p.with_bottom_under_ceiling(room), p);
+        // Taller than the room allows: on the floor.
+        assert_eq!(RoomObject { h: 2.6, ..p }.with_bottom_under_ceiling(room).bottom, Some(0.0));
+        assert_eq!(treatment_box(room, &RoomObject { h: 2.6, ..p }).0[2], 0.0);
+        assert_eq!(RoomObject { bottom: Some(-0.3), ..p }.clamped(room).bottom, Some(0.0));
+        // Under a lower part of a sloped ceiling and back: the panel hangs where it was set.
+        let attic = RoomDims::slanted(4.5, 6.0, 1.5, 2.6, SlopeWall::Left);
+        let back = RoomObject { bottom: Some(1.7), ..RoomObject::sized(ObjectKind::Panel10, 0.2, 5.9, 0.6, 0.1) };
+        let back = RoomObject { h: 0.6, ..back }.clamped(attic);
+        assert!((treatment_box(attic, &back).0[2] - 1.7).abs() < 1e-9);
+        let low = RoomObject { x: 3.5, ..back }.clamped(attic);
+        assert!(treatment_box(attic, &low).0[2] < 1.0, "{:?}", treatment_box(attic, &low));
+        let again = RoomObject { x: 0.2, ..low }.clamped(attic);
+        assert_eq!(again, back);
+        assert!((treatment_box(attic, &again).0[2] - 1.7).abs() < 1e-9);
+        // Not set stays not set, and other kinds keep what they had (it is ignored).
+        assert_eq!(left_wall_panel(1.5, None).clamped(room).bottom, None);
+        let bed = RoomObject { bottom: Some(5.0), ..RoomObject::new(ObjectKind::Bed, 2.0, 3.0) };
+        assert_eq!(bed.clamped(room).bottom, Some(5.0));
+    }
+
+    #[test]
+    fn the_bottom_edge_is_only_saved_when_set() {
+        let plain = left_wall_panel(1.2, None);
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("bottom"), "{json}");
+        let raised = left_wall_panel(1.2, Some(0.9));
+        let json_raised = serde_json::to_string(&raised).unwrap();
+        assert!(json_raised.contains("\"bottom\":0.9"), "{json_raised}");
+        assert_eq!(serde_json::from_str::<RoomObject>(&json_raised).unwrap(), raised);
+        // An object saved before the field existed loads with it unset, and gives the same box.
+        let old = r#"{"kind":"Panel10","x":0.0,"y":2.0,"w":0.1,"d":0.6,"h":1.2}"#;
+        let loaded: RoomObject = serde_json::from_str(old).unwrap();
+        assert_eq!(loaded, plain);
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let (lo, hi) = treatment_box(room, &loaded);
+        assert!((lo[2] - 0.5).abs() < 1e-12 && (hi[2] - 1.7).abs() < 1e-12, "{lo:?} {hi:?}");
+        // A whole layout that never sets it is saved without the key.
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let p = lay.new_object(ObjectKind::Panel10);
+        lay.objects.push(p);
+        assert!(!serde_json::to_string(&lay).unwrap().contains("bottom"));
+    }
+
+    #[test]
+    fn a_panel_raised_above_the_bounce_no_longer_treats_it() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        // A bounce on the left wall at 1.1 m, behind the default panel (0.50 to 1.70 m).
+        let covers = |o: RoomObject| covers_wall_reflection(room, &[o], Wall::Left, 0.0, 0.0, 2.3, 1.1).is_some();
+        assert!(covers(left_wall_panel(1.2, None)));
+        assert!(covers(left_wall_panel(1.2, Some(0.2))));
+        assert!(!covers(left_wall_panel(1.2, Some(1.3))));
+        assert!(!covers(left_wall_panel(0.6, Some(0.0))));
+
+        // The planner's reflection list follows: raise the panels and the bounces are untreated.
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        lay.rt60_s = Liveliness::Bare.rt60_s();
+        let untreated = |l: &Layout| analyze(l).reflections.iter().filter(|r| !r.treated).count();
+        let before = untreated(&lay);
+        for _ in 0..2 {
+            let p = lay.new_object(ObjectKind::Panel10);
+            lay.objects.push(p);
+        }
+        let with_panels = untreated(&lay);
+        assert!(with_panels < before, "before={before}, with panels={with_panels}");
+        for o in &mut lay.objects {
+            o.h = 0.4;
+            o.bottom = Some(2.0);
+        }
+        assert_eq!(untreated(&lay), before);
     }
 }

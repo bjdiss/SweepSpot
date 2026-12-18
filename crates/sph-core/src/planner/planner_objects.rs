@@ -178,10 +178,15 @@ pub struct RoomObject {
     pub w: f64,
     /// Size along the room's length, m.
     pub d: f64,
-    /// Height of its top above the floor, m; 0 = the kind's typical height
-    /// ([`RoomObject::height`]).
+    /// Height of its top above the floor, m; for a wall panel, the panel's own height, bottom
+    /// edge to top edge. 0 = the kind's typical height ([`RoomObject::height`]).
     #[serde(default)]
     pub h: f64,
+    /// Height of a wall panel's bottom edge above the floor, m; `None` = hung at the usual
+    /// height, centred near ear level ([`crate::treatment::z_bounds`]). Ignored for every other
+    /// kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
     /// Temporarily disabled (greyed out): kept on the plan so the user can toggle it back on,
     /// but ignored by Auto-place, heatmaps, line-of-sight, reflections and 3D acoustics.
     #[serde(default)]
@@ -273,6 +278,7 @@ impl RoomObject {
             w,
             d,
             h: 0.0,
+            bottom: None,
             disabled: false,
             open: false,
             side_wall: false,
@@ -312,7 +318,8 @@ impl RoomObject {
         true
     }
 
-    /// Height of its top above the floor, m (the kind's typical height unless set).
+    /// Height of its top above the floor, m (the kind's typical height unless set). For a wall
+    /// panel, the panel's own height.
     pub fn height(&self) -> f64 {
         if self.kind.has_height() && self.h.is_finite() && self.h > 0.0 {
             self.h.clamp(OBJECT_HEIGHT_RANGE_M.0, OBJECT_HEIGHT_RANGE_M.1)
@@ -342,7 +349,28 @@ impl RoomObject {
         let (x, y, w, d) = room.clamp_rect(self.x, self.y, self.w, self.d);
         let max_h = room.min_ceiling_over_rect(x, y, x + w, y + d);
         let h = if self.h.is_finite() { self.h.clamp(0.0, max_h) } else { 0.0 };
-        Self { x, y, w, d, h, ..*self }
+        let mut out = Self { x, y, w, d, h, ..*self };
+        // The height a panel is hung at is kept as it was set, so that it is still there after
+        // the panel has been under a lower ceiling: where the panel's box is worked out the top
+        // is kept under the ceiling ([`crate::treatment::z_bounds`]). A value that is not a
+        // number means "not set".
+        out.bottom = out.bottom.filter(|b| b.is_finite());
+        if out.kind.is_wall_panel() {
+            out.bottom = out.bottom.map(|b| b.max(0.0));
+        }
+        out
+    }
+
+    /// The same object with the height a wall panel is hung at ([`RoomObject::bottom`]) brought
+    /// to where its top is under the ceiling over it in `room`
+    /// ([`crate::treatment::panel_bottom_limit`]): for an edit of the panel's height or size,
+    /// after which the panel hangs where it is shown. Other objects, and a panel hung at the
+    /// usual height, are returned as they are.
+    pub fn with_bottom_under_ceiling(&self, room: RoomDims) -> Self {
+        match self.bottom.filter(|b| b.is_finite() && self.kind.is_wall_panel()) {
+            Some(b) => Self { bottom: Some(b.clamp(0.0, crate::treatment::panel_bottom_limit(room, self))), ..*self },
+            None => *self,
+        }
     }
 
     /// Physical thickness of a wall panel (its thinner footprint side), m.

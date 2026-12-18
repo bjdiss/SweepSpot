@@ -287,6 +287,9 @@ export struct PlannerSelectedCard {
     height-text: string,
     is-wall-panel: bool,
     panel-thickness-index: int,
+    // Wall panels: the bottom edge above the floor (current units) and a "Top at …" line.
+    panel-bottom-text: string,
+    panel-top-text: string,
     is-sub: bool,
     sub-facing-auto: bool,
     sub-facing-label: string,
@@ -649,6 +652,8 @@ export global Planner {
     callback item-sub-facing-auto(int); // subwoofer: auto-align parallel to the nearest wall
     callback item-height-entered(int, string); // furniture/treatment height (current units)
     callback item-panel-thickness-chosen(int, int); // (item_idx, 0 = 5cm/2", 1 = 10cm/4", 2 = 15cm/6")
+    callback item-panel-bottom-entered(int, string); // a wall panel's bottom edge above the floor (current units)
+    callback item-panel-centre-on-ear(int); // centre a wall panel on the seat's ear height
     callback item-duplicate(int); // duplicate a specific item (speaker, sub, furniture, treatment)
     callback duplicate-selected(); // duplicate all currently selected duplicable items
     callback item-center(int, int); // (item_idx, axis: 0 X, 1 Y)

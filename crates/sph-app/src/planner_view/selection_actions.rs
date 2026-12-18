@@ -3,8 +3,9 @@
 #[cfg(test)]
 pub(super) use super::item_edits::parse_item_height;
 pub(super) use super::item_edits::{
-    apply_center_for_item, apply_height_for_item, apply_kind_for_item, apply_pin_for_item, apply_position_for_item,
-    apply_rotate_for_item, apply_sill_for_item, apply_woofer_for_item, toggle_disable_selected,
+    apply_center_for_item, apply_height_for_item, apply_kind_for_item, apply_panel_bottom_for_item,
+    apply_panel_centre_on_ear, apply_pin_for_item, apply_position_for_item, apply_rotate_for_item, apply_sill_for_item,
+    apply_woofer_for_item, toggle_disable_selected,
 };
 use super::selection::prepare_cards_update;
 use super::{
@@ -370,6 +371,15 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             commit_edit(&ctrl, None, move |c| apply_sill_for_item(c, idx, &text));
         });
     }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_item_panel_bottom_entered(move |index, text| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let Ok(idx) = usize::try_from(index) else { return };
+            commit_edit(&ctrl, None, move |c| apply_panel_bottom_for_item(c, idx, &text));
+        });
+    }
+    p.on_item_panel_centre_on_ear(on_item(ctrl, apply_panel_centre_on_ear));
     {
         let weak = Rc::downgrade(ctrl);
         p.on_item_toggle_pin(move |index| {

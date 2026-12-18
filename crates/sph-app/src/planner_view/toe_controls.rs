@@ -271,11 +271,10 @@ mod tests {
     use crate::planner_view::{apply_item_move, build_items, build_selection_card};
     use sph_core::planner::{analyze, LayoutPreset};
     use sph_core::room::{Point3, RoomDims};
-    use sph_core::units;
 
     #[test]
     fn speaker_wall_clamping_toe_and_sub_orientation_ui_contract() {
-        units::set_imperial(false);
+        let _units = crate::planner_view::test_units::metric();
         let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
 
         lay.speakers[0].toe_deg = Some(25.0);

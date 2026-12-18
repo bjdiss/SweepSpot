@@ -421,6 +421,35 @@ mod tests {
         assert_eq!(back_5.kind, ObjectKind::Panel5);
         assert!((back_5.y + back_5.d - room.length).abs() < 1e-9, "back edge stays flush");
         assert!((back_5.d - 0.05).abs() < 1e-9);
+
+        // A panel hung at a set height stays there; one hung at the usual height stays that way.
+        let raised = RoomObject { bottom: Some(0.9), ..right_5 };
+        assert_eq!(resize_panel_thickness(room, raised, ObjectKind::Panel15, 0.15).bottom, Some(0.9));
+        assert_eq!(right_15.bottom, None);
+    }
+
+    #[test]
+    fn duplicating_a_panel_keeps_how_high_it_hangs() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let mut p = lay.new_object(ObjectKind::Panel10);
+        assert_eq!(p.bottom, None);
+        lay.objects.push(p);
+        assert_eq!(duplicate_object_in_layout(&lay, p).bottom, None);
+
+        p.h = 0.60;
+        p.bottom = Some(1.40);
+        lay.objects[0] = p;
+        let copy = duplicate_object_in_layout(&lay, p);
+        assert_eq!(copy.bottom, Some(1.40));
+        let (lo, hi) = treatment_box(room, &copy);
+        assert!((lo[2] - 1.40).abs() < 1e-9 && (hi[2] - 2.00).abs() < 1e-9);
+        // Under a lower ceiling the copy hangs lower to fit, and keeps the height that was set.
+        lay.room = RoomDims::new(4.5, 6.0, 1.9);
+        let low = duplicate_object_in_layout(&lay, p);
+        assert_eq!(low.bottom, Some(1.40));
+        let (lo, hi) = treatment_box(lay.room, &low);
+        assert!((lo[2] - 1.28).abs() < 1e-9 && (hi[2] - 1.88).abs() < 1e-9, "{lo:?} {hi:?}");
     }
 
     #[test]
