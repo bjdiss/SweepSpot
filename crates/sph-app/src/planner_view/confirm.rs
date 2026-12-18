@@ -111,6 +111,11 @@ fn show(ctrl: &Rc<RefCell<Controller>>, pending: Option<PendingConfirm>, t: Conf
     }
 }
 
+/// Show a message the user needs to read, with only an OK button.
+pub(super) fn show_message(ctrl: &Rc<RefCell<Controller>>, title: &str, text: String) {
+    show(ctrl, None, ConfirmText { title: title.into(), text, label: "OK".into(), danger: false, can_cancel: false });
+}
+
 /// Close the pop-up and hand back what it was asking about.
 fn hide(ctrl: &Rc<RefCell<Controller>>) -> Option<PendingConfirm> {
     let (ui, pending) = {

@@ -6,10 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- The Room planner keeps one backup of the saved room, `planner.backup.json`, copied at each start from the file that loaded; when the room cannot be read at start, that backup is also kept as `planner.earlier.json`, which Import can open.
+
 ### Changed
 
 - Reset and Import in the Room planner ask first when the room holds objects or a changed room, speakers or seat, and say what will be removed or replaced; a default room is still reset or replaced at once.
 - Deleting several selected items at once shows how many were deleted and that Ctrl+Z brings them back.
+
+### Fixed
+
+- A saved room that cannot be read when the app starts is no longer overwritten by the next save: it is kept as `planner.unreadable.json` (numbered when that exists), the default room opens, and a message says so and where the copy is.
 
 ## [0.2.0] - 2026-12-15
 

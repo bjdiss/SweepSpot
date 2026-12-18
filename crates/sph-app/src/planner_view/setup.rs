@@ -4,7 +4,7 @@ use super::*;
 
 /// Wire the `Planner` global to the planner state and push the initial layout.
 pub fn setup(ui: &AppWindow) -> PlannerHandle {
-    let mut saved = SavedPlanner::load();
+    let (mut saved, unreadable) = SavedPlanner::load_at_startup();
     // Follow the app-wide user preference curve (from Settings, already loaded in app::setup).
     let shelf = ui.get_bass_shelf_index().clamp(0, 10);
     saved.layout.bass_shelf_db = shelf as f64;
@@ -137,6 +137,10 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     item_ops::connect_item_ops_callbacks(ui, &ctrl);
     confirm::connect_confirm_callbacks(ui, &ctrl);
     sub_controls::connect_sub_callbacks(ui, &ctrl);
+
+    if let Some(note) = unreadable {
+        confirm::show_message(&ctrl, "The saved room could not be read", note.message());
+    }
 
     // Kick off the initial background heatmap and acoustics without blocking startup.
     if ctrl.borrow().map_mode != MAP_OFF {

@@ -1097,3 +1097,78 @@ fn import_asks_first_unless_the_room_is_the_default_one() {
         Some("Importing room.json replaces the current room, its speakers and its seat. Ctrl+Z undoes this.")
     );
 }
+
+/// An empty folder of its own under the system's temporary folder.
+fn fresh_temp_folder(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("sph-startup-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn startup_load_backs_up_a_good_room_file_and_opens_the_default_room_without_one() {
+    let dir = fresh_temp_folder("good");
+    let path = dir.join("planner.json");
+    let backup = dir.join("planner.backup.json");
+
+    // No file yet: the default room, no message and no backup.
+    let (s, note) = SavedPlanner::load_at_startup_from(&path);
+    assert!(s.layout.objects.is_empty() && s.show_intro);
+    assert!(note.is_none());
+    assert!(!backup.exists());
+
+    let mut layout = sample_layout();
+    layout.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
+    let saved = SavedPlanner { layout, map_freq: 52.0, show_intro: false, ..SavedPlanner::default() };
+    saved.save_to(&path).unwrap();
+    let (s, note) = SavedPlanner::load_at_startup_from(&path);
+    assert!(note.is_none());
+    assert_eq!(s.layout.objects.len(), 1);
+    assert!((s.map_freq - 52.0).abs() < 1e-9 && !s.show_intro);
+    assert_eq!(std::fs::read(&backup).unwrap(), std::fs::read(&path).unwrap(), "the backup is a copy of the file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn startup_load_keeps_an_unreadable_room_file_and_the_backup_aside() {
+    let dir = fresh_temp_folder("unreadable");
+    let path = dir.join("planner.json");
+    let backup = dir.join("planner.backup.json");
+    let good = SavedPlanner { layout: sample_layout(), ..SavedPlanner::default() };
+    good.save_to(&backup).unwrap();
+    std::fs::write(&path, "{ \"layout\": [not json").unwrap();
+
+    let (s, note) = SavedPlanner::load_at_startup_from(&path);
+    let note = note.expect("a message about the unreadable file");
+    assert!(s.layout.objects.is_empty() && s.show_intro, "the default room opens");
+    let kept = dir.join("planner.unreadable.json");
+    let earlier = dir.join("planner.earlier.json");
+    assert_eq!(note.kept.as_deref(), Some(kept.as_path()));
+    assert_eq!(note.earlier.as_deref(), Some(earlier.as_path()));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ \"layout\": [not json");
+    assert_eq!(std::fs::read(&earlier).unwrap(), std::fs::read(&backup).unwrap());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"layout\": [not json", "loading leaves the file as it is");
+    let text = note.message();
+    assert!(text.contains("default room is open"));
+    assert!(text.contains(&kept.display().to_string()));
+    assert!(text.contains(&earlier.display().to_string()) && text.contains("Import"));
+
+    // A second unreadable start numbers the copies instead of overwriting the first ones.
+    std::fs::write(&path, [0xff_u8, 0xfe, 0x00]).unwrap();
+    let (_, note) = SavedPlanner::load_at_startup_from(&path);
+    let note = note.unwrap();
+    assert_eq!(note.kept.as_deref(), Some(dir.join("planner.unreadable-2.json").as_path()));
+    assert_eq!(note.earlier.as_deref(), Some(dir.join("planner.earlier-2.json").as_path()));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ \"layout\": [not json", "the first copy is unchanged");
+    assert_eq!(std::fs::read(dir.join("planner.unreadable-2.json")).unwrap(), [0xff_u8, 0xfe, 0x00]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_unreadable_room_message_says_when_the_file_could_not_be_kept() {
+    let note = storage::UnreadableRoom { kept: None, earlier: None };
+    let text = note.message();
+    assert!(text.contains("could not be copied aside"));
+    assert!(!text.contains("Import"));
+}
