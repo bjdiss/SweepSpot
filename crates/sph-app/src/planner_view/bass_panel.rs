@@ -6,7 +6,7 @@ use crate::{Planner, PlannerBassComp, PlannerMode, PlannerSeatWeight, PlannerTip
 use slint::Color;
 use sph_core::planner::{Analysis, Layout, ObjectKind, RoomObject, TipKind};
 use sph_core::room::RoomDims;
-use sph_core::{acoustics, seat_weights, treatment};
+use sph_core::{mounting, seat_weights, treatment, units};
 use std::fmt::Write;
 
 const ACCENT_DEFAULT: Color = Color::from_rgb_u8(59, 130, 246);
@@ -280,24 +280,48 @@ pub(super) fn parse_percent(raw: &str) -> Option<f64> {
 }
 
 /// Status text for a selected treatment piece: [`treatment_selection_note`], or for a piece with
-/// a panel type the type's name and its octave values as typed.
-pub(super) fn treatment_note(layout: &Layout, o: &RoomObject) -> String {
-    let Some((t, alpha)) = layout.panel_type_of(o).and_then(|t| Some((t, t.octave_alpha_typed()?))) else {
-        return treatment_selection_note(layout.room, o);
+/// a panel type the type's name and its octave values as typed. Behind an air gap the 125 Hz
+/// value is the one the gap gives it, never less than the typed one.
+///
+/// `gap` is the air gap in effect behind it, m ([`mounting::Mounting::gap`]).
+pub(super) fn treatment_note(layout: &Layout, o: &RoomObject, gap: f64) -> String {
+    let Some((t, mut alpha)) = layout.panel_type_of(o).and_then(|t| Some((t, t.octave_alpha_typed()?))) else {
+        return treatment_selection_note(layout.room, o, gap);
     };
+    if let Some(m) = mounting::material_gap(o, &layout.panel_types, gap).filter(|_| gap > 0.0) {
+        alpha[0] = alpha[0].max(m.alpha[0]);
+    }
     format!(
-        "Panel type: {} (absorption from its typed values; size and thickness only place it).\n{}.\n\
+        "Panel type: {} (absorption from its typed values; size and thickness only place it{}).\n{}.{}\n\
          Absorption α: {:.2} @ 125 Hz · {:.2} @ 1 kHz",
         t.label(),
-        placement_zone_text(layout.room, o),
+        // With an air gap the thickness also sets how far the gap moves the bass absorption.
+        if gap > 0.0 { ", and the thickness sets what the air gap does" } else { "" },
+        placement_zone_text(layout.room, o, gap),
+        air_gap_line(o, gap),
         alpha[0],
         alpha[3]
     )
 }
 
-fn placement_zone_text(room: RoomDims, o: &RoomObject) -> &'static str {
+/// A line of its own about the air gap `gap` in effect behind the wall panel `o`; empty without
+/// one.
+fn air_gap_line(o: &RoomObject, gap: f64) -> String {
+    if gap <= 0.0 {
+        return String::new();
+    }
+    let lower = 100.0 * (1.0 - mounting::gap_frequency_scale(o.panel_thickness_m(), gap));
+    format!(
+        "\nAir gap of {} behind it: its bass absorption sits about {lower:.0}% lower in frequency.",
+        units::short(gap)
+    )
+}
+
+/// Where the treatment piece `o` is, with the air gap `gap` in effect behind it, m.
+fn placement_zone_text(room: RoomDims, o: &RoomObject, gap: f64) -> &'static str {
     match treatment::placement_zone(room, o) {
         treatment::TreatmentZone::Corner => "Corner placement — maximum bass-mode damping",
+        treatment::TreatmentZone::Wall if gap > 0.0 => "On the wall — treats reflections and room modes",
         treatment::TreatmentZone::Wall => "Flush against wall — treats reflections and room modes",
         treatment::TreatmentZone::Freestanding => {
             "Freestanding — move into a corner or against a wall for strongest effect"
@@ -305,10 +329,13 @@ fn placement_zone_text(room: RoomDims, o: &RoomObject) -> &'static str {
     }
 }
 
-/// Descriptive status text for a selected acoustic treatment component in the SelectionCard.
-pub(super) fn treatment_selection_note(room: RoomDims, o: &RoomObject) -> String {
-    let zone = placement_zone_text(room, o);
-    let alpha_line = acoustics::object_material(o.kind)
+/// Descriptive status text for a selected acoustic treatment component in the SelectionCard,
+/// with the air gap `gap` in effect behind it, m ([`mounting::Mounting::gap`]).
+pub(super) fn treatment_selection_note(room: RoomDims, o: &RoomObject, gap: f64) -> String {
+    let zone = placement_zone_text(room, o, gap);
+    let gap_line = air_gap_line(o, gap);
+    // The built-in values of its kind, as the air gap behind it makes them.
+    let alpha_line = mounting::material_gap(&RoomObject { panel_type: None, ..*o }, &[], gap)
         .map(|m| format!("Absorption α: {:.2} @ 125 Hz · {:.2} @ 1 kHz", m.alpha[0], m.alpha[3]))
         .unwrap_or_default();
     let role = match o.kind {
@@ -319,9 +346,9 @@ pub(super) fn treatment_selection_note(room: RoomDims, o: &RoomObject) -> String
         _ => "",
     };
     if alpha_line.is_empty() {
-        format!("{role}\n{zone}.")
+        format!("{role}\n{zone}.{gap_line}")
     } else {
-        format!("{role}\n{zone}.\n{alpha_line}")
+        format!("{role}\n{zone}.{gap_line}\n{alpha_line}")
     }
 }
 
@@ -408,7 +435,7 @@ mod tests {
     fn treatment_note_reflects_corner_placement() {
         let lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
         let sof = lay.new_object(ObjectKind::Soffit);
-        let note = treatment_selection_note(lay.room, &sof);
+        let note = treatment_selection_note(lay.room, &sof, mounting::mounting(lay.room, &sof).gap);
         assert!(note.contains("Corner placement"), "{note}");
         assert!(note.contains("0.88 @ 125 Hz"), "{note}");
     }

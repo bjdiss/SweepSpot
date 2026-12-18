@@ -98,10 +98,10 @@ impl Scene {
             if let Some(((lo, hi), mat)) =
                 crate::openings::opening_box(room, &o).zip(crate::openings::opening_material(&o))
             {
-                obstacles.push(Obstacle { lo, hi, mat: *mat, object: k, type_name: None });
+                obstacles.push(Obstacle { lo, hi, mat: *mat, object: k, type_name: None, area_box: None });
                 // An open single door's leaf stands in the room.
                 if let Some((lo, hi)) = crate::openings::door_leaf_box(room, &o) {
-                    obstacles.push(Obstacle { lo, hi, mat: DOOR, object: k, type_name: None });
+                    obstacles.push(Obstacle { lo, hi, mat: DOOR, object: k, type_name: None, area_box: None });
                 }
                 continue;
             }
@@ -111,7 +111,17 @@ impl Scene {
                 continue;
             }
             if o.kind.is_treatment() {
-                let (lo, hi) = crate::treatment::treatment_box(room, &o);
+                // A panel with an air gap takes up the space from the wall to its front face
+                // and absorbs as the gap makes it, over the area of the flush panel. Traced rays
+                // meet one box of the panel's material, so the sides of the air space absorb as
+                // the panel does there; only the area sums leave them out.
+                let m = crate::mounting::mounting(room, &o);
+                let (lo, hi) = m.solid;
+                let (mat, area_box) = if m.gap > 0.0 {
+                    (crate::mounting::material_gap(&o, &layout.panel_types, m.gap).unwrap_or(mat), Some(m.flush))
+                } else {
+                    (mat, None)
+                };
                 // Pieces of one panel type share a row of the absorption list.
                 let type_name = layout.panel_type_of(&o).map(|t| {
                     type_ids.iter().position(|&id| id == t.id).unwrap_or_else(|| {
@@ -120,7 +130,7 @@ impl Scene {
                         type_ids.len() - 1
                     })
                 });
-                obstacles.push(Obstacle { lo, hi, mat, object: k, type_name });
+                obstacles.push(Obstacle { lo, hi, mat, object: k, type_name, area_box });
                 continue;
             }
             let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
@@ -135,6 +145,7 @@ impl Scene {
                 mat,
                 object: k,
                 type_name: None,
+                area_box: None,
             });
         }
         let per_m3 = furnishings_per_m3_for_rt60(layout.rt60_s);
@@ -395,9 +406,12 @@ impl Scene {
                 None => out.push((name.to_string(), a)),
             }
         };
-        let floor_obs: Vec<&Obstacle> = self.obstacles.iter().filter(|o| o.lo[2] < 0.01).collect();
+        // The floor each floor-standing piece covers; for a panel with an air gap that of the
+        // flush panel, as its other areas are.
+        let floor_obs: Vec<([f64; 3], [f64; 3])> =
+            self.obstacles.iter().map(|o| o.area_box.unwrap_or((o.lo, o.hi))).filter(|(lo, _)| lo[2] < 0.01).collect();
         let footprint: f64 =
-            floor_obs.iter().map(|o| (o.hi[0] - o.lo[0]) * (o.hi[1] - o.lo[1])).sum::<f64>().min(floor_total);
+            floor_obs.iter().map(|(lo, hi)| (hi[0] - lo[0]) * (hi[1] - lo[1])).sum::<f64>().min(floor_total);
         // Subtract any floor-standing furniture footprint sitting on top of a rug so exposed rug
         // + footprint + bare floor conserve total floor area (matching ray tracing).
         let rug_area: f64 = self
@@ -407,9 +421,9 @@ impl Scene {
                 let raw = (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
                 let covered: f64 = floor_obs
                     .iter()
-                    .map(|o| {
-                        let ox = (r[2].min(o.hi[0]) - r[0].max(o.lo[0])).max(0.0);
-                        let oy = (r[3].min(o.hi[1]) - r[1].max(o.lo[1])).max(0.0);
+                    .map(|(lo, hi)| {
+                        let ox = (r[2].min(hi[0]) - r[0].max(lo[0])).max(0.0);
+                        let oy = (r[3].min(hi[1]) - r[1].max(lo[1])).max(0.0);
                         ox * oy
                     })
                     .sum();
@@ -430,7 +444,8 @@ impl Scene {
         let mut ob_areas: Vec<(f64, f64)> = Vec::with_capacity(self.obstacles.len());
         let mut wall_covered_by_obs = 0.0;
         for ob in &self.obstacles {
-            let (exp, cov) = crate::treatment::exposed_and_covered_areas(self.dims, ob.lo, ob.hi);
+            let (lo, hi) = ob.area_box.unwrap_or((ob.lo, ob.hi));
+            let (exp, cov) = crate::treatment::exposed_and_covered_areas(self.dims, lo, hi);
             ob_areas.push((exp, cov));
             wall_covered_by_obs += cov;
         }

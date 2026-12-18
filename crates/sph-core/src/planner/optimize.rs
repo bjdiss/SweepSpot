@@ -110,9 +110,11 @@ pub(super) fn movable_clear_of_objects(layout: &Layout, room: RoomDims, what: Op
     }
     if what.seat {
         let (pts, n) = layout_points(room, layout);
+        // The floor each object takes up, worked out once for all the points.
+        let taken: Vec<RoomObject> =
+            layout.objects.iter().filter(|o| o.blocks_seat()).map(|o| crate::mounting::occupied(room, o)).collect();
         let blocked = pts[..n].iter().any(|p| {
-            layout
-                .objects
+            taken
                 .iter()
                 .any(|o| o.blocks_seat_for(p.z, layout.seat_style) && o.gap(p.x, p.y) < OBJECT_SEAT_GAP_M - 1e-9)
         });

@@ -187,6 +187,12 @@ pub struct RoomObject {
     /// kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bottom: Option<f64>,
+    /// Air space between a wall panel and the wall it is mounted on, m; `None` = flush. The
+    /// footprint stays where the panel is mounted, flush against the wall; where the panel then
+    /// stands is worked out from it ([`crate::mounting::mounting`]). Ignored while the panel is
+    /// not on a wall, and for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub air_gap: Option<f64>,
     /// The panel type a treatment object takes its absorption from
     /// ([`crate::panel_type::PanelType::id`]); `None` = the built-in values of its kind. Ignored
     /// for every other kind, and when the layout has no such type.
@@ -263,6 +269,9 @@ impl Default for WindowSpec {
     }
 }
 
+/// The largest air gap a wall panel can have behind it, m ([`RoomObject::air_gap`]).
+pub const AIR_GAP_MAX_M: f64 = 0.30;
+
 /// Lowest and highest height an object can be given, m.
 pub const OBJECT_HEIGHT_RANGE_M: (f64, f64) = (0.1, 2.6);
 
@@ -284,6 +293,7 @@ impl RoomObject {
             d,
             h: 0.0,
             bottom: None,
+            air_gap: None,
             panel_type: None,
             disabled: false,
             open: false,
@@ -364,6 +374,8 @@ impl RoomObject {
         if out.kind.is_wall_panel() {
             out.bottom = out.bottom.map(|b| b.max(0.0));
         }
+        // An air gap stays in its range; none, or one that is not a number, means flush.
+        out.air_gap = self.air_gap.filter(|g| g.is_finite()).map(|g| g.min(AIR_GAP_MAX_M)).filter(|&g| g > 0.0);
         out
     }
 

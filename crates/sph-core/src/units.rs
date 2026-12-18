@@ -429,7 +429,8 @@ pub fn parse_field_range(text: &str, current: f64, min_m: f64, max_m: f64) -> Op
     parse_field_range_in(text, current, min_m, max_m, imperial())
 }
 
-fn parse_field_range_in(text: &str, current: f64, min_m: f64, max_m: f64, imperial: bool) -> Option<f64> {
+/// [`parse_field_range`] with the unit system given instead of taken from the setting.
+pub fn parse_field_range_in(text: &str, current: f64, min_m: f64, max_m: f64, imperial: bool) -> Option<f64> {
     if text.trim() == field_in(current, imperial) {
         return (current.is_finite() && (min_m..=max_m).contains(&current)).then_some(current);
     }

@@ -377,7 +377,7 @@ pub(super) fn shown_height(room: RoomDims, o: &RoomObject) -> f64 {
     if o.kind == ObjectKind::Window {
         sph_core::openings::window_z(room, o).1
     } else if o.kind.is_wall_panel() {
-        let (lo, hi) = sph_core::treatment::treatment_box(room, o);
+        let (lo, hi) = sph_core::mounting::mounting(room, o).panel;
         hi[2] - lo[2]
     } else {
         o.height()

@@ -281,7 +281,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
                 tip: m.kind == 4
                     ? m.label + ": a panel cannot go on an angled pane."
                     : m.treated
-                        ? m.label + ": a wall panel covers it. Click to remove the panel."
+                        ? m.label + ": a wall panel treats it. Click to remove the panel."
                         : m.label + ": click to place a wall panel here (treats reflection & damps room decay).";
                 mouse-cursor: m.kind == 4 ? help : pointer;
                 clicked => {

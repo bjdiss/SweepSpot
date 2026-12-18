@@ -36,6 +36,10 @@ export struct PlannerItem {
     depth: float,
     // Objects: size along the room's width, m (0 for the rest).
     width: float,
+    // Wall panels with an air gap behind them: how far the panel is drawn from x, y (where it
+    // is mounted, flush on its wall), m. 0 for the rest.
+    gap-x: float,
+    gap-y: float,
     // Objects only: temporarily disabled (greyed out; ignored by Auto-place, maps & acoustics).
     disabled: bool,
     // Doors only: standing open (drawn swung into the room) instead of closed.
@@ -307,6 +311,11 @@ export struct PlannerSelectedCard {
     // Wall panels: the bottom edge above the floor (current units) and a "Top at …" line.
     panel-bottom-text: string,
     panel-top-text: string,
+    // Wall panels: the air gap behind the panel (current units), whether the panel is on a wall
+    // so that it can have one, and a short note shown next to the field.
+    air-gap-text: string,
+    air-gap-enabled: bool,
+    air-gap-note: string,
     // Wall panels and soffits: where the absorption comes from, as an index into
     // `Planner.panel-type-choices` (0 = the built-in values of its kind).
     is-treatment: bool,
@@ -688,6 +697,7 @@ export global Planner {
     callback item-panel-thickness-chosen(int, int); // (item_idx, 0 = 5cm/2", 1 = 10cm/4", 2 = 15cm/6")
     callback item-panel-bottom-entered(int, string); // a wall panel's bottom edge above the floor (current units)
     callback item-panel-centre-on-ear(int); // centre a wall panel on the seat's ear height
+    callback item-air-gap-entered(int, string); // the air gap behind a wall panel (current units)
     callback item-panel-type-chosen(int, int); // (item_idx, index into panel-type-choices; 0 = built-in)
     callback item-panel-type-edit(int); // open the panel-type editor on that item's type
     callback panel-type-picked(int); // show the panel type with this id in the editor

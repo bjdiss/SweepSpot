@@ -9,6 +9,8 @@ export component PropField inherits VerticalLayout {
     in property <string> tip;
     in property <string> value;
     in property <bool> dimmed: false;
+    // Off: the value is shown but cannot be edited.
+    in property <bool> enabled: true;
     in property <bool> show-label: true;
     in property <string> unit: Planner.length-unit;
     out property <string> text <=> edit.text;
@@ -78,6 +80,7 @@ export component PropField inherits VerticalLayout {
                     color: Theme.text;
                     vertical-alignment: center;
                     single-line: true;
+                    enabled: root.enabled;
                     selection-background-color: Theme.accent.with-alpha(0.35);
                     edited => {
                         if (!root.dirty) {
@@ -109,8 +112,13 @@ export component PropField inherits VerticalLayout {
         TipArea {
             tip: root.tip;
             enabled: !edit.has-focus;
-            mouse-cursor: MouseCursor.text;
-            clicked => { edit.focus(); edit.select-all(); }
+            mouse-cursor: root.enabled ? MouseCursor.text : MouseCursor.default;
+            clicked => {
+                if (root.enabled) {
+                    edit.focus();
+                    edit.select-all();
+                }
+            }
         }
     }
 

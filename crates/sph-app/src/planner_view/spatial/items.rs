@@ -3,8 +3,8 @@
 use super::mesh::{point, rgb, Block, Mesh, MAT_ACOUSTIC, MAT_CABINET, MAT_FABRIC, MAT_METAL, MAT_RUG, MAT_WOOD};
 use super::openings;
 use glam::{vec3, Vec3};
+use sph_core::mounting::mounting;
 use sph_core::planner::{Layout, ObjectKind, PlannedSpeaker, RoomObject, Wall, MAIN_WIDTH_M, SEAT_PITCH_M};
-use sph_core::treatment::treatment_box;
 
 fn sofa(m: &mut Mesh, b: Block, count: usize, base: Vec3) {
     let dark = base * 0.72;
@@ -85,7 +85,8 @@ fn object(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
         ObjectKind::Door => return openings::door(m, &o, b, color),
         ObjectKind::Window => return openings::window(m, &o, color),
         _ => {
-            let (lo, hi) = treatment_box(m.room, &o);
+            // Where it stands: a wall panel with an air gap is off its wall by the gap.
+            let (lo, hi) = mounting(m.room, &o).panel;
             let panel = Block::aligned(Vec3::from_array(lo.map(|x| x as f32)), Vec3::from_array(hi.map(|x| x as f32)));
             m.block_mat(panel, color.unwrap_or(rgb(0x3f9686)), MAT_ACOUSTIC);
             return panel;

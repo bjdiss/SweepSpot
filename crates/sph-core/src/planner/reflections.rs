@@ -278,31 +278,26 @@ pub(super) fn wall_name(wall: Wall) -> &'static str {
 /// First reflections off the walls beside the listener (the two side walls when facing a wall;
 /// the two corner walls when aimed into a corner; plus visible inner alcove walls in L/U rooms):
 /// bounded mirror-image method on each wall segment with non-convex occlusion checking.
-/// Whether the 3D segment `a → b` is blocked by any furniture obstacle (lowering any obstacle's
-/// top below an endpoint inside it, e.g. the sofa under the listening seat).
-pub(super) fn segment_blocked_by_obstacles(
+/// The objects whose obstacle box blocks the 3D segment `a → b`, as indices into the layout's
+/// objects (an obstacle's top is lowered below an endpoint inside it, e.g. the sofa under the
+/// listening seat).
+fn objects_blocking_segment(
     a: Point3,
     b: Point3,
     obstacles: &[DirectObstacle],
     skip_obj: Option<usize>,
-) -> bool {
+) -> impl Iterator<Item = usize> + '_ {
     let pa = [a.x, a.y, a.z];
     let pb = [b.x, b.y, b.z];
-    for ob in obstacles {
-        if skip_obj == Some(ob.object) {
-            continue;
-        }
+    obstacles.iter().filter(move |ob| skip_obj != Some(ob.object)).filter_map(move |ob| {
         let mut hi = ob.hi;
         for p in [pa, pb] {
             if p[0] > ob.lo[0] && p[0] < hi[0] && p[1] > ob.lo[1] && p[1] < hi[1] && p[2] > ob.lo[2] && p[2] < hi[2] {
                 hi[2] = (p[2] - 0.05).max(ob.lo[2] + 0.01);
             }
         }
-        if crate::acoustics::box_detour_m(pa, pb, ob.lo, hi).is_some() {
-            return true;
-        }
-    }
-    false
+        crate::acoustics::box_detour_m(pa, pb, ob.lo, hi).map(|_| ob.object)
+    })
 }
 
 /// First-order side-wall reflections for every non-subwoofer speaker.
@@ -322,6 +317,11 @@ pub(super) fn compute_reflections(
     let facing = listener_facing(seat, speakers);
     let axis = snap8(facing);
     let walls = room.wall_segments();
+    // The wall each wall panel is mounted on and where that wall is, worked out the first time
+    // it is asked for: the objects stay as they are for every speaker and wall.
+    let backings: Vec<std::cell::OnceCell<Option<(Wall, f64)>>> = objects.iter().map(|_| Default::default()).collect();
+    let backing_of =
+        |k: usize| *backings.get(k)?.get_or_init(|| crate::mounting::backing_wall_coord(room, &objects[k]));
     for (idx, sp) in speakers.iter().enumerate() {
         if sp.role.is_sub() {
             continue;
@@ -389,22 +389,46 @@ pub(super) fn compute_reflections(
             let treat_obj = axis_coord
                 .and_then(|c| crate::treatment::covers_wall_reflection(room, objects, wall, c, x, y, bounce.z));
             // Furniture occlusion on either leg of the reflection path (ignoring a wall treatment covering this bounce).
-            if segment_blocked_by_obstacles(s, bounce, obstacles, treat_obj)
-                || segment_blocked_by_obstacles(bounce, seat, obstacles, treat_obj)
+            // A panel mounted on this same wall that a leg passes through (the bounce lies just
+            // beside it, and the panel is thick or stands off the wall) does not remove the
+            // reflection: the sound goes through the panel, so the reflection is treated.
+            let on_this_wall = |k: usize| backing_of(k).is_some_and(|(on, _)| on == wall);
+            // The panels on this wall that take the reflection: the one over the bounce and
+            // those a leg passes through.
+            let mut takers: Vec<usize> = treat_obj.filter(|&k| on_this_wall(k)).into_iter().collect();
+            let mut through_panel = false;
+            let mut blocked = false;
+            for k in objects_blocking_segment(s, bounce, obstacles, treat_obj)
+                .chain(objects_blocking_segment(bounce, seat, obstacles, treat_obj))
             {
+                if on_this_wall(k) {
+                    through_panel = true;
+                    if !takers.contains(&k) {
+                        takers.push(k);
+                    }
+                } else {
+                    blocked = true;
+                    break;
+                }
+            }
+            if blocked {
                 continue;
             }
             let (ix, iy) = seg.reflect_xy(seat.x, seat.y);
             let image = Point3::new(ix, iy, seat.z);
             let treated = treat_obj.is_some()
+                || through_panel
                 || axis_coord.is_some_and(|c| panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y)));
             let path = s.dist(&image);
+            // The panel that takes it: the one a click removes.
+            let through = takers.first().copied();
             let extra_m = (path - direct).max(0.0);
             out.push(Reflection {
                 speaker: idx,
                 wall,
                 x,
                 y,
+                through,
                 extra_m,
                 delay_ms: extra_m / SPEED_OF_SOUND * 1000.0,
                 level_db: reflection_level_db(s, sp_axis, seat, bounce, path, treated),

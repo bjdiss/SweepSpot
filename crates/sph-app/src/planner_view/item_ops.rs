@@ -10,7 +10,7 @@ use slint::{ComponentHandle, SharedString, TimerMode};
 use sph_core::channels::Role;
 use sph_core::planner::{Layout, ObjectKind, PlannedSpeaker, RoomObject, Wall};
 use sph_core::room::RoomDims;
-use sph_core::treatment::{covers_wall_reflection, flush_walls, treatment_box};
+use sph_core::treatment::{covers_wall_reflection, flush_walls, treatment_box, wall_panel_through};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -227,8 +227,9 @@ pub(super) fn duplicate_items(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize
     show_toast(ctrl, 0, msg);
 }
 
-/// Toggle an acoustic wall panel at a first-reflection point: removes a covering legacy panel or
-/// treatment object if present, otherwise places a real editable 10 cm (4") wall panel.
+/// Toggle an acoustic wall panel at a first-reflection point: removes a covering legacy panel, a
+/// treatment object covering the point, or the wall panel that takes the reflection (`through`)
+/// if present, otherwise places a real editable 10 cm (4") wall panel.
 pub(super) enum PanelToggle {
     RemovedLegacy,
     RemovedObject { obj_k: usize, name: String },
@@ -239,6 +240,7 @@ pub(super) fn toggle_reflection_panel_in_layout(
     layout: &mut Layout,
     wall: Wall,
     coord: Option<f64>,
+    through: Option<usize>,
     x: f64,
     y: f64,
     z: f64,
@@ -254,7 +256,9 @@ pub(super) fn toggle_reflection_panel_in_layout(
     if layout.panels.len() != legacy_before {
         return PanelToggle::RemovedLegacy;
     }
-    if let Some(obj_k) = covers_wall_reflection(room, &layout.objects, wall, wall_coord, x, y, z) {
+    let treating = covers_wall_reflection(room, &layout.objects, wall, wall_coord, x, y, z)
+        .or_else(|| wall_panel_through(room, &layout.objects, through, wall));
+    if let Some(obj_k) = treating {
         let name = layout.objects[obj_k].display_name();
         layout.objects.remove(obj_k);
         return PanelToggle::RemovedObject { obj_k, name };
@@ -279,13 +283,14 @@ pub(super) fn toggle_reflection_panel(
     ctrl: &Rc<RefCell<Controller>>,
     wall: Wall,
     coord: Option<f64>,
+    through: Option<usize>,
     x: f64,
     y: f64,
     z: f64,
 ) {
     let mut toast_msg = String::new();
     commit_edit(ctrl, None, |c| {
-        match toggle_reflection_panel_in_layout(&mut c.layout, wall, coord, x, y, z) {
+        match toggle_reflection_panel_in_layout(&mut c.layout, wall, coord, through, x, y, z) {
             PanelToggle::RemovedLegacy => {
                 toast_msg = "Removed wall panel.".to_string();
             }
@@ -455,6 +460,27 @@ mod tests {
         assert_eq!(low.bottom, Some(1.40));
         let (lo, hi) = treatment_box(lay.room, &low);
         assert!((lo[2] - 1.28).abs() < 1e-9 && (hi[2] - 1.88).abs() < 1e-9, "{lo:?} {hi:?}");
+    }
+
+    #[test]
+    fn duplicating_or_resizing_a_panel_keeps_its_air_gap() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mut lay = Layout::preset(room, LayoutPreset::Stereo);
+        let mut p = lay.new_object(ObjectKind::Panel10);
+        lay.objects.push(p);
+        assert_eq!(duplicate_object_in_layout(&lay, p).air_gap, None);
+        p.air_gap = Some(0.10);
+        lay.objects[0] = p;
+        assert_eq!(duplicate_object_in_layout(&lay, p).air_gap, Some(0.10));
+
+        // A thicker panel stays on its wall, where its footprint is, with the same gap.
+        let right = RoomObject { air_gap: Some(0.10), ..RoomObject::sized(ObjectKind::Panel5, 4.45, 2.0, 0.05, 0.60) };
+        let thick = resize_panel_thickness(room, right, ObjectKind::Panel15, 0.15);
+        assert_eq!(thick.air_gap, Some(0.10));
+        assert!((thick.x + thick.w - room.width).abs() < 1e-9);
+        let m = sph_core::mounting::mounting(room, &thick);
+        assert_eq!(m.backing, Some(sph_core::planner::Wall::Right));
+        assert!((m.panel.1[0] - (room.width - 0.10)).abs() < 1e-9 && (m.solid.1[0] - room.width).abs() < 1e-9);
     }
 
     #[test]
