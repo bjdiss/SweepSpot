@@ -31,6 +31,8 @@ mod shape;
 mod workers;
 
 #[cfg(test)]
+mod test_units;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use setup::room_summary;
@@ -368,10 +370,14 @@ pub(super) fn wall_name(w: Wall) -> &'static str {
 }
 
 /// The height an item's card shows: for a window the top of its glass, which a low ceiling can
-/// bring under the height it was given ([`sph_core::openings::window_z`]).
+/// bring under the height it was given ([`sph_core::openings::window_z`]); for a wall panel its
+/// own height as it hangs, which a low ceiling can shorten the same way.
 pub(super) fn shown_height(room: RoomDims, o: &RoomObject) -> f64 {
     if o.kind == ObjectKind::Window {
         sph_core::openings::window_z(room, o).1
+    } else if o.kind.is_wall_panel() {
+        let (lo, hi) = sph_core::treatment::treatment_box(room, o);
+        hi[2] - lo[2]
     } else {
         o.height()
     }

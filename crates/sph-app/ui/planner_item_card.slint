@@ -370,8 +370,60 @@ export component PlannerItemCard inherits Rectangle {
                 reset-clicked => { Planner.item-sub-reset(root.card.item-index); }
             }
 
-            // Object height + inline Rotate 90° (furniture & treatment).
-            if root.card.height-text != "": HorizontalLayout {
+            // Wall panel: its own height and how far its bottom edge is above the floor, then
+            // Rotate 90° and Centre on ear height, then where its top ends up.
+            if root.card.height-text != "" && root.card.is-wall-panel: VerticalLayout {
+                spacing: 5px;
+                opacity: root.card.disabled ? 0.62 : 1.0;
+                HorizontalLayout {
+                    spacing: 5px;
+                    // Fixed halves: the two boxes line up whatever their labels measure.
+                    PropField {
+                        width: (parent.width - parent.spacing) / 2;
+                        label: "PANEL HEIGHT";
+                        tip: "Height of the panel itself, bottom edge to top edge (Enter to apply; supports math like 120cm or 48in)";
+                        value: root.card.height-text;
+                        dimmed: root.card.disabled;
+                        commit => { Planner.item-height-entered(root.card.item-index, self.text); }
+                    }
+                    PropField {
+                        width: (parent.width - parent.spacing) / 2;
+                        label: "ABOVE FLOOR";
+                        tip: "Height of the panel's bottom edge above the floor (Enter to apply; supports math like 50cm or 20in)";
+                        value: root.card.panel-bottom-text;
+                        dimmed: root.card.disabled;
+                        commit => { Planner.item-panel-bottom-entered(root.card.item-index, self.text); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    if root.card.rotatable: PropChip {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        height: 24px;
+                        label: "Rotate 90°";
+                        tip: "Swap width and depth around this item's centre (Hotkey: R)";
+                        clicked => { Planner.item-rotate(root.card.item-index); }
+                    }
+                    PropChip {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        height: 24px;
+                        label: "Centre on ear height";
+                        tip: "Centre the panel on the listening seat's ear height";
+                        clicked => { Planner.item-panel-centre-on-ear(root.card.item-index); }
+                    }
+                }
+                Text {
+                    text: root.card.panel-top-text;
+                    font-size: 9.5px;
+                    color: Theme.faint;
+                    overflow: elide;
+                }
+            }
+
+            // Object height + inline Rotate 90° (furniture, soffits & windows).
+            if root.card.height-text != "" && !root.card.is-wall-panel: HorizontalLayout {
                 spacing: 5px;
                 opacity: root.card.disabled ? 0.62 : 1.0;
                 PropField {

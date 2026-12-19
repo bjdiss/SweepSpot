@@ -1,4 +1,5 @@
-//! Pure per-item layout mutation helpers (position, centering, rotation, pinning, kind, heights).
+//! Pure per-item layout mutation helpers (position, centering, rotation, pinning, kind, heights,
+//! how high a wall panel hangs).
 
 use super::{apply_item_move, object_index, parse_len, Controller, WALL_MARGIN_M};
 use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind};
@@ -22,6 +23,8 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
         let (Some(nx), Some(ny), Some(nw), Some(nd)) = parsed else { return false };
         let kind = if o.kind.is_wall_panel() { ObjectKind::wall_panel_for_thickness(nw.min(nd)) } else { o.kind };
         let next = RoomObject { kind, x: nx, y: ny, w: nw, d: nd, ..o }.clamped(room);
+        // A panel hung at a set height whose new size puts it under a lower ceiling hangs lower.
+        let next = if (next.w, next.d) != (o.w, o.d) { next.with_bottom_under_ceiling(room) } else { next };
         c.layout.objects[k] = next;
         return next != o;
     }
@@ -192,14 +195,68 @@ pub(super) fn apply_woofer_for_item(c: &mut Controller, idx: usize, text: &str) 
 
 pub(super) fn apply_height_for_item(c: &mut Controller, idx: usize, text: &str) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
-    let Some(h) = parse_item_height(c.layout.room, &c.layout.objects[k], text) else { return false };
-    c.layout.objects[k].h = h;
+    let room = c.layout.room;
+    let o = c.layout.objects[k];
+    let Some(h) = parse_item_height(room, &o, text) else { return false };
+    // A panel hung at a set height keeps its bottom edge, unless the taller panel would then
+    // reach the ceiling. One hung at the usual height stays centred there.
+    c.layout.objects[k] = RoomObject { h, ..o }.with_bottom_under_ceiling(room);
+    true
+}
+
+/// A wall panel's bottom edge and top edge above the floor as it hangs now, m.
+pub(super) fn panel_z(room: RoomDims, o: &RoomObject) -> (f64, f64) {
+    let (lo, hi) = sph_core::treatment::treatment_box(room, o);
+    (lo[2], hi[2])
+}
+
+/// The height of a wall panel's bottom edge above the floor typed in the Properties panel, kept
+/// between the floor and where the panel's top is 2 cm under the ceiling.
+pub(super) fn apply_panel_bottom_for_item(c: &mut Controller, idx: usize, text: &str) -> bool {
+    let Some(k) = object_index(&c.layout, idx) else { return false };
+    let o = c.layout.objects[k];
+    if !o.kind.is_wall_panel() {
+        return false;
+    }
+    let room = c.layout.room;
+    let cur = panel_z(room, &o).0;
+    // Read against the room's height first, so a bare 50 means 50 cm. A length beyond that is
+    // still a length: it is brought back between the floor and the ceiling below.
+    let reach = room.max_height();
+    let Some(typed) = parse_len(text, cur, -reach, reach).or_else(|| parse_len(text, cur, -100.0, 100.0)) else {
+        return false;
+    };
+    let bottom = typed.clamp(0.0, sph_core::treatment::panel_bottom_limit(room, &o));
+    // What the field already shows: a panel hung at the usual height stays that way.
+    if (bottom - cur).abs() < 1e-9 {
+        return false;
+    }
+    c.layout.objects[k].bottom = Some(bottom);
+    true
+}
+
+/// Hang a wall panel so that its centre is at the listening seat's ear height, as near as the
+/// floor and the ceiling allow.
+pub(super) fn apply_panel_centre_on_ear(c: &mut Controller, idx: usize) -> bool {
+    let Some(k) = object_index(&c.layout, idx) else { return false };
+    let o = c.layout.objects[k];
+    if !o.kind.is_wall_panel() {
+        return false;
+    }
+    let room = c.layout.room;
+    let (lo, hi) = panel_z(room, &o);
+    let bottom = (c.layout.seat.z - 0.5 * (hi - lo)).clamp(0.0, sph_core::treatment::panel_bottom_limit(room, &o));
+    // Already there: a panel hung at the usual height stays that way.
+    if (bottom - lo).abs() < 1e-9 {
+        return false;
+    }
+    c.layout.objects[k].bottom = Some(bottom);
     true
 }
 
 /// The new height of `o` typed as `text` in its height field, or `None` if it does not parse or
 /// is what the field shows ([`super::shown_height`]). A window's height is the top of its glass,
-/// which stays 2 cm under the ceiling.
+/// which stays 2 cm under the ceiling, and so does the top of a wall panel.
 pub(super) fn parse_item_height(room: RoomDims, o: &RoomObject, text: &str) -> Option<f64> {
     if !o.kind.has_height() {
         return None;
@@ -207,7 +264,13 @@ pub(super) fn parse_item_height(room: RoomDims, o: &RoomObject, text: &str) -> O
     let (lo, hi) = sph_core::planner::OBJECT_HEIGHT_RANGE_M;
     let cur = super::shown_height(room, o);
     let ceiling = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
-    let max_h = if o.kind == ObjectKind::Window { ceiling - sph_core::openings::GLASS_CEILING_GAP_M } else { ceiling };
+    let max_h = if o.kind == ObjectKind::Window {
+        ceiling - sph_core::openings::GLASS_CEILING_GAP_M
+    } else if o.kind.is_wall_panel() {
+        sph_core::treatment::ceiling_limit(ceiling)
+    } else {
+        ceiling
+    };
     let h = parse_len(text, cur, lo, hi.min(max_h))?;
     ((h - cur).abs() >= 1e-9).then_some(h)
 }

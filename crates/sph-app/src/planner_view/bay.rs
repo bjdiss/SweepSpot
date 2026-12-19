@@ -475,6 +475,7 @@ mod tests {
 
     #[test]
     fn bay_edits_keep_the_main_room_and_follow_the_wall() {
+        let _units = crate::planner_view::test_units::metric();
         let room = RoomDims::new(4.5, 6.0, 2.5);
         let on = apply_bay_toggle(room, true, None).unwrap();
         assert!((on.length - 6.6).abs() < 1e-9 && on.main_box() == [0.0, 0.0, 4.5, 6.0]);
@@ -515,6 +516,7 @@ mod tests {
 
     #[test]
     fn resize_handles_sit_on_the_main_rooms_walls_or_the_bays_front_pane() {
+        let _units = crate::planner_view::test_units::metric();
         let near = |a: [[f64; 2]; 3], b: [[f64; 2]; 3]| {
             a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() < 1e-9)
         };
@@ -625,6 +627,7 @@ mod tests {
 
     #[test]
     fn opening_and_offset_fields_take_only_what_fits_beside_a_cutout() {
+        let _units = crate::planner_view::test_units::metric();
         use sph_core::room::{CutoutCorner, Footprint};
         // 4.5 m front wall with a 2.5 m cutout at its left end: the front bay sits on the 2.0 m
         // of wall from x = 2.5 to 4.5, so its opening is at most 1.9 m.
@@ -681,6 +684,7 @@ mod tests {
 
     #[test]
     fn with_a_front_bay_distances_are_from_the_main_rooms_walls() {
+        let _units = crate::planner_view::test_units::metric();
         use super::super::{analyze, build_selection_card_with_locks, main_frame, object_item, parse_room_dims};
         use sph_core::planner::{Layout, LayoutPreset, ObjectKind, RoomObject};
         use std::collections::HashMap;
@@ -716,6 +720,7 @@ mod tests {
 
     #[test]
     fn wall_guides_stop_at_the_main_wall_across_a_bay_opening() {
+        let _units = crate::planner_view::test_units::metric();
         use super::super::{analyze, build_guides_and_markers, object_item};
         use sph_core::planner::{Layout, LayoutPreset, ObjectKind, RoomObject};
         // A 1 m front bay; a panel 2 m behind the main front wall, right in front of the opening.
@@ -790,7 +795,7 @@ mod tests {
         use sph_core::planner::{Layout, LayoutPreset};
         use sph_core::room::{CutoutCorner, Footprint};
         use std::collections::HashMap;
-        units::set_imperial(false);
+        let _units = crate::planner_view::test_units::metric();
         let main = RoomDims::new(4.5, 6.0, 2.5);
         let detail = |lay: &Layout| {
             build_selection_card_with_locks(lay, &analyze(lay), Some(1), false, &HashMap::new()).detail.to_string()
@@ -826,7 +831,7 @@ mod tests {
     fn shape_edits_take_their_limits_from_the_main_room() {
         use super::super::{apply_shape_edit, main_frame};
         use sph_core::room::{CutoutCorner, Footprint};
-        units::set_imperial(false);
+        let _units = crate::planner_view::test_units::metric();
         let back = SlopeWall::Back.index() as i32;
         // A 1.8 m wide room is widened to 2.4 m for a U notch in its back wall.
         let narrow = RoomDims::new(1.8, 6.0, 2.5);
@@ -858,7 +863,7 @@ mod tests {
     #[test]
     fn multi_wall_bay_toggles_and_notch_offset_edits() {
         use super::super::{apply_cutout_resize_on, apply_notch_offset_edit, apply_notch_wall_toggle, room_summary};
-        units::set_imperial(false);
+        let _units = crate::planner_view::test_units::metric();
         let base = RoomDims::new(5.5, 6.0, 2.5);
         // Add bays independently on Back and Left walls.
         let b1 = apply_bay_wall_toggle(base, SlopeWall::Back, true, None).unwrap();

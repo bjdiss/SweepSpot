@@ -304,6 +304,11 @@ pub(super) fn build_selected_cards(
                 }
             })
             .unwrap_or((false, -1));
+        // A wall panel's bottom and top edge above the floor as it hangs now.
+        let panel_z = object_index(layout, idx)
+            .map(|k| layout.objects[k])
+            .filter(|o| o.kind.is_wall_panel())
+            .map(|o| super::item_edits::panel_z(layout.room, &o));
         let full_detail = if card.reference.is_empty() {
             card.detail.clone()
         } else if card.detail.is_empty() {
@@ -357,6 +362,8 @@ pub(super) fn build_selected_cards(
             height_text: card.height.into(),
             is_wall_panel,
             panel_thickness_index,
+            panel_bottom_text: panel_z.map(|(lo, _)| units::field(lo)).unwrap_or_default().into(),
+            panel_top_text: panel_z.map(|(_, hi)| format!("Top at {}", units::len(hi))).unwrap_or_default().into(),
             is_sub,
             sub_facing_auto: card.sub_facing_auto,
             sub_facing_label: card.sub_facing_label.into(),
