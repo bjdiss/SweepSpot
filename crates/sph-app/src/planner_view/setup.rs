@@ -140,7 +140,8 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     bay::connect_bay_callbacks(ui, &ctrl);
     item_ops::connect_item_ops_callbacks(ui, &ctrl);
     panel_types::connect_panel_type_callbacks(ui, &ctrl);
-    ceiling_tools::connect_ceiling_tools_callbacks(ui, &ctrl);
+    ceiling_tools::connect_ceiling_panel_callbacks(ui, &ctrl);
+    group_tools::connect_group_callbacks(ui, &ctrl);
     sub_controls::connect_sub_callbacks(ui, &ctrl);
 
     // Kick off the initial background heatmap and acoustics without blocking startup.

@@ -1,5 +1,5 @@
 use super::{
-    build_selection_card_with_locks, ceiling_tools, heatmap_depends_on_item, item_count, prepare_analysis_patch,
+    build_selection_card_with_locks, group_tools, heatmap_depends_on_item, item_count, prepare_analysis_patch,
     prepare_full_patch, prepare_guides_and_markers, request_acoustics, request_heatmap, schedule_ghost_clear,
     schedule_save, selection, sub_controls, Controller, Layout, MapKind, Planner, UiPatch, DRAG_ANALYZE_MS,
     GHOST_CLEAR_MS,
@@ -82,6 +82,10 @@ fn refresh_after_move(
                 return true;
             }
             a.pos != b.pos && heatmap_depends_on_item(kind, 1 + sp_i, after)
+        })
+        // Objects that went along with the dragged one.
+        || before.objects.iter().zip(&after.objects).enumerate().any(|(k, (a, b))| {
+            a != b && heatmap_depends_on_item(kind, super::object_item(after, k), after)
         });
     if coarse || extra_moved || item.is_none_or(|i| heatmap_depends_on_item(kind, i, after)) {
         Refresh::Heatmap
@@ -97,7 +101,7 @@ pub(super) fn finish(ctrl: &Rc<RefCell<Controller>>, index: i32, x: f32, y: f32)
         let dragged = c.dragging.take();
         let item = usize::try_from(index).ok().filter(|&i| i < item_count(&c.layout)).or(dragged);
         if let Some(idx) = item.filter(|_| x.is_finite() && y.is_finite()) {
-            ceiling_tools::move_dragged(&mut c, idx, x as f64, y as f64);
+            group_tools::move_dragged(&mut c, idx, x as f64, y as f64);
         }
         let mut refresh = Refresh::None;
         if let Some(before) = c.drag_start_layout.take() {

@@ -9,7 +9,7 @@ pub(super) use super::item_edits::{
 };
 use super::selection::prepare_cards_update;
 use super::{
-    apply_item_move, build_selection_card_with_locks, commit_edit, item_count, item_locks, object_index,
+    apply_item_move, build_selection_card_with_locks, commit_edit, group_tools, item_count, item_locks, object_index,
     orientation_of, prepare_full_patch, prepare_guides_and_markers, prepare_items_update, request_heatmap,
     schedule_save, shift_axis_locks_removed, sub_controls, toe_controls, Controller, UiPatch,
 };
@@ -90,6 +90,10 @@ pub(super) fn remove_items_in_order(ctrl: &Rc<RefCell<Controller>>, indices: Vec
     schedule_save(ctrl);
 }
 
+/// Move every selected item by `(dx, dy)`, m (the arrow keys); an item with a locked axis stays
+/// on it. A selection of two or more objects and nothing else moves as a group, as when one of
+/// them is dragged: it stops where the first of them is at a wall
+/// ([`group_tools::group_offset`]). Returns whether anything moved.
 pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
     if c.selection.is_empty() {
         return false;
@@ -97,6 +101,11 @@ pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
     let before = c.layout.clone();
     let mirror = c.mirror_lock;
     let selected: Vec<usize> = c.selection.items().to_vec();
+    let (dx, dy) = if group_tools::selected_objects(&c.layout, &c.selection).is_some() {
+        group_tools::group_offset(&c.layout, &selected, None, dx, dy, &c.axis_locks)
+    } else {
+        (dx, dy)
+    };
     let mut moved_speakers = HashSet::new();
     for idx in selected {
         if idx > 0 && object_index(&c.layout, idx).is_none() {
@@ -215,7 +224,7 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             let Some(ctrl) = weak.upgrade() else { return };
             refresh_selection_only(&ctrl, true, move |c| {
                 if index >= 0 && (index as usize) < item_count(&c.layout) {
-                    c.selection.focus_item(index as usize);
+                    super::group_tools::focus_item(c, index as usize);
                 }
             });
         });

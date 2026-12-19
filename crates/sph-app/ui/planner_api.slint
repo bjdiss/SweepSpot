@@ -269,19 +269,42 @@ export struct PlannerPanelTypePoint {
     required: bool,
 }
 
-// The card for a selection of two or more ceiling panels and nothing else.
-export struct PlannerCeilingGroup {
+// The card for a selection of two or more room objects and nothing else.
+export struct PlannerGroup {
     // How many are selected (0: there is no such selection), and the item index of the first.
     count: int,
     first-item: int,
-    // Changes with the selection: says which panels a value typed in a field was typed for.
+    // Changes with the selection: says which objects a value typed in a field was typed for.
     tag: int,
     all-disabled: bool,
+    // "4 wall panels", "3 items".
+    title: string,
+    // What the tips call them: "panels", "pieces" or "items".
+    noun: string,
+    // Which fields all of them have.
+    has-thickness: bool,
+    has-thickness-choice: bool,
+    has-air-gap: bool,
+    has-panel-type: bool,
+    has-size: bool,
+    has-height: bool,
+    // All are ceiling panels: Arrange as grid is offered.
+    has-grid: bool,
     // The value all of them share (as their own cards show it), or "mixed".
     thickness-text: string,
     air-gap-text: string,
+    width-text: string,
+    depth-text: string,
+    height-text: string,
+    // "DEPTH" or "LENGTH"; "HEIGHT", "PANEL HEIGHT" or "TOP": as on their own cards.
+    depth-label: string,
+    height-label: string,
+    // 0, 1, 2 for wall panels of 5, 10, 15 cm; -1 when they differ.
+    thickness-choice-index: int,
     // Index into `Planner.panel-type-choices`; -1 when they differ.
     panel-type-index: int,
+    // Their own cards are listed under the group card.
+    cards-shown: bool,
     // What the Arrange as grid pop-up starts with.
     grid-rows: int,
     grid-spacing-text: string,
@@ -538,7 +561,12 @@ export global Planner {
     // ---- Ceiling panels ----
     // The layout has a ceiling panel.
     in property <bool> has-ceiling-panels: false;
-    in property <PlannerCeilingGroup> ceiling-group;
+    // ---- Several objects selected ----
+    in property <PlannerGroup> group;
+    // Two or more items are selected and one of them is the seat or a speaker: no group card.
+    in property <bool> group-hint: false;
+    // What a field of the group card shows when the selected objects differ.
+    in property <string> mixed-text;
     // The Arrange as grid pop-up is shown.
     in-out property <bool> grid-popup-open: false;
     // Card for the selected item: "Left speaker", "0.62 m from front wall · 0.85 m from left
@@ -745,9 +773,14 @@ export global Planner {
     callback item-panel-centre-on-ear(int); // centre a wall panel on the seat's ear height
     callback item-air-gap-entered(int, string); // the air gap behind a wall panel or above a ceiling panel (current units)
     callback item-thickness-entered(int, string); // a ceiling panel's thickness (a small length: "1 in", "2.5 cm", "25 mm")
+    // The group card. The first argument of a typed value is the tag of the group it was typed for.
     callback group-thickness-entered(int, string); // the thickness of every selected ceiling panel
-    callback group-air-gap-entered(int, string); // the air gap above every selected ceiling panel
-    callback group-panel-type-chosen(int); // every selected ceiling panel's type (index into panel-type-choices)
+    callback group-air-gap-entered(int, string); // the air gap of every selected panel
+    callback group-size-entered(int, string, string); // the width and the depth or length of every selected object
+    callback group-height-entered(int, string); // the height of every selected object
+    callback group-thickness-chosen(int); // every selected wall panel's thickness (0 = 5 cm, 1 = 10 cm, 2 = 15 cm)
+    callback group-panel-type-chosen(int); // every selected treatment piece's type (index into panel-type-choices)
+    callback group-cards-toggled(); // list the selected objects' own cards under the group card, or fold them
     callback select-ceiling-panels(); // select every ceiling panel and nothing else
     // Lay the selected ceiling panels out as a grid: (rows and spacing as typed, long side along
     // the room's length, centred on the listening area instead of where they are). Returns ""

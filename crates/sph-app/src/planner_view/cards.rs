@@ -320,7 +320,7 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
             ],
             // A ceiling panel has no height to set: its thickness has its own field.
             height: if o.kind.has_height() && !o.is_ceiling_panel() {
-                units::field(shown_height(layout.room, &o))
+                units::field(sph_core::object_group::shown_height_mounted(room, &o, mounted.as_ref()))
             } else {
                 String::new()
             },

@@ -6,7 +6,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Overline, GhostButton, TipArea, Segmented } from "widgets.slint";
 import { Planner, PlannerItem } from "planner_api.slint";
 import { PlannerItemCard } from "planner_item_card.slint";
-import { CeilingGroupCard } from "planner_ceiling_group.slint";
+import { GroupCard, GroupCardsToggle } from "planner_group_card.slint";
 
 component RoomItemChip inherits Rectangle {
     in property <PlannerItem> item;
@@ -307,7 +307,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
                     background: Theme.line;
                 }
 
-                if Planner.selected-cards.length == 0: Rectangle {
+                if Planner.selected-cards.length == 0 && Planner.group.count < 2: Rectangle {
                     height: empty-col.preferred-height;
                     border-radius: 9px;
                     background: Theme.card;
@@ -336,8 +336,17 @@ export component PlannerPropertiesPanel inherits Rectangle {
                     }
                 }
 
-                // Two or more ceiling panels and nothing else are selected: what they share.
-                if Planner.ceiling-group.count >= 2: CeilingGroupCard { }
+                // Two or more objects and nothing else are selected: what they share. Their own
+                // cards are listed under it only when asked for.
+                if Planner.group.count >= 2: GroupCard { }
+                if Planner.group.count >= 2 && !Planner.properties-show-all: GroupCardsToggle { }
+
+                if Planner.group-hint: Text {
+                    text: "Group actions are available when only objects are selected";
+                    font-size: 10.5px;
+                    color: Theme.faint;
+                    wrap: word-wrap;
+                }
 
                 for card in Planner.selected-cards: PlannerItemCard {
                     card: card;

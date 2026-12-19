@@ -94,7 +94,7 @@ fn connect_canvas_drag_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                     c.ghost_curve = c.current_curve.clone();
                 }
                 c.banner_tip = None;
-                ceiling_tools::move_dragged(&mut c, idx, x as f64, y as f64);
+                group_tools::move_dragged(&mut c, idx, x as f64, y as f64);
 
                 let do_analyze = first_move || c.last_drag_analyze.elapsed() >= Duration::from_millis(DRAG_ANALYZE_MS);
                 let mut patch = UiPatch::empty();
@@ -110,8 +110,7 @@ fn connect_canvas_drag_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                     c.drag_analyze_timer.stop();
                     drag::fill_drag_analysis_patch(&mut c, ui.as_ref(), &mut patch);
                 }
-                let need_hm = object_index(&c.layout, idx).is_none()
-                    && c.current_map_kind().is_some_and(|k| heatmap_depends_on_item(k, idx, &c.layout));
+                let need_hm = group_tools::drag_needs_heatmap(&c, idx);
                 (ui, patch, need_hm, !do_analyze)
             };
             if let Some(ui) = ui {

@@ -162,15 +162,7 @@ impl Layout {
     /// Lay the ceiling panels at `indices` out as a grid ([`arrange_grid`]), in the order the
     /// indices are given. Returns the middle of the grid; on an error nothing changes.
     pub fn arrange_ceiling_panels(&mut self, indices: &[usize], opts: GridOptions) -> Result<(f64, f64), GridError> {
-        let mut seen = vec![false; self.objects.len()];
-        let mut panels = Vec::with_capacity(indices.len());
-        for &k in indices {
-            match seen.get_mut(k) {
-                Some(s) if !*s => *s = true,
-                _ => return Err(GridError::NotCeilingPanels),
-            }
-            panels.push(self.objects[k]);
-        }
+        let panels = self.objects_at(indices).ok_or(GridError::NotCeilingPanels)?;
         let grid = arrange_grid(self.room, &panels, opts)?;
         for (&k, p) in indices.iter().zip(grid.panels) {
             self.objects[k] = p;

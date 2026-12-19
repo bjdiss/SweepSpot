@@ -8,6 +8,7 @@ mod bay;
 mod ceiling;
 mod ceiling_tools;
 mod drag;
+mod group_tools;
 mod item_edits;
 mod item_ops;
 mod panel_types;
@@ -375,14 +376,7 @@ pub(super) fn wall_name(w: Wall) -> &'static str {
 /// bring under the height it was given ([`sph_core::openings::window_z`]); for a wall panel its
 /// own height as it hangs, which a low ceiling can shorten the same way.
 pub(super) fn shown_height(room: RoomDims, o: &RoomObject) -> f64 {
-    if o.kind == ObjectKind::Window {
-        sph_core::openings::window_z(room, o).1
-    } else if o.is_wall_panel() {
-        let (lo, hi) = sph_core::mounting::mounting(room, o).panel;
-        hi[2] - lo[2]
-    } else {
-        o.height()
-    }
+    sph_core::object_group::shown_height(room, o)
 }
 
 #[derive(Clone, Debug)]
