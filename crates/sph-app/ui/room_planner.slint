@@ -3,7 +3,7 @@
 // pinned side-by-side Properties split on wide screens and unified keyboard shortcut routing.
 
 import { Theme } from "widgets.slint";
-import { CanvasViewBar } from "planner_canvas_hud.slint";
+import { CanvasViewBar, ConfirmPopup } from "planner_canvas_hud.slint";
 import { SpatialCanvas } from "spatial_view.slint";
 import { Planner, RoomView } from "planner_api.slint";
 import { PlannerControls } from "planner_controls.slint";
@@ -276,6 +276,21 @@ export component RoomPlanner inherits Rectangle {
             height: parent.height;
             close => {
                 Planner.grid-popup-open = false;
+                planner-focus.focus();
+            }
+        }
+
+        // ---- Confirmation pop-up over the whole planner (and above other overlays) ----
+        if Planner.confirm-title != "": ConfirmPopup {
+            width: parent.width;
+            height: parent.height;
+            title: Planner.confirm-title;
+            text: Planner.confirm-text;
+            confirm-label: Planner.confirm-label;
+            danger: Planner.confirm-danger;
+            can-cancel: Planner.confirm-can-cancel;
+            chosen(confirmed) => {
+                Planner.confirm-chosen(confirmed);
                 planner-focus.focus();
             }
         }

@@ -6,7 +6,7 @@ use sph_core::planner::{Layout, SET_ASIDE_MAX};
 use sph_core::room::{Bay, Ceiling, Point3, RoomDims};
 use sph_core::score::EqPlan;
 use sph_core::sub_config::clamp_crossover_hz;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -55,6 +55,43 @@ impl SavedPlanner {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
+        s.sanitize();
+        s
+    }
+
+    /// Load `planner.json` when the app starts. A file that cannot be read is kept aside, so the
+    /// next save does not overwrite it, and the default room opens; a file that loads is first
+    /// copied to `planner.backup.json`, so it holds the room as it was when the last
+    /// session began.
+    pub(super) fn load_at_startup() -> (Self, Option<UnreadableRoom>) {
+        match Self::path() {
+            Some(path) => Self::load_at_startup_from(&path),
+            None => (Self::sanitized_default(), None),
+        }
+    }
+
+    pub(super) fn load_at_startup_from(path: &Path) -> (Self, Option<UnreadableRoom>) {
+        let parsed = match std::fs::read(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::sanitized_default(), None),
+            Err(_) => None,
+            Ok(bytes) => String::from_utf8(bytes).ok().and_then(|raw| serde_json::from_str::<Self>(&raw).ok()),
+        };
+        if let Some(mut s) = parsed {
+            let _ = std::fs::copy(path, sibling(path, "backup"));
+            s.sanitize();
+            return (s, None);
+        }
+        // The backup is replaced at the next start, so an unreadable file also keeps it aside.
+        let backup = sibling(path, "backup");
+        let note = UnreadableRoom {
+            kept: keep_numbered(path, path, "unreadable"),
+            earlier: if backup.exists() { keep_numbered(&backup, path, "earlier") } else { None },
+        };
+        (Self::sanitized_default(), Some(note))
+    }
+
+    fn sanitized_default() -> Self {
+        let mut s = Self::default();
         s.sanitize();
         s
     }
@@ -158,4 +195,53 @@ impl SavedPlanner {
         }
         Ok(())
     }
+}
+
+/// What became of a `planner.json` that could not be read at start-up.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct UnreadableRoom {
+    /// Where the unreadable file was copied (`None`: it could not be copied).
+    pub(super) kept: Option<PathBuf>,
+    /// Where the backup from an earlier start was copied, if there was one.
+    pub(super) earlier: Option<PathBuf>,
+}
+
+impl UnreadableRoom {
+    /// The message shown when the app opens.
+    pub(super) fn message(&self) -> String {
+        let mut text = String::from("The default room is open instead.");
+        match &self.kept {
+            Some(kept) => text += &format!(" The unreadable file was kept unchanged as {}.", kept.display()),
+            None => {
+                text += " The unreadable file could not be copied aside; it is replaced when the room is next saved."
+            }
+        }
+        if let Some(earlier) = &self.earlier {
+            text += &format!(" An earlier copy of the room is kept as {}; Import can open it.", earlier.display());
+        }
+        text
+    }
+}
+
+/// `planner.<what>.json` next to `planner.json`.
+fn sibling(path: &Path, what: &str) -> PathBuf {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    path.with_file_name(format!("{stem}.{what}.json"))
+}
+
+/// Copy `src` to `planner.<what>.json` next to `planner.json` (`path`), or to
+/// `planner.<what>-2.json` and so on when that exists, so no earlier copy is overwritten.
+/// Returns where it went.
+fn keep_numbered(src: &Path, path: &Path, what: &str) -> Option<PathBuf> {
+    let mut src = std::fs::File::open(src).ok()?;
+    for n in 1..1000 {
+        let name = if n == 1 { what.to_string() } else { format!("{what}-{n}") };
+        let target = sibling(path, &name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&target) {
+            Ok(mut dst) => return std::io::copy(&mut src, &mut dst).ok().map(|_| target),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }

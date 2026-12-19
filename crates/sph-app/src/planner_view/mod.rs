@@ -7,6 +7,7 @@ mod bass_panel;
 mod bay;
 mod ceiling;
 mod ceiling_tools;
+mod confirm;
 mod drag;
 mod group_tools;
 mod item_edits;
@@ -428,6 +429,8 @@ pub(super) struct Controller {
     pub(super) current_curve: String,
     pub(super) ghost_curve: String,
     pub(super) banner_tip: Option<PlannerTip>,
+    /// What the open confirmation pop-up does when confirmed.
+    pending_confirm: Option<confirm::PendingConfirm>,
 
     pub(super) dragging: Option<usize>,
     pub(super) drag_start_layout: Option<Layout>,

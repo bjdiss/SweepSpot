@@ -992,6 +992,7 @@ fn test_controller(layout: Layout) -> Controller {
         current_curve: String::new(),
         ghost_curve: String::new(),
         banner_tip: None,
+        pending_confirm: None,
         dragging: None,
         drag_start_layout: None,
         sub_drag_start_layout: None,
@@ -1795,4 +1796,181 @@ fn a_layout_switch_keeps_the_same_items_selected() {
     assert_eq!(sel.items(), &[2, 4, 3]);
     assert_eq!(sel.primary(), Some(3), "the centre was primary, so the last remaining item is");
     assert!(sel.is_collapsed(4));
+}
+
+#[test]
+fn deleting_several_items_notes_how_many_and_that_ctrl_z_undoes_it() {
+    assert_eq!(selection_actions::multi_delete_note(0), None);
+    assert_eq!(selection_actions::multi_delete_note(1), None, "one item needs no note");
+    assert_eq!(selection_actions::multi_delete_note(2).as_deref(), Some("Deleted 2 items (Ctrl+Z to undo)."));
+    assert_eq!(selection_actions::multi_delete_note(27).as_deref(), Some("Deleted 27 items (Ctrl+Z to undo)."));
+}
+
+#[test]
+fn reset_asks_first_only_when_it_would_remove_or_reset_something() {
+    let fresh = Layout::default();
+    assert_eq!(confirm::reset_warning(&fresh, &fresh), None, "a default room resets at once");
+
+    // Other settings alone do not ask.
+    let mut tuned = fresh.clone();
+    tuned.crossover_hz = 100.0;
+    assert_eq!(confirm::reset_warning(&tuned, &fresh), None);
+
+    let mut furnished = fresh.clone();
+    for k in 0..27 {
+        furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 0.5 + 0.1 * k as f64));
+    }
+    assert_eq!(
+        confirm::reset_warning(&furnished, &fresh).as_deref(),
+        Some("This removes 27 objects (Ctrl+Z to undo).")
+    );
+
+    let mut one = fresh.clone();
+    one.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
+    one.room = RoomDims::new(5.0, 7.0, 2.6);
+    assert_eq!(
+        confirm::reset_warning(&one, &fresh).as_deref(),
+        Some("This removes 1 object and resets the room (Ctrl+Z to undo).")
+    );
+
+    let mut moved = fresh.clone();
+    moved.room = RoomDims::new(5.0, 7.0, 2.6);
+    moved.speakers[0].pos.x += 0.3;
+    moved.seat.y -= 0.4;
+    assert_eq!(
+        confirm::reset_warning(&moved, &fresh).as_deref(),
+        Some("This resets the room, the speakers and the seat (Ctrl+Z to undo).")
+    );
+
+    // Wall panels alone ask too, and are named with the objects.
+    let mut paneled = fresh.clone();
+    for k in 0..8 {
+        paneled.panels.push(sph_core::planner::Panel {
+            wall: Wall::Left,
+            at: 0.5 + 0.6 * k as f64,
+            width: 0.6,
+            coord: None,
+        });
+    }
+    assert_eq!(
+        confirm::reset_warning(&paneled, &fresh).as_deref(),
+        Some("This removes 8 wall panels (Ctrl+Z to undo).")
+    );
+    paneled.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
+    paneled.seat.y -= 0.4;
+    assert_eq!(
+        confirm::reset_warning(&paneled, &fresh).as_deref(),
+        Some("This removes 1 object and 8 wall panels, and resets the seat (Ctrl+Z to undo).")
+    );
+
+    // A changed floor covering alone asks too (Reset puts back the hard floor).
+    let mut carpeted = fresh.clone();
+    carpeted.set_floor_covering(sph_core::floor_covering::FloorCovering::Carpet);
+    assert_eq!(confirm::reset_warning(&carpeted, &fresh).as_deref(), Some("This resets the room (Ctrl+Z to undo)."));
+}
+
+#[test]
+fn import_asks_first_unless_the_room_is_the_default_one() {
+    let fresh = Layout::default();
+    let imported = Layout::preset(RoomDims::new(5.0, 7.0, 2.6), LayoutPreset::Stereo);
+    assert_eq!(confirm::import_warning(&fresh, &imported, "room.json"), None, "a default room is replaced at once");
+
+    let mut furnished = fresh.clone();
+    furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
+    furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 2.0));
+    assert_eq!(
+        confirm::import_warning(&furnished, &imported, "room.json").as_deref(),
+        Some("Importing room.json replaces the current room, including its 2 objects (Ctrl+Z to undo).")
+    );
+    assert_eq!(confirm::import_warning(&furnished, &furnished, "room.json"), None, "nothing would change");
+
+    let mut moved = fresh.clone();
+    moved.seat.y -= 0.4;
+    assert_eq!(
+        confirm::import_warning(&moved, &imported, "room.json").as_deref(),
+        Some("Importing room.json replaces the current room, its speakers and its seat (Ctrl+Z to undo).")
+    );
+
+    let mut paneled = fresh.clone();
+    paneled.panels.push(sph_core::planner::Panel { wall: Wall::Back, at: 2.0, width: 0.6, coord: None });
+    assert_eq!(
+        confirm::import_warning(&paneled, &imported, "room.json").as_deref(),
+        Some("Importing room.json replaces the current room, including its 1 wall panel (Ctrl+Z to undo).")
+    );
+}
+
+/// An empty folder of its own under the system's temporary folder.
+fn fresh_temp_folder(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("sph-startup-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn startup_load_backs_up_a_good_room_file_and_opens_the_default_room_without_one() {
+    let dir = fresh_temp_folder("good");
+    let path = dir.join("planner.json");
+    let backup = dir.join("planner.backup.json");
+
+    // No file yet: the default room, no message and no backup.
+    let (s, note) = SavedPlanner::load_at_startup_from(&path);
+    assert!(s.layout.objects.is_empty() && s.show_intro);
+    assert!(note.is_none());
+    assert!(!backup.exists());
+
+    let mut layout = sample_layout();
+    layout.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
+    let saved = SavedPlanner { layout, map_freq: 52.0, show_intro: false, ..SavedPlanner::default() };
+    saved.save_to(&path).unwrap();
+    let (s, note) = SavedPlanner::load_at_startup_from(&path);
+    assert!(note.is_none());
+    assert_eq!(s.layout.objects.len(), 1);
+    assert!((s.map_freq - 52.0).abs() < 1e-9 && !s.show_intro);
+    assert_eq!(std::fs::read(&backup).unwrap(), std::fs::read(&path).unwrap(), "the backup is a copy of the file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn startup_load_keeps_an_unreadable_room_file_and_the_backup_aside() {
+    let dir = fresh_temp_folder("unreadable");
+    let path = dir.join("planner.json");
+    let backup = dir.join("planner.backup.json");
+    let good = SavedPlanner { layout: sample_layout(), ..SavedPlanner::default() };
+    good.save_to(&backup).unwrap();
+    std::fs::write(&path, "{ \"layout\": [not json").unwrap();
+
+    let (s, note) = SavedPlanner::load_at_startup_from(&path);
+    let note = note.expect("a message about the unreadable file");
+    assert!(s.layout.objects.is_empty() && s.show_intro, "the default room opens");
+    let kept = dir.join("planner.unreadable.json");
+    let earlier = dir.join("planner.earlier.json");
+    assert_eq!(note.kept.as_deref(), Some(kept.as_path()));
+    assert_eq!(note.earlier.as_deref(), Some(earlier.as_path()));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ \"layout\": [not json");
+    assert_eq!(std::fs::read(&earlier).unwrap(), std::fs::read(&backup).unwrap());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"layout\": [not json", "loading leaves the file as it is");
+    let text = note.message();
+    assert!(text.starts_with("The default room is open instead."));
+    assert!(!text.contains("could not be read"), "the title already says that");
+    assert!(text.contains(&kept.display().to_string()));
+    assert!(text.contains(&earlier.display().to_string()) && text.contains("Import"));
+
+    // A second unreadable start numbers the copies instead of overwriting the first ones.
+    std::fs::write(&path, [0xff_u8, 0xfe, 0x00]).unwrap();
+    let (_, note) = SavedPlanner::load_at_startup_from(&path);
+    let note = note.unwrap();
+    assert_eq!(note.kept.as_deref(), Some(dir.join("planner.unreadable-2.json").as_path()));
+    assert_eq!(note.earlier.as_deref(), Some(dir.join("planner.earlier-2.json").as_path()));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ \"layout\": [not json", "the first copy is unchanged");
+    assert_eq!(std::fs::read(dir.join("planner.unreadable-2.json")).unwrap(), [0xff_u8, 0xfe, 0x00]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_unreadable_room_message_says_when_the_file_could_not_be_kept() {
+    let note = storage::UnreadableRoom { kept: None, earlier: None };
+    let text = note.message();
+    assert!(text.contains("could not be copied aside"));
+    assert!(!text.contains("Import"));
 }

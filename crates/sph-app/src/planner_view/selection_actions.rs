@@ -9,7 +9,7 @@ pub(super) use super::item_edits::{
 };
 use super::selection::prepare_cards_update;
 use super::{
-    build_selection_card_with_locks, commit_edit, group_tools, item_count, object_index, orientation_of,
+    build_selection_card_with_locks, commit_edit, group_tools, item_count, item_ops, object_index, orientation_of,
     prepare_full_patch, prepare_guides_and_markers, prepare_items_update, request_heatmap, schedule_save,
     shift_axis_locks_removed, sub_controls, toe_controls, Controller, UiPatch,
 };
@@ -63,13 +63,19 @@ pub(super) fn select_in_box(c: &mut Controller, x0: f64, y0: f64, x1: f64, y1: f
     }
 }
 
+/// The note shown after deleting several items at once (one item needs none).
+pub(super) fn multi_delete_note(count: usize) -> Option<String> {
+    (count >= 2).then(|| format!("Deleted {count} items (Ctrl+Z to undo)."))
+}
+
 pub(super) fn remove_items_in_order(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize>) {
-    let (ui, patch) = {
+    let (ui, patch, note) = {
         let mut c = ctrl.borrow_mut();
         let prev = c.layout.clone();
         if !remove_items(&mut c, &indices) {
             return;
         }
+        let deleted = item_count(&prev).saturating_sub(item_count(&c.layout));
         let opt_stopped = c.cancel_optimize();
         c.stop_move_animation();
         c.banner_tip = None;
@@ -80,13 +86,16 @@ pub(super) fn remove_items_in_order(ctrl: &Rc<RefCell<Controller>>, indices: Vec
         if opt_stopped {
             patch.optimizing = Some(false);
         }
-        (c.ui.upgrade(), patch)
+        (c.ui.upgrade(), patch, multi_delete_note(deleted))
     };
     if let Some(ui) = ui {
         patch.apply(&ui);
     }
     request_heatmap(ctrl, false, true);
     schedule_save(ctrl);
+    if let Some(note) = note {
+        item_ops::show_toast(ctrl, 0, note);
+    }
 }
 
 /// Move every selected item by `(dx, dy)`, m (the arrow keys), by the rule of a drag

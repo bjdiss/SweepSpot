@@ -404,25 +404,13 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                     let Some(ctrl) = weak_ctrl.upgrade() else { return };
                     match LayoutFile::load(&path) {
                         Ok(imported) => {
+                            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             let tip = PlannerTip {
                                 kind: 1,
-                                text: format!(
-                                    "Imported {}: {}.",
-                                    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                                    room_summary(imported.room)
-                                )
-                                .into(),
+                                text: format!("Imported {name}: {}.", room_summary(imported.room)).into(),
                                 detail: "".into(),
                             };
-                            commit_edit(&ctrl, Some(tip), move |c| {
-                                c.selection.clear();
-                                c.axis_locks.clear();
-                                c.sub_drag_start_layout = None;
-                                c.toe_drag_start_layout = None;
-                                c.layout = imported;
-                                c.sync_active_walls();
-                                true
-                            });
+                            confirm::request_import(&ctrl, imported, &name, tip);
                         }
                         Err(e) => show_banner(
                             &ctrl,

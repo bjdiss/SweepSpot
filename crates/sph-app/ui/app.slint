@@ -13,6 +13,7 @@ import { BassStudio, BassComponentItem } from "bass_api.slint";
 import { CrossoverOption, MeasureSubRow } from "measure_sub_ui.slint";
 import { ShortcutsOverlay } from "shortcuts_overlay.slint";
 import { AboutOverlay } from "about_overlay.slint";
+import { ConfirmPopup } from "planner_canvas_hud.slint";
 import { Theme, Tip, TipBubble } from "widgets.slint";
 import { SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick } from "app_types.slint";
 import { MeasureUi } from "measure_api.slint";
@@ -377,6 +378,18 @@ export component AppWindow inherits Window {
             if root.app-mode == 2: BassAnalysis {
                 width: parent.width;
                 height: parent.height;
+            }
+            // A planner message raised while another mode is open (such as the note at start-up
+            // that the saved room could not be read); inside the planner it shows over the planner.
+            if root.app-mode != 0 && Planner.confirm-title != "": ConfirmPopup {
+                width: parent.width;
+                height: parent.height;
+                title: Planner.confirm-title;
+                text: Planner.confirm-text;
+                confirm-label: Planner.confirm-label;
+                danger: Planner.confirm-danger;
+                can-cancel: Planner.confirm-can-cancel;
+                chosen(confirmed) => { Planner.confirm-chosen(confirmed); }
             }
         }
     }
