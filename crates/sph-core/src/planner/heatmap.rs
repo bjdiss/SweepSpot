@@ -78,6 +78,7 @@ impl MapMask {
                     .iter()
                     .copied()
                     .filter(|o| o.blocks_seat_for(layout.seat.z, layout.seat_style))
+                    .map(|o| crate::mounting::occupied(room, &o))
                     .collect(),
                 object_gap_m: OBJECT_SEAT_GAP_M,
                 item_z: layout.seat.z,
@@ -100,7 +101,12 @@ impl MapMask {
                     wall_gap_m: 0.1,
                     keep_out: vec![(seat.x, seat.y, 0.7)],
                     mirror: partner.map(|_| (layout.seat, facing_axis)),
-                    objects: layout.objects.iter().copied().filter(|o| o.blocks_speakers()).collect(),
+                    objects: layout
+                        .objects
+                        .iter()
+                        .filter(|o| o.blocks_speakers())
+                        .map(|o| crate::mounting::occupied(room, o))
+                        .collect(),
                     object_gap_m: OBJECT_SPEAKER_GAP_M,
                     item_z: sp.pos.z,
                     mirror_z,

@@ -85,8 +85,9 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                     return it.side-wall ? a : obj.hy + obj.dd-s * n;
                 }
 
-                x: self.cx * root.ppm - self.draw-w / 2;
-                y: self.cy * root.ppm - self.draw-h / 2;
+                // A wall panel with an air gap is drawn off its wall by the gap.
+                x: (self.cx + it.gap-x) * root.ppm - self.draw-w / 2;
+                y: (self.cy + it.gap-y) * root.ppm - self.draw-h / 2;
                 width: self.draw-w;
                 height: self.draw-h;
                 opacity: it.disabled ? 0.46 : 1.0;
@@ -114,6 +115,15 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                             : self.window ? Theme.accent.with-alpha(0.7) : Theme.line-strong;
                 drop-shadow-blur: (it.disabled || self.rug || self.door) ? 0px : 6px;
                 drop-shadow-color: Theme.dark ? #00000055 : #0f172a1f;
+
+                // The air gap behind a wall panel: a faint band from the panel back to its wall.
+                if obj.treat-panel && (it.gap-x != 0 || it.gap-y != 0): Rectangle {
+                    x: it.gap-x > 0 ? -it.gap-x * root.ppm : it.gap-x < 0 ? obj.width : 0px;
+                    y: it.gap-y > 0 ? -it.gap-y * root.ppm : it.gap-y < 0 ? obj.height : 0px;
+                    width: it.gap-x != 0 ? Math.abs(it.gap-x) * root.ppm : obj.width;
+                    height: it.gap-y != 0 ? Math.abs(it.gap-y) * root.ppm : obj.height;
+                    background: Theme.green.with-alpha(it.disabled ? 0.06 : Theme.dark ? 0.16 : 0.13);
+                }
 
                 // Disabled object: dashed grey outline & subtle diagonal slash so it reads as ignored.
                 if it.disabled && !obj.is-selected: Path {
@@ -437,9 +447,10 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                             CanvasState.drag-start-y = it.y;
                             CanvasState.drag-x = it.x;
                             CanvasState.drag-y = it.y;
-                            // Pointer offset from the centre.
-                            CanvasState.press-off-x = self.mouse-x - obj.width / 2;
-                            CanvasState.press-off-y = self.mouse-y - obj.height / 2;
+                            // Pointer offset from the centre (of where the item is mounted, for a
+                            // panel drawn off its wall by an air gap).
+                            CanvasState.press-off-x = self.mouse-x - obj.width / 2 + it.gap-x * root.ppm;
+                            CanvasState.press-off-y = self.mouse-y - obj.height / 2 + it.gap-y * root.ppm;
                             CanvasState.press-start-px-x = obj.x + self.mouse-x;
                             CanvasState.press-start-px-y = obj.y + self.mouse-y;
                             Planner.item-pressed(i);

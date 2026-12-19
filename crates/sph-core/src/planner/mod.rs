@@ -43,7 +43,7 @@ pub use optimize::blocked_by_objects;
 pub use optimize_search::optimize;
 pub use planner_bass::{PlannerBassComponent, PlannerBassContext, SeatSpread};
 pub use planner_objects::{
-    Drapes, ObjectKind, Panel, RoomObject, SeatStyle, WindowSpec, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M,
+    Drapes, ObjectKind, Panel, RoomObject, SeatStyle, WindowSpec, AIR_GAP_MAX_M, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M,
 };
 pub use planner_orient::{
     auto_sub_facing, clamp_speaker_pos, speaker_axis_3d, speaker_bass_pos, speaker_dir_xy, speaker_toe_deg,
@@ -365,6 +365,10 @@ pub struct Reflection {
     /// The point on the wall (z ignored), m.
     pub x: f64,
     pub y: f64,
+    /// The wall panel on this wall that takes the reflection (index into `Layout::objects`): the
+    /// one covering the wall's point, or else one a leg of the path passes through. `None` when
+    /// no panel takes it.
+    pub through: Option<usize>,
     /// Extra path length vs the direct sound, m.
     pub extra_m: f64,
     /// Arrival after the direct sound, ms.
@@ -373,7 +377,7 @@ pub struct Reflection {
     /// speaker aimed at the seat (its directivity), the longer path and the wall's (or panel's)
     /// absorption. ITU-R BS.1116 asks for ≤ −10 dB within the first 15 ms in critical listening rooms.
     pub level_db: f64,
-    /// A [`Panel`] covers the point.
+    /// A [`Panel`] or a treatment piece covers the point, or a wall panel takes the reflection.
     pub treated: bool,
 }
 

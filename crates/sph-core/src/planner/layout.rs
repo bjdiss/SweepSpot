@@ -639,13 +639,16 @@ impl Layout {
             }
         }
         let (seats, n_seats) = layout_points(room, self);
+        // The floor each blocking object takes up, worked out once for all the spots.
+        let taken: Vec<RoomObject> =
+            self.objects.iter().filter(|o| o.blocks_speakers()).map(|o| crate::mounting::occupied(room, o)).collect();
         let clearance = |cx: f64, cy: f64| -> f64 {
             let o = RoomObject::sized(kind, cx - hw, cy - hd, w, d);
             let mut m = seats[..n_seats].iter().fold(f64::INFINITY, |m, p| m.min(o.gap(p.x, p.y) - 0.4));
             for sp in &self.speakers {
                 m = m.min(o.gap(sp.pos.x, sp.pos.y) - 0.3);
             }
-            for other in self.objects.iter().filter(|o| o.blocks_speakers()) {
+            for other in &taken {
                 let (ox, oy) = other.centre();
                 let sep_x = (cx - ox).abs() - 0.5 * (w + other.w);
                 let sep_y = (cy - oy).abs() - 0.5 * (d + other.d);

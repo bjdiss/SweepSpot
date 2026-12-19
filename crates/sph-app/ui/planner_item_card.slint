@@ -377,8 +377,8 @@ export component PlannerItemCard inherits Rectangle {
                 reset-clicked => { Planner.item-sub-reset(root.card.item-index); }
             }
 
-            // Wall panel: its own height and how far its bottom edge is above the floor, then
-            // Rotate 90° and Centre on ear height, then where its top ends up.
+            // Wall panel: its own height and how far its bottom edge is above the floor, the air
+            // gap behind it, then Rotate 90° and Centre on ear height, then where its top ends up.
             if root.card.height-text != "" && root.card.is-wall-panel: VerticalLayout {
                 spacing: 5px;
                 opacity: root.card.disabled ? 0.62 : 1.0;
@@ -400,6 +400,32 @@ export component PlannerItemCard inherits Rectangle {
                         value: root.card.panel-bottom-text;
                         dimmed: root.card.disabled;
                         commit => { Planner.item-panel-bottom-entered(root.card.item-index, self.text); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    PropField {
+                        width: (parent.width - parent.spacing) / 2;
+                        label: "AIR GAP";
+                        tip: root.card.air-gap-enabled
+                            ? "Air space between the panel and the wall behind it (Enter to apply; supports math like 10cm or 4in)"
+                            : "Air space between the panel and the wall behind it. This panel is not on a wall, so the gap shown has no effect and cannot be changed: drag the panel flat against a wall (Rotate 90° if it stands end-on)";
+                        value: root.card.air-gap-text;
+                        dimmed: root.card.disabled || !root.card.air-gap-enabled;
+                        enabled: root.card.air-gap-enabled;
+                        commit => { Planner.item-air-gap-entered(root.card.item-index, self.text); }
+                    }
+                    // Beside the box of the field, under where its label is.
+                    VerticalLayout {
+                        alignment: end;
+                        Text {
+                            height: 24px;
+                            text: root.card.air-gap-note;
+                            font-size: 9.5px;
+                            color: Theme.faint;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
                 }
                 HorizontalLayout {

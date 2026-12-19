@@ -457,3 +457,38 @@ fn pollster_block<F: std::future::Future>(fut: F) -> F::Output {
         std::thread::yield_now();
     }
 }
+
+#[test]
+fn a_panel_with_an_air_gap_is_drawn_off_its_wall() {
+    let mut layout = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::Stereo);
+    layout.objects = vec![RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.10, 0.60)];
+    let item = object_item(&layout, 0);
+    // Lowest and highest x of the panel's own faces, in the 3D view and the Side view.
+    let x_span = |layout: &Layout, side: bool| {
+        let mut m = Mesh::new(layout.room, projection(layout.room, side));
+        interior::populate(&mut m, layout, &[]);
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for (tri, id) in m.vertices.as_chunks::<3>().0.iter().zip(m.item_ids()) {
+            if *id == Some(item) && tri[0][8] == mesh::MAT_ACOUSTIC {
+                for v in tri {
+                    lo = lo.min(v[0]);
+                    hi = hi.max(v[0]);
+                }
+            }
+        }
+        (lo, hi)
+    };
+    for side in [false, true] {
+        let (lo, hi) = x_span(&layout, side);
+        assert!(lo.abs() < 1e-4 && (hi - 0.10).abs() < 1e-4, "{lo} {hi}");
+    }
+    layout.objects[0].air_gap = Some(0.15);
+    for side in [false, true] {
+        let (lo, hi) = x_span(&layout, side);
+        assert!((lo - 0.15).abs() < 1e-4 && (hi - 0.25).abs() < 1e-4, "{lo} {hi}");
+    }
+    // The same height above the floor as without the gap.
+    let z = item_z_span(&layout, true, item);
+    layout.objects[0].air_gap = None;
+    assert_eq!(z, item_z_span(&layout, true, item));
+}

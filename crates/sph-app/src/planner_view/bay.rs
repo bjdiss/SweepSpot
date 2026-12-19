@@ -768,11 +768,11 @@ mod tests {
                 assert!(m.kind == 4 && matches!(action, MarkerAction::None), "{}", m.label);
                 assert!(m.label.ends_with("reflection off the bay window"), "{}", m.label);
                 angled += 1;
-            } else if let MarkerAction::TogglePanel { wall, coord, x, y, z } = *action {
+            } else if let MarkerAction::TogglePanel { wall, coord, through, x, y, z } = *action {
                 assert!(m.kind == 0 && m.label.ends_with(" wall"), "{}", m.label);
                 // One click puts a wall panel over the point, the next takes it away again.
                 let mut l = lay.clone();
-                toggle_reflection_panel_in_layout(&mut l, wall, coord, x, y, z);
+                toggle_reflection_panel_in_layout(&mut l, wall, coord, through, x, y, z);
                 l.clamp_into_room();
                 assert_eq!(l.objects.len(), 1);
                 let wall_coord = coord.unwrap_or(match wall {
@@ -781,7 +781,7 @@ mod tests {
                     Wall::Back => l.room.length,
                 });
                 assert!(covers_wall_reflection(l.room, &l.objects, wall, wall_coord, x, y, z).is_some(), "{}", m.label);
-                toggle_reflection_panel_in_layout(&mut l, wall, coord, x, y, z);
+                toggle_reflection_panel_in_layout(&mut l, wall, coord, through, x, y, z);
                 assert!(l.objects.is_empty(), "{}", m.label);
                 clickable += 1;
             }

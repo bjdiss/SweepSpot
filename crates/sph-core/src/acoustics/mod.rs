@@ -259,11 +259,13 @@ pub fn object_absorption_in(room: RoomDims, o: &RoomObject) -> Option<Bands> {
 }
 
 /// [`object_absorption_in`] in a layout with the panel types `types`: a treatment piece with a
-/// panel type counts at the type's values.
+/// panel type counts at the type's values. A wall panel with an air gap behind it counts the
+/// area of the flush panel at the values the gap gives it.
 pub fn object_absorption_typed(room: RoomDims, o: &RoomObject, types: &[PanelType]) -> Option<Bands> {
-    let mat = object_material_typed(o, types)?;
     if o.kind.is_treatment() {
-        let (lo, hi) = crate::treatment::treatment_box(room, o);
+        let m = crate::mounting::mounting(room, o);
+        let mat = crate::mounting::material_gap(o, types, m.gap)?;
+        let (lo, hi) = m.flush;
         let (exposed, covered_wall) = crate::treatment::exposed_and_covered_areas(room, lo, hi);
         let floor_cover = if lo[2] < 0.01 { (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0) } else { 0.0 };
         return Some(std::array::from_fn(|b| {
@@ -353,6 +355,9 @@ pub(super) struct Obstacle {
     object: usize,
     /// Its panel type, if it has one: the position of the type's name in `Scene::type_names`.
     pub(super) type_name: Option<usize>,
+    /// The box its absorbing area is that of, where that is not `lo`..`hi`: the flush panel of
+    /// a wall panel with an air gap behind it.
+    pub(super) area_box: Option<(V3, V3)>,
 }
 
 impl Obstacle {
@@ -418,7 +423,8 @@ pub(crate) fn obstacle_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], 
         return None;
     }
     if o.kind.is_treatment() {
-        return Some(crate::treatment::treatment_box(room, o));
+        // With an air gap behind it, from the wall to its front face.
+        return Some(crate::mounting::mounting(room, o).solid);
     }
     let o = o.clamped(room);
     let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);

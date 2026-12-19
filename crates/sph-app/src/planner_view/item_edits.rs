@@ -1,9 +1,11 @@
 //! Pure per-item layout mutation helpers (position, centering, rotation, pinning, kind, heights,
-//! how high a wall panel hangs).
+//! how high a wall panel hangs, the air gap behind it).
 
 use super::{apply_item_move, object_index, parse_len, Controller, WALL_MARGIN_M};
-use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind};
+use sph_core::mounting::backing_wall;
+use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind, Wall};
 use sph_core::room::RoomDims;
+use sph_core::units;
 
 pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y: &str, z: &str, depth: &str) -> bool {
     let room = c.layout.room;
@@ -21,6 +23,13 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
             parse_len(depth, o.d, min_dim, room.length),
         );
         let (Some(nx), Some(ny), Some(nw), Some(nd)) = parsed else { return false };
+        // A wall panel on the right or the back wall keeps the edge on its wall when its size
+        // changes and no new place was typed for it, so it stays mounted.
+        // With that size unchanged it stays exactly where it is.
+        let wall = if o.kind.is_wall_panel() { backing_wall(room, &o) } else { None };
+        let same = |text: &str, shown: f64| text.trim() == units::field(shown);
+        let nx = if wall == Some(Wall::Right) && same(x, o.x - mx) && nw != o.w { o.x + o.w - nw } else { nx };
+        let ny = if wall == Some(Wall::Back) && same(y, o.y - my) && nd != o.d { o.y + o.d - nd } else { ny };
         let kind = if o.kind.is_wall_panel() { ObjectKind::wall_panel_for_thickness(nw.min(nd)) } else { o.kind };
         let next = RoomObject { kind, x: nx, y: ny, w: nw, d: nd, ..o }.clamped(room);
         // A panel hung at a set height whose new size puts it under a lower ceiling hangs lower.
@@ -206,8 +215,43 @@ pub(super) fn apply_height_for_item(c: &mut Controller, idx: usize, text: &str) 
 
 /// A wall panel's bottom edge and top edge above the floor as it hangs now, m.
 pub(super) fn panel_z(room: RoomDims, o: &RoomObject) -> (f64, f64) {
-    let (lo, hi) = sph_core::treatment::treatment_box(room, o);
-    (lo[2], hi[2])
+    sph_core::mounting::mounting(room, o).panel_z()
+}
+
+/// An air gap as typed, m, before it is brought into its range; `cur` is the one shown now. A
+/// bare number from 1 up is centimetres (inches in imperial): 5 is 5 cm. A smaller one is metres
+/// (feet), as the field shows them.
+pub(super) fn parse_air_gap(text: &str, cur: f64, imperial: bool) -> Option<f64> {
+    let max = sph_core::planner::AIR_GAP_MAX_M;
+    let parse = |t: &str, lo: f64, hi: f64| sph_core::units::parse_field_range_in(t, cur, lo, hi, imperial);
+    let small = if imperial { "in" } else { "cm" };
+    let bare = text.trim();
+    let whole = bare.parse::<f64>().ok().filter(|v| *v >= 1.0);
+    parse(text, 0.0, max)
+        .or_else(|| whole.and_then(|_| parse(&format!("{bare} {small}"), 0.0, max)))
+        // Any other length is still a length: the caller limits it.
+        .or_else(|| parse(text, -100.0, 100.0))
+}
+
+/// The air gap behind a wall panel typed in the Properties panel: from none up to the largest
+/// the room leaves space for ([`sph_core::mounting::air_gap_limit`]). Only a panel on a wall
+/// has one to set.
+pub(super) fn apply_air_gap_for_item(c: &mut Controller, idx: usize, text: &str) -> bool {
+    let Some(k) = object_index(&c.layout, idx) else { return false };
+    let o = c.layout.objects[k];
+    let room = c.layout.room;
+    if !o.kind.is_wall_panel() || sph_core::mounting::backing_wall(room, &o).is_none() {
+        return false;
+    }
+    let cur = sph_core::mounting::mounting(room, &o).gap;
+    let Some(typed) = parse_air_gap(text, cur, sph_core::units::imperial()) else { return false };
+    let gap = typed.clamp(0.0, sph_core::mounting::air_gap_limit(room, &o));
+    // What the field already shows.
+    if (gap - cur).abs() < 1e-9 {
+        return false;
+    }
+    c.layout.objects[k].air_gap = (gap > 0.0).then_some(gap);
+    true
 }
 
 /// The height of a wall panel's bottom edge above the floor typed in the Properties panel, kept

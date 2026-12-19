@@ -257,7 +257,7 @@ export component PanelTypeEditor inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     InfoTip {
-                        text: "A panel type holds the absorption coefficients from a panel's test report, for the panel mounted flush on its backing surface. Give it to any wall panel or soffit in the piece's Properties card (Panel type); every piece with the type follows when you change a value.\n\nA piece with a panel type takes all of its absorption from the type: its size and thickness then only say where it is and how much surface it covers.";
+                        text: "A panel type holds the absorption coefficients from a panel's test report, for the panel mounted flush on its backing surface. Give it to any wall panel or soffit in the piece's Properties card (Panel type); every piece with the type follows when you change a value.\n\nA piece with a panel type takes all of its absorption from the type: its size and thickness then only say where it is and how much surface it covers. The one exception is a panel with an air gap, where the thickness also sets how far the gap moves the bass absorption down in frequency.";
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }

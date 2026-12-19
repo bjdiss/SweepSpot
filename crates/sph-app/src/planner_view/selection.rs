@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{Planner, PlannerSelectedCard};
 use slint::{Color, Model, ModelRc, VecModel};
-use sph_core::planner::{Analysis, Layout, ObjectKind};
+use sph_core::planner::{Analysis, Layout, ObjectKind, RoomObject};
 use sph_core::units;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -273,6 +273,22 @@ fn stable_title(layout: &Layout, idx: usize, fallback: &str) -> String {
     }
 }
 
+/// A wall panel's Air gap field: its text, whether it can be edited (the panel is on a wall),
+/// and the note next to it. On a wall the field shows the gap in effect, which a tight room can
+/// make smaller than the one set; off a wall, the gap that is set and has no effect there.
+fn air_gap_fields(o: &RoomObject, m: &sph_core::mounting::Mounting) -> (String, bool, String) {
+    if m.backing.is_none() {
+        let set = o.air_gap.filter(|g| g.is_finite()).map_or(0.0, |g| g.clamp(0.0, sph_core::planner::AIR_GAP_MAX_M));
+        return (units::field(set), false, "Not on a wall".to_string());
+    }
+    let note = if m.gap > 0.0 {
+        format!("Front face {} from the wall", units::short(m.gap + o.panel_thickness_m()))
+    } else {
+        "Flush on the wall".to_string()
+    };
+    (units::field(m.gap), true, note)
+}
+
 pub(super) fn build_selected_cards(
     layout: &Layout,
     analysis: &Analysis,
@@ -306,11 +322,14 @@ pub(super) fn build_selected_cards(
             .unwrap_or((false, -1));
         // A treatment piece: where its type is in the chooser (0: the built-in values).
         let treatment = object_index(layout, idx).filter(|&k| layout.objects[k].kind.is_treatment());
-        // A wall panel's bottom and top edge above the floor as it hangs now.
-        let panel_z = object_index(layout, idx)
+        // Where a 5/10/15 cm panel is mounted, worked out once for the fields below.
+        let mounted = object_index(layout, idx)
             .map(|k| layout.objects[k])
             .filter(|o| o.kind.is_wall_panel())
-            .map(|o| super::item_edits::panel_z(layout.room, &o));
+            .map(|o| (o, sph_core::mounting::mounting(layout.room, &o)));
+        // A wall panel's bottom and top edge above the floor as it hangs now.
+        let panel_z = mounted.map(|(_, m)| m.panel_z());
+        let air_gap = mounted.map(|(o, m)| air_gap_fields(&o, &m));
         let full_detail = if card.reference.is_empty() {
             card.detail.clone()
         } else if card.detail.is_empty() {
@@ -366,6 +385,9 @@ pub(super) fn build_selected_cards(
             panel_thickness_index,
             panel_bottom_text: panel_z.map(|(lo, _)| units::field(lo)).unwrap_or_default().into(),
             panel_top_text: panel_z.map(|(_, hi)| format!("Top at {}", units::len(hi))).unwrap_or_default().into(),
+            air_gap_text: air_gap.as_ref().map(|g| g.0.clone()).unwrap_or_default().into(),
+            air_gap_enabled: air_gap.as_ref().is_some_and(|g| g.1),
+            air_gap_note: air_gap.map(|g| g.2).unwrap_or_default().into(),
             is_treatment: treatment.is_some(),
             panel_type_index: treatment.map_or(0, |k| super::panel_types::chooser_index(layout, k)),
             is_sub,

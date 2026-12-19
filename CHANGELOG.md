@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Wall panel height above the floor**: set how high a 5/10/15 cm wall panel hangs with the new Above floor field, or centre it on the listening seat's ear height in one click; reflections, absorption, and the 3D/Side views follow. A panel moved under a lower part of the ceiling hangs lower there and is back at the height that was set when it is moved away again.
 - **Named panel types**: type in the absorption coefficients from a panel's test report (third-octave values from 50 Hz to 5 kHz) as a named panel type in the new panel-type editor and give it to any wall panel or soffit with the Panel type chooser on its Properties card; bass-mode damping, reverberation, reflections, and the absorption list then use those values, and editing a type updates every piece that uses it.
+- **Air gap behind a wall panel**: stand a 5/10/15 cm wall panel off its wall with the new Air gap field on its Properties card (up to 30 cm); the gap moves the panel's bass absorption lower in frequency, for the built-in panels and for named panel types alike, and bass-mode damping, reverberation, the absorption list, and the Plan, Side and 3D views follow.
 
 ## [0.2.0] - 2026-12-15
 

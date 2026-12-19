@@ -102,29 +102,34 @@ pub fn treatment_box(room: RoomDims, o: &RoomObject) -> ([f64; 3], [f64; 3]) {
 
 /// Which outer/inner wall sides `[left, right, front, back]` the box `[lo, hi]` touches flush.
 pub fn flush_walls(room: RoomDims, lo: [f64; 3], hi: [f64; 3]) -> [bool; 4] {
-    let mut touched = [false; 4];
+    flush_wall_coords(room, lo, hi).map(|c| c.is_some())
+}
+
+/// [`flush_walls`] with where each touched wall is: its fixed coordinate, m.
+pub(crate) fn flush_wall_coords(room: RoomDims, lo: [f64; 3], hi: [f64; 3]) -> [Option<f64>; 4] {
+    let mut touched = [None; 4];
     // Things are only mounted on walls that run along `x` or `y` (not a bay's angled panes).
     for seg in room.wall_segments().into_iter().filter(|s| s.is_axis()) {
         let (s_lo, s_hi) = seg.span();
         match seg.side {
             SlopeWall::Left => {
                 if (lo[0] - seg.coord()).abs() <= WALL_FLUSH_M && hi[1] > s_lo + 0.01 && lo[1] < s_hi - 0.01 {
-                    touched[0] = true;
+                    touched[0] = Some(seg.coord());
                 }
             }
             SlopeWall::Right => {
                 if (hi[0] - seg.coord()).abs() <= WALL_FLUSH_M && hi[1] > s_lo + 0.01 && lo[1] < s_hi - 0.01 {
-                    touched[1] = true;
+                    touched[1] = Some(seg.coord());
                 }
             }
             SlopeWall::Front => {
                 if (lo[1] - seg.coord()).abs() <= WALL_FLUSH_M && hi[0] > s_lo + 0.01 && lo[0] < s_hi - 0.01 {
-                    touched[2] = true;
+                    touched[2] = Some(seg.coord());
                 }
             }
             SlopeWall::Back => {
                 if (hi[1] - seg.coord()).abs() <= WALL_FLUSH_M && hi[0] > s_lo + 0.01 && lo[0] < s_hi - 0.01 {
-                    touched[3] = true;
+                    touched[3] = Some(seg.coord());
                 }
             }
         }
@@ -229,25 +234,35 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
 /// closed door, a lot for an open one, some for single glazing.
 ///
 /// A treatment piece with one of the panel types `types` absorbs as that type says
-/// ([`lf_alpha_typed`]).
+/// ([`lf_alpha_typed`]). A wall panel with an air gap behind it is sampled where it stands and
+/// absorbs lower in frequency ([`crate::mounting`]).
 pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject], types: &[PanelType]) {
     let room = model.room;
     enum Absorber<'a> {
         Object(&'a RoomObject),
         Bay(crate::room::Bay),
     }
-    // Every absorber as (exposed area, four sample points, the object or bay glass).
-    let absorbers: Vec<(f64, [Point3; 4], Absorber<'_>, Option<&PanelType>)> = objects
+    // An absorber: (exposed area, four sample points, the object or bay glass, its panel type,
+    // the air gap behind it).
+    type Entry<'a> = (f64, [Point3; 4], Absorber<'a>, Option<&'a PanelType>, f64);
+    let absorbers: Vec<Entry<'_>> = objects
         .iter()
         .filter(|o| !o.disabled)
         .filter_map(|o| {
-            let (lo, hi) =
-                if o.kind.is_treatment() { treatment_box(room, o) } else { crate::openings::opening_box(room, o)? };
+            // A panel with an air gap: the area of the flush panel, sampled where it stands.
+            let (area_box, (lo, hi), gap) = if o.kind.is_treatment() {
+                let m = crate::mounting::mounting(room, o);
+                (m.flush, m.panel, m.gap)
+            } else {
+                let b = crate::openings::opening_box(room, o)?;
+                (b, b, 0.0)
+            };
             // Four points spread across the box, to average ψ_m² accurately.
             let at = |i: usize, t: f64| lo[i] + t * (hi[i] - lo[i]);
             let samples = [(0.25, 0.25, 0.25), (0.75, 0.75, 0.25), (0.25, 0.75, 0.75), (0.75, 0.25, 0.75)]
                 .map(|(u, v, w)| Point3::new(at(0, u), at(1, v), at(2, w)));
-            Some((exposed_and_covered_areas(room, lo, hi).0, samples, Absorber::Object(o), panel_type_of(types, o)))
+            let area = exposed_and_covered_areas(room, area_box.0, area_box.1).0;
+            Some((area, samples, Absorber::Object(o), panel_type_of(types, o), gap))
         })
         // Every bay's glass panes, each sampled at four points 2 cm into the room.
         .chain(room.wall_segments().into_iter().filter(|s| s.bay).filter_map(|s| {
@@ -263,6 +278,7 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
                 [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)],
                 Absorber::Bay(b),
                 None,
+                0.0,
             ))
         }))
         .collect();
@@ -275,10 +291,16 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
     let mut shapes = vec![0.0; n_modes];
     let mut delta_add = vec![0.0; n_modes];
 
-    for (s_eff, samples, abs, panel_type) in absorbers {
+    for (s_eff, samples, abs, panel_type, gap) in absorbers {
         if s_eff <= 1e-4 {
             continue;
         }
+        // How far the air gap shifts the piece's bass absorption down in frequency, worked out
+        // once for all the modes.
+        let gap_scale = match abs {
+            Absorber::Object(o) if gap > 0.0 => crate::mounting::scale_of(o, gap),
+            _ => 1.0,
+        };
         let mut psi2_avg = vec![0.0; n_modes];
         for sp in samples {
             let p = room.clamp(sp, 0.01);
@@ -293,6 +315,7 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
             }
             let f_m = m.omega / (2.0 * PI);
             let alpha = match abs {
+                Absorber::Object(o) if gap > 0.0 => crate::mounting::lf_alpha_scaled(o, panel_type, gap_scale, f_m),
                 Absorber::Object(_) if panel_type.is_some() => panel_type.map_or(0.0, |t| t.bass_alpha(f_m)),
                 Absorber::Object(o) if o.kind.is_treatment() => lf_alpha(o, f_m),
                 Absorber::Object(o) => crate::openings::opening_lf_alpha(o, f_m),
@@ -376,6 +399,17 @@ pub fn covers_wall_reflection(
     None
 }
 
+/// The active wall panel `through` that takes a reflection off `wall`
+/// ([`crate::planner::Reflection::through`]), while it is still a panel mounted on `wall`:
+/// the one a click on the reflection's marker removes when [`covers_wall_reflection`] finds none.
+pub fn wall_panel_through(room: RoomDims, objects: &[RoomObject], through: Option<usize>, wall: Wall) -> Option<usize> {
+    through.filter(|&k| {
+        objects.get(k).is_some_and(|o| {
+            !o.disabled && o.kind.is_wall_panel() && crate::mounting::mounting(room, o).backing == Some(wall)
+        })
+    })
+}
+
 /// Smart initial placement for a new treatment object:
 /// - `Soffit` fills unoccupied room corners first (maximum modal damping).
 /// - `Panel5`/`Panel10`/`Panel15` target untreated side-wall first-reflection points first,
@@ -389,13 +423,16 @@ pub fn new_treatment_object(
     seats: &[Point3],
 ) -> RoomObject {
     let (def_w, def_d) = kind.default_size();
+    // The floor each blocking object takes up, worked out once for all the candidates.
+    let taken: Vec<RoomObject> =
+        existing.iter().filter(|e| e.blocks_speakers()).map(|e| crate::mounting::occupied(room, e)).collect();
     let clearance = |o: &RoomObject| -> f64 {
         let mut m = seats.iter().fold(f64::INFINITY, |m, p| m.min(o.gap(p.x, p.y) - 0.25));
         for sp in speakers {
             m = m.min(o.gap(sp.pos.x, sp.pos.y) - 0.15);
         }
         let (cx, cy) = o.centre();
-        for other in existing.iter().filter(|e| e.blocks_speakers()) {
+        for other in &taken {
             let (ox, oy) = other.centre();
             let sep_x = (cx - ox).abs() - 0.5 * (o.w + other.w);
             let sep_y = (cy - oy).abs() - 0.5 * (o.d + other.d);

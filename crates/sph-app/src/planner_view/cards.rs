@@ -207,11 +207,13 @@ fn build_seat_card(layout: &Layout, lock_x: bool, lock_y: bool) -> SelectionCard
 fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> SelectionCard {
     let room = layout.room;
     let o = layout.objects[k];
+    // Where a treatment piece is mounted, worked out once for the texts below.
+    let mounted = o.kind.is_treatment().then(|| sph_core::mounting::mounting(room, &o));
     let what = if o.disabled {
         "Disabled: ignored by Auto-place, heatmaps, modal bass and 3D acoustics. Toggle back on anytime to compare."
             .to_string()
-    } else if o.kind.is_treatment() {
-        bass_panel::treatment_note(layout, &o)
+    } else if let Some(m) = &mounted {
+        bass_panel::treatment_note(layout, &o, m.gap)
     } else {
         match o.kind {
                 ObjectKind::Rug => {

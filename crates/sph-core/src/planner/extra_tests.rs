@@ -1005,6 +1005,52 @@ fn room_kernel_cache_follows_the_values_of_the_panel_types_in_use() {
 }
 
 #[test]
+fn room_kernel_cache_follows_the_air_gap_behind_a_panel() {
+    let grid = BassGrid::new();
+    let mut lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
+    lay.objects.push(RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.10, 0.60));
+    let key = |l: &Layout| kernel_cache_key(l.room, l.rt60_s, &l.objects, &l.panel_types);
+    let flush = key(&lay);
+    let k0 = RoomKernel::for_layout(lay.room, &lay, &grid);
+
+    // Standing the panel off its wall rebuilds the kernel, and so does changing the gap.
+    lay.objects[0].air_gap = Some(0.10);
+    let spaced = key(&lay);
+    assert!(spaced != flush);
+    let k1 = RoomKernel::for_layout(lay.room, &lay, &grid);
+    assert!(!std::sync::Arc::ptr_eq(&k0, &k1), "an air gap must rebuild RoomKernel");
+    assert!(k0.model.modes.iter().zip(&k1.model.modes).any(|(a, b)| a.delta != b.delta));
+    lay.objects[0].air_gap = Some(0.20);
+    assert!(key(&lay) != spaced && key(&lay) != flush);
+    let k2 = RoomKernel::for_layout(lay.room, &lay, &grid);
+    assert!(!std::sync::Arc::ptr_eq(&k1, &k2));
+
+    // Back to flush: the first key again. (Other tests share the small cache, so whether the
+    // first kernel is still in it is not checked.)
+    lay.objects[0].air_gap = None;
+    assert!(key(&lay) == flush);
+}
+
+#[test]
+fn a_speaker_keeps_off_the_air_gap_behind_a_panel() {
+    let room = living_room();
+    let lay = Layout::preset(room, LayoutPreset::Stereo);
+    let axis = lay.mirror_axis();
+    let flush = RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.10, 0.60);
+    let spaced = RoomObject { air_gap: Some(0.30), ..flush };
+    // A subwoofer 45 cm from the wall beside the panel: clear of the flush panel, not of one
+    // whose front face is 40 cm out.
+    let mut sub = PlannedSpeaker::new(Role::Sub, Point3::new(0.45, 2.3, 0.3));
+    sub.pos.x = 0.10 + 0.5 * sub.depth().max(0.24) + 0.05;
+    assert!(speaker_clear_of_objects(room, &[flush], lay.seat, axis, &sub));
+    assert!(!speaker_clear_of_objects(room, &[spaced], lay.seat, axis, &sub));
+    // The same panel standing free keeps only its own footprint clear.
+    let free = RoomObject { x: 2.0, ..spaced };
+    sub.pos.x = 2.10 + 0.5 * sub.depth().max(0.24) + 0.05;
+    assert!(speaker_clear_of_objects(room, &[free], lay.seat, axis, &sub));
+}
+
+#[test]
 fn planner_bass_context_manual_tuning_update_matches_fresh_build() {
     let mut lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
     lay.auto_align_subs = false;

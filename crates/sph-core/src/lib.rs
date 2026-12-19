@@ -38,6 +38,7 @@ pub mod level;
 pub mod linking;
 pub(crate) mod modal2d;
 pub(crate) mod modal_fem;
+pub mod mounting;
 pub mod openings;
 pub mod panel_type;
 pub mod plan;

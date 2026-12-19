@@ -14,6 +14,9 @@ pub(super) enum MarkerAction {
     TogglePanel {
         wall: Wall,
         coord: Option<f64>,
+        /// The wall panel that takes the reflection, if any: the one to take away when no panel
+        /// is in front of the point.
+        through: Option<usize>,
         x: f64,
         y: f64,
         z: f64,
@@ -240,6 +243,7 @@ fn add_stereo_and_reflection_guides(
             actions.push(MarkerAction::TogglePanel {
                 wall: refl.wall,
                 coord: panel_coord,
+                through: refl.through,
                 x: refl.x,
                 y: refl.y,
                 z: bounce_z,

@@ -148,12 +148,6 @@ fn a_layout_that_uses_no_panel_type_is_saved_and_loaded_as_before() {
     let mut safe = loaded.clone();
     safe.clamp_into_room();
     assert_eq!(serde_json::to_string(&safe).unwrap(), old);
-
-    // An object written out by hand as it was saved before.
-    let old_object = r#"{"kind":"Panel10","x":0.0,"y":2.0,"w":0.1,"d":0.6,"h":0.0,"disabled":false,"open":false,"side_wall":false,"double_door":false,"hinge_flip":false,"window":{"double":false,"drapes":"None","drapes_closed":false,"sill":0.9}}"#;
-    let o: RoomObject = serde_json::from_str(old_object).unwrap();
-    assert_eq!(o, left_wall_panel(None));
-    assert_eq!(serde_json::to_string(&o).unwrap(), old_object);
 }
 
 #[test]

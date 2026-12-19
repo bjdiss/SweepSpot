@@ -283,6 +283,13 @@ pub(super) fn build_items_with_locks(
             (false, true) => 270.0,
         };
         let name = if o.disabled { format!("{} (disabled)", o.display_name()) } else { o.display_name() };
+        // A wall panel with an air gap is drawn off its wall by the gap.
+        let (gap_x, gap_y) = if o.kind.is_wall_panel() && o.air_gap.is_some() {
+            let m = sph_core::mounting::mounting(layout.room, o);
+            (m.panel.0[0] - m.flush.0[0], m.panel.0[1] - m.flush.0[1])
+        } else {
+            (0.0, 0.0)
+        };
         // Wall beyond each end of a door's doorway, for its folded leaves; off a wall, no limit.
         let fold = sph_core::openings::wall_beyond_doorway(layout.room, o).unwrap_or((100.0, 100.0));
         let color = if o.kind.is_treatment() {
@@ -312,6 +319,8 @@ pub(super) fn build_items_with_locks(
             pinned: false,
             depth: o.d as f32,
             width: o.w as f32,
+            gap_x: gap_x as f32,
+            gap_y: gap_y as f32,
             disabled: o.disabled,
             open: o.kind == ObjectKind::Door && o.open,
             side_wall: o.kind == ObjectKind::Door && sph_core::openings::leaf_on_side_wall(layout.room, o),
