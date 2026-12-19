@@ -1,4 +1,4 @@
-use super::trace::{dir_power, RAYS_LOST};
+use super::trace::{dir_power, RAYS_LOST, RAY_ENDS};
 use super::*;
 use crate::channels::Role;
 use crate::planner::LayoutPreset;
@@ -662,4 +662,40 @@ fn speaker_toe_changes_3d_sidewall_reflection_and_clarity_map() {
         c50_in > c50_out,
         "aiming speakers toward seat should give higher C50 at seat than toeing out: in={c50_in:.2}, out={c50_out:.2}"
     );
+}
+
+#[test]
+fn a_rug_changes_only_the_rays_it_scatters() {
+    // The same room twice; in the second a rug covers the floor. At 125 Hz it absorbs what the
+    // floor absorbs and scatters twice as much.
+    assert_eq!(RUG.alpha[0], FLOOR.alpha[0]);
+    assert_eq!(RUG.scattering, 2.0 * FLOOR.scattering);
+    let bare = stereo(Liveliness::Bare);
+    let mut rug = bare.clone();
+    rug.objects.push(RoomObject::sized(ObjectKind::Rug, 0.0, 0.0, 4.5, 6.0));
+    let ends = |lay: &Layout| {
+        RAY_ENDS.with(|e| e.borrow_mut().clear());
+        let hist = trace(
+            &Scene::new(lay),
+            [1.2, 0.9, 1.0],
+            [0.0, 1.0, 0.0],
+            [2.3, 3.7, 1.1],
+            2000,
+            0.2,
+            7,
+            &dir_mean(),
+            &AtomicBool::new(false),
+        );
+        assert!(hist.is_some());
+        RAY_ENDS.with(|e| e.take())
+    };
+    let (a, b) = (ends(&bare), ends(&rug));
+    assert_eq!((a.len(), b.len()), (2000, 2000));
+    // A ray the floor scatters in neither room, or in both, follows the same path in both. With
+    // one random stream for all rays, every ray after the first changed one would differ.
+    let same = a.iter().zip(&b).filter(|(x, y)| x == y).count();
+    assert!(same > 1000, "{same} of 2000 rays unchanged");
+    assert!(same < 2000, "the rug scatters some rays the floor reflected");
+    // The same room and seed give the same rays again.
+    assert_eq!(ends(&bare), a);
 }

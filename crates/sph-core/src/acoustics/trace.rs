@@ -72,10 +72,18 @@ pub(super) fn db(v: f64) -> f64 {
 thread_local! {
     /// Rays [`trace`] stopped on this thread because they met no surface (for tests).
     pub(super) static RAYS_LOST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Where each ray [`trace`] followed on this thread ended: its number of reflections and
+    /// the distance it travelled, m (for tests).
+    pub(super) static RAY_ENDS: std::cell::RefCell<Vec<(u32, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Ray-trace one source: the reflected energy reaching the receiver, per 1 ms bin and band, in
 /// intensity per unit source power (so the direct sound is g/(4πd²)).
+///
+/// Each ray draws from a random stream of its own ([`Rng::stream`]): a ray whose path changes,
+/// because a surface it meets scatters more or less, leaves every other ray as it was. With one
+/// stream for all rays, the first changed decision moved every later ray, and results changed
+/// by as much as with another seed even in bands whose absorption was the same.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn trace(
     scene: &Scene,
@@ -93,9 +101,9 @@ pub(super) fn trace(
     let max_dist = t_max * C;
     let v_rcv = 4.0 / 3.0 * PI * RECEIVER_R.powi(3);
     let r2 = RECEIVER_R * RECEIVER_R;
-    let mut rng = Rng::new(seed);
-    let dirs = sphere_dirs(rays, rng.range(0.0, 2.0 * PI));
+    let dirs = sphere_dirs(rays, Rng::new(seed).range(0.0, 2.0 * PI));
     for (i, &d0) in dirs.iter().enumerate() {
+        let mut rng = Rng::stream(seed, i as u64);
         if i % 256 == 0 && cancel.load(Ordering::Relaxed) {
             return None;
         }
@@ -167,6 +175,8 @@ pub(super) fn trace(
             pos = [pos[0] + normal[0] * 1e-7, pos[1] + normal[1] * 1e-7, pos[2] + normal[2] * 1e-7];
             order += 1;
         }
+        #[cfg(test)]
+        RAY_ENDS.with(|ends| ends.borrow_mut().push((order, travelled)));
     }
     Some(hist)
 }
