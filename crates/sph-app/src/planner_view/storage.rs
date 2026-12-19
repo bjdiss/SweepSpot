@@ -2,7 +2,7 @@
 
 use super::{default_layout, living_room_dims, MAP_OFF};
 use serde::{Deserialize, Serialize};
-use sph_core::planner::Layout;
+use sph_core::planner::{Layout, SET_ASIDE_MAX};
 use sph_core::room::{Bay, Ceiling, Point3, RoomDims};
 use sph_core::score::EqPlan;
 use sph_core::sub_config::clamp_crossover_hz;
@@ -108,6 +108,10 @@ impl SavedPlanner {
         self.layout.speakers.retain(|sp| sp.pos.x.is_finite() && sp.pos.y.is_finite() && sp.pos.z.is_finite());
         for sp in &mut self.layout.speakers {
             sp.sub_tune = sp.sub_tune.clamped();
+        }
+        self.layout.set_aside.truncate(SET_ASIDE_MAX);
+        for s in &mut self.layout.set_aside {
+            s.speaker.sub_tune = s.speaker.sub_tune.clamped();
         }
         self.layout.crossover_hz = clamp_crossover_hz(self.layout.crossover_hz);
         self.layout.clamp_into_room();

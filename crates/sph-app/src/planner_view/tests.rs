@@ -1745,3 +1745,54 @@ fn files_saved_without_an_air_gap_load_and_save_unchanged() {
         assert_eq!(back.layout.objects[0].air_gap, read, "{written}");
     }
 }
+
+#[test]
+fn saved_speakers_taken_away_by_a_layout_switch_load_cleaned() {
+    let lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Surround51)
+        .with_speaker_preset(LayoutPreset::Stereo);
+    assert_eq!(lay.set_aside.len(), 4);
+    let saved = SavedPlanner { layout: lay, ..SavedPlanner::default() };
+    let mut json: serde_json::Value = serde_json::to_value(&saved).unwrap();
+    // A hand-edited file: too many remembered speakers, one sub with a wild gain.
+    let list = json["layout"]["set_aside"].as_array_mut().unwrap();
+    let extra = list[0].clone();
+    list.extend(std::iter::repeat_n(extra, sph_core::planner::SET_ASIDE_MAX));
+    json["layout"]["set_aside"][1]["speaker"]["sub_tune"]["gain_db"] = serde_json::json!(500.0);
+    let mut back: SavedPlanner = serde_json::from_value(json).unwrap_or_else(|e| panic!("{e}"));
+    back.sanitize();
+    assert_eq!(back.layout.set_aside.len(), sph_core::planner::SET_ASIDE_MAX);
+    assert!(back.layout.set_aside.iter().all(|s| s.speaker.sub_tune.gain_db.abs() < 100.0));
+    // Switching back after loading still brings the centre, sub and surrounds back.
+    let five = back.layout.with_speaker_preset(LayoutPreset::Surround51);
+    assert_eq!(five.speakers.len(), 6);
+}
+
+#[test]
+fn a_layout_switch_keeps_the_same_items_selected() {
+    let mut stereo = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    stereo.objects = vec![RoomObject::new(ObjectKind::Sofa, 2.25, 4.5), RoomObject::new(ObjectKind::Rug, 2.25, 3.0)];
+    // Stereo: seat 0, L 1, R 2, sofa 3, rug 4. Select the sofa, the rug and R, the sofa last.
+    let mut sel = SelectionState::single(2);
+    sel.toggle_item(4);
+    sel.toggle_item(3);
+    sel.toggle_collapsed(4);
+
+    let five = stereo.with_speaker_preset(LayoutPreset::Surround51);
+    sel.remap(&item_map_after_speaker_switch(&stereo, &five));
+    let sofa = object_item(&five, 0);
+    let rug = object_item(&five, 1);
+    assert_eq!(five.objects[0].kind, ObjectKind::Sofa);
+    assert_eq!(sel.primary(), Some(sofa));
+    assert_eq!(five.speakers[sel.items()[0] - 1], stereo.speakers[1]);
+    assert_eq!(&sel.items()[1..], &[rug, sofa]);
+    assert!(sel.is_collapsed(rug));
+
+    // Back to stereo: the extra speakers go; a selected centre is dropped, the rest follow.
+    sel.toggle_item(3);
+    assert_eq!(five.speakers[2].role, sph_core::channels::Role::Center);
+    let back = five.with_speaker_preset(LayoutPreset::Stereo);
+    sel.remap(&item_map_after_speaker_switch(&five, &back));
+    assert_eq!(sel.items(), &[2, 4, 3]);
+    assert_eq!(sel.primary(), Some(3), "the centre was primary, so the last remaining item is");
+    assert!(sel.is_collapsed(4));
+}

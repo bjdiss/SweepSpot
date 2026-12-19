@@ -325,6 +325,7 @@ export component PlannerControls inherits Rectangle {
                                 height: layout-grid.row-h;
                                 compact: true;
                                 text: preset;
+                                tip: "Change only the speakers to " + preset + ". The seat, furniture and treatment stay; speakers taken away come back when you switch back (Ctrl+Z to undo)";
                                 clicked => { Planner.layout-preset(i); }
                             }
                         }

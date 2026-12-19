@@ -201,10 +201,10 @@ fn a_speaker_preset_keeps_the_floor_covering_and_a_new_room_has_a_hard_floor() {
     let mut lay = layout_with_rug();
     lay.set_floor_covering(FloorCovering::ThinCarpet);
     for preset in LAYOUT_PRESETS {
-        let next = connect_selection::preset_layout(&lay, preset);
+        let next = lay.with_speaker_preset(preset);
         assert_eq!(next.floor_covering, FloorCovering::ThinCarpet);
         assert_eq!((next.room, next.rt60_s, next.area), (lay.room, lay.rt60_s, lay.area));
-        assert!(next.objects.is_empty());
+        assert_eq!(next.objects, lay.objects);
     }
     assert_eq!(Layout::default().floor_covering, FloorCovering::Hard);
 }

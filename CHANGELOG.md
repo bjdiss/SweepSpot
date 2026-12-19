@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Speaker layout chips keep the room**: choosing Stereo, Stereo + sub, Stereo + 2 subs or 5.1 now changes only the speakers. The seat, furniture and treatment stay, speakers both layouts share stay where they are, new ones are placed relative to the seat and the main pair, and speakers taken away are remembered (also after a restart), so switching back restores them as they were. What was selected stays selected (a speaker taken away drops out of the selection). Choosing the layout already in use changes nothing.
 - **Steadier reverberation and clarity figures**: a change that only makes a surface scatter sound differently (a rug, a piece of furniture) no longer moves the simulated reverberation time, clarity and echogram by as much as a fresh random run would. Each simulated ray now draws its own random numbers, so only the rays that meet the changed surface take a new path. Laying a rug in a bare box room, which absorbs what the floor absorbs at 125 Hz, moved the 125 Hz reverberation time about half as much from one random seed to the next as before. The figures of an unchanged room differ slightly from earlier versions, by no more than they differed between two random seeds before.
 
 ## [0.2.0] - 2026-12-15

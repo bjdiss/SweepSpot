@@ -2,20 +2,6 @@
 
 use super::*;
 
-/// The speaker preset `preset` in the room of `cur`, with its room-level settings.
-pub(super) fn preset_layout(cur: &Layout, preset: LayoutPreset) -> Layout {
-    let mut next = Layout::preset(cur.room, preset);
-    next.area = cur.area;
-    next.seat_style = cur.seat_style;
-    next.eq = cur.eq;
-    next.bass_shelf_db = cur.bass_shelf_db;
-    next.rt60_s = cur.rt60_s;
-    // The pieces go, the panel types they could use stay.
-    next.panel_types = cur.panel_types.clone();
-    next.floor_covering = cur.floor_covering;
-    next
-}
-
 pub(super) fn connect_shape_and_selection(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
     connect_shape_and_cutout_callbacks(&p, ctrl);
@@ -171,15 +157,21 @@ fn connect_selection_and_preset_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Con
             let Some(ctrl) = weak.upgrade() else { return };
             let (ui, patch) = {
                 let mut c = ctrl.borrow_mut();
+                // Only the speakers change; the layout already in use changes nothing.
+                let next = c.layout.with_speaker_preset(preset);
+                if next == c.layout {
+                    return;
+                }
                 let opt_stopped = c.cancel_optimize();
                 c.stop_move_animation();
                 c.banner_tip = None;
                 c.ghost_curve.clear();
-                let prev = c.layout.clone();
-                c.layout = preset_layout(&c.layout, preset);
+                let prev = std::mem::replace(&mut c.layout, next);
                 c.axis_locks.clear();
-                let n = item_count(&c.layout);
-                c.selection.clamp_to_count(n);
+                // Objects move to new item indices when the speaker count changes; keep the
+                // same things selected.
+                let map = item_map_after_speaker_switch(&prev, &c.layout);
+                c.selection.remap(&map);
                 c.push_undo_step(prev);
                 c.run_analyze();
                 let mut patch = prepare_full_patch(&mut c, false);

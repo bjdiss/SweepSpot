@@ -28,6 +28,7 @@ mod planner_side;
 mod planner_sub;
 mod planner_volume;
 mod reflections;
+mod speaker_set;
 mod tips;
 
 #[cfg(test)]
@@ -59,6 +60,7 @@ pub use planner_orient::{
 pub use planner_side::{side_heatmap, side_heatmap_at, side_slice_x};
 pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 pub use planner_volume::{wave_volume, WaveVolume};
+pub use speaker_set::{SetAsideSpeaker, SET_ASIDE_MAX};
 
 use bass_eval::*;
 use boundary::*;
@@ -286,6 +288,11 @@ pub struct Layout {
     /// What covers the whole floor: the bare hard floor unless set.
     #[serde(default, skip_serializing_if = "crate::floor_covering::FloorCovering::is_hard")]
     pub floor_covering: crate::floor_covering::FloorCovering,
+    /// Speakers a switch of speaker layout took away, most recent first: switching back restores
+    /// them ([`Layout::with_speaker_preset`]). Saved so this survives a restart; left out of the
+    /// file when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_aside: Vec<SetAsideSpeaker>,
 }
 
 /// How much the room's furnishings soak up bass ringing, in words: each sets [`Layout::rt60_s`].
