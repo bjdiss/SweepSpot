@@ -12,7 +12,7 @@ use sph_core::channels::Role;
 use sph_core::floor_covering::FloorCovering;
 use sph_core::planner::{CeilingReflection, Layout, ObjectKind, PlannedSpeaker, RoomObject, Wall};
 use sph_core::room::RoomDims;
-use sph_core::treatment::{covers_wall_reflection, flush_walls, treatment_box, wall_panel_through};
+use sph_core::treatment::{flush_walls, treatment_box, wall_panel_through, wall_panel_treating};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -262,9 +262,10 @@ pub(super) fn duplicate_items(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize
     show_toast(ctrl, 0, msg);
 }
 
-/// Toggle an acoustic wall panel at a first-reflection point: removes a covering legacy panel, a
-/// treatment object covering the point, or the wall panel that takes the reflection (`through`)
-/// if present, otherwise places a real editable 10 cm (4") wall panel.
+/// Toggle an acoustic wall panel at a first-reflection point: removes a covering legacy panel, or
+/// the wall panel the reflection is off (the first of `panel`), a treatment object covering the
+/// point, or the wall panel that takes the reflection without a bounce off its face (the second
+/// of `panel`) if present, otherwise places a real editable 10 cm (4") wall panel.
 pub(super) enum PanelToggle {
     RemovedLegacy,
     RemovedObject { obj_k: usize, name: String },
@@ -275,7 +276,7 @@ pub(super) fn toggle_reflection_panel_in_layout(
     layout: &mut Layout,
     wall: Wall,
     coord: Option<f64>,
-    through: Option<usize>,
+    (panel, through): (Option<usize>, Option<usize>),
     x: f64,
     y: f64,
     z: f64,
@@ -291,7 +292,7 @@ pub(super) fn toggle_reflection_panel_in_layout(
     if layout.panels.len() != legacy_before {
         return PanelToggle::RemovedLegacy;
     }
-    let treating = covers_wall_reflection(room, &layout.objects, wall, wall_coord, x, y, z)
+    let treating = wall_panel_treating(room, &layout.objects, panel, wall, wall_coord, x, y, z)
         .or_else(|| wall_panel_through(room, &layout.objects, through, wall));
     if let Some(obj_k) = treating {
         let name = layout.objects[obj_k].display_name();
@@ -318,14 +319,14 @@ pub(super) fn toggle_reflection_panel(
     ctrl: &Rc<RefCell<Controller>>,
     wall: Wall,
     coord: Option<f64>,
-    through: Option<usize>,
+    panel: (Option<usize>, Option<usize>),
     x: f64,
     y: f64,
     z: f64,
 ) {
     let mut toast_msg = String::new();
     commit_edit(ctrl, None, |c| {
-        match toggle_reflection_panel_in_layout(&mut c.layout, wall, coord, through, x, y, z) {
+        match toggle_reflection_panel_in_layout(&mut c.layout, wall, coord, panel, x, y, z) {
             PanelToggle::RemovedLegacy => {
                 toast_msg = "Removed wall panel.".to_string();
             }
@@ -363,7 +364,7 @@ pub(super) fn toggle_ceiling_reflection_panel(ctrl: &Rc<RefCell<Controller>>, r:
 /// returns the message to show.
 pub(super) fn toggle_ceiling_panel_in_controller(c: &mut Controller, r: &CeilingReflection) -> String {
     // The name of the panel that goes, read before it is gone.
-    let covering = c.layout.ceiling_panel_over(r.x, r.y).map(|k| c.layout.objects[k].display_name());
+    let covering = c.layout.ceiling_panel_treating(r).map(|k| c.layout.objects[k].display_name());
     match c.layout.toggle_ceiling_panel(r) {
         CeilingToggle::Removed(obj_k) => {
             // Its item index as it was: the objects follow the speakers.

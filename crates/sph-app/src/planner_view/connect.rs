@@ -183,13 +183,13 @@ fn connect_canvas_edit_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
             let (ui, opt_patch, target) = {
                 let mut c = ctrl.borrow_mut();
                 let action = index.try_into().ok().and_then(|i: usize| c.marker_actions.get(i).copied());
-                if let Some(MarkerAction::TogglePanel { wall, coord, through, x, y, z }) = action {
+                if let Some(MarkerAction::TogglePanel { wall, coord, panel, through, x, y, z }) = action {
                     // While the room's modes are being solved, the markers belong to an earlier room.
                     if c.modes_pending {
                         return;
                     }
                     drop(c);
-                    item_ops::toggle_reflection_panel(&ctrl, wall, coord, through, x, y, z);
+                    item_ops::toggle_reflection_panel(&ctrl, wall, coord, (panel, through), x, y, z);
                     return;
                 }
                 if let Some(MarkerAction::ToggleCeilingPanel(r)) = action {

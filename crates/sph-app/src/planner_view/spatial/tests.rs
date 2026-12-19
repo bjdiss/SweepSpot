@@ -117,6 +117,65 @@ fn the_ceiling_layer_shows_the_reflection_off_a_ceiling_panel() {
     assert_eq!(reflection(&layout, &off, Some(1), 1, -1).unwrap().surface, Surface::Ceiling);
 }
 
+#[test]
+fn the_wall_layer_shows_the_reflection_off_a_panel_on_a_wall() {
+    let mut layout = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::Stereo);
+    layout.objects.clear();
+    let sim = |l: &Layout| {
+        acoustics::simulate(l, &SimOptions { rays: 64, ..Default::default() }, &AtomicBool::new(false)).unwrap()
+    };
+    // A 10 cm panel on the side wall at each wall reflection point of the plan, 10 cm off the wall.
+    let marks = sph_core::planner::analyze(&layout).reflections;
+    assert_eq!(marks.len(), 4);
+    for r in &marks {
+        let x = if r.x < 1.0 { 0.0 } else { layout.room.width - 0.10 };
+        let panel = RoomObject::sized(ObjectKind::Panel10, x, r.y - 0.3, 0.10, 0.60);
+        layout.objects.push(RoomObject { air_gap: Some(0.10), ..panel });
+    }
+    let on_panel = |l: &Layout, r: &acoustics::EarlyReflection| matches!(r.surface, Surface::Object { index, .. } if l.objects[index].is_wall_panel());
+    let a = sim(&layout);
+    // Each speaker's reflections off the panels are in the walls layer, where the plan has them:
+    // on the panel's front face, 20 cm in front of the wall.
+    let plan = sph_core::planner::analyze(&layout).reflections;
+    for speaker in a.speakers.iter() {
+        let off_panels: Vec<_> = speaker.reflections.iter().filter(|r| on_panel(&layout, r)).collect();
+        assert!(off_panels.len() >= 2, "{}", off_panels.len());
+        assert!(off_panels.iter().all(|r| layer(&layout, r.surface) == 3));
+        for p in plan.iter().filter(|p| p.speaker == speaker.speaker) {
+            assert!(p.panel.is_some());
+            let near = |r: &&&acoustics::EarlyReflection| {
+                (r.point.x - p.x).abs() < 1e-3 && (r.point.y - p.y).abs() < 1e-3 && (r.point.z - p.z).abs() < 1e-3
+            };
+            assert!(off_panels.iter().any(|r| near(&r)), "{p:?}");
+        }
+    }
+    // None of them is left in the furniture layer, whichever face it is off.
+    for index in 0..layout.objects.len() {
+        for top in [false, true] {
+            assert_eq!(layer(&layout, Surface::Object { index, top }), 3);
+        }
+    }
+
+    // A panel standing free in the room stays with the furniture, a ceiling panel with the
+    // ceiling, and furniture against a wall with the furniture.
+    layout.objects.push(RoomObject::sized(ObjectKind::Panel10, 2.0, 4.8, 0.10, 0.60));
+    layout.objects.push(RoomObject::ceiling_panel(ObjectKind::Panel10, 2.25, 3.0, true));
+    layout.objects.push(RoomObject::sized(ObjectKind::Cabinet, 0.0, 4.5, 0.4, 0.8));
+    let n = layout.objects.len();
+    assert_eq!(layer(&layout, Surface::Object { index: n - 3, top: false }), 5);
+    assert_eq!(layer(&layout, Surface::Object { index: n - 2, top: false }), 1);
+    assert_eq!(layer(&layout, Surface::Object { index: n - 1, top: false }), 5);
+    assert_eq!(layer(&layout, Surface::Object { index: n, top: false }), 5);
+
+    // Switched off, the panels are out of the way and the walls layer has the walls again.
+    for o in &mut layout.objects {
+        o.disabled = true;
+    }
+    let off = sim(&layout);
+    assert!(off.speakers.iter().flat_map(|s| &s.reflections).all(|r| !matches!(r.surface, Surface::Object { .. })));
+    assert!(matches!(reflection(&layout, &off, Some(1), 3, -1).unwrap().surface, Surface::Wall(_)));
+}
+
 fn item_z_span(layout: &Layout, side: bool, item: usize) -> (f32, f32) {
     let mut m = Mesh::new(layout.room, projection(layout.room, side));
     interior::populate(&mut m, layout, &[]);

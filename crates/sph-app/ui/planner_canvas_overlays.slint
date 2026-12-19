@@ -367,7 +367,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
 
             ceil-tip := TipArea {
                 tip: m.treated
-                    ? m.label + ": a ceiling panel covers it. Click to remove the panel."
+                    ? m.label + ": a ceiling panel treats it. Click to remove the panel."
                     : m.label + ": click to place a ceiling panel here (treats reflection & damps room decay).";
                 mouse-cursor: pointer;
                 clicked => {

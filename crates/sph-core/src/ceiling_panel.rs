@@ -135,10 +135,32 @@ impl Layout {
         best
     }
 
-    /// Treat or untreat the ceiling reflection `r`: remove the ceiling panel over its point, or
-    /// add one there ([`Layout::ceiling_panel_for`]) if there is none.
+    /// The active ceiling panel that treats the ceiling reflection `r`: the one whose underside
+    /// it bounces off ([`CeilingReflection::panel`]) while that panel is still over its point,
+    /// otherwise the one over its point, otherwise the one a leg of its path passes through
+    /// ([`CeilingReflection::through`]).
+    pub fn ceiling_panel_treating(&self, r: &CeilingReflection) -> Option<usize> {
+        let over = |o: &RoomObject| {
+            let c = o.clamped(self.room);
+            !o.disabled
+                && o.is_ceiling_panel()
+                && r.x >= c.x - 0.02
+                && r.x <= c.x + c.w + 0.02
+                && r.y >= c.y - 0.02
+                && r.y <= c.y + c.d + 0.02
+        };
+        let hung = |o: &RoomObject| !o.disabled && o.is_ceiling_panel();
+        r.panel
+            .filter(|&k| self.objects.get(k).is_some_and(over))
+            .or_else(|| self.ceiling_panel_over(r.x, r.y))
+            .or_else(|| r.through.filter(|&k| self.objects.get(k).is_some_and(hung)))
+    }
+
+    /// Treat or untreat the ceiling reflection `r`: remove the ceiling panel that treats it
+    /// ([`Layout::ceiling_panel_treating`]), or add one at its point
+    /// ([`Layout::ceiling_panel_for`]) if there is none.
     pub fn toggle_ceiling_panel(&mut self, r: &CeilingReflection) -> CeilingToggle {
-        if let Some(index) = self.ceiling_panel_over(r.x, r.y) {
+        if let Some(index) = self.ceiling_panel_treating(r) {
             self.objects.remove(index);
             return CeilingToggle::Removed(index);
         }

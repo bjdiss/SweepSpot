@@ -524,9 +524,43 @@ pub fn covers_wall_reflection(
     None
 }
 
-/// The active wall panel `through` that takes a reflection off `wall`
-/// ([`crate::planner::Reflection::through`]), while it is still a panel mounted on `wall`:
-/// the one a click on the reflection's marker removes when [`covers_wall_reflection`] finds none.
+/// The active treatment piece that treats a wall reflection: the wall panel `panel` whose front
+/// face it bounces off ([`crate::planner::Reflection::panel`]) while that panel is still mounted
+/// on `wall` in front of the wall's point `(x, y, z)`, otherwise the piece covering that point
+/// ([`covers_wall_reflection`]).
+#[allow(clippy::too_many_arguments)]
+pub fn wall_panel_treating(
+    room: RoomDims,
+    objects: &[RoomObject],
+    panel: Option<usize>,
+    wall: Wall,
+    coord: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> Option<usize> {
+    let in_front = |o: &RoomObject| {
+        if o.disabled || !o.is_wall_panel() {
+            return false;
+        }
+        let (lo, hi) = treatment_box(room, o);
+        let along = match wall {
+            Wall::Left | Wall::Right => y >= lo[1] - 0.02 && y <= hi[1] + 0.02,
+            Wall::Front | Wall::Back => x >= lo[0] - 0.02 && x <= hi[0] + 0.02,
+        };
+        crate::mounting::backing(room, o, (lo, hi)).map(|(on, _)| on) == Some(wall)
+            && along
+            && z >= lo[2] - 0.05
+            && z <= hi[2] + 0.05
+    };
+    panel
+        .filter(|&k| objects.get(k).is_some_and(in_front))
+        .or_else(|| covers_wall_reflection(room, objects, wall, coord, x, y, z))
+}
+
+/// The active wall panel `through` that takes a reflection off `wall` without a bounce off its
+/// face ([`crate::planner::Reflection::through`]), while it is still a panel mounted on `wall`:
+/// the one a click on the reflection's marker removes when [`wall_panel_treating`] finds none.
 pub fn wall_panel_through(room: RoomDims, objects: &[RoomObject], through: Option<usize>, wall: Wall) -> Option<usize> {
     through.filter(|&k| {
         objects.get(k).is_some_and(|o| {

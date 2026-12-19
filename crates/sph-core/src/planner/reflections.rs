@@ -300,11 +300,58 @@ fn objects_blocking_segment(
     })
 }
 
+/// Whether anything but object `skip` stands in the way of the path `a → p → b`: an object
+/// (also one that `p` lies inside, such as a panel in front of the panel `skip`), or an inner
+/// room wall (L/U cutout).
+fn bounce_blocked(room: RoomDims, a: Point3, p: Point3, b: Point3, obstacles: &[DirectObstacle], skip: usize) -> bool {
+    let q = [p.x, p.y, p.z];
+    obstacles.iter().any(|ob| ob.object != skip && (0..3).all(|i| q[i] > ob.lo[i] + 1e-6 && q[i] < ob.hi[i] - 1e-6))
+        || room.segment_blocked_2d(a.x, a.y, p.x, p.y)
+        || room.segment_blocked_2d(p.x, p.y, b.x, b.y)
+        || objects_blocking_segment(a, p, obstacles, Some(skip)).next().is_some()
+        || objects_blocking_segment(p, b, obstacles, Some(skip)).next().is_some()
+}
+
+/// The first reflection of a speaker at `s`, heard at `seat`, off the front face of the wall
+/// panel that is object `k`, mounted on `wall` at `coord`
+/// ([`crate::mounting::backing_wall_coord`]), as the 3D simulation finds it
+/// ([`crate::acoustics`]): the bounce point, the point of the wall behind it, and the length of
+/// the path. `None` when the bounce misses the face or something else is in the way.
+fn wall_panel_bounce(
+    room: RoomDims,
+    (wall, coord): (Wall, f64),
+    k: usize,
+    s: Point3,
+    seat: Point3,
+    obstacles: &[DirectObstacle],
+) -> Option<(Point3, (f64, f64), f64)> {
+    let ob = obstacles.iter().find(|ob| ob.object == k)?;
+    // The face towards the room: across x on a side wall, across y on an end wall.
+    let (ax, high) = match wall {
+        Wall::Left => (0, true),
+        Wall::Right => (0, false),
+        Wall::Front => (1, true),
+        Wall::Back => (1, false),
+    };
+    let r = [seat.x, seat.y, seat.z];
+    let (image, p) = crate::acoustics::box_face_bounce([s.x, s.y, s.z], r, ob.lo, ob.hi, ax, high)?;
+    let point = Point3::new(p[0], p[1], p[2]);
+    if bounce_blocked(room, s, point, seat, obstacles, k) {
+        return None;
+    }
+    let behind = if ax == 0 { (coord, p[1]) } else { (p[0], coord) };
+    Some((point, behind, Point3::new(image[0], image[1], image[2]).dist(&seat)))
+}
+
 /// First-order side-wall reflections for every non-subwoofer speaker.
 ///
 /// The mirror image of the seat in each wall segment gives the exact bounce point; bounces whose
 /// ray leaves the room (L/U cutouts), rises above a sloped/gable/attic roof envelope (low eaves),
 /// or is blocked by furniture are excluded.
+///
+/// Where a wall panel mounted on the wall covers that point or stands in a leg of the path, the
+/// sound bounces off the panel's front face instead: the reflection is then the one off that
+/// face ([`wall_panel_bounce`]), if there is one.
 pub(super) fn compute_reflections(
     room: RoomDims,
     seat: Point3,
@@ -330,6 +377,8 @@ pub(super) fn compute_reflections(
         let sp_axis = speaker_axis_3d(room, seat, axis, sp);
         let direct = s.dist(&seat);
         let in_front = (s.x - seat.x) * facing.0 + (s.y - seat.y) * facing.1 > 0.0;
+        // The panels whose front face already has a reflection of this speaker.
+        let mut faces_used: Vec<usize> = Vec::new();
         for seg in &walls {
             // The wall the listener faces and the one behind are not side walls.
             if (seg.normal[0] * axis.0 + seg.normal[1] * axis.1).abs() > 0.9 {
@@ -419,15 +468,38 @@ pub(super) fn compute_reflections(
             let treated = treat_obj.is_some()
                 || through_panel
                 || axis_coord.is_some_and(|c| panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y)));
-            let path = s.dist(&image);
-            // The panel that takes it: the one a click removes.
-            let through = takers.first().copied();
+            // Off the front face of one of those panels, where the simulation has it; on the
+            // wall when none of them has such a bounce.
+            // Only a panel mounted on this stretch of wall: a bay's angled panes and the wall the
+            // bay is in share a name.
+            let mounted_here = |k: usize| {
+                axis_coord.is_some_and(|c| {
+                    backing_of(k).is_some_and(|(on, at)| on == wall && (at - c).abs() <= crate::treatment::WALL_FLUSH_M)
+                })
+            };
+            let off_face = takers
+                .iter()
+                .filter(|&&k| !faces_used.contains(&k) && mounted_here(k))
+                .find_map(|&k| wall_panel_bounce(room, backing_of(k)?, k, s, seat, obstacles).map(|found| (k, found)));
+            let (bounce, (wall_x, wall_y), path, panel) = match off_face {
+                Some((k, (point, behind, path))) => {
+                    faces_used.push(k);
+                    (point, behind, path, Some(k))
+                }
+                None => (bounce, (x, y), s.dist(&image), None),
+            };
+            // With no bounce off a face, the panel that takes it: the one a click removes.
+            let through = if panel.is_none() { takers.first().copied() } else { None };
             let extra_m = (path - direct).max(0.0);
             out.push(Reflection {
                 speaker: idx,
                 wall,
-                x,
-                y,
+                x: bounce.x,
+                y: bounce.y,
+                z: bounce.z,
+                wall_x,
+                wall_y,
+                panel,
                 through,
                 extra_m,
                 delay_ms: extra_m / SPEED_OF_SOUND * 1000.0,
@@ -464,26 +536,58 @@ pub(super) fn compute_floor_reflections(
         .collect()
 }
 
+/// The first reflection of a speaker at `s`, heard at `seat`, off the underside of the ceiling
+/// panel that takes up the space `ob`, as the 3D simulation finds it ([`crate::acoustics`]): the
+/// panel's object, the bounce point and the length of the path. `None` when the bounce misses
+/// the underside or something else is in the way.
+fn ceiling_panel_bounce(
+    room: RoomDims,
+    ob: &DirectObstacle,
+    s: Point3,
+    seat: Point3,
+    obstacles: &[DirectObstacle],
+) -> Option<(usize, Point3, f64)> {
+    let r = [seat.x, seat.y, seat.z];
+    let (image, p) = crate::acoustics::box_face_bounce([s.x, s.y, s.z], r, ob.lo, ob.hi, 2, false)?;
+    let point = Point3::new(p[0], p[1], p[2]);
+    if bounce_blocked(room, s, point, seat, obstacles, ob.object) {
+        return None;
+    }
+    Some((ob.object, point, Point3::new(image[0], image[1], image[2]).dist(&seat)))
+}
+
 /// Where each main speaker's sound bounces off the ceiling on its way to the ears, and whether a
 /// ceiling panel hangs there: the mirror image of the tweeter in each ceiling facet (one for a
 /// flat or slanted ceiling, several for a gable), as the 3D simulation does it
 /// ([`crate::acoustics`]), kept where the bounce point is on the ceiling. Skips bounces with
 /// either leg blocked in plan by an inner room wall (L/U cutout). The faces above a bay's
 /// opening are not included.
+///
+/// Where a ceiling panel hangs over that point or stands in a leg of the path, the sound bounces
+/// off a panel's underside instead: the reflection is then the one off that underside
+/// ([`ceiling_panel_bounce`]), if there is one. If there is none, the reflection stays at the
+/// ceiling's point and is treated: the panel over the point or in the leg takes it
+/// ([`CeilingReflection::through`]), the rule a wall panel in a leg of a wall reflection follows.
 pub(super) fn compute_ceiling_reflections(
     room: RoomDims,
     seat: Point3,
     speakers: &[PlannedSpeaker],
     objects: &[RoomObject],
+    obstacles: &[DirectObstacle],
 ) -> Vec<CeilingReflection> {
     let planes = room.ceiling_planes();
     let shape = crate::room::RoomShape::new(room);
     let r = [seat.x, seat.y, seat.z];
+    // The space each active ceiling panel takes up.
+    let hung: Vec<DirectObstacle> =
+        obstacles.iter().filter(|ob| objects.get(ob.object).is_some_and(|o| o.is_ceiling_panel())).copied().collect();
     // The face of each active ceiling panel, worked out once for all the speakers and planes.
     let faces = crate::treatment::ceiling_panel_faces(room, objects);
     let mut out = Vec::new();
     for (idx, sp) in speakers.iter().enumerate().filter(|(_, sp)| !sp.role.is_sub()) {
         let s = [sp.pos.x, sp.pos.y, sp.pos.z];
+        // The panels whose underside already has a reflection of this speaker.
+        let mut used: Vec<usize> = Vec::new();
         for pl in &planes {
             if pl.signed_dist(s) <= 1e-6 || pl.signed_dist(r) <= 1e-6 {
                 continue;
@@ -505,17 +609,46 @@ pub(super) fn compute_ceiling_reflections(
             {
                 continue;
             }
-            let covering = crate::treatment::ceiling_face_over(&faces, p[0], p[1]);
             let path = (to_seat[0] * to_seat[0] + to_seat[1] * to_seat[1] + to_seat[2] * to_seat[2]).sqrt();
+            let covering = crate::treatment::ceiling_face_over(&faces, p[0], p[1]);
+            // Off the underside of a panel, where the simulation has it, when a panel is over
+            // the point or in the way of the path to it: the panel over the point first.
+            let on_ceiling = Point3::new(p[0], p[1], p[2]);
+            let in_leg = objects_blocking_segment(sp.pos, on_ceiling, &hung, None)
+                .chain(objects_blocking_segment(on_ceiling, seat, &hung, None))
+                .find(|&k| Some(k) != covering);
+            let taken = covering.is_some() || in_leg.is_some();
+            let off_panel = taken
+                .then(|| {
+                    let rest = hung.iter().filter(|ob| Some(ob.object) != covering);
+                    hung.iter()
+                        .filter(|ob| Some(ob.object) == covering)
+                        .chain(rest)
+                        .filter(|ob| !used.contains(&ob.object))
+                        .find_map(|ob| ceiling_panel_bounce(room, ob, sp.pos, seat, obstacles))
+                })
+                .flatten();
+            let (p, path, panel) = match off_panel {
+                Some((k, point, path)) => {
+                    used.push(k);
+                    ([point.x, point.y, point.z], path, Some(k))
+                }
+                None => (p, path, None),
+            };
+            // A panel in a leg with no bounce off an underside takes the reflection all the
+            // same, as a wall panel does: the simulation has no reflection there at all.
+            let through = if panel.is_none() { in_leg } else { None };
             let extra_m = (path - sp.pos.dist(&seat)).max(0.0);
             out.push(CeilingReflection {
                 speaker: idx,
                 x: p[0],
                 y: p[1],
                 z: p[2],
+                panel,
+                through,
                 extra_m,
                 delay_ms: extra_m / SPEED_OF_SOUND * 1000.0,
-                treated: covering.is_some(),
+                treated: covering.is_some() || panel.is_some() || through.is_some(),
             });
         }
     }

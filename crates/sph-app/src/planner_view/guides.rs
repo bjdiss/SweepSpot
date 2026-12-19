@@ -14,8 +14,10 @@ pub(super) enum MarkerAction {
     TogglePanel {
         wall: Wall,
         coord: Option<f64>,
-        /// The wall panel that takes the reflection, if any: the one to take away when no panel
-        /// is in front of the point.
+        /// The wall panel whose front face the reflection is off, if any: the one to take away.
+        panel: Option<usize>,
+        /// The wall panel that takes the reflection without a bounce off its face, if any: the
+        /// one to take away when no panel is in front of the point.
         through: Option<usize>,
         x: f64,
         y: f64,
@@ -217,7 +219,9 @@ fn add_stereo_and_reflection_guides(
         for refl in &analysis.reflections {
             let Some(sp) = layout.speakers.get(refl.speaker) else { continue };
             let col = speaker_color(&layout.speakers, refl.speaker);
-            let seg = reflection_segment(&walls, refl.wall, refl.x, refl.y);
+            // The wall behind the bounce: the bounce itself is on a panel's front face where a
+            // wall panel takes the reflection.
+            let seg = reflection_segment(&walls, refl.wall, refl.wall_x, refl.wall_y);
             // A panel cannot go on a bay's angled pane: that marker only shows the point.
             let angled = seg.is_some_and(|s| !s.is_axis());
             let off = if seg.is_some_and(|s| s.bay) {
@@ -262,17 +266,16 @@ fn add_stereo_and_reflection_guides(
             } else {
                 seg.filter(|s| s.is_inner && s.is_axis()).map(|s| s.coord())
             };
-            let d_sp = (refl.x - sp.pos.x).hypot(refl.y - sp.pos.y);
-            let d_seat = (layout.seat.x - refl.x).hypot(layout.seat.y - refl.y);
-            let t = if d_sp + d_seat > 1e-6 { d_sp / (d_sp + d_seat) } else { 0.5 };
-            let bounce_z = sp.pos.z + t * (layout.seat.z - sp.pos.z);
+            // The click works on the wall: a panel goes on it, or the one that takes the
+            // reflection, or else the one in front of this point of the wall, goes.
             actions.push(MarkerAction::TogglePanel {
                 wall: refl.wall,
                 coord: panel_coord,
+                panel: refl.panel,
                 through: refl.through,
-                x: refl.x,
-                y: refl.y,
-                z: bounce_z,
+                x: refl.wall_x,
+                y: refl.wall_y,
+                z: refl.z,
             });
         }
         // Floor reflections, once there is an active rug to put under them.

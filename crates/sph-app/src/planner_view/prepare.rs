@@ -66,6 +66,7 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
     if c.show_reflections && c.acoustics_for.as_ref() == Some(&c.layout) {
         if let Some(a) = &c.acoustics {
             let (g, m) = build_acoustic_guides(&c.layout, a);
+            let (g, m) = without_marked_panel_reflections(&c.layout, &c.analysis, g, m);
             let red = color_rgb(QUALITY_LO);
             // Skip duplicate red shadow lines on segments already marked blocked by the stereo triangle.
             for guide in g {
@@ -92,6 +93,31 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
         }
     }
     c.marker_actions = actions;
+    (guides, markers)
+}
+
+/// The simulation's guides and markers without the reflections off a wall panel's front face that
+/// the plan's own wall marker already shows at the same point ([`Reflection::panel`]).
+pub(super) fn without_marked_panel_reflections(
+    layout: &Layout,
+    analysis: &Analysis,
+    guides: Vec<PlannerGuide>,
+    markers: Vec<PlannerMarker>,
+) -> (Vec<PlannerGuide>, Vec<PlannerMarker>) {
+    let on_panel: Vec<(f32, f32, Color)> = analysis
+        .reflections
+        .iter()
+        .filter(|r| r.panel.is_some())
+        .map(|r| (r.x as f32, r.y as f32, speaker_color(&layout.speakers, r.speaker)))
+        .collect();
+    let marked = |x: f32, y: f32, color: Color| {
+        on_panel.iter().any(|&(px, py, col)| col == color && (px - x).abs() < 0.01 && (py - y).abs() < 0.01)
+    };
+    let guides = guides
+        .into_iter()
+        .filter(|g| !(g.label.is_empty() && (marked(g.x1, g.y1, g.color) || marked(g.x2, g.y2, g.color))))
+        .collect();
+    let markers = markers.into_iter().filter(|m| !(m.kind == 5 && marked(m.x, m.y, m.color))).collect();
     (guides, markers)
 }
 
@@ -256,7 +282,7 @@ pub(super) fn build_acoustics_patch(layout: &Layout, a: &Acoustics) -> Acoustics
                 delay: format!("{:.1} ms after the direct sound", r.delay_ms).into(),
                 level: format!("{} dB", signed_db(r.level_db[4])).into(),
                 strength: ((r.level_db[4] + 20.0) / 20.0).clamp(0.0, 1.0) as f32,
-                furniture: matches!(r.surface, Surface::Object { .. }),
+                furniture: spatial::layer(layout, r.surface) == 5,
             })
         })
         .collect();

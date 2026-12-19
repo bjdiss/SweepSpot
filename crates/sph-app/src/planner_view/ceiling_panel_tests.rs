@@ -14,7 +14,7 @@ fn cards(c: &Controller) -> Vec<PlannerSelectedCard> {
 }
 
 /// The ceiling reflection markers of the layout and what a click on each does.
-fn ceiling_markers(c: &Controller) -> Vec<(PlannerMarker, sph_core::planner::CeilingReflection)> {
+pub(super) fn ceiling_markers(c: &Controller) -> Vec<(PlannerMarker, sph_core::planner::CeilingReflection)> {
     let (_, markers, actions) = build_guides_and_markers(&c.layout, &c.analysis, None, true, None);
     assert_eq!(markers.len(), actions.len());
     let mut out = Vec::new();

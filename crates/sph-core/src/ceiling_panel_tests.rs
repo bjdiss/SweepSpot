@@ -464,7 +464,7 @@ fn a_panel_added_at_a_marker_does_not_lie_over_another_ceiling_panel() {
     // The next point is half a metre to the right: a panel centred on it would lie 10 cm over
     // the first one. It is put beside the first instead, and is still over its point.
     let next = CeilingReflection { x: r.x + 0.5, ..r };
-    assert_eq!(lay.ceiling_panel_over(next.x, next.y), None);
+    assert_eq!(lay.ceiling_panel_treating(&next), None);
     assert_eq!(lay.toggle_ceiling_panel(&next), CeilingToggle::Added(1));
     let second = lay.objects[1];
     assert!(apart(&first, &second), "{first:?} {second:?}");
@@ -481,7 +481,7 @@ fn a_panel_added_at_a_marker_does_not_lie_over_another_ceiling_panel() {
     let other = RoomObject { x: first.x + first.w + 0.3, ..first };
     lay.objects.push(other);
     let between = CeilingReflection { x: first.x + first.w + 0.1, ..r };
-    assert_eq!(lay.ceiling_panel_over(between.x, between.y), None);
+    assert_eq!(lay.ceiling_panel_treating(&between), None);
     let p = lay.ceiling_panel_for(&between);
     let (cx, cy) = p.centre();
     assert!(near(cx, between.x) && near(cy, between.y), "{p:?}");
