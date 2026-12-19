@@ -400,11 +400,22 @@ pub fn build_eq_seats_plot(res: &EqResult, seat_labels: &[String], bypass: bool,
 
     // Shade the uncorrected Before seat-to-seat envelope so shrinkage is obvious!
     if res.before_seats_db.len() >= 2 && !bypass {
-        let lo: Vec<f64> =
-            (0..g.len()).map(|i| res.before_seats_db.iter().map(|s| s[i]).fold(f64::INFINITY, f64::min)).collect();
-        let hi: Vec<f64> =
-            (0..g.len()).map(|i| res.before_seats_db.iter().map(|s| s[i]).fold(f64::NEG_INFINITY, f64::max)).collect();
-        curves.push(fill_band(axes.band(g, &lo, &hi), SPREAD_BAND));
+        let n = res.before_seats_db.iter().fold(g.len(), |acc, s| acc.min(s.len()));
+        let mut lo = Vec::with_capacity(n);
+        let mut hi = Vec::with_capacity(n);
+        for i in 0..n {
+            let (mut l, mut h) = (f64::INFINITY, f64::NEG_INFINITY);
+            for s in &res.before_seats_db {
+                let v = s[i];
+                if v.is_finite() {
+                    l = l.min(v);
+                    h = h.max(v);
+                }
+            }
+            lo.push(l);
+            hi.push(h);
+        }
+        curves.push(fill_band(axes.band(&g[..n], &lo, &hi), SPREAD_BAND));
         leg.push(legend_tip("Before spread", "Min–max spread across all seats before EQ/MSO/ART", SPREAD_BAND, 1));
     }
 

@@ -53,7 +53,7 @@ impl PlannedSpeaker {
         if !self.has_stand() {
             return None;
         }
-        self.stand_height_m.filter(|v| v.is_finite() && *v >= 0.0).map(|v| v.clamp(0.0, STAND_HEIGHT_MAX_M))
+        self.stand_height_m.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, STAND_HEIGHT_MAX_M))
     }
 
     /// Effective physical height of the stand beneath the cabinet, m (`0.0` when disabled, tower, or sub).
@@ -98,12 +98,18 @@ impl PlannedSpeaker {
 
     /// Apply a vertical shift to `pos.z`, moving any custom tower `woofer_z` by the same delta.
     pub fn shift_z_by(&mut self, dz: f64, ceiling: f64) {
+        if !dz.is_finite() {
+            return;
+        }
         let max_z = (ceiling - 0.05).max(0.05);
         let new_z = (self.pos.z + dz).clamp(0.05, max_z);
         let actual_dz = new_z - self.pos.z;
         self.pos.z = new_z;
         if self.is_tower() && self.woofer_z.is_finite() && self.woofer_z > 0.0 {
             self.woofer_z = (self.woofer_z + actual_dz).clamp(0.05, self.pos.z.max(0.05));
+        }
+        if let Some(sh) = self.stand_height_m.filter(|v| v.is_finite()) {
+            self.stand_height_m = Some(sh.clamp(0.0, self.cabinet_bottom_z()));
         }
     }
 

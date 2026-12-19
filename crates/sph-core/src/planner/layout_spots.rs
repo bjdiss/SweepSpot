@@ -89,6 +89,11 @@ impl Layout {
             }
             m
         };
+        if !room.is_rectangular() {
+            for spot in &mut spots {
+                *spot = RoomObject::sized(kind, spot.0 - hw, spot.1 - hd, w, d).clamped(room).centre();
+            }
+        }
         spots.iter().copied().find(|&(x, y)| clearance(x, y) >= 0.0).unwrap_or_else(|| {
             spots.iter().copied().max_by(|a, b| clearance(a.0, a.1).total_cmp(&clearance(b.0, b.1))).unwrap()
         })

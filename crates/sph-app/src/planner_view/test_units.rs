@@ -9,7 +9,7 @@ use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 static UNITS: RwLock<()> = RwLock::new(());
 
 /// Metric lengths for as long as the returned value is kept. Take it once in a test.
-pub(super) fn metric() -> RwLockReadGuard<'static, ()> {
+pub(crate) fn metric() -> RwLockReadGuard<'static, ()> {
     let held = UNITS.read().unwrap_or_else(PoisonError::into_inner);
     units::set_imperial(false);
     held

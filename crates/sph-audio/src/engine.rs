@@ -115,6 +115,9 @@ pub fn play_and_record_with(
     }
     let in_cfg = choose_input_config(&in_dev, program.fs)?;
     let in_rate = in_cfg.sample_rate();
+    if in_rate == 0 {
+        return Err(AudioError::Backend("input device reported 0 Hz sample rate".into()));
+    }
 
     let status = Arc::new(Status::default());
     let (in_stream, mut consumer) =

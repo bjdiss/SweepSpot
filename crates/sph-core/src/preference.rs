@@ -164,6 +164,9 @@ pub fn olive_score(nbd_on: f64, nbd_pir: f64, lfx_hz: f64, sm_pir: f64) -> f64 {
 /// Narrow-band deviation: ½-octave bands from `f_lo` up to `f_hi`; per band the mean
 /// |y − band mean|; averaged over bands. `None` if no band has data.
 pub fn narrow_band_deviation(grid: &[f64], curve: &[f64], f_lo: f64, f_hi: f64) -> Option<f64> {
+    if !f_lo.is_finite() || !f_hi.is_finite() || f_lo <= 0.0 || f_hi <= f_lo {
+        return None;
+    }
     let mut total = 0.0;
     let mut bands = 0usize;
     let mut lo = f_lo;

@@ -213,16 +213,13 @@ pub(super) fn lanczos_shift_invert(
 
     let mut w = vec![0.0; n];
     let mut mw = vec![0.0; n];
+    let mut beta_last = 0.0;
 
     for j in 0..m_steps {
         a_chol.cholesky_solve(&z_vecs[j], &mut w);
 
         let aj: f64 = z_vecs[j].iter().zip(&w).map(|(a, b)| a * b).sum();
         alpha.push(aj);
-
-        if j + 1 == m_steps {
-            break;
-        }
 
         // w -= aj * q_j + beta_j * q_{j-1}
         let qj = &q_vecs[j];
@@ -249,6 +246,11 @@ pub(super) fn lanczos_shift_invert(
 
         m_band.matvec(&w, &mut mw);
         let mut bj = w.iter().zip(&mw).map(|(a, b)| a * b).sum::<f64>().max(0.0).sqrt();
+
+        if j + 1 == m_steps {
+            beta_last = bj;
+            break;
+        }
 
         if bj < 1e-12 {
             // Invariant subspace hit: restart with a fresh M-orthogonalized deterministic vector.
@@ -282,7 +284,6 @@ pub(super) fn lanczos_shift_invert(
     }
 
     let m = alpha.len();
-    let beta_last = beta.get(m).copied().unwrap_or(0.0);
     let mut d = alpha;
     let mut e = beta;
     e.resize(m, 0.0);

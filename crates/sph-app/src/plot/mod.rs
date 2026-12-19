@@ -147,11 +147,28 @@ struct Axes {
 
 impl Axes {
     fn x(&self, f: f64) -> f64 {
-        (f.log10() - self.f0.log10()) / (self.f1.log10() - self.f0.log10()) * 1000.0
+        if !f.is_finite()
+            || f <= 0.0
+            || !self.f0.is_finite()
+            || self.f0 <= 0.0
+            || !self.f1.is_finite()
+            || self.f1 <= 0.0
+        {
+            return 0.0;
+        }
+        let span = self.f1.log10() - self.f0.log10();
+        if !span.is_finite() || span.abs() <= 1e-12 {
+            return 500.0;
+        }
+        ((f.log10() - self.f0.log10()) / span * 1000.0).clamp(-2000.0, 3000.0)
     }
 
     fn y(&self, v: f64) -> f64 {
-        ((self.top - v) / (self.top - self.bottom) * 1000.0).clamp(-2000.0, 3000.0)
+        let span = self.top - self.bottom;
+        if !v.is_finite() || !span.is_finite() || span.abs() <= 1e-12 {
+            return 500.0;
+        }
+        ((self.top - v) / span * 1000.0).clamp(-2000.0, 3000.0)
     }
 
     /// Open polyline through the points inside the frequency range, breaking across NaN gaps.
@@ -294,8 +311,15 @@ impl Axes {
 
     /// Closed band between `lo` and `hi`.
     fn band(&self, grid: &[f64], lo: &[f64], hi: &[f64]) -> String {
-        let pts: Vec<usize> =
-            (0..grid.len()).filter(|&i| grid[i] >= self.f0 * 0.97 && grid[i] <= self.f1 * 1.03).collect();
+        let n = grid.len().min(lo.len()).min(hi.len());
+        let pts: Vec<usize> = (0..n)
+            .filter(|&i| {
+                grid[i] >= self.f0 * 0.97 && grid[i] <= self.f1 * 1.03 && lo[i].is_finite() && hi[i].is_finite()
+            })
+            .collect();
+        if pts.is_empty() {
+            return String::new();
+        }
         let mut s = String::new();
         for (k, &i) in pts.iter().enumerate() {
             let _ = write!(s, "{}{:.1} {:.1} ", if k == 0 { "M " } else { "L " }, self.x(grid[i]), self.y(hi[i]));
@@ -325,12 +349,17 @@ impl Axes {
             x_ticks.push(AxisTick { pos: (x / 1000.0) as f32, label: label.into() });
         }
         let mut y_ticks = Vec::new();
-        let mut v = (self.top / step).floor() * step;
-        while v >= self.bottom - 1e-9 {
-            let y = self.y(v);
-            let _ = write!(grid, "M 0 {y:.1} L 1000 {y:.1} ");
-            y_ticks.push(AxisTick { pos: (y / 1000.0) as f32, label: fmt(v).into() });
-            v -= step;
+        if step.is_finite() && step > 0.0 && self.top.is_finite() && self.bottom.is_finite() && self.top >= self.bottom
+        {
+            let mut v = (self.top / step).floor() * step;
+            let mut guard = 0usize;
+            while v >= self.bottom - 1e-9 && guard < 1000 {
+                let y = self.y(v);
+                let _ = write!(grid, "M 0 {y:.1} L 1000 {y:.1} ");
+                y_ticks.push(AxisTick { pos: (y / 1000.0) as f32, label: fmt(v).into() });
+                v -= step;
+                guard += 1;
+            }
         }
         (grid, x_ticks, y_ticks)
     }

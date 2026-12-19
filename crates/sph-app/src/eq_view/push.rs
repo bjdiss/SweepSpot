@@ -294,8 +294,12 @@ fn push_plots(
     match opts.bottom_tab {
         0 => {
             let p = build_eq_decay_plot(res, opts.bypass, opts.dark);
-            let cap = match (m.worst_ring_before, m.worst_ring_after) {
-                (Some(b), Some(a)) => format!(
+            let cap = match (opts.bypass, m.worst_ring_before, m.worst_ring_after) {
+                (true, Some(b), _) => format!(
+                    "Modal ringing (T20) vs Fazenda (2015) threshold (Bypassed) · Worst: {:.0} ms @ {:.0} Hz ({:.1}×)",
+                    b.decay_ms, b.freq_hz, m.fazenda_ratio_before
+                ),
+                (false, Some(b), Some(a)) => format!(
                     "Modal ringing (T20) vs Fazenda (2015) threshold · Worst: {:.0} ms @ {:.0} Hz ({:.1}×) → {:.0} ms @ {:.0} Hz ({:.1}×)",
                     b.decay_ms, b.freq_hz, m.fazenda_ratio_before, a.decay_ms, a.freq_hz, m.fazenda_ratio_after
                 ),
@@ -311,8 +315,12 @@ fn push_plots(
         }
         2 => {
             let p = build_eq_seats_plot(res, &input.seat_labels, opts.bypass, opts.dark);
-            let cap = match (m.msv_before_db, m.msv_after_db) {
-                (Some(b), Some(a)) => format!(
+            let cap = match (opts.bypass, m.msv_before_db, m.msv_after_db) {
+                (true, Some(b), _) => format!(
+                    "Seat-to-seat consistency across {} seats (Bypassed) · MSV ±{b:.1} dB",
+                    input.seat_labels.len()
+                ),
+                (false, Some(b), Some(a)) => format!(
                     "Seat-to-seat consistency across {} seats · MSV ±{b:.1} → ±{a:.1} dB",
                     input.seat_labels.len()
                 ),

@@ -58,8 +58,15 @@ impl Key {
         // the key.
         norm.keep_map_inputs(kind);
         if matches!(kind, MapKind::Seat) {
-            norm.seat.x = 0.0;
-            norm.seat.y = 0.0;
+            let has_active_sub = norm.speakers.iter().any(|s| s.is_active_sub());
+            let sub_depends_on_seat = has_active_sub
+                && (norm.auto_align_subs
+                    || norm.auto_crossover
+                    || norm.speakers.iter().filter(|s| s.is_active_sub()).any(|s| s.sub_facing.is_none()));
+            if !sub_depends_on_seat {
+                norm.seat.x = 0.0;
+                norm.seat.y = 0.0;
+            }
         }
         Self { layout: norm, kind, z_mm: (z * 1000.0).round() as i32, coarse }
     }

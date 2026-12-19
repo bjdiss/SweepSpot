@@ -336,7 +336,7 @@ fn geometry_from_planner_skips_disabled_subwoofer() {
 
 #[test]
 fn ref_distance_parses_cm_and_explicit_meters_and_formats_whole_cm() {
-    sph_core::units::set_imperial(false);
+    let _units = crate::planner_view::test_units::metric();
     let m = checks::parse_ref_distance("2.3m").unwrap();
     assert!((m - 2.3).abs() < 1e-12);
     assert_eq!(sph_core::units::field(m), "230");

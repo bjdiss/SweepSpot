@@ -24,9 +24,12 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     // `--demo`: start with the simulated devices and run two measurements automatically.
     // `--demo=N` runs N measurements instead (0 = just select the demo devices).
-    let demo_runs = std::env::args().find_map(|a| match a.as_str() {
-        "--demo" => Some(2),
-        _ => a.strip_prefix("--demo=").and_then(|n| n.parse::<u32>().ok()),
+    let demo_runs = std::env::args_os().find_map(|os| {
+        let a = os.to_string_lossy();
+        match a.as_ref() {
+            "--demo" => Some(2),
+            _ => a.strip_prefix("--demo=").and_then(|n| n.parse::<u32>().ok()),
+        }
     });
     if std::env::var_os("SLINT_BACKEND").is_none() {
         slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg-wgpu".into()).select()?;

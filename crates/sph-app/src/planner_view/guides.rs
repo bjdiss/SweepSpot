@@ -201,7 +201,8 @@ fn add_stereo_triangle_guides(
     let angle_deg = analysis.stereo_angle_deg.unwrap_or_else(|| {
         let a = (l.pos.x - layout.seat.x).atan2(layout.seat.y - l.pos.y);
         let b = (r.pos.x - layout.seat.x).atan2(layout.seat.y - r.pos.y);
-        (b - a).abs().to_degrees()
+        let diff = (b - a).abs();
+        (if diff > std::f64::consts::PI { 2.0 * std::f64::consts::PI - diff } else { diff }).to_degrees()
     });
     let lr_m = l.pos.dist(&r.pos);
     let l_m = l.pos.dist(&layout.seat);

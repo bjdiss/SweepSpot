@@ -61,7 +61,7 @@ Options:\n\
       --settings <PATH>    Explicit path to settings.json\n\
       --planner <PATH>     Explicit path to planner.json or .sphroom layout file\n\
       --session <PATH>     Explicit path to a .sphs session file\n\
-      --position <ID|NAME> Measured position index or name to focus for Bass/EQ/comparison\n\
+      --position <ID|NAME> Measured position 0-based index or name to focus for Bass/EQ/comparison\n\
       --no-acoustics       Skip 3D room acoustics ray simulation (faster)\n\
       --run-eq             Run default Auto PEQ optimization and include full EqResult\n\
       --include-irs        Embed full raw session impulse responses in raw_session\n\
@@ -87,7 +87,11 @@ where
         let a = raw[i].as_str();
         let next_val = |flag: &str, idx: &mut usize| -> Result<String, String> {
             *idx += 1;
-            raw.get(*idx).cloned().ok_or_else(|| format!("missing value after {flag}"))
+            let v = raw.get(*idx).cloned().ok_or_else(|| format!("missing value after {flag}"))?;
+            if v.is_empty() || (v != "-" && v.starts_with('-')) {
+                return Err(format!("missing value after {flag}"));
+            }
+            Ok(v)
         };
         match a {
             "--debug-snapshot" | "--export-debug" => {}
@@ -116,6 +120,9 @@ where
             "--position" => cfg.position = Some(next_val(a, &mut i)?),
             _ if a.starts_with("--out=") => {
                 let v = &a["--out=".len()..];
+                if v.is_empty() {
+                    return Err("missing value after --out=".into());
+                }
                 if v == "-" {
                     cfg.stdout = true;
                     cfg.out_path = None;
@@ -138,7 +145,8 @@ where
 
 /// Entry point checked at the start of `main()`. Returns `Some(exit_code)` when CLI mode ran.
 pub fn maybe_run_cli() -> Option<i32> {
-    let parsed = match parse_args(std::env::args().skip(1)) {
+    let args_lossy: Vec<String> = std::env::args_os().skip(1).map(|s| s.to_string_lossy().into_owned()).collect();
+    let parsed = match parse_args(&args_lossy) {
         Ok(Some(args)) => args,
         Ok(None) => return None,
         Err(e) => {

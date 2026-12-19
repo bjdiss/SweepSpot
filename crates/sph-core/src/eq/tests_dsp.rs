@@ -285,3 +285,60 @@ fn headroom_combines_channel_shared_and_mixed_phase_fir_gains() {
     assert!((max_boost - 6.0).abs() < 0.15, "expected combined +6 dB boost, got {max_boost:.2} dB");
     assert!(preamp <= -6.4, "preamp must cover full +6 dB combined boost + 0.5 dB margin: got {preamp:.2}");
 }
+
+#[test]
+fn camilladsp_yaml_escapes_backslashes_and_wav_sanitizes_f32_overflow() {
+    let res = EqResult {
+        config: EqConfig::default(),
+        channels: vec![ChannelEq {
+            channel: 0,
+            label: "L".into(),
+            is_sub: false,
+            delay_ms: 0.0,
+            gain_db: 0.0,
+            invert: false,
+            filters: Vec::new(),
+        }],
+        shared_filters: Vec::new(),
+        mimo_fir: None,
+        grid_hz: vec![100.0],
+        before_system_db: vec![0.0],
+        after_system_db: vec![0.0],
+        target_aligned_db: vec![0.0],
+        target_lo_db: vec![0.0],
+        target_hi_db: vec![0.0],
+        filter_transfer_db: vec![0.0],
+        before_seats_db: Vec::new(),
+        after_seats_db: Vec::new(),
+        decay_grid_hz: Vec::new(),
+        before_decay: Vec::new(),
+        after_decay: Vec::new(),
+        gd_grid_hz: Vec::new(),
+        before_gd: crate::groupdelay::GroupDelay::default(),
+        after_gd: crate::groupdelay::GroupDelay::default(),
+        per_channel_before_db: Vec::new(),
+        per_channel_after_db: Vec::new(),
+        metrics: EqMetrics::default(),
+    };
+    let yaml = export::export_camilladsp_yaml(&res, &[(0, 0, r"C:\filters\art.wav".into())]);
+    assert!(yaml.contains(r#"filename: "C:\\filters\\art.wav""#), "{yaml}");
+    let wav = export::encode_wav_f32(&[&[1e40, -1e40, 0.25]], 48_000);
+    let data_offset = 12 + (8 + 18) + (8 + 4) + 8;
+    let samples: Vec<f32> = wav[data_offset..].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    assert_eq!(samples, vec![0.0, 0.0, 0.25]);
+}
+
+#[test]
+fn broad_shelf_and_core_math_reject_nan_and_zero_bounds() {
+    let grid = vec![500.0, 600.0, 800.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0];
+    let meas = vec![f64::NAN; grid.len()];
+    let target = vec![0.0; grid.len()];
+    assert!(peq::fit_toole_broad_shelf(&grid, &meas, &target, 200.0, &EqConfig::default(), 1).is_none());
+    assert_eq!(crate::timing::parabolic_offset(f64::NAN, 1.0, 0.0), 0.0);
+    assert_eq!(crate::preference::narrow_band_deviation(&grid, &target, 0.0, 1000.0), None);
+    let x = crate::sum::Xover::HighPass(0.0).response(80.0);
+    assert!(x.re.is_finite() && x.im.is_finite());
+    let sw =
+        crate::sweep::Sweep::synchronized(&crate::sweep::SweepSpec { duration_s: 1e20, ..Default::default() }, 0.0);
+    assert!(!sw.is_empty() && sw.samples.iter().all(|v| v.is_finite()));
+}

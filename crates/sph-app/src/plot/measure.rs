@@ -173,6 +173,9 @@ pub(super) fn colormap(t: f64) -> (u8, u8, u8) {
         (0.85, [250.0, 160.0, 70.0]),
         (1.0, [252.0, 250.0, 190.0]),
     ];
+    if !t.is_finite() {
+        return (8, 6, 28);
+    }
     let t = t.clamp(0.0, 1.0);
     for w in STOPS.windows(2) {
         let ((t0, c0), (t1, c1)) = (w[0], w[1]);
@@ -200,7 +203,8 @@ pub fn build_time_frequency(
     let nf = map.freqs.len();
     let nt = map.times_ms.len();
     let t_start = *map.times_ms.first().unwrap_or(&0.0);
-    let t_end = *map.times_ms.last().unwrap_or(&1.0);
+    let raw_end = *map.times_ms.last().unwrap_or(&1.0);
+    let t_end = if raw_end.is_finite() && t_start.is_finite() && raw_end > t_start { raw_end } else { t_start + 1.0 };
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(nf.max(1) as u32, nt.max(1) as u32);
     {
         let px = buf.make_mut_slice();
@@ -301,7 +305,7 @@ pub fn build_system(
             .grid
             .iter()
             .zip(&sv.curve_db)
-            .filter(|(f, _)| **f >= 150.0 && **f <= 400.0)
+            .filter(|(f, v)| **f >= 150.0 && **f <= 400.0 && v.is_finite())
             .map(|(f, v)| v - t.db_at(*f))
             .collect();
         let off = if pts.is_empty() { 0.0 } else { pts.iter().sum::<f64>() / pts.len() as f64 };

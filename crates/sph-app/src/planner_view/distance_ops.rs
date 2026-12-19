@@ -405,11 +405,11 @@ fn move_speaker_along_head_ray(
     if let Some(((px, py), partner_xy)) = fits_r(target_h).or_else(|| search_toward(vlen, target_h, fits_r)) {
         layout.speakers[sp_idx].pos.x = px;
         layout.speakers[sp_idx].pos.y = py;
-        clamp_z_to_ceiling(room, &mut layout.speakers[sp_idx].pos);
+        clamp_speaker_z_to_ceiling(room, &mut layout.speakers[sp_idx]);
         if let (Some(p_idx), Some((mx, my))) = (partner, partner_xy) {
             layout.speakers[p_idx].pos.x = mx;
             layout.speakers[p_idx].pos.y = my;
-            clamp_z_to_ceiling(room, &mut layout.speakers[p_idx].pos);
+            clamp_speaker_z_to_ceiling(room, &mut layout.speakers[p_idx]);
         }
     } else {
         let mut probe = sp;

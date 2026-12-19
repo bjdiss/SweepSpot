@@ -530,8 +530,13 @@ pub fn live_set_sub_tune(speaker_index: usize, mutate: impl FnOnce(&mut SubTune)
         seed_manual_from_auto(&mut c);
         mutate(&mut c.layout.speakers[speaker_index].sub_tune);
         c.layout.speakers[speaker_index].sub_tune = c.layout.speakers[speaker_index].sub_tune.clamped();
-        c.cancel_optimize();
+        let opt_stopped = c.cancel_optimize();
         c.stop_move_animation();
+        let ui = opt_stopped.then(|| c.ui.upgrade()).flatten();
+        drop(c);
+        if let Some(ui) = ui {
+            ui.global::<Planner>().set_optimizing(false);
+        }
     });
 }
 

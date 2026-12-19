@@ -168,9 +168,22 @@ impl SavedPlanner {
         for sp in &mut self.layout.speakers {
             sp.sub_tune = sp.sub_tune.clamped();
         }
+        self.layout
+            .set_aside
+            .retain(|s| s.speaker.pos.x.is_finite() && s.speaker.pos.y.is_finite() && s.speaker.pos.z.is_finite());
         self.layout.set_aside.truncate(SET_ASIDE_MAX);
         for s in &mut self.layout.set_aside {
             s.speaker.sub_tune = s.speaker.sub_tune.clamped();
+        }
+        self.layout.rt60_s = if self.layout.rt60_s.is_finite() { self.layout.rt60_s.clamp(0.05, 5.0) } else { 0.4 };
+        if self.last_bay.is_some_and(|b| {
+            !b.opening.is_finite()
+                || !b.depth.is_finite()
+                || !b.front.is_finite()
+                || !b.offset.is_finite()
+                || !b.head_gap.is_finite()
+        }) {
+            self.last_bay = None;
         }
         self.layout.crossover_hz = clamp_crossover_hz(self.layout.crossover_hz);
         self.layout.clamp_into_room();
@@ -214,9 +227,9 @@ impl SavedPlanner {
         tmp_os.push(".tmp");
         let tmp = std::path::PathBuf::from(tmp_os);
         std::fs::write(&tmp, &json)?;
-        if std::fs::rename(&tmp, path).is_err() {
-            std::fs::write(path, &json)?;
+        if let Err(e) = std::fs::rename(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
         Ok(())
     }
@@ -259,11 +272,21 @@ fn sibling(path: &Path, what: &str) -> PathBuf {
 /// Returns where it went.
 fn keep_numbered(src: &Path, path: &Path, what: &str) -> Option<PathBuf> {
     let mut src = std::fs::File::open(src).ok()?;
+    if !src.metadata().ok()?.is_file() {
+        return None;
+    }
     for n in 1..1000 {
         let name = if n == 1 { what.to_string() } else { format!("{what}-{n}") };
         let target = sibling(path, &name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&target) {
-            Ok(mut dst) => return std::io::copy(&mut src, &mut dst).ok().map(|_| target),
+            Ok(mut dst) => {
+                if std::io::copy(&mut src, &mut dst).is_ok() {
+                    return Some(target);
+                }
+                drop(dst);
+                let _ = std::fs::remove_file(&target);
+                return None;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return None,
         }

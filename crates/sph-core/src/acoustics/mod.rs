@@ -352,9 +352,12 @@ fn furniture_absorption(o: &RoomObject, floor: FloorCovering) -> Option<Bands> {
         ObjectKind::Rug => w * d * (mat.alpha[b] - floor_alpha[b]),
         ObjectKind::Desk => (2.0 * w * d + 2.0 * DESK_TOP_M * (w + d)) * mat.alpha[b],
         ObjectKind::Tv => {
-            let lo = o.mount_z.filter(|v| v.is_finite()).unwrap_or(crate::planner::TV_BOTTOM_M);
+            let raw_lo = o.mount_z.filter(|v| v.is_finite()).unwrap_or(crate::planner::TV_BOTTOM_M);
+            let lo = raw_lo.clamp(0.0, (h - crate::planner::MIN_TV_HEIGHT_M).max(0.0));
             let span = (h - lo).max(crate::planner::MIN_TV_HEIGHT_M);
-            (2.0 * w * d + 2.0 * span * (w + d)) * mat.alpha[b]
+            let face_loss = if lo < 0.01 { w * d * floor_alpha[b] } else { 0.0 };
+            let cap_faces = if lo < 0.01 { 1.0 } else { 2.0 };
+            (cap_faces * w * d + 2.0 * span * (w + d)) * mat.alpha[b] - face_loss
         }
         _ => (w * d + 2.0 * h * (w + d)) * mat.alpha[b] - w * d * floor_alpha[b],
     }))

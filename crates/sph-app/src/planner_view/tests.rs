@@ -1348,7 +1348,7 @@ fn apply_tilt_mirrors_and_clamps_on_bookshelf_to_tower_switch() {
 
 #[test]
 fn metric_ui_uses_whole_cm_everywhere_and_accepts_explicit_meters() {
-    units::set_imperial(false);
+    let _units = test_units::metric();
     assert_eq!(units::field_unit(), "cm");
 
     // Room summary, ceiling contours, and object sizes are whole cm with no `.0` or ` m`.

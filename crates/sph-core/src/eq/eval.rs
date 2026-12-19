@@ -103,11 +103,23 @@ pub fn input_from_measured(
             let mut aligned = vec![0.0; seat_len[si]];
             let mut pk = 0.0;
             if let Some(cap) = t.measurement.capture(ch) {
-                let shift = ((cap.start_s - seat_t0[si]) * fs).round() as isize;
+                if !cap.start_s.is_finite() || !seat_t0[si].is_finite() {
+                    seat_irs.push(aligned);
+                    seat_peaks.push(pk);
+                    continue;
+                }
+                let raw_shift = ((cap.start_s - seat_t0[si]) * fs).round();
+                if !raw_shift.is_finite() || raw_shift.abs() > (aligned.len() + cap.ir.len()) as f64 {
+                    seat_irs.push(aligned);
+                    seat_peaks.push(pk);
+                    continue;
+                }
+                let shift = raw_shift as isize;
                 for (i, &v) in cap.ir.iter().enumerate() {
-                    let dst = i as isize + shift;
-                    if dst >= 0 && (dst as usize) < aligned.len() {
-                        aligned[dst as usize] = v;
+                    if let Some(dst) = (i as isize).checked_add(shift) {
+                        if dst >= 0 && (dst as usize) < aligned.len() {
+                            aligned[dst as usize] = v;
+                        }
                     }
                 }
                 pk = (cap.peak_in_ir + shift as f64).clamp(0.0, (aligned.len() - 1) as f64);
@@ -162,7 +174,8 @@ pub fn input_from_planner_layout(layout: &Layout, fs: f64) -> Option<EqInput> {
 
     let mut modal = ModalModel::new(layout.room, 340.0, layout.rt60_s, crate::SPEED_OF_SOUND);
     crate::treatment::apply_modal_damping_typed(&mut modal, &layout.objects, &layout.panel_types);
-    let schroeder = (2000.0 * (layout.rt60_s / layout.room.volume().max(1.0)).sqrt()).clamp(90.0, 450.0);
+    let rt60 = if layout.rt60_s.is_finite() { layout.rt60_s.max(0.0) } else { 0.4 };
+    let schroeder = (2000.0 * (rt60 / layout.room.volume().max(1.0)).sqrt()).clamp(90.0, 450.0);
 
     let has_subs = active_speakers.iter().any(|(_, sp)| sp.role.is_sub());
     let has_mains = active_speakers.iter().any(|(_, sp)| !sp.role.is_sub());

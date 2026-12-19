@@ -97,7 +97,9 @@ impl InputMeter {
 
     /// Push mono samples at `fs` into the ring buffer. Never contends with the UI (`take`).
     pub fn feed(&self, samples: impl Iterator<Item = f32>, fs: f64) {
-        self.sample_rate_bits.store(fs.to_bits(), Ordering::Relaxed);
+        if fs.is_finite() && fs > 0.0 {
+            self.sample_rate_bits.store(fs.to_bits(), Ordering::Relaxed);
+        }
         let Ok(mut tx) = self.tx.try_lock() else { return };
         for raw in samples {
             let v = if raw.is_finite() { raw } else { 0.0 };
@@ -125,7 +127,7 @@ impl InputMeter {
             return MeterReading { sample_rate: fs, ..Default::default() };
         };
         let st = &mut *guard;
-        if fs > 0.0 && (st.filter_fs - fs).abs() > 0.5 {
+        if fs.is_finite() && fs > 0.0 && (st.filter_fs - fs).abs() > 0.5 {
             st.filter_fs = fs;
             st.filter = WeightingFilter::new(st.weighting, fs);
         }

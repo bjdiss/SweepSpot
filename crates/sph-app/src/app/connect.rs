@@ -219,7 +219,11 @@ fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
     });
 
     on_measure!(ui, shared, on_input_selected, |ui, st, index: i32| {
-        st.input = index.max(0) as usize;
+        let Ok(idx) = usize::try_from(index) else { return };
+        if idx >= st.inputs.len() {
+            return;
+        }
+        st.input = idx;
         let is_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
         let out_demo = st.is_demo();
         if is_demo != out_demo {
@@ -247,7 +251,11 @@ fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
     });
 
     on_measure!(ui, shared, on_output_selected, |ui, st, index: i32| {
-        st.output = index.max(0) as usize;
+        let Ok(idx) = usize::try_from(index) else { return };
+        if idx >= st.outputs.len() {
+            return;
+        }
+        st.output = idx;
         let is_demo = st.is_demo();
         let in_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
         if is_demo != in_demo {

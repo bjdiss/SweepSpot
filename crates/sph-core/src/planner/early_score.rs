@@ -8,13 +8,14 @@
 //! Designed to be zero-allocation per cell so `analyze`, `optimize`, and all 2D/side heatmaps
 //! share the exact same objective and match to `< 1e-6`.
 
-use super::reflections::{objects_blocking_segment, DirectObstacle};
+use super::reflections::{objects_blocking_segment, taker_material, DirectObstacle};
 use super::{
     listener_facing_by, snap8, speaker_axis_3d, wall_from_side, Dir, ObjectKind, Panel, PlannedSpeaker, RoomObject,
-    EARLY_REFLECTION_MS, SPEED_OF_SOUND,
+    Wall, EARLY_REFLECTION_MS, SPEED_OF_SOUND,
 };
 use crate::acoustics::{Material, AIR_M, BANDS_HZ, CEILING, PANELS, WALLS};
 use crate::floor_covering::FloorCovering;
+use crate::panel_type::PanelType;
 use crate::room::{Point3, RoomDims, RoomPlane, WallSegment};
 use crate::score::EarlyReflections;
 
@@ -22,12 +23,14 @@ fn segment_blocked_by_obstacles(a: Point3, b: Point3, obstacles: &[DirectObstacl
     objects_blocking_segment(a, b, obstacles, skip_obj).next().is_some()
 }
 
-/// Owned precomputed room walls & ceiling planes for fast per-cell reflection scoring across
-/// heatmaps, `optimize`, and `analyze`.
+/// Owned precomputed room walls, ceiling planes, and panel metadata for fast per-cell reflection
+/// scoring across heatmaps, `optimize`, and `analyze`.
 pub(super) struct ReflectionCache {
     pub(super) room: RoomDims,
     pub(super) walls: Vec<WallSegment>,
     pub(super) ceilings: Vec<RoomPlane>,
+    pub(super) backing: Vec<Option<(Wall, f64)>>,
+    pub(super) ceiling_faces: Vec<(usize, [f64; 4])>,
     pub(super) include: bool,
 }
 
@@ -36,7 +39,20 @@ impl ReflectionCache {
         let include = layout.rating_limits.includes_reflections(None);
         let walls = if include { room.wall_segments() } else { Vec::new() };
         let ceilings = if include { room.ceiling_planes() } else { Vec::new() };
-        Self { room, walls, ceilings, include }
+        let backing = if include {
+            layout
+                .objects
+                .iter()
+                .map(|o| {
+                    (!o.disabled && o.is_wall_panel()).then(|| crate::mounting::backing_wall_coord(room, o)).flatten()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let ceiling_faces =
+            if include { crate::treatment::ceiling_panel_faces(room, &layout.objects) } else { Vec::new() };
+        Self { room, walls, ceilings, backing, ceiling_faces, include }
     }
 
     pub(super) fn eval(
@@ -52,6 +68,9 @@ impl ReflectionCache {
             ceilings: &self.ceilings,
             panels: &layout.panels,
             objects: &layout.objects,
+            panel_types: &layout.panel_types,
+            backing: &self.backing,
+            ceiling_faces: &self.ceiling_faces,
             obstacles,
             floor_covering: layout.floor_covering,
             include: self.include,
@@ -67,6 +86,9 @@ pub(super) struct ReflectionEnv<'a> {
     pub(super) ceilings: &'a [RoomPlane],
     pub(super) panels: &'a [Panel],
     pub(super) objects: &'a [RoomObject],
+    pub(super) panel_types: &'a [PanelType],
+    pub(super) backing: &'a [Option<(Wall, f64)>],
+    pub(super) ceiling_faces: &'a [(usize, [f64; 4])],
     pub(super) obstacles: &'a [DirectObstacle],
     pub(super) floor_covering: FloorCovering,
     pub(super) include: bool,
@@ -233,14 +255,47 @@ pub(super) fn eval_speaker_early_reflections(
         let axis_coord = seg.is_axis().then(|| seg.coord());
         let treat_obj = axis_coord
             .and_then(|c| crate::treatment::covers_wall_reflection(room, env.objects, wall, c, x, y, bounce.z));
-        if segment_blocked_by_obstacles(s, bounce, env.obstacles, treat_obj)
-            || segment_blocked_by_obstacles(bounce, seat, env.obstacles, treat_obj)
-        {
+        let on_this_wall = |k: usize| {
+            env.backing.get(k).copied().flatten().is_some_and(|(on, at)| {
+                if on != wall {
+                    return false;
+                }
+                match axis_coord {
+                    Some(c) => (at - c).abs() <= crate::treatment::WALL_FLUSH_M,
+                    None => {
+                        let (lo, hi) = match wall {
+                            Wall::Left | Wall::Right => (seg.x0.min(seg.x1), seg.x0.max(seg.x1)),
+                            Wall::Front | Wall::Back => (seg.y0.min(seg.y1), seg.y0.max(seg.y1)),
+                        };
+                        at >= lo - crate::treatment::WALL_FLUSH_M && at <= hi + crate::treatment::WALL_FLUSH_M
+                    }
+                }
+            })
+        };
+        let mut through_obj: Option<usize> = None;
+        let mut blocked = false;
+        for k in objects_blocking_segment(s, bounce, env.obstacles, treat_obj).chain(objects_blocking_segment(
+            bounce,
+            seat,
+            env.obstacles,
+            treat_obj,
+        )) {
+            if on_this_wall(k) {
+                through_obj.get_or_insert(k);
+            } else {
+                blocked = true;
+                break;
+            }
+        }
+        if blocked {
             continue;
         }
-        let mat = if let Some(oidx) = treat_obj {
-            crate::treatment::material_for(env.objects[oidx].kind).unwrap_or(&PANELS)
-        } else if axis_coord.is_some_and(|c| env.panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y))) {
+        let drawn = axis_coord.is_some_and(|c| env.panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y)));
+        let custom_mat;
+        let mat = if let Some(oidx) = treat_obj.or(through_obj).filter(|_| !drawn) {
+            custom_mat = taker_material(room, &env.objects[oidx], env.panel_types);
+            &custom_mat
+        } else if drawn {
             &PANELS
         } else {
             &WALLS
@@ -298,12 +353,35 @@ pub(super) fn eval_speaker_early_reflections(
             continue;
         }
         let bounce = Point3::new(bp[0], bp[1], bp[2]);
-        if segment_blocked_by_obstacles(s, bounce, env.obstacles, None)
-            || segment_blocked_by_obstacles(bounce, seat, env.obstacles, None)
-        {
+        let covering = crate::treatment::ceiling_face_over(env.ceiling_faces, bp[0], bp[1]);
+        let mut in_leg: Option<usize> = None;
+        let mut blocked = false;
+        for k in objects_blocking_segment(s, bounce, env.obstacles, None).chain(objects_blocking_segment(
+            bounce,
+            seat,
+            env.obstacles,
+            None,
+        )) {
+            if env.objects.get(k).is_some_and(|o| !o.disabled && o.is_ceiling_panel()) {
+                if Some(k) != covering {
+                    in_leg.get_or_insert(k);
+                }
+            } else {
+                blocked = true;
+                break;
+            }
+        }
+        if blocked {
             continue;
         }
-        let lv = reflection_broadband_db(s, sp_axis, seat, bounce, path, &CEILING);
+        let custom_mat;
+        let mat = if let Some(oidx) = covering.or(in_leg) {
+            custom_mat = taker_material(room, &env.objects[oidx], env.panel_types);
+            &custom_mat
+        } else {
+            &CEILING
+        };
+        let lv = reflection_broadband_db(s, sp_axis, seat, bounce, path, mat);
         acc.push(delay_ms, extra_m, lv);
     }
 

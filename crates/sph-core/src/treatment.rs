@@ -158,7 +158,13 @@ pub fn panel_bottom_max(height_m: f64, max_h: f64) -> f64 {
 /// ([`RoomObject::bottom`]).
 pub fn panel_bottom_limit(room: RoomDims, o: &RoomObject) -> f64 {
     let c = o.clamped(room);
-    panel_bottom_max(c.height(), room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d))
+    let (x0, y0, x1, y1) = if c.is_wall_panel() {
+        let (lo, hi) = crate::mounting::mounting(room, &c).solid;
+        (lo[0], lo[1], hi[0], hi[1])
+    } else {
+        (c.x, c.y, c.x + c.w, c.y + c.d)
+    };
+    panel_bottom_max(c.height(), room.min_ceiling_over_rect(x0, y0, x1, y1))
 }
 
 /// Vertical `[lo_z, hi_z]` bounds of a treatment object inside a room with ceiling `max_h`, m.
@@ -563,12 +569,13 @@ pub fn wall_panel_treating(
         if o.disabled || !o.is_wall_panel() {
             return false;
         }
-        let (lo, hi) = treatment_box(room, o);
+        let m = crate::mounting::mounting(room, o);
+        let (lo, hi) = m.panel;
         let along = match wall {
             Wall::Left | Wall::Right => y >= lo[1] - 0.02 && y <= hi[1] + 0.02,
             Wall::Front | Wall::Back => x >= lo[0] - 0.02 && x <= hi[0] + 0.02,
         };
-        crate::mounting::backing(room, o, (lo, hi)).map(|(on, _)| on) == Some(wall)
+        crate::mounting::backing(room, o, m.flush).map(|(on, _)| on) == Some(wall)
             && along
             && z >= lo[2] - 0.05
             && z <= hi[2] + 0.05

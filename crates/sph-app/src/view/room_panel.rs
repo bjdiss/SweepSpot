@@ -342,7 +342,7 @@ pub fn push_room(ui: &AppWindow, st: &State) {
     ui.set_map_index(map_idx);
     ui.set_room_summary(crate::planner_view::room_summary(g.room).into());
     ui.set_room_entered(entered);
-    ui.set_room_aspect((g.room.width / g.room.length) as f32);
+    ui.set_room_aspect((g.room.width.max(0.01) / g.room.length.max(0.01)) as f32);
 
     let has_slope = !g.room.is_flat();
     ui.set_room_has_ceiling_slope(has_slope);
@@ -468,12 +468,17 @@ pub fn export_csv(ui: &AppWindow, shared: &Shared) {
         for (i, f) in r.grid.iter().enumerate() {
             let _ = write!(csv, "{f:.2}");
             for s in &r.speakers {
-                let _ = write!(csv, ",{:.2}", s.curve_db[i]);
+                match s.curve_db.get(i) {
+                    Some(v) => {
+                        let _ = write!(csv, ",{v:.2}");
+                    }
+                    None => csv.push(','),
+                }
             }
             if let Some(sv) = system {
-                match sv.grid.iter().position(|g| (g - f).abs() < 1e-6) {
-                    Some(k) => {
-                        let _ = write!(csv, ",{:.2}", sv.curve_db[k]);
+                match sv.grid.iter().position(|g| (g - f).abs() < 1e-6).and_then(|k| sv.curve_db.get(k)) {
+                    Some(v) => {
+                        let _ = write!(csv, ",{v:.2}");
                     }
                     None => csv.push(','),
                 }

@@ -131,6 +131,7 @@ export component PropField inherits VerticalLayout {
                         root.scrub-last-steps = steps;
                         let next = Planner.step-field(root.scrub-origin-val, root.unit, steps, ev.modifiers.shift);
                         if (next != "") {
+                            root.edit-tag = root.tag;
                             edit.text = next;
                             root.commit();
                             edit.text = root.value;
@@ -379,6 +380,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
             toe-field := PropField {
                 horizontal-stretch: 1;
                 show-label: false;
+                scrubbable: false;
                 unit: "°";
                 tip: "Exact toe angle in degrees (−30° out to +60° in; Enter to apply, or type \"auto\")";
                 value: root.card.toe-text;
@@ -453,6 +455,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
             tilt-field := PropField {
                 horizontal-stretch: 1;
                 show-label: false;
+                scrubbable: false;
                 unit: "°";
                 tip: root.card.kind-index == 1
                     ? "Exact tower tilt in degrees (−" + Math.round(Math.abs(root.card.tilt-min)) + "° down to +" + Math.round(root.card.tilt-max) + "° up; Enter to apply, or type \"auto\")"

@@ -20,7 +20,7 @@ pub fn pick_compare_position(positions: &[Position], selected: Option<usize>, ra
     {
         return Some(i);
     }
-    positions.iter().position(|p| !p.hidden).or_else(|| (!positions.is_empty()).then_some(0))
+    positions.iter().position(|p| !p.hidden)
 }
 
 /// Build a full simulated-vs-measured comparison between the Room Planner (`layout`, `analysis`)
@@ -75,7 +75,7 @@ pub fn build_sim_vs_measured(
 /// Interpolate `(src_grid, src_vals)` at frequency `f` linearly in log-frequency space.
 pub fn interp_log_freq(src_grid: &[f64], src_vals: &[f64], f: f64) -> Option<f64> {
     let n = src_grid.len().min(src_vals.len());
-    if n == 0 || !f.is_finite() || f <= 0.0 {
+    if n == 0 || !f.is_finite() || f <= 0.0 || !src_grid[0].is_finite() || !src_grid[n - 1].is_finite() {
         return None;
     }
     if f < src_grid[0] * 0.999 || f > src_grid[n - 1] * 1.001 {

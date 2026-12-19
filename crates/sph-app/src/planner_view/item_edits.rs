@@ -61,12 +61,19 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
     if idx == 0 {
         c.layout.seat.z = nz;
     } else {
-        let new_depth = if !depth.trim().is_empty() { parse_len(depth, cur_depth, 0.05, 1.5) } else { None };
+        let new_depth = if !depth.trim().is_empty() {
+            let Some(d) = parse_len(depth, cur_depth, 0.05, 1.5) else { return false };
+            Some(d)
+        } else {
+            None
+        };
+        let mut z_changed = false;
         for k in std::iter::once(idx - 1).chain(partner) {
             let sp = &mut c.layout.speakers[k];
             if nz != cur.z {
                 let dz = nz - sp.pos.z;
                 sp.pos.z = nz;
+                z_changed = true;
                 if sp.is_tower() && sp.woofer_z.is_finite() && sp.woofer_z > 0.0 {
                     sp.woofer_z = (sp.woofer_z + dz).clamp(0.05, sp.pos.z.max(0.05));
                 }
@@ -75,7 +82,7 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
                 sp.cabinet_m = d;
             }
         }
-        if new_depth.is_some() {
+        if new_depth.is_some() || z_changed {
             for k in std::iter::once(idx - 1).chain(partner) {
                 c.layout.clamp_speaker(k);
             }
@@ -210,7 +217,10 @@ pub(super) fn apply_woofer_for_item(c: &mut Controller, idx: usize, text: &str) 
     }
     let partner = if c.mirror_lock { c.layout.mirror_of(idx - 1) } else { None };
     for k in std::iter::once(idx - 1).chain(partner) {
-        c.layout.speakers[k].woofer_z = z;
+        let sp = &mut c.layout.speakers[k];
+        if sp.is_tower() {
+            sp.woofer_z = z.clamp(0.05, sp.pos.z.max(0.05));
+        }
     }
     true
 }

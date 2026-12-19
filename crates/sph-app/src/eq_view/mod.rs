@@ -273,6 +273,17 @@ impl EqController {
 
     pub(super) fn spawn_optimize(&mut self, ui: &AppWindow) {
         let Some(input) = self.input.clone() else {
+            self.generation = self.generation.wrapping_add(1);
+            self.result = None;
+            self.bypass = false;
+            self.applied_filter_ids.clear();
+            self.highlighted_filter_id = -1;
+            let studio = ui.global::<EqStudio>();
+            studio.set_busy(false);
+            studio.set_bypass(false);
+            studio.set_highlighted_filter_id(-1);
+            studio.set_status_kind(0);
+            studio.set_status_text(SharedString::from("No input available"));
             push::push_empty(ui);
             return;
         };
@@ -401,6 +412,10 @@ pub fn refresh_with_state(ui: &AppWindow, st: &State) {
         let pos_changed =
             ctrl.source_mode == 1 && (ctrl.measured_pos_id != prev_pos || prev_source != ctrl.source_mode);
         if pos_changed {
+            ctrl.spawn_optimize(ui);
+            return;
+        }
+        if ctrl.input.is_none() {
             ctrl.spawn_optimize(ui);
             return;
         }

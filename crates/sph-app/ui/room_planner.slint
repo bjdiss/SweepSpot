@@ -59,6 +59,9 @@ export component RoomPlanner inherits Rectangle {
                 canvas.shift-held = false;
                 canvas.alt-held = false;
                 canvas.ctrl-held = false;
+                if (RoomView.plan-panning) {
+                    RoomView.plan-pointer(3, 0, false, 0, 0);
+                }
             }
         }
 
@@ -106,6 +109,10 @@ export component RoomPlanner inherits Rectangle {
                     return accept;
                 }
             } else if (event.text == Key.Escape) {
+                if (RoomView.plan-panning) {
+                    RoomView.plan-pointer(3, 0, false, 0, 0);
+                    return accept;
+                }
                 if (Planner.optimizing) {
                     Planner.cancel-auto-place();
                     return accept;

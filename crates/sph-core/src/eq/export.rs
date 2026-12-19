@@ -125,7 +125,13 @@ pub fn export_camilladsp_yaml(res: &EqResult, fir_filenames: &[(usize, usize, St
             let _ = writeln!(filters_block, "    type: Conv");
             let _ = writeln!(filters_block, "    parameters:");
             let _ = writeln!(filters_block, "      type: Wav");
-            let _ = writeln!(filters_block, "      filename: \"{}\"", fname.replace('"', "\\\""));
+            let escaped = fname
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+                .replace('\r', "\\r")
+                .replace('\t', "\\t");
+            let _ = writeln!(filters_block, "      filename: \"{escaped}\"");
             fir_names.push((ci, name));
         }
     }
@@ -442,8 +448,8 @@ pub fn encode_wav_f32(channels: &[&[f64]], sample_rate: u32) -> Vec<u8> {
     let bits_per_sample: u16 = 32;
     let block_align = n_ch * (bits_per_sample / 8);
     let byte_rate = sample_rate * block_align as u32;
-    let data_bytes = (n_frames * block_align as usize) as u32;
-    let riff_size = 4 + (8 + 18) + (8 + 4) + (8 + data_bytes);
+    let data_bytes = u32::try_from(n_frames.saturating_mul(block_align as usize)).unwrap_or(u32::MAX);
+    let riff_size = data_bytes.saturating_add(4 + (8 + 18) + (8 + 4) + 8);
 
     let mut buf = Vec::with_capacity((riff_size + 8) as usize);
     buf.extend_from_slice(b"RIFF");
@@ -473,6 +479,7 @@ pub fn encode_wav_f32(channels: &[&[f64]], sample_rate: u32) -> Vec<u8> {
         for ch in channels {
             let v = ch.get(i).copied().unwrap_or(0.0);
             let s = if v.is_finite() { v as f32 } else { 0.0 };
+            let s = if s.is_finite() { s } else { 0.0 };
             buf.extend_from_slice(&s.to_le_bytes());
         }
     }

@@ -354,13 +354,8 @@ fn write_atomic(path: &std::path::Path, json: &str) {
     let mut tmp_os = path.as_os_str().to_os_string();
     tmp_os.push(".tmp");
     let tmp = PathBuf::from(tmp_os);
-    if std::fs::write(&tmp, json).is_ok() {
-        if std::fs::rename(&tmp, path).is_err() {
-            let _ = std::fs::write(path, json);
-            let _ = std::fs::remove_file(&tmp);
-        }
-    } else {
-        let _ = std::fs::write(path, json);
+    if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 

@@ -161,7 +161,12 @@ pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
     let is_clear_best = tied.len() == 1 && p_best[leader] >= P_CLEAR_BEST;
     let mut tied = tied;
     if !is_clear_best && tied.len() == 1 {
-        tied.push(runner);
+        let runner_score = cands[runner].score;
+        for (i, c) in cands.iter().enumerate() {
+            if i != leader && (c.score - runner_score).abs() <= 1e-9 {
+                tied.push(i);
+            }
+        }
     }
     let verdict = (0..cands.len())
         .map(|i| {
@@ -237,6 +242,7 @@ mod tests {
         let r_many = rank(&many, 1.5, 1).unwrap();
         assert!(r_many.p_best[0] < 0.95, "expected joint p_best < 0.95, got {}", r_many.p_best[0]);
         assert_eq!(r_many.verdict[0], Verdict::Tied);
+        assert!(r_many.verdict[1..].iter().all(|&v| v == Verdict::Tied), "{:?}", r_many.verdict);
     }
 
     #[test]

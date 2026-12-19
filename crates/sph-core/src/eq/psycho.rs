@@ -479,7 +479,12 @@ pub fn iso3382_bass_metrics(ir: &[f64], peak_in_ir: f64, fs: f64) -> (Option<f64
     // Estimate noise floor from last 10% of the tail (Lundeby-style truncation guard).
     let nf_start = (tail.len() * 9) / 10;
     let nf_energy = tail[nf_start..].iter().map(|v| v * v).sum::<f64>() / (tail.len() - nf_start).max(1) as f64;
-    let peak_e = tail.iter().map(|v| v * v).fold(0.0_f64, f64::max).max(1e-30);
+    let (peak_idx, peak_e) = tail
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| (i, v * v))
+        .fold((0usize, 0.0_f64), |(bi, be), (i, e)| if e > be { (i, e) } else { (bi, be) });
+    let peak_e = peak_e.max(1e-30);
     // Truncate integration where smoothed energy approaches noise floor + 6 dB (only when
     // tail end actually represents a low-level noise floor, not a short high-RT60 decay).
     let trunc = if nf_energy > peak_e * 1e-6 && nf_energy < peak_e * 0.01 {
@@ -487,7 +492,8 @@ pub fn iso3382_bass_metrics(ir: &[f64], peak_in_ir: f64, fs: f64) -> (Option<f64
         let win = (0.015 * fs) as usize;
         let mut cut = tail.len();
         if win > 4 && tail.len() > win * 2 {
-            for i in (win..tail.len()).step_by(win / 2) {
+            let start = win.max(peak_idx + win);
+            for i in (start..tail.len()).step_by(win / 2) {
                 let avg = tail[i - win..i].iter().map(|v| v * v).sum::<f64>() / win as f64;
                 if avg < thresh {
                     cut = i;

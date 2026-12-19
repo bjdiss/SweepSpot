@@ -130,7 +130,20 @@ pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
                 if moved_items.contains(&idx) || group_tools::stays_pinned(&before, &selected, None, idx) {
                     continue;
                 }
-                let (lx, ly) = item_locks(&c.axis_locks, idx);
+                let is_speaker = idx > 0;
+                let partner_selected =
+                    is_speaker && before.mirror_of(idx - 1).is_some_and(|partner| selected.contains(&(partner + 1)));
+                let eff_mirror = mirror && !partner_selected;
+                let coupled = distance_locks::coupled_move_items(&c.layout, idx, eff_mirror, locks);
+                if coupled.iter().any(|&m| group_tools::stays_pinned(&before, &selected, None, m)) {
+                    continue;
+                }
+                let (mut lx, mut ly) = (false, false);
+                for &m in &coupled {
+                    let (ml, my) = item_locks(&c.axis_locks, m);
+                    lx |= ml;
+                    ly |= my;
+                }
                 let (step_x, step_y) = (if lx { 0.0 } else { dx }, if ly { 0.0 } else { dy });
                 if step_x == 0.0 && step_y == 0.0 {
                     continue;
@@ -141,10 +154,10 @@ pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
                     c.layout.speakers.get(idx - 1).map(|sp| (sp.pos.x, sp.pos.y))
                 };
                 let Some((cur_x, cur_y)) = cur else { continue };
-                for m in distance_locks::coupled_move_items(&c.layout, idx, mirror, locks) {
+                for m in coupled {
                     moved_items.insert(m);
                 }
-                apply_item_move_with_locks(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, mirror, locks);
+                apply_item_move_with_locks(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, eff_mirror, locks);
             }
         } else {
             let Controller { layout, selection, axis_locks, .. } = c;

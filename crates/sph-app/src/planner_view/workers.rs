@@ -324,9 +324,8 @@ pub(super) fn request_acoustics(ctrl: &Rc<RefCell<Controller>>) {
                 c.ac_cancel.store(true, Ordering::Relaxed);
             }
             c.ac_pending = None;
-            return;
-        }
-        if c.ac_running {
+            (c.ui.clone(), None, false)
+        } else if c.ac_running {
             c.ac_cancel.store(true, Ordering::Relaxed);
             c.ac_pending = Some(c.layout.clone());
             (c.ui.clone(), None, true)
@@ -368,7 +367,7 @@ pub(super) fn on_acoustics_finished(
         let mut c = ctrl.borrow_mut();
         c.ac_running = false;
         let mut patch = UiPatch::empty();
-        if let Some(a) = result {
+        if let Some(a) = result.filter(|_| layout == c.layout) {
             patch.acoustics = Some(build_acoustics_patch(&layout, &a));
             c.acoustics = Some(a);
             c.acoustics_for = Some(layout);

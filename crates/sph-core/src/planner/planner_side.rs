@@ -86,10 +86,10 @@ fn side_heatmap_seat(
     let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
     let both_groups = n_mains > 0 && n_subs > 0;
     let has_speakers = n_mains > 0 || n_subs > 0;
-    let (b_re, b_im, bs_re, bs_im) =
+    let (b_re, b_im, bs_re, bs_im, eff_xo) =
         heatmap_general::build_seat_basis_spectra(layout, room, &kernel, &grid, &b_roles, n_mains, n_subs, None);
 
-    let b_band = effective_boundary_band(layout, layout.crossover_hz);
+    let b_band = effective_boundary_band(layout, eff_xo);
     let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));
     let obstacles = direct_obstacles(room, &layout.objects);

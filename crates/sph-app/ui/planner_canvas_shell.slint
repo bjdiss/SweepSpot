@@ -175,6 +175,8 @@ export component PlannerCanvasCutoutsAndBays inherits Rectangle {
                     CanvasState.pan(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
                 clicked => {
+                    CanvasState.ctx-open = false;
+                    CanvasState.dist-edit-open = false;
                     root.request-focus();
                     Planner.background-clicked();
                 }

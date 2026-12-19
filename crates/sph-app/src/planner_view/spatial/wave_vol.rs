@@ -26,7 +26,13 @@ impl Key {
         norm.keep_map_inputs(MapKind::Frequency { hz });
         // Moving the listening seat does not change the acoustic standing-wave field
         // unless subwoofer delay alignment depends on seat distance.
-        if !norm.sub_use_delay || !norm.speakers.iter().any(|s| s.is_active_sub()) {
+        let has_active_sub = norm.speakers.iter().any(|s| s.is_active_sub());
+        let seat_unused = !has_active_sub
+            || (!norm.sub_use_delay
+                && !norm.auto_align_subs
+                && !norm.auto_crossover
+                && norm.speakers.iter().filter(|s| s.is_active_sub()).all(|s| s.sub_facing.is_some()));
+        if seat_unused {
             norm.seat = Point3::new(0.0, 0.0, 0.0);
         }
         Self { layout: norm, hz_bits: hz.to_bits(), coarse }

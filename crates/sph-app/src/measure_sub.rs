@@ -377,31 +377,37 @@ pub fn wire_callbacks(ui: &AppWindow, shared: &Shared) {
         set_measure_xover_filter_mode(&ui, sh, CrossoverFilterMode::from_index(idx));
     });
     on_sh!(on_set_measure_sub_delay_live, |ui, sh, ch: i32, v: f32| {
+        let Ok(ch) = usize::try_from(ch) else { return };
         let Some(pos_id) = sh.lock().unwrap().selected else { return };
-        edit_measure_pos_sub_live(&ui, sh, pos_id, ch as usize, |t| t.delay_ms = v as f64);
+        edit_measure_pos_sub_live(&ui, sh, pos_id, ch, |t| t.delay_ms = v as f64);
     });
     on_sh!(on_set_measure_sub_delay, |ui, sh, ch: i32, v: f32| {
+        let Ok(ch) = usize::try_from(ch) else { return };
         let Some(pos_id) = sh.lock().unwrap().selected else { return };
-        edit_measure_pos_sub(&ui, sh, pos_id, ch as usize, |t| t.delay_ms = v as f64);
+        edit_measure_pos_sub(&ui, sh, pos_id, ch, |t| t.delay_ms = v as f64);
     });
     on_sh!(on_set_measure_sub_gain_live, |ui, sh, ch: i32, v: f32| {
+        let Ok(ch) = usize::try_from(ch) else { return };
         let Some(pos_id) = sh.lock().unwrap().selected else { return };
-        edit_measure_pos_sub_live(&ui, sh, pos_id, ch as usize, |t| t.gain_db = v as f64);
+        edit_measure_pos_sub_live(&ui, sh, pos_id, ch, |t| t.gain_db = v as f64);
     });
     on_sh!(on_set_measure_sub_gain, |ui, sh, ch: i32, v: f32| {
+        let Ok(ch) = usize::try_from(ch) else { return };
         let Some(pos_id) = sh.lock().unwrap().selected else { return };
-        edit_measure_pos_sub(&ui, sh, pos_id, ch as usize, |t| t.gain_db = v as f64);
+        edit_measure_pos_sub(&ui, sh, pos_id, ch, |t| t.gain_db = v as f64);
     });
     on_sh!(on_set_measure_sub_invert, |ui, sh, ch: i32, inv: bool| {
+        let Ok(ch) = usize::try_from(ch) else { return };
         let Some(pos_id) = sh.lock().unwrap().selected else { return };
-        edit_measure_pos_sub(&ui, sh, pos_id, ch as usize, |t| t.invert = inv);
+        edit_measure_pos_sub(&ui, sh, pos_id, ch, |t| t.invert = inv);
     });
     on_sh!(on_set_measure_sub_auto, |ui, sh| {
         let Some(pos_id) = sh.lock().unwrap().selected else { return };
         set_measure_pos_auto_align(&ui, sh, pos_id, true);
     });
     on_sh!(on_reset_measure_sub, |ui, sh, ch: i32| {
+        let Ok(ch) = usize::try_from(ch) else { return };
         let Some(pos_id) = sh.lock().unwrap().selected else { return };
-        edit_measure_pos_sub(&ui, sh, pos_id, ch as usize, |t| *t = SubTune::default());
+        edit_measure_pos_sub(&ui, sh, pos_id, ch, |t| *t = SubTune::default());
     });
 }

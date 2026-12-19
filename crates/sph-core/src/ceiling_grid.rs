@@ -82,6 +82,9 @@ pub fn arrange_grid(room: RoomDims, panels: &[RoomObject], opts: GridOptions) ->
         return Err(GridError::DoesNotFit);
     }
     let (w, d) = if opts.long_side_along_length { (short, long) } else { (long, short) };
+    if opts.spacing_m.is_infinite() && opts.spacing_m > 0.0 {
+        return Err(GridError::DoesNotFit);
+    }
     let gap = if opts.spacing_m.is_finite() { opts.spacing_m.max(0.0) } else { 0.0 };
     let (rows, columns) = grid_shape(panels.len(), opts.rows);
     let (step_x, step_y) = (w + gap, d + gap);

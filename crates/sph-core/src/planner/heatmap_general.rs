@@ -16,7 +16,7 @@ pub(super) fn build_seat_basis_spectra(
     n_mains: usize,
     n_subs: usize,
     seat_z: Option<f64>,
-) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, f64) {
     let n_modes = kernel.model.modes.len();
     let both_groups = n_mains > 0 && n_subs > 0;
     let f2d_count = if seat_z.is_some() { kernel.model.floor2d_count() } else { 0 };
@@ -28,7 +28,7 @@ pub(super) fn build_seat_basis_spectra(
     let mut bs_re = vec![0.0; if both_groups { n_basis * FINE_POINTS } else { 0 }];
     let mut bs_im = vec![0.0; if both_groups { n_basis * FINE_POINTS } else { 0 }];
     if n_mains == 0 && n_subs == 0 {
-        return (b_re, b_im, bs_re, bs_im);
+        return (b_re, b_im, bs_re, bs_im, layout.crossover_hz);
     }
 
     let axis = layout.mirror_axis();
@@ -107,7 +107,7 @@ pub(super) fn build_seat_basis_spectra(
             }
         }
     }
-    (b_re, b_im, bs_re, bs_im)
+    (b_re, b_im, bs_re, bs_im, eff_xo)
 }
 
 /// Parallel Seat heatmap for non-separable 2D-FEM / 3D modal rooms (L/U footprints and DoubleGable).
@@ -132,10 +132,10 @@ pub(super) fn heatmap_seat_general(
     let f2d_count = kernel.model.floor2d_count();
     let use_f2d = f2d_count > 0;
     let n_basis = if use_f2d { f2d_count } else { n_modes };
-    let (b_re, b_im, bs_re, bs_im) =
+    let (b_re, b_im, bs_re, bs_im, eff_xo) =
         build_seat_basis_spectra(layout, room, kernel, grid, &b_roles, n_mains, n_subs, Some(seat.z));
 
-    let b_band = effective_boundary_band(layout, layout.crossover_hz);
+    let b_band = effective_boundary_band(layout, eff_xo);
     let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
     let n_area = area_count(layout.area);
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));

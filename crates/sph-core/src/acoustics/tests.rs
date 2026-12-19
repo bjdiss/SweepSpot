@@ -933,3 +933,30 @@ fn tv_reflects_sound_like_hard_surface_and_custom_door_height_applies() {
     assert!((hi_box[2] - 2.35).abs() < 1e-9);
     assert!((hi_leaf[2] - 2.35).abs() < 1e-9);
 }
+
+#[test]
+fn overlapping_rugs_and_ceiling_panels_do_not_double_count_and_tv_clamps_mount_z() {
+    use crate::planner::{ObjectKind, RoomObject};
+    let mut lay = stereo(Liveliness::Bare);
+    let r = RoomObject::sized(ObjectKind::Rug, 1.0, 2.0, 2.0, 2.0);
+    let c = RoomObject::ceiling_panel(ObjectKind::Panel10, 2.0, 3.0, false);
+    lay.objects = vec![r];
+    let one_rug = Scene::new(&lay).absorption().0;
+    lay.objects = vec![r, r];
+    let two_rugs = Scene::new(&lay).absorption().0;
+    let rug_a = |p: &[(String, Bands)]| p.iter().find(|(n, _)| n == "Rug").unwrap().1[0];
+    assert!((rug_a(&one_rug) - rug_a(&two_rugs)).abs() < 1e-9, "overlapping identical rugs must union");
+
+    lay.objects = vec![c];
+    let one_ceil = Scene::new(&lay).absorption().0;
+    lay.objects = vec![c, c];
+    let two_ceil = Scene::new(&lay).absorption().0;
+    let ceil_a = |p: &[(String, Bands)]| p.iter().find(|(n, _)| n == CEILING.name).unwrap().1[0];
+    assert!((ceil_a(&one_ceil) - ceil_a(&two_ceil)).abs() < 1e-9, "overlapping identical ceiling panels must union");
+
+    let mut tv_zero = RoomObject::sized(ObjectKind::Tv, 0.0, 1.5, 0.08, 1.45);
+    tv_zero.mount_z = Some(0.0);
+    let mut tv_neg = tv_zero;
+    tv_neg.mount_z = Some(-5.0);
+    assert_eq!(object_absorption(&tv_zero), object_absorption(&tv_neg));
+}

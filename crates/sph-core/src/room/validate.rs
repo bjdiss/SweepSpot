@@ -129,7 +129,7 @@ impl RoomDims {
                     SlopeWall::Left | SlopeWall::Right => ml,
                 };
                 let b = Bay { opening: b.opening.min((along - BAY_OPENING_MARGIN_M).max(MIN_BAY_OPENING_M)), ..b };
-                fitted_bays[wall.index()] = Some(r.fit_bay(b).unwrap_or(b));
+                fitted_bays[wall.index()] = r.fit_bay(b);
             }
         }
         r = r.with_bays(fitted_bays);
@@ -140,10 +140,10 @@ impl RoomDims {
     /// the floor and the ceiling.
     pub fn clamp(&self, p: Point3, margin: f64) -> Point3 {
         let c = |v: f64, lo: f64, hi: f64| {
-            if lo <= hi {
-                v.clamp(lo, hi)
-            } else {
+            if !v.is_finite() || lo > hi {
                 0.5 * (lo + hi)
+            } else {
+                v.clamp(lo, hi)
             }
         };
         let (x, y) = if self.is_rectangular() {
@@ -155,14 +155,14 @@ impl RoomDims {
             (p.x, p.y)
         } else {
             // Project onto the eroded maximal bars and pick the nearest valid interior point.
-            let mut best = (p.x.clamp(0.0, self.width), p.y.clamp(0.0, self.length));
+            let mut best = (c(p.x, 0.0, self.width), c(p.y, 0.0, self.length));
             let mut best_d2 = f64::INFINITY;
             for [x0, y0, x1, y1] in self.maximal_rects() {
                 let mx = margin.min(0.5 * (x1 - x0));
                 let my = margin.min(0.5 * (y1 - y0));
                 let cx = c(p.x, x0 + mx, x1 - mx);
                 let cy = c(p.y, y0 + my, y1 - my);
-                let d2 = (cx - p.x).powi(2) + (cy - p.y).powi(2);
+                let d2 = if p.x.is_finite() && p.y.is_finite() { (cx - p.x).powi(2) + (cy - p.y).powi(2) } else { 0.0 };
                 if d2 < best_d2 {
                     best_d2 = d2;
                     best = (cx, cy);

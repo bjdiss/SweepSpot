@@ -1030,3 +1030,15 @@ fn planner_heatmap_timer_only_runs_when_visible() {
     assert!(!uses_planner_heatmap_for_state(1, map_layer, map_layer, 2, -1.0, &layout, kind));
     assert!(!uses_planner_heatmap_for_state(2, map_layer, map_layer, 0, -1.0, &layout, kind));
 }
+
+#[test]
+fn cache_keys_track_seat_when_active_sub_depends_on_it() {
+    let mut base = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
+    base.sub_use_delay = false;
+    base.auto_align_subs = true;
+    let mut moved = base.clone();
+    moved.seat.y += 0.4;
+    assert!(!wave_vol::same_key(&base, &moved, 50.0));
+    assert!(!horiz_map::same_key(&base, &moved, MapKind::Seat, 1.1));
+    assert!(!side_map::same_key(&base, &moved, MapKind::Seat, 2.25));
+}

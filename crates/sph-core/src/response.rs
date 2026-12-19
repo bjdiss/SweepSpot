@@ -69,11 +69,14 @@ impl Spectrum {
 
     /// Linearly interpolated power at frequency `f`.
     pub fn power_at(&self, f: f64) -> f64 {
+        if !self.df.is_finite() || self.df <= 0.0 || !f.is_finite() || self.power.is_empty() {
+            return 0.0;
+        }
         let x = (f / self.df).max(0.0);
-        let i = x.floor() as usize;
-        if i + 1 >= self.power.len() {
+        if x >= (self.power.len() - 1) as f64 {
             return *self.power.last().unwrap_or(&0.0);
         }
+        let i = x.floor() as usize;
         let t = x - i as f64;
         self.power[i] * (1.0 - t) + self.power[i + 1] * t
     }
@@ -149,5 +152,12 @@ mod tests {
         let (seg, p) = window_ir(&h, 5000.0, 48_000.0, 0.01, 0.05);
         assert_eq!(seg[p as usize], 1.0);
         assert_eq!(p, 480.0);
+    }
+
+    #[test]
+    fn power_at_handles_zero_df_and_non_finite_frequency() {
+        let s = Spectrum::from_ir(&[1.0, 0.0], 0.0, 16);
+        assert_eq!(s.power_at(100.0), 0.0);
+        assert_eq!(s.power_at(f64::NAN), 0.0);
     }
 }

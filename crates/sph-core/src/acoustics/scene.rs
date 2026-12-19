@@ -425,6 +425,9 @@ impl Scene {
     pub(super) fn shadow_delta(&self, s: V3, r: V3, wall: Option<f64>, mut by: Option<&mut Vec<usize>>) -> f64 {
         let mut total_delta = 0.0;
         for (obs_idx, ob) in self.obstacles.iter().enumerate() {
+            if ob.mat.name == OPEN_DOORWAY.name {
+                continue;
+            }
             let Some(delta) = box_detour_m(s, r, ob.lo, ob.hi) else { continue };
             total_delta += delta;
             if let Some(by) = by.as_deref_mut() {
@@ -459,27 +462,14 @@ impl Scene {
             .map(|o| o.area_box.unwrap_or((o.lo, o.hi)))
             .filter(|(lo, _)| lo[2] < 0.01)
             .collect();
-        let footprint: f64 =
-            floor_obs.iter().map(|(lo, hi)| (hi[0] - lo[0]) * (hi[1] - lo[1])).sum::<f64>().min(floor_total);
-        // Subtract any floor-standing furniture footprint sitting on top of a rug so exposed rug
-        // + footprint + bare floor conserve total floor area (matching ray tracing).
-        let rug_area: f64 = self
-            .rugs
-            .iter()
-            .map(|r| {
-                let raw = (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
-                let covered: f64 = floor_obs
-                    .iter()
-                    .map(|(lo, hi)| {
-                        let ox = (r[2].min(hi[0]) - r[0].max(lo[0])).max(0.0);
-                        let oy = (r[3].min(hi[1]) - r[1].max(lo[1])).max(0.0);
-                        ox * oy
-                    })
-                    .sum();
-                (raw - covered).max(0.0)
-            })
-            .sum::<f64>()
-            .min((floor_total - footprint).max(0.0));
+        let floor_rects: Vec<[f64; 4]> = floor_obs.iter().map(|(lo, hi)| [lo[0], lo[1], hi[0], hi[1]]).collect();
+        let footprint: f64 = rect_union_area(&floor_rects).min(floor_total);
+        // Union of rugs and floor-standing obstacles minus obstacle footprint conserves floor area
+        // without double-counting overlapping rugs or overlapping furniture on a rug.
+        let mut rug_and_obs: Vec<[f64; 4]> = Vec::with_capacity(self.rugs.len() + floor_rects.len());
+        rug_and_obs.extend(self.rugs.iter().copied());
+        rug_and_obs.extend(floor_rects.iter().copied());
+        let rug_area: f64 = (rect_union_area(&rug_and_obs) - footprint).clamp(0.0, (floor_total - footprint).max(0.0));
         let panel_area: f64 = self
             .panels
             .iter()
@@ -492,14 +482,14 @@ impl Scene {
             .sum();
         let mut ob_areas: Vec<(f64, f64)> = Vec::with_capacity(self.obstacles.len());
         let mut wall_covered_by_obs = 0.0;
-        // The ceiling that panels hung under it cover.
-        let mut ceiling_covered = 0.0;
+        // The ceiling that panels hung under it cover (unioned to avoid double-counting overlaps).
+        let mut ceiling_rects: Vec<[f64; 4]> = Vec::new();
         for ob in &self.obstacles {
             let (lo, hi) = ob.area_box.unwrap_or((ob.lo, ob.hi));
             if ob.ceiling {
-                let (exp, cov, wall_cov) = crate::treatment::ceiling_panel_areas(self.dims, lo, hi);
+                let (exp, _cov, wall_cov) = crate::treatment::ceiling_panel_areas(self.dims, lo, hi);
                 ob_areas.push((exp, wall_cov));
-                ceiling_covered += cov;
+                ceiling_rects.push([lo[0], lo[1], hi[0], hi[1]]);
                 wall_covered_by_obs += wall_cov;
                 continue;
             }
@@ -507,6 +497,9 @@ impl Scene {
             ob_areas.push((exp, cov));
             wall_covered_by_obs += cov;
         }
+        let ceiling_covered =
+            rect_union_area_with(&ceiling_rects, |x0, y0, x1, y1| self.dims.ceiling_area_over_rect(x0, y0, x1, y1))
+                .min(self.dims.ceiling_area());
         let mut surface = 0.0;
         let floor = (floor_total - footprint - rug_area).max(0.0);
         add(self.floor.name, floor, &self.floor.alpha);
@@ -584,4 +577,59 @@ impl Scene {
         }
         rt
     }
+}
+
+/// Area of the union of axis-aligned 2D rectangles `[x0, y0, x1, y1]`, m².
+fn rect_union_area(rects: &[[f64; 4]]) -> f64 {
+    rect_union_area_with(rects, |x0, y0, x1, y1| (x1 - x0) * (y1 - y0))
+}
+
+/// Area of the union of axis-aligned 2D rectangles weighted by `area_fn(x0, y0, x1, y1)` (e.g.
+/// flat projection for floors or sloped surface area for ceilings).
+fn rect_union_area_with(rects: &[[f64; 4]], area_fn: impl Fn(f64, f64, f64, f64) -> f64) -> f64 {
+    if rects.is_empty() {
+        return 0.0;
+    }
+    let mut xs: Vec<f64> = Vec::with_capacity(rects.len() * 2);
+    for r in rects {
+        if r[0].is_finite() && r[2].is_finite() && r[2] > r[0] && r[1].is_finite() && r[3].is_finite() && r[3] > r[1] {
+            xs.push(r[0]);
+            xs.push(r[2]);
+        }
+    }
+    if xs.len() < 2 {
+        return 0.0;
+    }
+    xs.sort_by(f64::total_cmp);
+    xs.dedup();
+    let mut ys: Vec<(f64, f64)> = Vec::new();
+    let mut total = 0.0;
+    for pair in xs.windows(2) {
+        let (x0, x1) = (pair[0], pair[1]);
+        if x1 <= x0 {
+            continue;
+        }
+        ys.clear();
+        for r in rects {
+            if r[0] <= x0 && r[2] >= x1 && r[1].is_finite() && r[3].is_finite() && r[3] > r[1] {
+                ys.push((r[1], r[3]));
+            }
+        }
+        if ys.is_empty() {
+            continue;
+        }
+        ys.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut cur0, mut cur1) = ys[0];
+        for &(y0, y1) in &ys[1..] {
+            if y0 <= cur1 {
+                cur1 = cur1.max(y1);
+            } else {
+                total += area_fn(x0, cur0, x1, cur1);
+                cur0 = y0;
+                cur1 = y1;
+            }
+        }
+        total += area_fn(x0, cur0, x1, cur1);
+    }
+    total
 }

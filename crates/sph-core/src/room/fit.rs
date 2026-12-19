@@ -80,7 +80,11 @@ pub fn fit_in_band(
     let hi = band.1.min(FIT_BAND.1);
     let sel: Vec<usize> = (0..bass_grid.len()).filter(|&i| bass_grid[i] >= lo && bass_grid[i] <= hi).collect();
     let grid: Vec<f64> = sel.iter().map(|&i| bass_grid[i]).collect();
-    let chans: Vec<usize> = measured.keys().copied().filter(|ch| geometry.speakers.contains_key(ch)).collect();
+    let chans: Vec<usize> = measured
+        .keys()
+        .copied()
+        .filter(|ch| geometry.speakers.contains_key(ch) && measured[ch].len() >= bass_grid.len())
+        .collect();
     if chans.is_empty() || grid.len() < 8 {
         return None;
     }

@@ -21,6 +21,9 @@ pub fn imperial() -> bool {
 
 /// Round metres to the nearest whole centimetre without producing `-0`.
 fn cm_round(m: f64) -> i64 {
+    if !m.is_finite() {
+        return 0;
+    }
     let cm = (m * 100.0).round() as i64;
     if cm == 0 {
         0
@@ -48,13 +51,16 @@ pub fn short(m: f64) -> String {
 }
 
 fn short_in(m: f64, imperial: bool) -> String {
+    if !m.is_finite() {
+        return "—".into();
+    }
     if imperial {
         let inches = m / M_PER_IN;
-        if inches.abs() < 10.0 {
-            format!("{inches:.1}″")
-        } else {
-            format!("{inches:.0}″")
+        let mut s = if inches.abs() < 10.0 { format!("{inches:.1}") } else { format!("{inches:.0}") };
+        if s == "-0.0" || s == "-0" {
+            s.remove(0);
         }
+        format!("{s}″")
     } else {
         format!("{} cm", cm_round(m))
     }
@@ -69,6 +75,9 @@ pub fn small(m: f64) -> String {
 
 /// [`small`] with the unit system given instead of taken from the setting.
 pub fn small_in(m: f64, imperial: bool) -> String {
+    if !m.is_finite() {
+        return "—".into();
+    }
     let (value, decimals) = if imperial { (m / M_PER_IN, 3) } else { (m * 100.0, 1) };
     let mut text = format!("{value:.decimals$}");
     if text.contains('.') {
@@ -86,6 +95,9 @@ pub fn small_in(m: f64, imperial: bool) -> String {
 
 /// Feet and whole inches, e.g. 2.35 → "7′ 9″" (or "9″" under a foot).
 pub fn ft_in(m: f64) -> String {
+    if !m.is_finite() {
+        return "—".into();
+    }
     let neg = m < 0.0;
     let total_in = (m.abs() / M_PER_IN).round() as i64;
     let (ft, inch) = (total_in / 12, total_in % 12);
@@ -105,6 +117,9 @@ pub fn field(m: f64) -> String {
 }
 
 fn field_in(m: f64, imperial: bool) -> String {
+    if !m.is_finite() {
+        return "0".into();
+    }
     if imperial {
         let half_in = (m.abs() / M_PER_IN * 2.0).round() as i64;
         let sign = if m < 0.0 && half_in > 0 { "-" } else { "" };
@@ -205,7 +220,10 @@ fn tokenize(t: &str) -> Option<Vec<Token>> {
                 if d.is_ascii_digit() {
                     num.push(d);
                     chars.next();
-                } else if d == '.' && !saw_dot {
+                } else if d == '.' {
+                    if saw_dot {
+                        return None;
+                    }
                     saw_dot = true;
                     num.push(d);
                     chars.next();
@@ -492,7 +510,7 @@ pub fn parse_field(text: &str, current: f64) -> Option<f64> {
 }
 
 fn parse_field_in(text: &str, current: f64, imperial: bool) -> Option<f64> {
-    if text.trim() == field_in(current, imperial) {
+    if current.is_finite() && text.trim() == field_in(current, imperial) {
         Some(current)
     } else {
         parse_in(text, imperial)
@@ -833,5 +851,14 @@ mod tests {
         assert!((parse_field_range_in("180", 4.0, 1.5, 15.0, i).unwrap() - 180.0 * M_PER_IN).abs() < 1e-9);
         // Imperial: explicit "36ft" out of range is NOT silently converted to inches
         assert_eq!(parse_field_range_in("36ft", 1.0, 0.0, 2.6, i), None);
+        // Malformed multi-dot / thousands-comma values fail in imperial too.
+        for bad in ["2..3", "1.2.3", "1,234.5"] {
+            assert_eq!(parse_in(bad, i), None, "expected None for {bad:?}");
+        }
+        // Non-finite current/display values never leak NaN/Inf.
+        assert_eq!(parse_field_in("0", f64::NAN, m), Some(0.0));
+        assert_eq!(parse_field_in("0′ 0″", f64::NAN, i), Some(0.0));
+        assert_eq!(short_in(-0.001, i), "0.0″");
+        assert_eq!(short_in(f64::NAN, i), "—");
     }
 }

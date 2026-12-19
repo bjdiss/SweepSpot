@@ -197,7 +197,8 @@ fn build_mimo_frequency_filters(
 
         let mut h_scale = 0.0_f64;
         for (s, seat_row) in h_support.iter().enumerate().take(n_seats) {
-            let w_s = input.seat_weights.get(s).copied().unwrap_or(1.0 / n_seats as f64);
+            let raw_w = input.seat_weights.get(s).copied().unwrap_or(1.0 / n_seats as f64);
+            let w_s = if raw_w.is_finite() { raw_w.max(0.0) } else { 0.0 };
             for ch_spec in seat_row.iter().take(n_ch) {
                 h_scale += w_s * ch_spec[k].norm_sqr();
             }
@@ -232,7 +233,8 @@ fn build_mimo_frequency_filters(
             for ci in 0..n_ch {
                 let mag = w_art[ci].norm();
                 if mag > max_support_lin {
-                    lambdas[ci] *= (mag / max_support_lin).powi(2) * 1.6;
+                    let ratio = (mag / max_support_lin).min(1e12);
+                    lambdas[ci] = (lambdas[ci] * ratio * ratio * 1.6).min(1e30);
                     clamped = true;
                 }
             }
@@ -243,6 +245,9 @@ fn build_mimo_frequency_filters(
         }
         // Final phase-preserving hard excursion ceiling so `art_headroom_db` is never exceeded.
         for ci in 0..n_ch {
+            if !w_art[ci].re.is_finite() || !w_art[ci].im.is_finite() {
+                w_art[ci] = Complex64::new(0.0, 0.0);
+            }
             let mag = w_art[ci].norm();
             if mag > max_support_lin && mag > 1e-18 {
                 w_art[ci] *= max_support_lin / mag;

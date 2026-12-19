@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn mount_card_formats_stand_modes_and_suggested_surface() {
-        units::set_imperial(false);
+        let _units = super::super::test_units::metric();
         let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
         let sp0 = lay.speakers[0].pos;
         lay.objects.push(RoomObject::new(ObjectKind::Desk, sp0.x, sp0.y)); // 75 cm
@@ -477,7 +477,7 @@ mod tests {
 
     #[test]
     fn stand_and_lift_text_parsers_handle_keywords_and_units() {
-        units::set_imperial(false);
+        let _units = super::super::test_units::metric();
         assert!(matches!(parse_stand_height_input("auto", 0.5, 2.0), Some(StandTextAction::Auto)));
         assert!(matches!(parse_stand_height_input("off", 0.5, 2.0), Some(StandTextAction::Disable)));
         assert!(matches!(parse_stand_height_input("0", 0.5, 2.0), Some(StandTextAction::Disable)));
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn mount_edits_respect_mirror_lock_and_shift_tower_woofers() {
-        units::set_imperial(false);
+        let _units = super::super::test_units::metric();
         let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
         lay.objects.push(RoomObject::new(ObjectKind::Desk, lay.speakers[0].pos.x, lay.speakers[0].pos.y));
         let mut c = super::super::tests::test_controller_pub(lay);

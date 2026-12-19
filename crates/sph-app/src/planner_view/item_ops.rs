@@ -462,6 +462,7 @@ pub(super) fn reset_room(ctrl: &Rc<RefCell<Controller>>) {
         c.last_bay = None;
         c.last_bays = [None; 4];
         c.sub_drag_start_layout = None;
+        c.orient_drag_start_layout = None;
         c.layout = fresh;
         c.sync_active_walls();
         did_reset = true;

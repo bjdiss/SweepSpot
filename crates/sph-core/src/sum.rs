@@ -37,10 +37,16 @@ impl Xover {
         match self {
             Xover::None => Complex64::new(1.0, 0.0),
             Xover::LowPass(fc) => {
+                if !fc.is_finite() || fc <= 0.0 || !f.is_finite() {
+                    return Complex64::new(1.0, 0.0);
+                }
                 let h = bw2(Complex64::new(0.0, f / fc));
                 h * h
             }
             Xover::HighPass(fc) => {
+                if !fc.is_finite() || fc <= 0.0 || !f.is_finite() {
+                    return Complex64::new(1.0, 0.0);
+                }
                 let s = Complex64::new(0.0, f / fc);
                 let h = bw2(s) * s * s;
                 h * h

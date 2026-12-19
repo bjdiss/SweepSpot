@@ -568,7 +568,7 @@ export component ConfirmPopup inherits Rectangle {
         key-pressed(ev) => {
             if (ev.text == Key.Escape) {
                 root.chosen(false);
-            } else if (ev.text == Key.Return) {
+            } else if (ev.text == Key.Return && !root.danger) {
                 root.chosen(true);
             }
             return accept;

@@ -1164,3 +1164,64 @@ fn analyze_ready_until_a_new_room_shape_needs_its_modes_solved() {
         assert!(analyze_ready(&layout), "{room:?}");
     }
 }
+
+#[test]
+fn early_score_uses_panel_types_eff_xo_frame_facing_and_nan_clamp() {
+    // 1. Custom reflective PanelType lowers reflection score compared to built-in absorber.
+    let mut lay = Layout::preset(living_room(), LayoutPreset::Stereo);
+    let bare = analyze(&lay);
+    let r = bare.reflections[0];
+    let mut panel = match r.wall {
+        Wall::Left => RoomObject::sized(ObjectKind::Panel10, r.x, r.y - 0.3, 0.10, 0.60),
+        Wall::Right => RoomObject::sized(ObjectKind::Panel10, r.x - 0.10, r.y - 0.3, 0.10, 0.60),
+        Wall::Front => RoomObject::sized(ObjectKind::Panel10, r.x - 0.3, r.y, 0.60, 0.10),
+        Wall::Back => RoomObject::sized(ObjectKind::Panel10, r.x - 0.3, r.y - 0.10, 0.60, 0.10),
+    };
+    let tid = lay.add_panel_type("Reflective");
+    for i in 0..crate::panel_type::PANEL_TYPE_HZ.len() {
+        lay.set_panel_type_point(tid, i, Some(0.05));
+    }
+    lay.objects.push(panel);
+    let built_in_score = analyze(&lay).scores.reflections.unwrap();
+    panel.panel_type = Some(tid);
+    lay.objects[0] = panel;
+    let typed_score = analyze(&lay).scores.reflections.unwrap();
+    assert!(typed_score < built_in_score - 0.2, "typed={typed_score}, built_in={built_in_score}");
+
+    // 2. Seat heatmap uses eff_xo (matches analyze at the cell center) when auto_crossover is enabled.
+    let mut sub_lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
+    sub_lay.auto_align_subs = false;
+    sub_lay.auto_crossover = true;
+    sub_lay.crossover_hz = 55.0;
+    let eff_xo = analyze(&sub_lay).effective_crossover_hz;
+    assert!((eff_xo - sub_lay.crossover_hz).abs() > 10.0, "expected auto_crossover to differ from 55 Hz: {eff_xo}");
+    let sm = heatmap(&sub_lay, MapKind::Seat, 3.0, &AtomicBool::new(false)).unwrap();
+    let ix =
+        ((sub_lay.seat.x / sub_lay.room.width * sm.nx as f64).floor() as isize).clamp(0, sm.nx as isize - 1) as usize;
+    let iy =
+        ((sub_lay.seat.y / sub_lay.room.length * sm.ny as f64).floor() as isize).clamp(0, sm.ny as isize - 1) as usize;
+    let cell_val = sm.values[iy * sm.nx + ix];
+    let mut at = sub_lay.clone();
+    at.auto_crossover = false;
+    at.crossover_hz = eff_xo;
+    at.seat.x = (ix as f64 + 0.5) * sub_lay.room.width / sm.nx as f64;
+    at.seat.y = (iy as f64 + 0.5) * sub_lay.room.length / sm.ny as f64;
+    assert!(
+        (cell_val - analyze(&at).scores.overall / 100.0).abs() < 1e-4,
+        "Seat heatmap ({cell_val}) must match analyze ({}) using eff_xo={eff_xo}",
+        analyze(&at).scores.overall / 100.0
+    );
+
+    // 3. Frame::layout_to handles facing = 255 without overflow and rotates Left/Right properly.
+    let mut f_lay = Layout::preset(living_room(), LayoutPreset::Stereo);
+    let mut tv = RoomObject::new(ObjectKind::Tv, 2.0, 2.0);
+    tv.facing = 255;
+    f_lay.objects.push(tv);
+    let rotated = Frame::Left.layout_to(&f_lay);
+    assert_eq!(rotated.objects[0].facing, 0);
+    assert_eq!(Frame::Right.layout_to(&f_lay).objects[0].facing, 2);
+
+    // 4. RoomDims::clamp handles NaN coordinates cleanly.
+    let p = living_room().clamp(Point3::new(f64::NAN, f64::INFINITY, f64::NEG_INFINITY), 0.05);
+    assert!(p.x.is_finite() && p.y.is_finite() && p.z.is_finite());
+}

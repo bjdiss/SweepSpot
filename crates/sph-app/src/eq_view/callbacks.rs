@@ -62,14 +62,14 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     });
 
     on_eq!(on_measured_position_changed, |ui, c, idx: i32| {
-        c.cfg.art_excluded_channels.clear();
+        let Ok(idx_u) = usize::try_from(idx) else { return };
         let shared = c.shared.clone();
         let st = shared.lock().unwrap();
         let ids = view::active_indices(&st);
-        if let Some(&pos_id) = ids.get(idx.max(0) as usize) {
-            c.measured_pos_id = Some(pos_id);
-            c.measured_select_mode = MeasuredSelectMode::Manual;
-        }
+        let Some(&pos_id) = ids.get(idx_u) else { return };
+        c.cfg.art_excluded_channels.clear();
+        c.measured_pos_id = Some(pos_id);
+        c.measured_select_mode = MeasuredSelectMode::Manual;
         c.sync_positions_and_input(&ui, &st);
         drop(st);
         c.spawn_optimize(&ui);
@@ -222,6 +222,9 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     });
 
     on_eq!(on_bass_shelf_changed, |ui, c, v: f32| {
+        if !v.is_finite() {
+            return;
+        }
         c.cfg.target.bass_shelf_db = v as f64;
         let s = ui.global::<EqStudio>();
         s.set_target_preset_index(matching_target_preset(v, s.get_tilt_db_oct()));
@@ -229,6 +232,9 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     });
 
     on_eq!(on_tilt_changed, |ui, c, v: f32| {
+        if !v.is_finite() {
+            return;
+        }
         c.cfg.target.tilt_db_per_oct = v as f64;
         let s = ui.global::<EqStudio>();
         s.set_target_preset_index(matching_target_preset(s.get_bass_shelf_db(), v));
@@ -243,7 +249,7 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     });
 
     on_eq!(on_toggle_art_channel, |ui, c, ch: i32| {
-        let ch_u = ch.max(0) as usize;
+        let Ok(ch_u) = usize::try_from(ch) else { return };
         if let Some(pos) = c.cfg.art_excluded_channels.iter().position(|&x| x == ch_u) {
             c.cfg.art_excluded_channels.remove(pos);
         } else {
@@ -319,6 +325,9 @@ fn connect_filter_table_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController
         });
     });
     on_flt!(on_nudge_filter_freq, |ui, c, id: i32, mul: f32| {
+        if !mul.is_finite() || mul <= 0.0 {
+            return;
+        }
         c.mutate_filters(&ui, |_, res| {
             find_and_edit_filter(res, id as u32, |f| {
                 let next = (f.freq_hz * mul as f64).clamp(15.0, 18_000.0);
@@ -327,6 +336,9 @@ fn connect_filter_table_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController
         });
     });
     on_flt!(on_nudge_filter_gain, |ui, c, id: i32, dg: f32| {
+        if !dg.is_finite() {
+            return;
+        }
         c.mutate_filters(&ui, |_, res| {
             find_and_edit_filter(res, id as u32, |f| {
                 f.gain_db = ((f.gain_db + dg as f64) * 10.0).round().clamp(-180.0, 120.0) / 10.0
@@ -334,6 +346,9 @@ fn connect_filter_table_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController
         });
     });
     on_flt!(on_nudge_filter_q, |ui, c, id: i32, mul: f32| {
+        if !mul.is_finite() || mul <= 0.0 {
+            return;
+        }
         c.mutate_filters(&ui, |_, res| {
             find_and_edit_filter(res, id as u32, |f| {
                 f.q = ((f.q * mul as f64).clamp(0.3, 18.0) * 100.0).round() / 100.0

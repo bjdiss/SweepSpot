@@ -56,15 +56,17 @@ pub struct Sweep {
 impl Sweep {
     /// Generate a synchronized exponential sweep.
     pub fn synchronized(spec: &SweepSpec, fs: f64) -> Self {
+        let fs = if fs.is_finite() && fs > 2.0 { fs } else { 48_000.0 };
         let nyq_cap = (0.45 * fs).max(2.0);
         let raw_f1 = if spec.f_start.is_finite() { spec.f_start } else { 10.0 };
         let f1 = raw_f1.clamp(1.0, (nyq_cap / 2.0).max(1.0));
         let raw_f2 = if spec.f_end.is_finite() { spec.f_end } else { 20_000.0 };
         let f2 = raw_f2.clamp((f1 * 2.0).min(nyq_cap), nyq_cap);
-        let dur_req = if spec.duration_s.is_finite() && spec.duration_s > 0.0 { spec.duration_s } else { 3.0 };
+        let dur_req =
+            if spec.duration_s.is_finite() && spec.duration_s > 0.0 { spec.duration_s.min(600.0) } else { 3.0 };
         let ln = (f2 / f1).ln().max(1e-6);
         let rate = (f1 * dur_req / ln).round().max(1.0) / f1;
-        let duration = rate * ln;
+        let duration = (rate * ln).min(600.0);
         let n = (duration * fs).round().max(1.0) as usize;
         let mut samples: Vec<f64> = (0..n)
             .map(|i| {

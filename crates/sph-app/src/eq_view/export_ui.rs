@@ -28,17 +28,30 @@ pub fn export_camilla(ui: &AppWindow, res: EqResult) {
         move |ui, path| {
             let path = ensure_extension(path, "yml");
             let mut fir_files: Vec<(usize, usize, String)> = Vec::new();
+            let mut created_wavs: Vec<std::path::PathBuf> = Vec::new();
             if let Some(ref mat) = res.mimo_fir {
+                if !mat.fs.is_finite() || mat.fs < 1.0 {
+                    set_export_status(&ui, 3, "FIR WAV error: invalid sample rate");
+                    return;
+                }
                 let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("sweepspot");
                 let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
                 let sr = mat.fs.round() as u32;
                 for entry in &mat.entries {
-                    let wav_name = format!("{stem}_fir_ch{}.wav", entry.to_channel);
+                    let wav_name = if entry.from_channel == entry.to_channel {
+                        format!("{stem}_fir_ch{}.wav", entry.to_channel)
+                    } else {
+                        format!("{stem}_fir_{}_to_{}.wav", entry.from_channel, entry.to_channel)
+                    };
                     let wav_path = dir.join(&wav_name);
                     if let Err(e) = export::write_wav_f32(&wav_path, &[&entry.taps], sr) {
+                        for p in &created_wavs {
+                            let _ = std::fs::remove_file(p);
+                        }
                         set_export_status(&ui, 3, format!("FIR WAV error: {e}"));
                         return;
                     }
+                    created_wavs.push(wav_path);
                     fir_files.push((entry.from_channel, entry.to_channel, wav_name));
                 }
             }
@@ -56,7 +69,12 @@ pub fn export_camilla(ui: &AppWindow, res: EqResult) {
                         ),
                     );
                 }
-                Err(e) => set_export_status(&ui, 3, format!("Export failed: {e}")),
+                Err(e) => {
+                    for p in &created_wavs {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    set_export_status(&ui, 3, format!("Export failed: {e}"));
+                }
             }
         },
     );
@@ -68,15 +86,22 @@ pub fn export_apo(ui: &AppWindow, res: EqResult) {
         |d| d.set_title("Export EqualizerAPO config").set_file_name("sweepspot_eqapo.txt").add_filter("Text", &["txt"]),
         move |ui, path| {
             let path = ensure_extension(path, "txt");
+            let mut created_wav: Option<std::path::PathBuf> = None;
             let wav_name = if let Some(ref mat) = res.mimo_fir {
+                if !mat.fs.is_finite() || mat.fs < 1.0 {
+                    set_export_status(&ui, 3, "Convolver WAV error: invalid sample rate");
+                    return;
+                }
                 let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("sweepspot");
                 let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
                 let fname = format!("{stem}_convolver.wav");
+                let wav_path = dir.join(&fname);
                 let taps: Vec<&[f64]> = mat.entries.iter().map(|e| e.taps.as_slice()).collect();
-                if let Err(e) = export::write_wav_f32(&dir.join(&fname), &taps, mat.fs.round() as u32) {
+                if let Err(e) = export::write_wav_f32(&wav_path, &taps, mat.fs.round() as u32) {
                     set_export_status(&ui, 3, format!("Convolver WAV error: {e}"));
                     return;
                 }
+                created_wav = Some(wav_path);
                 Some(fname)
             } else {
                 None
@@ -88,7 +113,12 @@ pub fn export_apo(ui: &AppWindow, res: EqResult) {
                     1,
                     format!("Exported EqualizerAPO: {}", path.file_name().unwrap_or_default().to_string_lossy()),
                 ),
-                Err(e) => set_export_status(&ui, 3, format!("Export failed: {e}")),
+                Err(e) => {
+                    if let Some(p) = &created_wav {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    set_export_status(&ui, 3, format!("Export failed: {e}"));
+                }
             }
         },
     );
@@ -237,10 +267,13 @@ fn pipe_to_cmd(program: &str, args: &[&str], text: &str) -> Result<(), String> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(text.as_bytes()).map_err(|e| format!("{program} write: {e}"))?;
-    }
+    let write_res = if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(text.as_bytes()).map_err(|e| format!("{program} write: {e}"))
+    } else {
+        Ok(())
+    };
     let status = child.wait().map_err(|e| format!("{program} wait: {e}"))?;
+    write_res?;
     if status.success() {
         Ok(())
     } else {

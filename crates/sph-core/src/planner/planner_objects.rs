@@ -628,6 +628,9 @@ impl RoomObject {
         if out.thickness.is_some() {
             out = out.with_thickness(out.thickness);
         }
+        out.facing &= 3;
+        out.mount_z =
+            if out.kind == ObjectKind::Tv { out.mount_z.filter(|z| z.is_finite()).map(|z| z.max(0.0)) } else { None };
         out
     }
 

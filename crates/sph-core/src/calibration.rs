@@ -88,10 +88,17 @@ impl Calibration {
             }
         }
         if let Some(i) = lower.find("again") {
-            let rest = &line[i + "again".len()..];
-            let rest = rest.trim_start().trim_start_matches(['=', ':']).trim_start();
-            if let Some(v) = leading_number(rest) {
-                self.analog_gain_db = Some(v);
+            let before_ok = i == 0 || matches!(lower.as_bytes()[i - 1], b' ' | b'\t' | b'*' | b',' | b'"' | b'\'');
+            let raw_key = &line[i..i + "again".len()];
+            let tail = &line[i + "again".len()..];
+            let trimmed = tail.trim_start();
+            let sep_ok = trimmed.starts_with('=') || trimmed.starts_with(':');
+            let rest = trimmed.trim_start_matches(['=', ':']).trim_start();
+            let is_gain_field = raw_key == "AGain" || rest.to_ascii_lowercase().contains("db");
+            if before_ok && sep_ok && is_gain_field {
+                if let Some(v) = leading_number(rest) {
+                    self.analog_gain_db = Some(v);
+                }
             }
         }
         if let Some(i) = lower.find("serno") {
@@ -213,5 +220,13 @@ mod tests {
     #[test]
     fn rejects_empty() {
         assert!(Calibration::parse("hello\n", "x").is_err());
+    }
+
+    #[test]
+    fn word_again_in_comment_is_not_treated_as_umik_analog_gain() {
+        let text = "* measured again 2025\n* try again: 2\n10.0 -0.5\n1000.0 0.0\n";
+        let c = Calibration::parse(text, "umm6.txt").unwrap();
+        assert_eq!(c.analog_gain_db, None);
+        assert!(!c.is_umik());
     }
 }

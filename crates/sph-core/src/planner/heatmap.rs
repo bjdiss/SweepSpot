@@ -296,7 +296,7 @@ fn build_seat_modal_spectra(
     b_roles: &[BassRole],
     n_mains: usize,
     n_subs: usize,
-) -> SeatModalSpectra {
+) -> (SeatModalSpectra, f64) {
     let both_groups = n_mains > 0 && n_subs > 0;
     let nx_count = kernel.nx_count;
     let ny_count = kernel.ny_count;
@@ -307,7 +307,7 @@ fn build_seat_modal_spectra(
     let mut bs_im = vec![0.0; if both_groups { nx_count * ny_count * FINE_POINTS } else { 0 }];
 
     if n_mains == 0 && n_subs == 0 {
-        return SeatModalSpectra { b_re, b_im, bs_re, bs_im };
+        return (SeatModalSpectra { b_re, b_im, bs_re, bs_im }, layout.crossover_hz);
     }
 
     let room = kernel.model.room;
@@ -392,7 +392,7 @@ fn build_seat_modal_spectra(
         }
     }
 
-    SeatModalSpectra { b_re, b_im, bs_re, bs_im }
+    (SeatModalSpectra { b_re, b_im, bs_re, bs_im }, eff_xo)
 }
 
 fn build_seat_cos_x(kernel: &RoomKernel, room: RoomDims, xs: &[f64], seat_z: f64, n_offs: usize) -> Vec<Vec<f64>> {
@@ -560,9 +560,9 @@ pub(super) fn heatmap_seat(
     }
 
     let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
-    let spectra = build_seat_modal_spectra(layout, &kernel, &grid, seat.z, &b_roles, n_mains, n_subs);
+    let (spectra, eff_xo) = build_seat_modal_spectra(layout, &kernel, &grid, seat.z, &b_roles, n_mains, n_subs);
 
-    let b_band = effective_boundary_band(layout, layout.crossover_hz);
+    let b_band = effective_boundary_band(layout, eff_xo);
     let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
     let n_area = area_count(layout.area);
     let n_offs = area_offs_needed(n_area);

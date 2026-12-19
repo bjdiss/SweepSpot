@@ -59,7 +59,7 @@ pub struct PeakEstimate {
 /// spaced points around a local maximum. Returns 0.0 if the curvature is not concave down.
 pub fn parabolic_offset(a: f64, b: f64, c: f64) -> f64 {
     let d = a - 2.0 * b + c;
-    if d >= -1e-300 {
+    if !d.is_finite() || d >= -1e-300 {
         0.0
     } else {
         (0.5 * (a - c) / d).clamp(-0.5, 0.5)

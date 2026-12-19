@@ -208,7 +208,8 @@ pub(crate) fn compute_boost_allowance(
         .map(|i| {
             let f = grid[i];
             let period_ms = 1000.0 / f.max(15.0);
-            let ex_ratio = gd.excess_ms.get(i).copied().unwrap_or(0.0).abs() / period_ms;
+            let raw_ex = gd.excess_ms.get(i).copied().unwrap_or(0.0);
+            let ex_ratio = if raw_ex.is_finite() { raw_ex.abs() / period_ms } else { 0.0 };
             let min_phase_guard = ((1.2 - ex_ratio) / 0.7).clamp(0.0, 1.0);
             spatial_guard[i] * min_phase_guard
         })
@@ -227,18 +228,18 @@ pub(crate) fn fit_toole_broad_shelf(
     let errs: Vec<f64> = grid
         .iter()
         .zip(meas.iter().zip(target))
-        .filter(|(&f, _)| f >= f_start && f <= 10_000.0)
+        .filter(|(&f, (m, t))| f >= f_start && f <= 10_000.0 && m.is_finite() && t.is_finite())
         .map(|(_, (m, t))| t - m)
         .collect();
     if errs.len() < 6 {
         return None;
     }
     let avg_err = errs.iter().sum::<f64>() / errs.len() as f64;
-    if avg_err.abs() < 0.7 {
+    if !avg_err.is_finite() || avg_err.abs() < 0.7 {
         return None;
     }
     let gain = avg_err.clamp(-cfg.aggression.max_cut_db().min(6.0), cfg.aggression.max_boost_db().min(4.0));
-    if gain.abs() < 0.5 {
+    if !gain.is_finite() || gain.abs() < 0.5 {
         return None;
     }
     Some(EqFilter {

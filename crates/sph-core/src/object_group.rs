@@ -175,6 +175,9 @@ pub fn shown_height_mounted(room: RoomDims, o: &RoomObject, m: Option<&Mounting>
 /// now, which its field already shows ([`shown_air_gap`]). The rule for one object, used by its
 /// own card and by a group ([`Layout::set_group_air_gap`]).
 pub fn with_air_gap(room: RoomDims, o: &RoomObject, gap_m: f64) -> Option<RoomObject> {
+    if !gap_m.is_finite() {
+        return None;
+    }
     let gap = gap_m.clamp(0.0, air_gap_limit(room, o));
     if (gap - shown_air_gap(room, o)).abs() < 1e-9 {
         return None;
@@ -188,6 +191,9 @@ pub fn with_air_gap(room: RoomDims, o: &RoomObject, gap_m: f64) -> Option<RoomOb
 /// ceiling. The rule for one object, used by its own card and by a group
 /// ([`Layout::set_group_height`]).
 pub fn with_height(room: RoomDims, o: &RoomObject, h: f64) -> Option<RoomObject> {
+    if !h.is_finite() {
+        return None;
+    }
     let (lo, hi) = height_limits(room, o)?;
     let next_h = h.clamp(lo, hi);
     if (next_h - shown_height(room, o)).abs() < 1e-9 {
@@ -202,11 +208,23 @@ pub fn height_limits(room: RoomDims, o: &RoomObject) -> Option<(f64, f64)> {
     if !has_height_field(o) {
         return None;
     }
-    let (lo, hi) = OBJECT_HEIGHT_RANGE_M;
-    let ceiling = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
-    let max_h = if o.kind == ObjectKind::Window {
+    let (base_lo, hi) = OBJECT_HEIGHT_RANGE_M;
+    let c = o.clamped(room);
+    let (x0, y0, x1, y1) = if c.is_wall_panel() {
+        let (lo3, hi3) = mounting(room, &c).solid;
+        (lo3[0], lo3[1], hi3[0], hi3[1])
+    } else {
+        (c.x, c.y, c.x + c.w, c.y + c.d)
+    };
+    let ceiling = room.min_ceiling_over_rect(x0, y0, x1, y1);
+    let lo = if matches!(c.kind, ObjectKind::Window | ObjectKind::Tv) {
+        base_lo.max(crate::planner::MIN_TV_HEIGHT_M)
+    } else {
+        base_lo
+    };
+    let max_h = if matches!(c.kind, ObjectKind::Window | ObjectKind::Door | ObjectKind::Tv) {
         ceiling - crate::openings::GLASS_CEILING_GAP_M
-    } else if o.is_wall_panel() {
+    } else if c.is_wall_panel() {
         crate::treatment::ceiling_limit(ceiling)
     } else {
         ceiling
@@ -246,6 +264,9 @@ pub fn shared_offset_held<'a>(
     dx: f64,
     dy: f64,
 ) -> (f64, f64) {
+    if !dx.is_finite() || !dy.is_finite() {
+        return (0.0, 0.0);
+    }
     let objects: Vec<(&RoomObject, (bool, bool))> = objects.into_iter().collect();
     let mut reach = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY];
     for &(o, (held_x, held_y)) in &objects {

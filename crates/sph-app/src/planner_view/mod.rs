@@ -42,7 +42,7 @@ mod workers;
 #[cfg(test)]
 mod distance_tests;
 #[cfg(test)]
-mod test_units;
+pub(crate) mod test_units;
 #[cfg(test)]
 mod tests;
 

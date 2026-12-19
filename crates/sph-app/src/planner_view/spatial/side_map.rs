@@ -28,10 +28,15 @@ impl Key {
         // the key.
         norm.keep_map_inputs(kind);
         if matches!(kind, MapKind::Seat) {
-            // Vertical Seat slice evaluates every (y, z) at x_slice, so moving seat in (y, z)
-            // within the same X plane produces an identical map.
-            norm.seat.y = 0.0;
-            norm.seat.z = 0.0;
+            let has_active_sub = norm.speakers.iter().any(|s| s.is_active_sub());
+            let sub_depends_on_seat = has_active_sub
+                && (norm.auto_align_subs
+                    || norm.auto_crossover
+                    || norm.speakers.iter().filter(|s| s.is_active_sub()).any(|s| s.sub_facing.is_none()));
+            if !sub_depends_on_seat {
+                norm.seat.y = 0.0;
+                norm.seat.z = 0.0;
+            }
         }
         Self { layout: norm, kind, x_mm: (x_slice * 1000.0).round() as i32, coarse }
     }

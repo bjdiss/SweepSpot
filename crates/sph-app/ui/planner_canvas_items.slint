@@ -301,41 +301,6 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
         }
     }
 
-    // ---- Heatmap busy shimmer badge ----
-    if Planner.heatmap-busy: Rectangle {
-        x: parent.width - self.width - 8px;
-        y: 8px;
-        width: busy-row.preferred-width;
-        height: 24px;
-        border-radius: 12px;
-        background: Theme.card.with-alpha(0.92);
-        border-width: 1px;
-        border-color: Theme.line-strong;
-        drop-shadow-blur: 8px;
-        drop-shadow-color: #00000028;
-
-        busy-row := HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 10px;
-            spacing: 6px;
-
-            VerticalLayout {
-                alignment: center;
-                PlannerSpinner {
-                    size: 12px;
-                    tint: Theme.accent;
-                }
-            }
-
-            Text {
-                text: "Updating map…";
-                font-size: 10.5px;
-                font-weight: 600;
-                color: Theme.text;
-                vertical-alignment: center;
-}
-        }
-    }
 }
 
 // The marquee box and the name of the item under the pointer: placed after the ceiling panels'

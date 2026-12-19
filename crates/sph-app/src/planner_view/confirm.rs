@@ -100,7 +100,7 @@ pub(super) fn reset_warning(current: &Layout, fresh: &Layout) -> Option<String> 
 /// What importing `imported` from `file_name` replaces, or `None` when the current room is the
 /// default one or already the same (then Import acts at once).
 pub(super) fn import_warning(current: &Layout, imported: &Layout, file_name: &str) -> Option<String> {
-    if current == imported {
+    if current == &(Layout { rating_limits: current.rating_limits, ..imported.clone() }) {
         return None;
     }
     reset_warning(current, &fresh_layout(current))?;
@@ -192,6 +192,8 @@ fn apply_import(ctrl: &Rc<RefCell<Controller>>, imported: Layout, tip: PlannerTi
     commit_edit(ctrl, Some(tip), move |c| {
         c.selection.clear();
         c.axis_locks.clear();
+        c.last_bay = None;
+        c.last_bays = [None; 4];
         c.sub_drag_start_layout = None;
         c.orient_drag_start_layout = None;
         let rating_limits = c.layout.rating_limits;

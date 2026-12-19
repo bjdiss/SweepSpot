@@ -102,7 +102,7 @@ impl Layout {
                 let target = spots[k];
                 let candidates = vec![target, out.spot_for_new(want[k])];
                 let mut sp = PlannedSpeaker::new(want[k], out.pick_clear_spot(candidates, target.z));
-                sp.pos = clamp_speaker_pos(out.room, out.seat, out.mirror_axis(), &sp, 0.0);
+                sp.pos = clamp_speaker_pos(out.room, out.seat, axis, &sp, 0.0);
                 out.speakers.push(sp);
             }
         }

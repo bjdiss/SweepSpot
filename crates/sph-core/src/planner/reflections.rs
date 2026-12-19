@@ -504,7 +504,19 @@ pub(super) fn compute_reflections(
             // the bounce off the panel's front face).
             let on_this_wall = |k: usize| {
                 backing_of(k).is_some_and(|(on, at)| {
-                    on == wall && axis_coord.is_none_or(|c| (at - c).abs() <= crate::treatment::WALL_FLUSH_M)
+                    if on != wall {
+                        return false;
+                    }
+                    match axis_coord {
+                        Some(c) => (at - c).abs() <= crate::treatment::WALL_FLUSH_M,
+                        None => {
+                            let (lo, hi) = match wall {
+                                Wall::Left | Wall::Right => (seg.x0.min(seg.x1), seg.x0.max(seg.x1)),
+                                Wall::Front | Wall::Back => (seg.y0.min(seg.y1), seg.y0.max(seg.y1)),
+                            };
+                            at >= lo - crate::treatment::WALL_FLUSH_M && at <= hi + crate::treatment::WALL_FLUSH_M
+                        }
+                    }
                 })
             };
             let mounted_here = |k: usize| {
