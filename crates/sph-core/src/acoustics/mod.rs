@@ -102,6 +102,27 @@ pub const CEILING: Material =
     Material { name: "Ceiling", alpha: [0.12, 0.08, 0.05, 0.04, 0.05, 0.06], scattering: 0.05 };
 /// A pile rug on a hard floor (the floor's own low-frequency absorption included).
 pub const RUG: Material = Material { name: "Rug", alpha: [0.10, 0.15, 0.30, 0.45, 0.60, 0.65], scattering: 0.10 };
+/// The first band of the mids and treble: 500 Hz.
+const MID_TREBLE_FROM: usize = 2;
+
+/// Mean absorption over the bands from 500 Hz up (the mids and treble).
+const fn mid_treble_mean(alpha: Bands) -> f64 {
+    let (mut sum, mut i) = (0.0, MID_TREBLE_FROM);
+    while i < NB {
+        sum += alpha[i];
+        i += 1;
+    }
+    sum / (NB - MID_TREBLE_FROM) as f64
+}
+
+/// Whether a surface that absorbs `alpha` treats a first reflection off it: over the mids and
+/// treble (500 Hz to 4 kHz) it absorbs on average at least as much as a rug ([`RUG`]). One rule
+/// for a floor covering under a floor reflection and for a panel that takes a wall or ceiling
+/// reflection, decided from the values the simulation uses for the reflection.
+pub const fn treats_reflection(alpha: Bands) -> bool {
+    mid_treble_mean(alpha) >= mid_treble_mean(RUG.alpha)
+}
+
 /// A closed door: "Solid wooden door" (`wooden_door`) in the pyroomacoustics materials database,
 /// pyroomacoustics.readthedocs.io (stable), Materials Database, Wood.
 pub const DOOR: Material = Material { name: "Door", alpha: [0.14, 0.10, 0.06, 0.08, 0.10, 0.10], scattering: 0.05 };

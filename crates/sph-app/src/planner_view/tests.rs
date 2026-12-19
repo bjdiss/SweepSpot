@@ -1603,6 +1603,102 @@ fn a_wall_panel_can_stand_off_its_wall_by_an_air_gap() {
     assert!(near(gap(&c), limit));
 }
 
+/// One step of a drag of item `idx` on the plan, as the canvas does it: the pointer asks for the
+/// item to be drawn with its centre at `(x, y)`, the whole of it inside the room; returns where
+/// it is then drawn.
+fn drag_drawn_to(lay: &mut Layout, idx: usize, x: f32, y: f32) -> (f32, f32) {
+    let it = build_items(lay, None)[idx].clone();
+    let (room_w, room_l) = (lay.room.width as f32, lay.room.length as f32);
+    let x = x.clamp(it.width / 2.0, (room_w - it.width / 2.0).max(it.width / 2.0));
+    let y = y.clamp(it.depth / 2.0, (room_l - it.depth / 2.0).max(it.depth / 2.0));
+    let (px, py) = drag_place_for_drawn(lay, idx, x as f64, y as f64);
+    apply_item_move(lay, idx, px as f32 as f64, py as f32 as f64, false);
+    let it = build_items(lay, None)[idx].clone();
+    (it.x + it.gap_x, it.y + it.gap_y)
+}
+
+#[test]
+fn a_panel_with_an_air_gap_stays_under_the_pointer_while_it_is_dragged() {
+    const IN: f32 = 0.0254;
+    let run = |gap: f32, step: f32| {
+        let mut lay = sample_layout();
+        let room = lay.room;
+        let (w, l) = (room.width as f32, room.length as f32);
+        let (t, len) = (0.10_f32, 0.60_f32);
+        for wall in [Wall::Left, Wall::Right, Wall::Front, Wall::Back] {
+            // The centre of a panel standing `off` in front of the wall.
+            let centre = |off: f32, along: f32| match wall {
+                Wall::Left => (off + t / 2.0, along),
+                Wall::Right => (w - off - t / 2.0, along),
+                Wall::Front => (along, off + t / 2.0),
+                Wall::Back => (along, l - off - t / 2.0),
+            };
+            let side = matches!(wall, Wall::Left | Wall::Right);
+            let (cx, cy) = centre(0.0, 2.0);
+            let (pw, pd) = if side { (t, len) } else { (len, t) };
+            let panel = RoomObject::sized(
+                ObjectKind::Panel10,
+                (cx - pw / 2.0) as f64,
+                (cy - pd / 2.0) as f64,
+                pw as f64,
+                pd as f64,
+            );
+            lay.objects = vec![RoomObject { air_gap: Some(gap as f64), ..panel }];
+            let idx = object_item(&lay, 0);
+            let backing = |lay: &Layout| sph_core::mounting::backing_wall(room, &lay.objects[0]);
+            let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 2e-6 && (a.1 - b.1).abs() < 2e-6;
+            let dist = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
+            assert_eq!(backing(&lay), Some(wall));
+
+            // Pressed where it is drawn, the gap off the wall, and slid along the wall: it is
+            // drawn under the pointer, and stays mounted with its footprint on the wall.
+            for along in [2.0, 2.4, 1.1, 3.0] {
+                let at = drag_drawn_to(&mut lay, idx, centre(gap, along).0, centre(gap, along).1);
+                assert!(close(at, centre(gap, along)), "{wall:?} {along}: {at:?}");
+                assert_eq!(backing(&lay), Some(wall));
+                let foot = lay.objects[0].centre();
+                assert!(close((foot.0 as f32, foot.1 as f32), centre(0.0, along)), "{wall:?} {along}: {foot:?}");
+            }
+            // Pulled 5 cm further into the room it follows the pointer and stands free there.
+            let at = drag_drawn_to(&mut lay, idx, centre(gap + 0.05, 3.0).0, centre(gap + 0.05, 3.0).1);
+            assert!(close(at, centre(gap + 0.05, 3.0)), "{wall:?}: {at:?}");
+            assert_eq!(backing(&lay), None);
+            let foot = lay.objects[0].centre();
+            assert!(close((foot.0 as f32, foot.1 as f32), at), "{wall:?}: {foot:?}");
+
+            // Out into the room and back against the wall in small steps: it is drawn under the
+            // pointer all the way to where it is the gap off the wall, stays there while the
+            // pointer goes on to the wall, and never moves further than the pointer does.
+            let steps = (0.5 / step) as usize;
+            let offs = (0..=steps).map(|i| i as f32 * step);
+            let mut last = drag_drawn_to(&mut lay, idx, centre(0.0, 3.0).0, centre(0.0, 3.0).1);
+            assert!(close(last, centre(gap, 3.0)), "{wall:?}: {last:?}");
+            for off in offs.clone().chain(offs.rev()) {
+                let at = drag_drawn_to(&mut lay, idx, centre(off, 3.0).0, centre(off, 3.0).1);
+                assert!(close(at, centre(off.max(gap), 3.0)), "{wall:?} {off}: {at:?}");
+                assert!(dist(at, last) <= step + 2e-6, "{wall:?} {off}: from {last:?} to {at:?}");
+                last = at;
+            }
+            assert_eq!(backing(&lay), Some(wall));
+            let foot = lay.objects[0].centre();
+            assert!(close((foot.0 as f32, foot.1 as f32), centre(0.0, 3.0)), "{wall:?}: {foot:?}");
+        }
+        // The seat, a speaker, and a panel without a gap go where the pointer asks.
+        lay.objects[0].air_gap = None;
+        for idx in [0, 1, object_item(&lay, 0)] {
+            assert_eq!(drag_place_for_drawn(&lay, idx, 1.3, 0.07), (1.3, 0.07));
+        }
+        assert_eq!(drag_place_for_drawn(&lay, item_count(&lay), 1.3, 0.07), (1.3, 0.07));
+    };
+    {
+        let _units = test_units::metric();
+        run(0.10, 0.002);
+    }
+    // A gap of 3 inches, the pointer moving an eighth of an inch at a time.
+    let _units = test_units::imperial();
+    run(3.0 * IN, IN / 8.0);
+}
+
 #[test]
 fn files_saved_without_an_air_gap_load_and_save_unchanged() {
     // What a version without the air gap wrote: no such text anywhere in it.

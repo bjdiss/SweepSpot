@@ -668,3 +668,130 @@ fn values_worked_out_from_a_mounting_at_hand_are_those_worked_out_from_the_objec
         assert_eq!(crate::treatment::covers_ceiling_reflection(room(), &objects, x, y), over, "{x} {y}");
     }
 }
+
+/// A 10 cm panel 60 cm wide on `wall` of `room`, its back `off` from the wall and its low end
+/// `along` along it, with the air gap `gap`.
+fn panel_on(room: RoomDims, wall: Wall, off: f64, along: f64, gap: f64) -> RoomObject {
+    let (t, len) = (0.10, 0.60);
+    let o = match wall {
+        Wall::Left => RoomObject::sized(ObjectKind::Panel10, off, along, t, len),
+        Wall::Right => RoomObject::sized(ObjectKind::Panel10, room.width - t - off, along, t, len),
+        Wall::Front => RoomObject::sized(ObjectKind::Panel10, along, off, len, t),
+        Wall::Back => RoomObject::sized(ObjectKind::Panel10, along, room.length - t - off, len, t),
+    };
+    RoomObject { air_gap: Some(gap), ..o }
+}
+
+/// Where the panel `o` stands on the plan: the corner of its footprint moved by its air gap.
+fn stands_at(room: RoomDims, o: &RoomObject) -> (f64, f64) {
+    let m = mounting(room, o);
+    (o.x + m.panel.0[0] - m.flush.0[0], o.y + m.panel.0[1] - m.flush.0[1])
+}
+
+/// The panel `o` after a drag that asks for it to stand with its corner where the panel `to`
+/// has its footprint.
+fn dragged_to(room: RoomDims, o: &RoomObject, to: &RoomObject) -> RoomObject {
+    let (x, y) = footprint_for_panel_at(room, o, to.x, to.y);
+    RoomObject { x, y, ..*o }.clamped(room)
+}
+
+#[test]
+fn a_dragged_panel_with_an_air_gap_stands_where_it_is_held_on_and_off_its_wall() {
+    const IN: f64 = 0.0254;
+    let metric = (room(), 0.10, 0.001);
+    // A room of 15 by 20 by 8 feet, a gap of 3 inches, moved a sixteenth of an inch at a time.
+    let imperial = (RoomDims::new(15.0 * 12.0 * IN, 20.0 * 12.0 * IN, 8.0 * 12.0 * IN), 3.0 * IN, IN / 16.0);
+    for (room, gap, step) in [metric, imperial] {
+        for wall in [Wall::Left, Wall::Right, Wall::Front, Wall::Back] {
+            let across = |o: &RoomObject| match wall {
+                Wall::Left => o.x,
+                Wall::Right => room.width - o.x - o.w,
+                Wall::Front => o.y,
+                Wall::Back => room.length - o.y - o.d,
+            };
+            // How far the back of the panel as it stands is from the wall.
+            let stands_off = |o: &RoomObject| {
+                let (x, y) = stands_at(room, o);
+                across(&RoomObject { x, y, ..*o })
+            };
+            let label = |off: f64| format!("{wall:?}, gap {gap}, {off} from the wall");
+            let mounted = panel_on(room, wall, 0.0, 2.0, gap);
+            assert_eq!(mounting(room, &mounted).backing, Some(wall));
+            assert!(near(stands_off(&mounted), gap), "{}", label(0.0));
+
+            // Along the wall: the footprint stays flush on the wall and goes along with the
+            // pointer, and the panel stays the gap off the wall.
+            for along in [0.5, 1.25, 2.0, 3.1] {
+                let o = dragged_to(room, &mounted, &panel_on(room, wall, gap, along, gap));
+                assert_eq!(mounting(room, &o).backing, Some(wall), "{}", label(gap));
+                assert!(across(&o).abs() < 1e-9 && near(stands_off(&o), gap), "{}", label(gap));
+                let want = panel_on(room, wall, 0.0, along, gap);
+                assert!(near(o.x, want.x) && near(o.y, want.y), "{o:?}");
+            }
+
+            // Off the wall and back on, a step at a time: beyond the gap the panel stands where
+            // it is asked for; nearer than the gap it stays the gap off the wall, mounted flush.
+            // From step to step it never moves further than the pointer did.
+            let steps = (0.60 / step) as usize;
+            let out = (0..=steps).map(|i| i as f64 * step);
+            let back = (0..=steps).rev().map(|i| i as f64 * step);
+            let mut o = mounted;
+            let mut last = stands_off(&o);
+            let mut was_free = false;
+            for off in out.chain(back) {
+                o = dragged_to(room, &o, &panel_on(room, wall, off, 2.0, gap));
+                let now = stands_off(&o);
+                assert!(near(now, off.max(gap)), "{}: stands {now}", label(off));
+                assert!((now - last).abs() <= step + 1e-9, "{}: moved from {last} to {now}", label(off));
+                last = now;
+                let m = mounting(room, &o);
+                if off <= gap + 1e-9 {
+                    assert!(m.backing == Some(wall) && near(m.gap, gap), "{}", label(off));
+                    assert!(across(&o).abs() < 1e-9, "{}: footprint {}", label(off), across(&o));
+                } else if off > gap + 0.035 + 1e-9 {
+                    assert!(m.backing.is_none() && near(across(&o), off), "{}", label(off));
+                    was_free = true;
+                } else if off < gap + 0.035 - 1e-9 {
+                    // Up to 3.5 cm further out it is still on the wall, its footprint that much
+                    // off it.
+                    assert!(m.backing == Some(wall) && near(across(&o), off - gap), "{}", label(off));
+                }
+                // Along the wall it has not moved.
+                let want = panel_on(room, wall, 0.0, 2.0, gap);
+                assert!(near(if matches!(wall, Wall::Left | Wall::Right) { o.y - want.y } else { o.x - want.x }, 0.0));
+            }
+            assert!(was_free && mounting(room, &o).backing == Some(wall) && across(&o).abs() < 1e-9);
+        }
+    }
+}
+
+#[test]
+fn only_a_wall_panel_with_an_air_gap_is_stored_away_from_where_it_stands() {
+    let room = room();
+    // No gap, a gap of nothing, end-on to the wall, under the ceiling, furniture: as asked for.
+    let end_on = RoomObject { air_gap: Some(0.10), ..RoomObject::sized(ObjectKind::Panel10, 0.05, 2.0, 0.60, 0.10) };
+    let hung = RoomObject { air_gap: Some(0.10), ..RoomObject::ceiling_panel(ObjectKind::Panel10, 0.4, 2.0, true) };
+    let sofa = RoomObject::new(ObjectKind::Sofa, 1.0, 2.0);
+    for o in [left_wall_panel(None), left_wall_panel(Some(0.0)), left_wall_panel(Some(f64::NAN)), end_on, hung, sofa] {
+        for (x, y) in [(0.0, 2.0), (0.02, 2.0), (0.05, 1.0), (0.12, 3.0), (2.0, 2.0)] {
+            assert_eq!(footprint_for_panel_at(room, &o, x, y), (x, y), "{o:?}");
+        }
+    }
+    // A place that is not a number is passed on as it is.
+    let (x, y) = footprint_for_panel_at(room, &left_wall_panel(Some(0.10)), f64::NAN, 2.0);
+    assert!(x.is_nan() && y == 2.0);
+    // In a corner a panel is on the wall its broad face is along, not the one its end touches.
+    let o = left_wall_panel(Some(0.10));
+    let (x, y) = footprint_for_panel_at(room, &o, 0.10, 0.0);
+    assert!(near(x, 0.0) && near(y, 0.0), "{x} {y}");
+    // Where the room has no space for the whole gap, the panel stands as far out as it can, and
+    // is on the wall it is asked for nearest to where it then stands.
+    let narrow = RoomDims::new(0.38, 6.0, 2.6);
+    let wide_gap = left_wall_panel(Some(0.30));
+    let limit = air_gap_limit(narrow, &wide_gap);
+    assert!(limit > 0.25 && limit < 0.29, "{limit}");
+    for x in [0.20, 0.25, limit] {
+        let (fx, fy) = footprint_for_panel_at(narrow, &wide_gap, x, 2.0);
+        assert!(near(fx, 0.0) && near(fy, 2.0), "{x}: {fx} {fy}");
+    }
+}

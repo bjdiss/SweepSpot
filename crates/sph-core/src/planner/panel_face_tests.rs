@@ -11,7 +11,7 @@ fn room() -> RoomDims {
 }
 
 /// A bare stereo room.
-fn stereo() -> Layout {
+pub(super) fn stereo() -> Layout {
     let mut lay = Layout::preset(room(), LayoutPreset::Stereo);
     lay.rt60_s = Liveliness::Bare.rt60_s();
     lay.objects.clear();
@@ -31,7 +31,7 @@ fn stereo_facing_left() -> Layout {
 }
 
 /// A 10 cm wall panel, 60 cm wide, flush on the wall of `r` with its middle at the bounce.
-fn panel_at(r: &Reflection) -> RoomObject {
+pub(super) fn panel_at(r: &Reflection) -> RoomObject {
     let (thick, span) = (0.10, 0.60);
     let (x, y, w, d) = match r.wall {
         Wall::Left => (r.x, r.y - 0.5 * span, thick, span),
@@ -43,13 +43,13 @@ fn panel_at(r: &Reflection) -> RoomObject {
 }
 
 /// What the 3D simulation lists as the first reflections of speaker `idx`.
-fn simulated(lay: &Layout, idx: usize) -> Vec<EarlyReflection> {
+pub(super) fn simulated(lay: &Layout, idx: usize) -> Vec<EarlyReflection> {
     let a = simulate(lay, &SimOptions { rays: 64, seed: 1 }, &AtomicBool::new(false)).unwrap();
     a.speakers.iter().find(|s| s.speaker == idx).unwrap().reflections.clone()
 }
 
 /// The simulated reflection off object `k` nearest the point `p`.
-fn off_object(list: &[EarlyReflection], k: usize, p: Point3) -> EarlyReflection {
+pub(super) fn off_object(list: &[EarlyReflection], k: usize, p: Point3) -> EarlyReflection {
     list.iter()
         .filter(|e| matches!(e.surface, Surface::Object { index, .. } if index == k))
         .min_by(|a, b| a.point.dist(&p).total_cmp(&b.point.dist(&p)))
@@ -177,7 +177,7 @@ fn a_panel_that_is_switched_off_or_stands_free_changes_no_reflection() {
 }
 
 /// A 10 cm ceiling panel over every ceiling bounce of `bare`, each with the air gap `gap`.
-fn with_ceiling_panels(bare: &Layout, gap: Option<f64>) -> Layout {
+pub(super) fn with_ceiling_panels(bare: &Layout, gap: Option<f64>) -> Layout {
     let mut lay = bare.clone();
     lay.objects = analyze(bare)
         .ceiling_reflections
@@ -233,7 +233,7 @@ fn a_covered_ceiling_bounce_with_no_bounce_on_the_underside_stays_on_the_ceiling
     lay.objects = vec![p];
     let c = analyze(&lay).ceiling_reflections[0];
     assert!(c.treated && c.panel.is_none());
-    assert_eq!(CeilingReflection { treated: false, ..c }, was);
+    assert_eq!(CeilingReflection { covered: false, treated: false, ..c }, was);
     // A click on its marker takes that panel away.
     assert_eq!(lay.toggle_ceiling_panel(&c), CeilingToggle::Removed(0));
     assert!(lay.objects.is_empty());
@@ -256,7 +256,7 @@ fn a_ceiling_panel_in_a_leg_with_no_bounce_on_its_underside_takes_the_reflection
     // As on a wall, the panel takes the reflection: the marker stays on the ceiling, treated.
     let c = analyze(&lay).ceiling_reflections[0];
     assert!(c.treated && c.panel.is_none() && c.through == Some(0), "{c:?}");
-    assert_eq!(CeilingReflection { treated: false, through: None, ..c }, was);
+    assert_eq!(CeilingReflection { covered: false, treated: false, through: None, ..c }, was);
     // The simulation has no ceiling reflection of that speaker at all.
     assert!(!simulated(&lay, c.speaker).iter().any(|e| e.surface == Surface::Ceiling));
     // The other speaker's reflection is as it was: the panel is not in its path.

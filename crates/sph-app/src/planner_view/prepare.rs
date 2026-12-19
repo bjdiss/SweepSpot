@@ -184,6 +184,7 @@ pub(super) fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<Plan
                 .into(),
                 color: col,
                 treated: r.level_db[4] < -6.0,
+                covered: false,
                 on_rug: false,
                 neighbour: -1.0,
             });

@@ -400,7 +400,9 @@ fn tip_reflections_and_room(
 ) {
     let early: Vec<&Reflection> = reflections.iter().filter(|r| r.delay_ms <= EARLY_REFLECTION_MS).collect();
     let strong = |r: &Reflection| r.level_db > EARLY_REFLECTION_DB;
-    if let Some(r) = early.iter().filter(|r| strong(r) && !r.treated).max_by(|a, b| a.level_db.total_cmp(&b.level_db)) {
+    // A reflection a panel already covers gets no second panel, also when that panel absorbs
+    // too little to treat it.
+    if let Some(r) = early.iter().filter(|r| strong(r) && !r.covered).max_by(|a, b| a.level_db.total_cmp(&b.level_db)) {
         let rel_phrase = if r.level_db <= -0.5 {
             format!("{:.0} dB below the direct sound", -r.level_db)
         } else if r.level_db >= 0.5 {
@@ -473,7 +475,7 @@ fn tip_reflections_and_room(
     // of another.
     let bare = ceiling_reflections
         .iter()
-        .filter(|c| !c.treated && c.delay_ms <= EARLY_REFLECTION_MS && is_front_main(layout.speakers[c.speaker].role))
+        .filter(|c| !c.covered && c.delay_ms <= EARLY_REFLECTION_MS && is_front_main(layout.speakers[c.speaker].role))
         .min_by(|a, b| a.delay_ms.total_cmp(&b.delay_ms));
     if let Some(c) = bare {
         items.push((

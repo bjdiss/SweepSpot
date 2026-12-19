@@ -490,7 +490,15 @@ impl Layout {
             let room = safe_room(self.room);
             let seat = room.clamp(self.seat, 0.05);
             let obstacles = direct_obstacles(room, &self.objects);
-            let refls = compute_reflections(room, seat, &self.speakers, &self.panels, &self.objects, &obstacles);
+            let refls = compute_reflections(
+                room,
+                seat,
+                &self.speakers,
+                &self.panels,
+                &self.objects,
+                &self.panel_types,
+                &obstacles,
+            );
             let (seats, n_seats) = layout_points(room, self);
             return crate::treatment::new_treatment_object(
                 room,

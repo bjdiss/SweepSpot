@@ -538,16 +538,20 @@ fn dragging_a_selected_ceiling_panel_moves_the_selection_with_it() {
     move_dragged(&mut c, dragged, px + 0.30, py);
     assert!((centre(&c.layout, dragged).0 - px - 0.30).abs() < 1e-9);
     assert_eq!(centre(&c.layout, first), centre(&start, first));
-    // So does a floor object dragged while the seat is among the selected items.
+    // A floor object dragged while the panels and the seat are selected takes them all along.
     c.layout = start.clone();
     select_ceiling_panels(&mut c);
     let sofa = object_item(&c.layout, 0);
     c.selection.toggle_item(sofa);
     c.selection.toggle_item(0);
     let (sx, sy) = centre(&c.layout, sofa);
-    move_dragged(&mut c, sofa, sx - 0.4, sy);
-    assert!((centre(&c.layout, sofa).0 - sx + 0.4).abs() < 1e-9);
-    assert_eq!(c.layout.objects[2..], start.objects[2..]);
+    move_dragged(&mut c, sofa, sx - 0.2, sy);
+    assert!((centre(&c.layout, sofa).0 - sx + 0.2).abs() < 1e-9);
+    assert!((c.layout.seat.x - start.seat.x + 0.2).abs() < 1e-9);
+    for i in first..first + 10 {
+        let (a, b) = (centre(&start, i), centre(&c.layout, i));
+        assert!((b.0 - a.0 + 0.2).abs() < 1e-9 && (b.1 - a.1).abs() < 1e-9, "{i}: {a:?} {b:?}");
+    }
 }
 
 /// The room of [`plan_timings_with_many_ceiling_panels`]: a 5.2 m × 7.4 m 5.1 room with a sofa,

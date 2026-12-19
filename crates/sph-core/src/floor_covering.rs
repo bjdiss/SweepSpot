@@ -5,7 +5,7 @@
 //! absorption list and the floor's first reflection follow. The bass model does not use it. A
 //! [`crate::planner::ObjectKind::Rug`] still lies on top of the covering.
 
-use crate::acoustics::{Bands, Material, FLOOR, NB, RUG};
+use crate::acoustics::{treats_reflection, Bands, Material, FLOOR, NB, RUG};
 use crate::planner::Layout;
 use serde::{Deserialize, Serialize};
 
@@ -117,26 +117,14 @@ impl FloorCovering {
 
     /// Whether the covering treats a floor first reflection the way a rug under it does: over
     /// the mids and treble (500 Hz to 4 kHz) it absorbs on average at least as much as a rug
-    /// ([`RUG`]). Decided from the values the simulation uses for the reflection, so the two
-    /// agree. Of the coverings here only carpet on underlay does: thin carpet and carpet with
-    /// no underlay absorb about half as much as a rug there.
+    /// ([`RUG`]), the rule a panel that takes a wall or ceiling reflection follows too
+    /// ([`treats_reflection`]). Decided from the values the simulation uses for the reflection,
+    /// so the two agree. Of the coverings here only carpet on underlay does: thin carpet and
+    /// carpet with no underlay absorb about half as much as a rug there.
     pub const fn treats_floor_reflection(self) -> bool {
-        mid_treble_mean(self.material().alpha) >= mid_treble_mean(RUG.alpha)
+        treats_reflection(self.material().alpha)
     }
 }
-
-/// Mean absorption over the bands from 500 Hz up (the mids and treble).
-const fn mid_treble_mean(alpha: Bands) -> f64 {
-    let (mut sum, mut i) = (0.0, MID_TREBLE_FROM);
-    while i < NB {
-        sum += alpha[i];
-        i += 1;
-    }
-    sum / (NB - MID_TREBLE_FROM) as f64
-}
-
-/// The first band of the mids and treble: 500 Hz.
-const MID_TREBLE_FROM: usize = 2;
 
 impl Layout {
     /// Change what covers the floor. Returns whether that changed anything.

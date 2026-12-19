@@ -5,16 +5,17 @@ use crate::channels::Role;
 use crate::room::{Point3, RoomDims};
 use crate::score::{angle_quality, ramp, weighted};
 
-/// Level of a first reflection relative to the direct sound (see [`Reflection::level_db`]).
+/// Level of a first reflection off a surface of the material `mat` relative to the direct sound
+/// (see [`Reflection::level_db`]).
 pub(super) fn reflection_level_db(
     s: Point3,
     axis: (f64, f64, f64),
     seat: Point3,
     bounce: Point3,
     path_m: f64,
-    treated: bool,
+    mat: &crate::acoustics::Material,
 ) -> f64 {
-    use crate::acoustics::{AIR_M, BANDS_HZ, PANELS, WALLS};
+    use crate::acoustics::{AIR_M, BANDS_HZ};
     let to_seat = (seat.x - s.x, seat.y - s.y, seat.z - s.z);
     let out = (bounce.x - s.x, bounce.y - s.y, bounce.z - s.z);
     let angle = |v: (f64, f64, f64)| {
@@ -27,7 +28,6 @@ pub(super) fn reflection_level_db(
     };
     let theta_direct = angle(to_seat);
     let theta_bounce = angle(out);
-    let mat = if treated { &PANELS } else { &WALLS };
     let direct = s.dist(&seat).max(0.05);
     let path = path_m.max(direct);
     let extra = (path - direct).max(0.0);
@@ -41,6 +41,23 @@ pub(super) fn reflection_level_db(
             20.0 * (direct / path * dir).log10() + 10.0 * (spec_refl * air).log10()
         })
         .fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// The material a first reflection meets at the treatment piece `o` that takes it, as the 3D
+/// simulation has it ([`crate::acoustics::Scene`]): that of its panel type, or of a ceiling
+/// panel's own thickness, with the air gap it has in `room` ([`crate::mounting::material_gap`]).
+/// A built-in piece with neither is [`crate::acoustics::PANELS`], as a panel drawn on the wall
+/// is ([`Panel`]).
+pub(super) fn taker_material(
+    room: RoomDims,
+    o: &RoomObject,
+    types: &[crate::panel_type::PanelType],
+) -> crate::acoustics::Material {
+    let typed = crate::panel_type::panel_type_of(types, o).is_some_and(|t| t.octave_alpha().is_some());
+    if !typed && o.thickness_override().is_none() {
+        return crate::acoustics::PANELS;
+    }
+    crate::mounting::material_gap(o, types, crate::mounting::mounting(room, o).gap).unwrap_or(crate::acoustics::PANELS)
 }
 
 /// Precomputed 3D axis-aligned furniture box for fast line-of-sight checks.
@@ -352,12 +369,17 @@ fn wall_panel_bounce(
 /// Where a wall panel mounted on the wall covers that point or stands in a leg of the path, the
 /// sound bounces off the panel's front face instead: the reflection is then the one off that
 /// face ([`wall_panel_bounce`]), if there is one.
+///
+/// The level of a reflection that a treatment piece takes is worked out with that piece's own
+/// material ([`taker_material`], with the panel types `types`), and the reflection is treated
+/// only if that material absorbs enough there ([`crate::acoustics::treats_reflection`]).
 pub(super) fn compute_reflections(
     room: RoomDims,
     seat: Point3,
     speakers: &[PlannedSpeaker],
     panels: &[Panel],
     objects: &[RoomObject],
+    types: &[crate::panel_type::PanelType],
     obstacles: &[DirectObstacle],
 ) -> Vec<Reflection> {
     let mut out = Vec::new();
@@ -465,9 +487,8 @@ pub(super) fn compute_reflections(
             }
             let (ix, iy) = seg.reflect_xy(seat.x, seat.y);
             let image = Point3::new(ix, iy, seat.z);
-            let treated = treat_obj.is_some()
-                || through_panel
-                || axis_coord.is_some_and(|c| panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y)));
+            let drawn = axis_coord.is_some_and(|c| panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y)));
+            let covered = treat_obj.is_some() || through_panel || drawn;
             // Off the front face of one of those panels, where the simulation has it; on the
             // wall when none of them has such a bounce.
             // Only a panel mounted on this stretch of wall: a bay's angled panes and the wall the
@@ -490,6 +511,17 @@ pub(super) fn compute_reflections(
             };
             // With no bounce off a face, the panel that takes it: the one a click removes.
             let through = if panel.is_none() { takers.first().copied() } else { None };
+            // What the sound meets: a panel drawn on the wall (the one a click removes first),
+            // else the piece that takes the reflection, in the order a click removes them (the
+            // panel it bounces off, the piece over the wall's point, a panel in a leg of the
+            // path), else the bare wall.
+            let taker = panel.or(treat_obj).or(through).filter(|_| !drawn);
+            let mat = match taker {
+                Some(k) => taker_material(room, &objects[k], types),
+                None if covered => crate::acoustics::PANELS,
+                None => crate::acoustics::WALLS,
+            };
+            let treated = covered && crate::acoustics::treats_reflection(mat.alpha);
             let extra_m = (path - direct).max(0.0);
             out.push(Reflection {
                 speaker: idx,
@@ -503,7 +535,8 @@ pub(super) fn compute_reflections(
                 through,
                 extra_m,
                 delay_ms: extra_m / SPEED_OF_SOUND * 1000.0,
-                level_db: reflection_level_db(s, sp_axis, seat, bounce, path, treated),
+                level_db: reflection_level_db(s, sp_axis, seat, bounce, path, &mat),
+                covered,
                 treated,
             });
         }
@@ -566,13 +599,18 @@ fn ceiling_panel_bounce(
 /// Where a ceiling panel hangs over that point or stands in a leg of the path, the sound bounces
 /// off a panel's underside instead: the reflection is then the one off that underside
 /// ([`ceiling_panel_bounce`]), if there is one. If there is none, the reflection stays at the
-/// ceiling's point and is treated: the panel over the point or in the leg takes it
+/// ceiling's point and the panel over the point or in the leg takes it
 /// ([`CeilingReflection::through`]), the rule a wall panel in a leg of a wall reflection follows.
+///
+/// A reflection that a panel takes is treated only if that panel's own material
+/// ([`taker_material`], with the panel types `types`) absorbs enough there
+/// ([`crate::acoustics::treats_reflection`]).
 pub(super) fn compute_ceiling_reflections(
     room: RoomDims,
     seat: Point3,
     speakers: &[PlannedSpeaker],
     objects: &[RoomObject],
+    types: &[crate::panel_type::PanelType],
     obstacles: &[DirectObstacle],
 ) -> Vec<CeilingReflection> {
     let planes = room.ceiling_planes();
@@ -638,6 +676,11 @@ pub(super) fn compute_ceiling_reflections(
             // A panel in a leg with no bounce off an underside takes the reflection all the
             // same, as a wall panel does: the simulation has no reflection there at all.
             let through = if panel.is_none() { in_leg } else { None };
+            // The panel the sound meets: the one whose underside it bounces off, else the one
+            // over the ceiling's point, else the one in a leg of the path.
+            let taker = panel.or(covering).or(through);
+            let treated = taker
+                .is_some_and(|k| crate::acoustics::treats_reflection(taker_material(room, &objects[k], types).alpha));
             let extra_m = (path - sp.pos.dist(&seat)).max(0.0);
             out.push(CeilingReflection {
                 speaker: idx,
@@ -648,7 +691,8 @@ pub(super) fn compute_ceiling_reflections(
                 through,
                 extra_m,
                 delay_ms: extra_m / SPEED_OF_SOUND * 1000.0,
-                treated: covering.is_some() || panel.is_some() || through.is_some(),
+                covered: taker.is_some(),
+                treated,
             });
         }
     }

@@ -9,16 +9,15 @@ pub(super) use super::item_edits::{
 };
 use super::selection::prepare_cards_update;
 use super::{
-    apply_item_move, build_selection_card_with_locks, commit_edit, group_tools, item_count, item_locks, object_index,
-    orientation_of, prepare_full_patch, prepare_guides_and_markers, prepare_items_update, request_heatmap,
-    schedule_save, shift_axis_locks_removed, sub_controls, toe_controls, Controller, UiPatch,
+    build_selection_card_with_locks, commit_edit, group_tools, item_count, object_index, orientation_of,
+    prepare_full_patch, prepare_guides_and_markers, prepare_items_update, request_heatmap, schedule_save,
+    shift_axis_locks_removed, sub_controls, toe_controls, Controller, UiPatch,
 };
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
 use sph_core::planner::{Drapes, ObjectKind, RoomObject, WindowSpec};
 use sph_core::sub_config::parse_phase_deg;
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Take the items `indices` out of the layout (the seat stays; repeats and indices that are
@@ -90,54 +89,22 @@ pub(super) fn remove_items_in_order(ctrl: &Rc<RefCell<Controller>>, indices: Vec
     schedule_save(ctrl);
 }
 
-/// Move every selected item by `(dx, dy)`, m (the arrow keys); an item with a locked axis stays
-/// on it. A selection of two or more objects and nothing else moves as a group, as when one of
-/// them is dragged: it stops where the first of them is at a wall
-/// ([`group_tools::group_offset`]). Returns whether anything moved.
+/// Move every selected item by `(dx, dy)`, m (the arrow keys), by the rule of a drag
+/// ([`group_tools::shift_items`]): an item with a locked axis stays on it, the objects among two
+/// or more selected items stop together where the first of them is at a wall
+/// ([`group_tools::group_offset`]), and a pinned seat or speaker among them stays where it is.
+/// Returns whether anything moved.
 pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
     if c.selection.is_empty() {
         return false;
     }
     let before = c.layout.clone();
     let mirror = c.mirror_lock;
-    let selected: Vec<usize> = c.selection.items().to_vec();
-    let (dx, dy) = if group_tools::selected_objects(&c.layout, &c.selection).is_some() {
-        group_tools::group_offset(&c.layout, &selected, None, dx, dy, &c.axis_locks)
-    } else {
-        (dx, dy)
-    };
-    let mut moved_speakers = HashSet::new();
-    for idx in selected {
-        if idx > 0 && object_index(&c.layout, idx).is_none() {
-            let sp_idx = idx - 1;
-            if moved_speakers.contains(&sp_idx) {
-                continue;
-            }
-            moved_speakers.insert(sp_idx);
-            if mirror {
-                if let Some(p) = c.layout.mirror_of(sp_idx) {
-                    moved_speakers.insert(p);
-                }
-            }
-        }
-        let (lx, ly) = item_locks(&c.axis_locks, idx);
-        let step_x = if lx { 0.0 } else { dx };
-        let step_y = if ly { 0.0 } else { dy };
-        if step_x == 0.0 && step_y == 0.0 {
-            continue;
-        }
-        let (cur_x, cur_y) = if idx == 0 {
-            (c.layout.seat.x, c.layout.seat.y)
-        } else if let Some(k) = object_index(&c.layout, idx) {
-            c.layout.objects[k].centre()
-        } else {
-            match c.layout.speakers.get(idx - 1) {
-                Some(sp) => (sp.pos.x, sp.pos.y),
-                None => continue,
-            }
-        };
-        apply_item_move(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, mirror);
-    }
+    let Controller { layout, selection, axis_locks, .. } = c;
+    let items = selection.items();
+    let (dx, dy) =
+        if items.len() > 1 { group_tools::group_offset(&before, items, None, dx, dy, axis_locks) } else { (dx, dy) };
+    group_tools::shift_items(layout, &before, items, None, dx, dy, mirror, axis_locks);
     c.layout != before
 }
 

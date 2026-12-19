@@ -17,8 +17,10 @@
 use crate::acoustics::{Material, BANDS_HZ};
 use crate::panel_type::{panel_type_of, PanelType, PANEL_TYPE_ALPHA_LIMIT};
 use crate::planner::{RoomObject, Wall, AIR_GAP_MAX_M};
-use crate::room::RoomDims;
-use crate::treatment::{flush_wall_coords, lf_alpha, lf_alpha_typed, material_of, treatment_box, z_bounds};
+use crate::room::{RoomDims, SlopeWall};
+use crate::treatment::{
+    flush_wall_coords, lf_alpha, lf_alpha_typed, material_of, treatment_box, z_bounds, WALL_FLUSH_M,
+};
 
 /// A 3D box `(lo, hi)`.
 pub type Box3 = ([f64; 3], [f64; 3]);
@@ -202,6 +204,64 @@ pub fn occupied(room: RoomDims, o: &RoomObject) -> RoomObject {
     }
     let (lo, hi) = m.solid;
     RoomObject { x: lo[0], y: lo[1], w: hi[0] - lo[0], d: hi[1] - lo[1], air_gap: None, ..*o }
+}
+
+/// Where the footprint of the wall panel `o` has to be, m `(x, y)` of its corner, for the panel to
+/// stand with its corner at `(x, y)` in `room`: what a drag on the plan, which holds the panel
+/// where it is drawn, stores.
+///
+/// A panel standing its air gap or less in front of a wall it can be mounted on is on that wall:
+/// its footprint is flush on the wall, and the panel stands the gap off it and cannot be nearer.
+/// Up to [`WALL_FLUSH_M`] further out it is still on the wall, its footprint that much off it, so
+/// that the panel stands where it was asked for. Beyond that it stands free, footprint and panel
+/// in the same place. The panel therefore moves evenly as it is taken off a wall or brought back
+/// to one. Anything else than a wall panel with an air gap stays at `(x, y)`.
+pub fn footprint_for_panel_at(room: RoomDims, o: &RoomObject, x: f64, y: f64) -> (f64, f64) {
+    let wanted = o.air_gap.filter(|g| g.is_finite()).map_or(0.0, |g| g.clamp(0.0, AIR_GAP_MAX_M));
+    if !o.is_wall_panel() || wanted <= 0.0 || !x.is_finite() || !y.is_finite() {
+        return (x, y);
+    }
+    let c = RoomObject { x, y, ..*o }.clamped(room);
+    // The wall the panel is on, as (how far from where it is asked for it then stands, distance
+    // of its back from the wall, footprint): of several, the one it stands nearest to where it is
+    // asked for, then the nearest wall.
+    let mut on_wall: Option<(f64, f64, (f64, f64))> = None;
+    for seg in room.wall_segments().into_iter().filter(|s| s.is_axis()) {
+        // The axis across the wall, which way along it leads into the room, and the panel's back.
+        let (wall, axis, into, back) = match seg.side {
+            SlopeWall::Left => (Wall::Left, 0, 1.0, c.x),
+            SlopeWall::Right => (Wall::Right, 0, -1.0, c.x + c.w),
+            SlopeWall::Front => (Wall::Front, 1, 1.0, c.y),
+            SlopeWall::Back => (Wall::Back, 1, -1.0, c.y + c.d),
+        };
+        let dist = into * (back - seg.coord());
+        if !(-WALL_FLUSH_M..=wanted + WALL_FLUSH_M).contains(&dist) {
+            continue;
+        }
+        // The footprint `off` in front of this wall.
+        let footprint = |off: f64| {
+            let mut at = [c.x, c.y];
+            at[axis] += into * (off - dist);
+            RoomObject { x: at[0], y: at[1], ..c }
+        };
+        let on_this = |f: &RoomObject| backing(room, f, treatment_box(room, f)) == Some((wall, seg.coord()));
+        let flush = footprint(0.0);
+        if !on_this(&flush) {
+            continue;
+        }
+        let off = dist - mounting(room, &flush).gap;
+        let away = (-off).max(0.0);
+        if off > WALL_FLUSH_M || on_wall.is_some_and(|(a, d, _)| (a, d) <= (away, dist)) {
+            continue;
+        }
+        // At the very end of the wall's reach the footprint may no longer count as on it: the
+        // panel then stands free where it is asked for.
+        let f = footprint(off.max(0.0));
+        if on_this(&f) {
+            on_wall = Some((away, dist, (f.x, f.y)));
+        }
+    }
+    on_wall.map_or((x, y), |(_, _, at)| at)
 }
 
 /// The factor `t / (t + g/2)` an air gap `gap_m` behind a panel `thickness_m` thick shifts its

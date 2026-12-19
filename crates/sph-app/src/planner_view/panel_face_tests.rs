@@ -398,3 +398,70 @@ fn the_reflections_list_styles_a_panel_reflection_as_the_side_and_3d_views_layer
     }
     assert!(off_wall_panels >= 1, "{:?}", patch.reflections.iter().map(|r| r.text.to_string()).collect::<Vec<_>>());
 }
+
+/// A panel type that absorbs about half as much as a rug from 500 Hz up, in `lay`: its id.
+fn add_weak_type(lay: &mut Layout) -> u32 {
+    let id = lay.add_panel_type("Thin felt");
+    let octave = [0.02, 0.05, 0.10, 0.20, 0.30, 0.35];
+    lay.panel_types[0] = sph_core::panel_type::PanelType::new(id, "Thin felt", octave);
+    id
+}
+
+#[test]
+fn a_wall_marker_under_a_panel_that_absorbs_little_is_untreated_and_a_click_removes_the_panel() {
+    let bare = sample_layout();
+    let mut lay = bare.clone();
+    for (m, _) in wall_marks(&bare) {
+        assert!(!m.marker.treated && !m.marker.covered);
+        assert!(matches!(click(&mut lay, &m), PanelToggle::AddedObject { .. }));
+    }
+    // The built-in panels treat them.
+    assert!(wall_marks(&lay).iter().all(|(m, r)| m.marker.treated && m.marker.covered && r.treated));
+    let id = add_weak_type(&mut lay);
+    let typed_bare = Layout { panel_types: lay.panel_types.clone(), ..bare.clone() };
+    for k in 0..lay.objects.len() {
+        assert!(lay.set_object_panel_type(k, Some(id)));
+    }
+    // With the weak type each marker is still on its panel's face, covered and not treated.
+    let marks = wall_marks(&lay);
+    assert_eq!(marks.len(), 4);
+    for (m, r) in &marks {
+        assert!(m.marker.covered && !m.marker.treated && r.covered && !r.treated, "{r:?}");
+        assert!(r.panel.is_some() && (f64::from(m.marker.x) - r.x).abs() < 1e-5);
+    }
+    // A click on each takes its panel away and never adds one; the next click adds one again.
+    for n in (0..4).rev() {
+        let marks = wall_marks(&lay);
+        let (m, _) = marks.iter().find(|(m, _)| m.marker.covered).unwrap();
+        assert!(matches!(click(&mut lay, m), PanelToggle::RemovedObject { .. }));
+        assert_eq!(lay.objects.len(), n);
+    }
+    assert_eq!(lay, typed_bare);
+    let marks = wall_marks(&lay);
+    assert!(marks.iter().all(|(m, _)| !m.marker.covered && !m.marker.treated));
+    assert!(matches!(click(&mut lay, &marks[0].0), PanelToggle::AddedObject { obj_k: 0, .. }));
+}
+
+#[test]
+fn a_ceiling_marker_under_a_panel_that_absorbs_little_is_untreated_and_a_click_removes_the_panel() {
+    let _units = test_units::metric();
+    let mut bare = sample_layout();
+    let id = add_weak_type(&mut bare);
+    let mut c = test_controller(bare.clone());
+    c.show_reflections = true;
+    let r = ceiling_panels::ceiling_markers(&c)[0].1;
+    assert_eq!(
+        item_ops::toggle_ceiling_panel_in_controller(&mut c, &r),
+        "Placed 10 cm ceiling panel (adjust thickness in Props)."
+    );
+    c.run_analyze();
+    let (m, r) = ceiling_panels::ceiling_markers(&c)[0].clone();
+    assert!(m.covered && m.treated && r.treated, "{r:?}");
+    assert!(c.layout.set_object_panel_type(0, Some(id)));
+    c.run_analyze();
+    let (m, weak) = ceiling_panels::ceiling_markers(&c)[0].clone();
+    assert!(m.covered && !m.treated && weak.covered && !weak.treated, "{weak:?}");
+    assert_eq!((weak.x, weak.y, weak.z, weak.panel), (r.x, r.y, r.z, Some(0)));
+    assert_eq!(item_ops::toggle_ceiling_panel_in_controller(&mut c, &weak), "Removed 10 cm ceiling panel.");
+    assert_eq!(c.layout, bare);
+}

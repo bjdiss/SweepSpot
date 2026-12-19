@@ -199,6 +199,125 @@ fn a_damaged_file_loads_with_bad_types_and_references_dropped() {
     assert_eq!(loaded.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [Some(1), None, None, None]);
 }
 
+/// `lay` as JSON text, with `"panel_types"` and the type reference of its first object replaced.
+fn hand_edited(lay: &Layout, panel_types: &str, reference: &str) -> String {
+    let mut value = serde_json::to_value(lay).unwrap();
+    value["panel_types"] = serde_json::from_str(panel_types).unwrap();
+    value["objects"][0]["panel_type"] = serde_json::from_str(reference).unwrap();
+    serde_json::to_string(&value).unwrap()
+}
+
+#[test]
+fn a_wrongly_typed_id_or_reference_drops_the_type_not_the_file() {
+    let lay = layout_with(vec![left_wall_panel(None), left_wall_panel(Some(1))], vec![]);
+    let octaves = "[[125,0.2],[250,0.5],[500,0.8],[1000,0.9],[2000,0.85],[4000,0.8]]";
+    let good = format!(r#"{{"id":1,"name":"Good","points":{octaves}}}"#);
+    let bad_ids = ["-1", "0", "2.5", "1e12", "4294967297", "\"2\"", "true", "null", "[2]", "{\"n\":2}"];
+    for id in bad_ids {
+        // The bad value as the id of a second type, and as the reference of the first object.
+        let types = format!(r#"[{good},{{"id":{id},"name":"Bad","points":{octaves}}}]"#);
+        let mut loaded: Layout =
+            serde_json::from_str(&hand_edited(&lay, &types, id)).unwrap_or_else(|e| panic!("id {id}: {e}"));
+        assert_eq!(loaded.objects[0].panel_type, None, "id {id}");
+        assert_eq!(loaded.room, lay.room);
+        assert_eq!(loaded.speakers, lay.speakers);
+        loaded.clamp_into_room();
+        assert_eq!(loaded.panel_types.iter().map(|t| t.label()).collect::<Vec<_>>(), ["Good"], "id {id}");
+        assert_eq!(loaded.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [None, Some(1)], "id {id}");
+    }
+    // A whole number written with a decimal point is still that number.
+    let types = format!(r#"[{good},{{"id":2.0,"name":"Two","points":{octaves}}}]"#);
+    let mut loaded: Layout = serde_json::from_str(&hand_edited(&lay, &types, "2.0")).unwrap();
+    loaded.clamp_into_room();
+    assert_eq!(loaded.panel_types.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(loaded.objects[0].panel_type, Some(2));
+}
+
+#[test]
+fn a_wrongly_typed_name_entry_or_list_of_panel_types_does_not_fail_the_file() {
+    let lay = layout_with(vec![left_wall_panel(Some(1)), left_wall_panel(Some(2))], vec![]);
+    let octaves = "[[125,0.2],[250,0.5],[500,0.8],[1000,0.9],[2000,0.85],[4000,0.8]]";
+    let good = format!(r#"{{"id":1,"name":"Good","points":{octaves}}}"#);
+    // A name that is not text: the type is kept, with no name.
+    for name in ["5", "null", "true", "[\"A\"]", "{\"en\":\"A\"}"] {
+        let types = format!(r#"[{good},{{"id":2,"name":{name},"points":{octaves}}}]"#);
+        let mut loaded: Layout =
+            serde_json::from_str(&hand_edited(&lay, &types, "1")).unwrap_or_else(|e| panic!("name {name}: {e}"));
+        loaded.clamp_into_room();
+        let labels: Vec<_> = loaded.panel_types.iter().map(|t| t.label()).collect();
+        assert_eq!(labels, ["Good", "Panel type 2"], "name {name}");
+        assert_eq!(loaded.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [Some(1), Some(2)]);
+    }
+    // An entry that is not an object is left out; the types around it are kept.
+    for entry in ["null", "7", "\"Good\"", "true", "[]", "[2,\"B\",[[125,0.2]]]"] {
+        let types = format!(r#"[{entry},{good},{entry}]"#);
+        let mut loaded: Layout =
+            serde_json::from_str(&hand_edited(&lay, &types, "1")).unwrap_or_else(|e| panic!("entry {entry}: {e}"));
+        assert_eq!(loaded.panel_types, [PanelType::new(1, "Good", [0.2, 0.5, 0.8, 0.9, 0.85, 0.8])], "entry {entry}");
+        loaded.clamp_into_room();
+        assert_eq!(loaded.objects.iter().map(|o| o.panel_type).collect::<Vec<_>>(), [Some(1), None], "entry {entry}");
+    }
+    // Panel types that are not a list at all: no panel types, and the rest of the room is kept.
+    for types in ["null", "3", "\"none\"", "false", r#"{"id":1,"name":"Good","points":[]}"#] {
+        let mut loaded: Layout =
+            serde_json::from_str(&hand_edited(&lay, types, "1")).unwrap_or_else(|e| panic!("types {types}: {e}"));
+        assert!(loaded.panel_types.is_empty(), "types {types}");
+        assert_eq!((loaded.room, &loaded.speakers, loaded.objects.len()), (lay.room, &lay.speakers, 2));
+        loaded.clamp_into_room();
+        assert!(loaded.objects.iter().all(|o| o.panel_type.is_none()), "types {types}");
+    }
+    // The same when the file is read as a value first, as the app reads it.
+    let value: serde_json::Value = serde_json::from_str(&hand_edited(&lay, &format!("[null,{good}]"), "1")).unwrap();
+    let loaded: Layout = serde_json::from_value(value).unwrap();
+    assert_eq!(loaded.panel_types.len(), 1);
+}
+
+#[test]
+fn a_point_that_is_not_two_numbers_is_skipped() {
+    let lay = layout_with(vec![left_wall_panel(Some(1))], vec![]);
+    // Among the six octave values: one number, three numbers, text, nothing, a missing value, a
+    // number that is not a list, and a nested list.
+    let types = r#"[{"id":1,"name":"Kept","points":[[125,0.2],[160],[250,0.5],[200,0.3,0],[500,0.8],
+        ["315",0.3],[315,"0.3"],[],[400,null],0.4,null,{"hz":400},[[400,0.3]],[1000,0.9],[2000,0.85],[4000,0.8]]},
+        {"id":2,"name":"Short","points":[[125,0.2],[250,0.5],[500,0.8],[1000,0.9],[2000,0.85],[4000]]},
+        {"id":3,"name":"No list","points":"125,0.2"},
+        {"id":4,"name":"No list","points":{"125":0.2}}]"#;
+    let mut loaded: Layout = serde_json::from_str(&hand_edited(&lay, types, "1")).unwrap();
+    assert_eq!(loaded.panel_types.len(), 4);
+    assert_eq!(loaded.panel_types[0], PanelType::new(1, "Kept", [0.2, 0.5, 0.8, 0.9, 0.85, 0.8]));
+    assert_eq!(loaded.panel_types[1].alpha.iter().flatten().count(), 5);
+    assert!(loaded.panel_types[2..].iter().all(|t| t.alpha == [None; PANEL_TYPE_POINTS]));
+    loaded.clamp_into_room();
+    assert_eq!(loaded.panel_types.iter().map(|t| t.id).collect::<Vec<_>>(), [1]);
+    assert_eq!(loaded.objects[0].panel_type, Some(1));
+}
+
+#[test]
+fn valid_panel_types_are_written_as_they_were_read() {
+    let types = concat!(
+        r#"[{"id":7,"name":"Octaves","points":[[125.0,0.2],[250.0,0.5],[500.0,0.8],[1000.0,0.9],[2000.0,0.85],[4000.0,0.8]]},"#,
+        r#"{"id":2147483647,"name":"","points":[[50.0,0.0],[125.0,1.5],[250.0,0.5],[500.0,0.8],[1000.0,0.9],[2000.0,0.85],[4000.0,0.8],[5000.0,1.04]]}]"#
+    );
+    let read: Vec<PanelType> = serde_json::from_str(types).unwrap();
+    assert_eq!(read[0], PanelType::new(7, "Octaves", [0.2, 0.5, 0.8, 0.9, 0.85, 0.8]));
+    assert_eq!(read[1].id, PANEL_TYPE_MAX_ID);
+    assert_eq!(serde_json::to_string(&read).unwrap(), types);
+
+    // A whole layout with types and references, text to text.
+    let mut lay = layout_with(vec![left_wall_panel(Some(7)), left_wall_panel(None)], read);
+    lay.panel_types.push(report_type(8));
+    lay.objects.push(RoomObject { panel_type: Some(8), ..RoomObject::new(ObjectKind::Soffit, 0.3, 0.3) });
+    let text = serde_json::to_string(&reloaded(&lay)).unwrap();
+    assert!(text.contains(r#""panel_type":7"#) && text.contains(r#""panel_type":8"#), "{text}");
+    assert_eq!(text.matches("\"panel_type\":").count(), 2, "{text}");
+    assert!(text.contains(&types[..types.len() - 1]), "{text}");
+    let loaded: Layout = serde_json::from_str(&text).unwrap();
+    assert_eq!(serde_json::to_string(&loaded).unwrap(), text);
+    let pretty = serde_json::to_string_pretty(&loaded).unwrap();
+    let from_pretty: Layout = serde_json::from_str(&pretty).unwrap();
+    assert_eq!(serde_json::to_string_pretty(&from_pretty).unwrap(), pretty);
+}
+
 #[test]
 fn names_read_from_a_file_are_made_unique_and_ids_stay() {
     let named = |id: u32, name: &str| PanelType { name: name.into(), ..report_type(id) };
@@ -423,10 +542,13 @@ fn a_typed_panel_changes_the_ray_trace_and_the_reflection_off_it() {
     assert_eq!(crate::acoustics::surface_wall(&free, r_plain.surface), None);
     assert_eq!(describe_surface(&free, &r_plain), format!("side of the {}", ObjectKind::Panel5.name().to_lowercase()));
 
-    // Whether the wall bounce behind it counts as treated does not depend on the type.
-    let treated = |lay: &Layout| analyze(lay).reflections.iter().map(|r| r.treated).collect::<Vec<_>>();
-    assert_eq!(treated(&typed), treated(&plain));
-    assert!(treated(&typed).iter().any(|t| *t));
+    // The plan follows the type: the bounces the built-in panels treat are still covered with
+    // the hard board there, and no longer treated.
+    let marks = |lay: &Layout| analyze(lay).reflections.iter().map(|r| (r.covered, r.treated)).collect::<Vec<_>>();
+    let (with_plain, with_typed) = (marks(&plain), marks(&typed));
+    assert!(with_plain.iter().filter(|&&m| m == (true, true)).count() == 2, "{with_plain:?}");
+    assert!(with_plain.iter().all(|&(covered, treated)| covered == treated), "{with_plain:?}");
+    assert_eq!(with_typed, with_plain.iter().map(|&(covered, _)| (covered, false)).collect::<Vec<_>>());
 }
 
 #[test]

@@ -67,6 +67,12 @@ export struct PlannerItem {
     lock-y: bool,
 }
 
+// A point on the plan, m.
+export struct PlannerPoint {
+    x: float,
+    y: float,
+}
+
 // A bay window on the plan, in metres: the parts of the bounding box beside it (blanked out),
 // the stretches of outer wall there to hide (padded outward by the wall's thickness on the
 // flagged sides), and the walls and glass panes to draw.
@@ -149,6 +155,9 @@ export struct PlannerMarker {
     color: color,
     // Kinds 0, 3 and 6: a panel / the rug or a carpet / a ceiling panel covers it.
     treated: bool,
+    // Kinds 0 and 6: a panel covers it or takes it. With `treated` off, that panel absorbs too
+    // little there to treat it; a click still removes it.
+    covered: bool,
     // Kind 3: the rug lies under it.
     on-rug: bool,
     // Kind 6: distance to the nearest wall, floor or furniture reflection marker, m; negative
@@ -753,6 +762,9 @@ export global Planner {
     callback properties-show-all-toggled(bool); // true: show all room items, false: only selected items
     callback item-moved(int, float, float); // while dragging, item index and new x, y (metres)
     callback item-released(int, float, float); // drag finished (record undo step)
+    // Where the dragged item (index) goes for it to be drawn with its centre at x, y (metres): a
+    // wall panel with an air gap is drawn off its wall, away from where it is stored.
+    callback drag-place(int, float, float) -> PlannerPoint;
     callback background-clicked(); // deselect
     callback marker-clicked(int); // index into markers (kind 2: move the selected item there)
     callback remove-selected();

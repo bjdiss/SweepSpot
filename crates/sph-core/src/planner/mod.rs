@@ -35,6 +35,8 @@ mod extra_tests;
 #[cfg(test)]
 mod panel_face_tests;
 #[cfg(test)]
+mod panel_material_tests;
+#[cfg(test)]
 mod tests;
 
 pub use analyze::{analyze, analyze_drag, analyze_ready, prepare_analyze};
@@ -279,7 +281,7 @@ pub struct Layout {
     pub panels: Vec<Panel>,
     /// Named panel types with typed-in absorption values, for treatment objects to use
     /// ([`RoomObject::panel_type`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::panel_type::saved_types")]
     pub panel_types: Vec<crate::panel_type::PanelType>,
     /// What covers the whole floor: the bare hard floor unless set.
     #[serde(default, skip_serializing_if = "crate::floor_covering::FloorCovering::is_hard")]
@@ -392,10 +394,15 @@ pub struct Reflection {
     /// Arrival after the direct sound, ms.
     pub delay_ms: f64,
     /// Level relative to the direct sound, dB: the loudest of the 1, 2 and 4 kHz octaves, with the
-    /// speaker aimed at the seat (its directivity), the longer path and the wall's (or panel's)
-    /// absorption. ITU-R BS.1116 asks for ≤ −10 dB within the first 15 ms in critical listening rooms.
+    /// speaker aimed at the seat (its directivity), the longer path and the absorption of the
+    /// wall or of the panel that takes the reflection (that panel's own material, as the 3D
+    /// simulation has it). ITU-R BS.1116 asks for ≤ −10 dB within the first 15 ms in critical listening rooms.
     pub level_db: f64,
     /// A [`Panel`] or a treatment piece covers the point, or a wall panel takes the reflection.
+    pub covered: bool,
+    /// It is `covered`, and what covers or takes it absorbs enough there: on average over the
+    /// bands from 500 Hz up at least as much as a rug ([`crate::acoustics::treats_reflection`]).
+    /// A panel type that absorbs little there leaves the reflection untreated.
     pub treated: bool,
 }
 
@@ -445,6 +452,9 @@ pub struct CeilingReflection {
     /// A ceiling panel hangs under the ceiling's point
     /// ([`crate::treatment::covers_ceiling_reflection`]) or takes the reflection: the sound
     /// bounces off its underside, or a leg of the path passes through it.
+    pub covered: bool,
+    /// It is `covered`, and that panel absorbs enough there: on average over the bands from
+    /// 500 Hz up at least as much as a rug ([`crate::acoustics::treats_reflection`]).
     pub treated: bool,
 }
 
