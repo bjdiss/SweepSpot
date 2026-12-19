@@ -279,15 +279,35 @@ pub(super) fn parse_percent(raw: &str) -> Option<f64> {
     v.is_finite().then(|| v.clamp(0.0, 100.0))
 }
 
-/// Descriptive status text for a selected acoustic treatment component in the SelectionCard.
-pub(super) fn treatment_selection_note(room: RoomDims, o: &RoomObject) -> String {
-    let zone = match treatment::placement_zone(room, o) {
+/// Status text for a selected treatment piece: [`treatment_selection_note`], or for a piece with
+/// a panel type the type's name and its octave values as typed.
+pub(super) fn treatment_note(layout: &Layout, o: &RoomObject) -> String {
+    let Some((t, alpha)) = layout.panel_type_of(o).and_then(|t| Some((t, t.octave_alpha_typed()?))) else {
+        return treatment_selection_note(layout.room, o);
+    };
+    format!(
+        "Panel type: {} (absorption from its typed values; size and thickness only place it).\n{}.\n\
+         Absorption α: {:.2} @ 125 Hz · {:.2} @ 1 kHz",
+        t.label(),
+        placement_zone_text(layout.room, o),
+        alpha[0],
+        alpha[3]
+    )
+}
+
+fn placement_zone_text(room: RoomDims, o: &RoomObject) -> &'static str {
+    match treatment::placement_zone(room, o) {
         treatment::TreatmentZone::Corner => "Corner placement — maximum bass-mode damping",
         treatment::TreatmentZone::Wall => "Flush against wall — treats reflections and room modes",
         treatment::TreatmentZone::Freestanding => {
             "Freestanding — move into a corner or against a wall for strongest effect"
         }
-    };
+    }
+}
+
+/// Descriptive status text for a selected acoustic treatment component in the SelectionCard.
+pub(super) fn treatment_selection_note(room: RoomDims, o: &RoomObject) -> String {
+    let zone = placement_zone_text(room, o);
     let alpha_line = acoustics::object_material(o.kind)
         .map(|m| format!("Absorption α: {:.2} @ 125 Hz · {:.2} @ 1 kHz", m.alpha[0], m.alpha[3]))
         .unwrap_or_default();

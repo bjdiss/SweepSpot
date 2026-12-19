@@ -184,7 +184,7 @@ pub(super) fn first_reflections(
     norm_g: &Bands,
 ) -> Vec<EarlyReflection> {
     let mut out = Vec::new();
-    let emit = |surface: Surface, mat: &'static Material, image: V3, p: V3| {
+    let emit = |surface: Surface, mat: &Material, image: V3, p: V3| {
         let skip = match surface {
             Surface::Object { index, .. } => Some(index),
             _ => None,
@@ -323,7 +323,7 @@ pub(super) fn first_reflections(
                     continue;
                 }
                 let surface = Surface::Object { index: ob.object, top: ax == 2 && high };
-                if let Some(refl) = emit(surface, ob.mat, image, p) {
+                if let Some(refl) = emit(surface, &ob.mat, image, p) {
                     out.push(refl);
                 }
             }

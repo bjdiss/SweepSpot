@@ -20,6 +20,8 @@ pub struct Scene {
     /// Rugs: (x0, y0, x1, y1).
     pub(super) rugs: Vec<[f64; 4]>,
     panels: Vec<Panel>,
+    /// Names of the panel types in use, for the absorption list ([`Obstacle::type_name`]).
+    type_names: Vec<String>,
     /// Equivalent absorption of what isn't drawn, m² per band.
     pub(super) furnishings: Bands,
     /// Energy attenuation per metre travelled by a ray: air + the furnishings spread through the
@@ -84,6 +86,8 @@ impl Scene {
         let room = safe_room(layout.room);
         let mut obstacles = Vec::new();
         let mut rugs = Vec::new();
+        let mut type_names: Vec<String> = Vec::new();
+        let mut type_ids: Vec<u32> = Vec::new();
         for (k, o) in layout.objects.iter().enumerate() {
             if o.disabled {
                 continue;
@@ -94,21 +98,29 @@ impl Scene {
             if let Some(((lo, hi), mat)) =
                 crate::openings::opening_box(room, &o).zip(crate::openings::opening_material(&o))
             {
-                obstacles.push(Obstacle { lo, hi, mat, object: k });
+                obstacles.push(Obstacle { lo, hi, mat: *mat, object: k, type_name: None });
                 // An open single door's leaf stands in the room.
                 if let Some((lo, hi)) = crate::openings::door_leaf_box(room, &o) {
-                    obstacles.push(Obstacle { lo, hi, mat: &DOOR, object: k });
+                    obstacles.push(Obstacle { lo, hi, mat: DOOR, object: k, type_name: None });
                 }
                 continue;
             }
-            let Some(mat) = object_material(o.kind) else { continue };
+            let Some(mat) = object_material_typed(&o, &layout.panel_types) else { continue };
             if o.kind == ObjectKind::Rug {
                 rugs.push([o.x, o.y, o.x + o.w, o.y + o.d]);
                 continue;
             }
             if o.kind.is_treatment() {
                 let (lo, hi) = crate::treatment::treatment_box(room, &o);
-                obstacles.push(Obstacle { lo, hi, mat, object: k });
+                // Pieces of one panel type share a row of the absorption list.
+                let type_name = layout.panel_type_of(&o).map(|t| {
+                    type_ids.iter().position(|&id| id == t.id).unwrap_or_else(|| {
+                        type_ids.push(t.id);
+                        type_names.push(t.label());
+                        type_ids.len() - 1
+                    })
+                });
+                obstacles.push(Obstacle { lo, hi, mat, object: k, type_name });
                 continue;
             }
             let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
@@ -117,7 +129,13 @@ impl Scene {
                 ObjectKind::Desk => ((h - DESK_TOP_M).max(0.0), h),
                 _ => (0.0, h),
             };
-            obstacles.push(Obstacle { lo: [o.x, o.y, lo_z], hi: [o.x + o.w, o.y + o.d, hi_z], mat, object: k });
+            obstacles.push(Obstacle {
+                lo: [o.x, o.y, lo_z],
+                hi: [o.x + o.w, o.y + o.d, hi_z],
+                mat,
+                object: k,
+                type_name: None,
+            });
         }
         let per_m3 = furnishings_per_m3_for_rt60(layout.rt60_s);
         let furnishings = per_m3.map(|k| k * room.volume());
@@ -138,6 +156,7 @@ impl Scene {
             obstacles,
             rugs,
             panels: layout.panels.clone(),
+            type_names,
             furnishings,
             atten,
         }
@@ -223,10 +242,10 @@ impl Scene {
 
     /// Nearest surface along the ray `o + t·d` (`d` a unit vector): `(t, inward_unit_normal, material)`.
     /// Works accurately for both convex and non-convex (L/U-shaped) rooms and multi-facet ceilings.
-    pub(super) fn hit(&self, o: V3, d: V3) -> (f64, V3, &'static Material) {
+    pub(super) fn hit(&self, o: V3, d: V3) -> (f64, V3, &Material) {
         let mut t_best = f64::INFINITY;
         let mut hit_nrm = [0.0, 0.0, 1.0];
-        let mut hit_mat: &'static Material = &WALLS;
+        let mut hit_mat: &Material = &WALLS;
 
         // 1. Floor (z = 0).
         if d[2] < -1e-12 {
@@ -308,7 +327,7 @@ impl Scene {
                     let mut n = [0.0; 3];
                     n[ax] = if d[ax] < 0.0 { 1.0 } else { -1.0 };
                     hit_nrm = n;
-                    hit_mat = ob.mat;
+                    hit_mat = &ob.mat;
                 }
             }
         }
@@ -431,9 +450,20 @@ impl Scene {
         let ceil = self.dims.ceiling_area();
         add(CEILING.name, ceil, &CEILING.alpha);
         surface += floor + rug_area + walls + panel_area + glass + ceil;
+        // One row per panel type, after the built-in rows so that a type named like one of them
+        // gets a row of its own.
+        let mut typed: Vec<Bands> = vec![[0.0; NB]; self.type_names.len()];
         for (ob, (exp, _)) in self.obstacles.iter().zip(ob_areas) {
-            add(ob.mat.name, exp, &ob.mat.alpha);
+            match ob.type_name {
+                Some(t) => (0..NB).for_each(|b| typed[t][b] += ob.mat.alpha[b] * exp.max(0.0)),
+                None => add(ob.mat.name, exp, &ob.mat.alpha),
+            }
             surface += exp;
+        }
+        for (name, a) in self.type_names.iter().zip(typed) {
+            let taken = |n: &str| n == "Air" || n == "Furnishings not drawn" || out.iter().any(|(o, _)| o == n);
+            let name = if taken(name) { format!("{name} (panel type)") } else { name.clone() };
+            out.push((name, a));
         }
         out.retain(|(_, a)| a.iter().any(|v| *v > 1e-9));
         out.push(("Furnishings not drawn".to_string(), self.furnishings));

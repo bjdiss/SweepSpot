@@ -149,7 +149,9 @@ fn speaker_label(layout: &Layout, idx: usize) -> String {
 }
 
 fn object_label(layout: &Layout, k: usize) -> String {
-    layout.objects.get(k).map_or_else(|| "something".into(), |o| o.kind.name().to_lowercase())
+    let Some(o) = layout.objects.get(k) else { return "something".into() };
+    // A treatment piece with a panel type goes by the type's name.
+    layout.panel_type_of(o).map_or_else(|| o.kind.name().to_lowercase(), |t| t.label())
 }
 
 fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {

@@ -945,6 +945,7 @@ fn test_controller(layout: Layout) -> Controller {
         items_model: Rc::new(VecModel::default()),
         cards_model: Rc::new(VecModel::default()),
         properties_show_all: true,
+        panel_type_edit: None,
         marker_actions: Vec::new(),
         bass_view_mode: 0,
         current_curve: String::new(),
@@ -1192,4 +1193,190 @@ fn a_wall_panel_can_be_hung_at_any_height() {
     let mut clamped = c.layout.clone();
     clamped.clamp_into_room();
     assert_eq!(clamped.objects, c.layout.objects);
+}
+
+/// The room of [`sample_layout`] with a 10 cm panel on the left wall (object 0), a soffit
+/// (object 1) and a desk (object 2).
+fn treated_layout() -> Layout {
+    let mut lay = sample_layout();
+    let panel = RoomObject::sized(ObjectKind::Panel10, 0.0, 2.5, 0.10, 1.20);
+    let soffit = lay.new_object(ObjectKind::Soffit);
+    lay.objects = vec![panel, soffit, RoomObject::new(ObjectKind::Desk, 2.25, 1.6)];
+    lay.clamp_into_room();
+    lay
+}
+
+#[test]
+fn files_saved_without_panel_types_load_and_save_unchanged() {
+    // What a version without panel types wrote: no panel-type text anywhere in it.
+    let saved = SavedPlanner { layout: treated_layout(), ..SavedPlanner::default() };
+    let old_json = serde_json::to_string_pretty(&saved).unwrap();
+    assert!(!old_json.contains("panel_type"), "{old_json}");
+    let mut back: SavedPlanner = serde_json::from_str(&old_json).unwrap();
+    back.sanitize();
+    assert!(back.layout.panel_types.is_empty());
+    assert!(back.layout.objects.iter().all(|o| o.panel_type.is_none()));
+    // Once read, it is written back and read again without a change.
+    let json = serde_json::to_string_pretty(&back).unwrap();
+    assert!(!json.contains("panel_type"));
+    let mut again: SavedPlanner = serde_json::from_str(&json).unwrap();
+    again.sanitize();
+    assert_eq!(again, back);
+    assert_eq!(serde_json::to_string_pretty(&again).unwrap(), json);
+    // The same for an exported room file.
+    let file = serde_json::to_string_pretty(&LayoutFile::new(back.layout.clone())).unwrap();
+    assert!(!file.contains("panel_type"));
+    assert_eq!(LayoutFile::parse(&file).unwrap(), back.layout);
+}
+
+#[test]
+fn panel_types_and_their_use_are_saved_with_the_layout() {
+    let mut lay = treated_layout();
+    let id = lay.add_panel_type("Hard board");
+    assert!(lay.set_panel_type_point(id, 3, Some(0.57)) && lay.set_panel_type_point(id, 13, Some(1.09)));
+    assert!(lay.set_object_panel_type(0, Some(id)));
+    // planner.json and the exported room file both carry the types and which piece has one.
+    let saved = SavedPlanner { layout: lay.clone(), ..SavedPlanner::default() };
+    let mut back: SavedPlanner = serde_json::from_str(&serde_json::to_string_pretty(&saved).unwrap()).unwrap();
+    back.sanitize();
+    assert_eq!(back.layout.panel_types, lay.panel_types);
+    assert_eq!(back.layout.objects[0].panel_type, Some(id));
+    let file = serde_json::to_string_pretty(&LayoutFile::new(lay.clone())).unwrap();
+    let loaded = LayoutFile::parse(&file).unwrap();
+    assert_eq!(loaded.panel_types, lay.panel_types);
+    assert_eq!(loaded.objects[0].panel_type, Some(id));
+    // A file whose piece names a type that is not in it loads with the built-in values.
+    let mut dangling = lay.clone();
+    dangling.panel_types.clear();
+    let file = serde_json::to_string(&LayoutFile::new(dangling)).unwrap();
+    assert_eq!(LayoutFile::parse(&file).unwrap().objects[0].panel_type, None);
+}
+
+#[test]
+fn a_treatment_card_offers_the_panel_types_and_shows_the_one_in_use() {
+    let _units = test_units::metric();
+    let mut c = test_controller(treated_layout());
+    let (panel, soffit, desk) = (object_item(&c.layout, 0), object_item(&c.layout, 1), object_item(&c.layout, 2));
+    let cards =
+        |c: &Controller| build_selected_cards(&c.layout, &c.analysis, &c.selection, true, true, &HashMap::new());
+    let detail = |c: &Controller| build_selection_card(&c.layout, &c.analysis, Some(panel)).detail;
+    let shown = cards(&c);
+    assert!(shown[panel].is_treatment && shown[soffit].is_treatment && !shown[desk].is_treatment);
+    assert_eq!(shown[panel].panel_type_index, 0);
+    let built_in = detail(&c);
+    assert!(built_in.contains("Broadband wall absorber"), "{built_in}");
+
+    // Two types; the second goes on the panel, and only on the panel.
+    assert!(panel_types::add_panel_type(&mut c) && panel_types::add_panel_type(&mut c));
+    let ids: Vec<u32> = c.layout.panel_types.iter().map(|t| t.id).collect();
+    assert_eq!(c.panel_type_edit, Some(ids[1]));
+    assert!(c.layout.rename_panel_type(ids[1], "Hard board"));
+    let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
+    let choices: Vec<&str> = patch.choices.iter().map(|s| s.as_str()).collect();
+    assert_eq!(choices, ["Built-in", "Panel type", "Hard board"]);
+    assert!(panel_types::apply_panel_type_for_item(&mut c, panel, 2));
+    assert!(!panel_types::apply_panel_type_for_item(&mut c, desk, 2), "furniture has no panel type");
+    assert!(!panel_types::apply_panel_type_for_item(&mut c, panel, 3), "no such entry");
+    assert!(!panel_types::apply_panel_type_for_item(&mut c, 0, 1), "the seat has no panel type");
+    assert_eq!(c.layout.objects[0].panel_type, Some(ids[1]));
+    let shown = cards(&c);
+    assert_eq!((shown[panel].panel_type_index, shown[soffit].panel_type_index), (2, 0));
+    // The plan keeps the piece's own name; the card's text names the type.
+    assert_eq!(shown[panel].title.as_str(), "10 cm panel");
+    assert!(detail(&c).contains("Panel type: Hard board"), "{}", detail(&c));
+
+    // Values typed for the type: 125 Hz octave = (0.57 + 0.64 + 0.84) / 3, shown as typed.
+    for (i, text) in [(3, "0.57"), (4, "0,64"), (5, " 0.84 "), (10, "0.5"), (13, "1.09")] {
+        assert!(panel_types::enter_panel_type_point(&mut c, ids[1], i, text), "{text}");
+    }
+    assert!(detail(&c).contains("0.68 @ 125 Hz · 1.09 @ 1 kHz"), "{}", detail(&c));
+    let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
+    assert_eq!((patch.edit_index, patch.edit_id, patch.edit_name.as_str()), (1, ids[1] as i32, "Hard board"));
+    assert_eq!(patch.points.len(), 21);
+    let point = |i: usize| (patch.points[i].label.as_str(), patch.points[i].value.as_str(), patch.points[i].required);
+    assert_eq!(point(0), ("50 Hz", "", false));
+    assert_eq!(point(4), ("125 Hz", "0.64", true));
+    assert_eq!(point(10), ("500 Hz", "0.50", true));
+    assert_eq!(point(13), ("1 kHz", "1.09", true));
+    assert_eq!(point(14), ("1.25 kHz", "", false));
+    assert!(patch.summary.contains("125 Hz 0.68") && patch.summary.contains("1 kHz 0.99"), "{}", patch.summary);
+    assert_eq!(patch.rows[1].note.as_str(), "Used by 1 piece");
+    assert_eq!(patch.rows[0].note.as_str(), "Not used");
+    // The absorption line of the card follows the type (0.5 at 500 Hz, not the built-in 0.99).
+    assert_ne!(detail(&c).lines().last(), built_in.lines().last());
+
+    // Refused, with nothing changed: not a number, out of range, a required field left blank.
+    let before = c.layout.clone();
+    for (i, text) in [(4, "abc"), (4, "1.6"), (4, "-0.1"), (4, ""), (21, "0.5")] {
+        assert!(!panel_types::enter_panel_type_point(&mut c, ids[1], i, text), "{i} {text:?}");
+    }
+    assert!(!panel_types::enter_panel_type_point(&mut c, 99, 4, "0.5"), "no such type");
+    assert!(!c.layout.rename_panel_type(ids[1], "Panel type") && !c.layout.rename_panel_type(ids[1], " "));
+    assert_eq!(c.layout, before);
+    // A field that is not required can be cleared again.
+    assert!(panel_types::enter_panel_type_point(&mut c, ids[1], 3, ""));
+    assert_eq!(c.layout.panel_type(ids[1]).unwrap().alpha[3], None);
+
+    // Typing a size or choosing a thickness leaves the type on the piece and its values alone.
+    let typed = c.layout.panel_types.clone();
+    assert!(item_ops::apply_panel_thickness(&mut c, panel, 2));
+    assert!(selection_actions::apply_position_for_item(&mut c, panel, "0", "2.5", "0.05", "0.9"));
+    assert_eq!(c.layout.objects[0].kind, ObjectKind::Panel5);
+    assert_eq!((c.layout.objects[0].panel_type, &c.layout.panel_types), (Some(ids[1]), &typed));
+
+    // A copy shows in the editor; deleting the type in use puts the panel back on Built-in, and
+    // one undo step brings back the type and its use.
+    assert!(panel_types::duplicate_panel_type(&mut c, ids[1]));
+    assert_eq!(c.layout.panel_types[2].name, "Hard board copy");
+    assert_eq!(c.panel_type_edit, Some(c.layout.panel_types[2].id));
+    let prev = c.layout.clone();
+    assert!(panel_types::delete_panel_type(&mut c, ids[1]));
+    assert!(!panel_types::delete_panel_type(&mut c, ids[1]));
+    assert_eq!(c.layout.objects[0].panel_type, None);
+    assert_eq!(cards(&c)[panel].panel_type_index, 0);
+    assert_eq!(c.panel_type_edit, Some(c.layout.panel_types[1].id), "the editor moves to the next type");
+    c.push_undo_step(prev.clone());
+    let current = c.layout.clone();
+    c.layout = c.undo.undo(current).unwrap();
+    assert_eq!(c.layout, prev);
+    assert_eq!(c.layout.objects[0].panel_type, Some(ids[1]));
+    // The editor shows a type that exists, or none when there is none.
+    assert_eq!(panel_types::shown_panel_type(&c.layout, Some(99)), Some(ids[0]));
+    assert_eq!(panel_types::build_panel_types(&sample_layout(), Some(1)).edit_index, -1);
+}
+
+#[test]
+fn deleting_a_panel_type_moves_the_editor_to_one_that_is_left() {
+    let mut c = test_controller(treated_layout());
+    for _ in 0..3 {
+        assert!(panel_types::add_panel_type(&mut c));
+    }
+    let ids: Vec<u32> = c.layout.panel_types.iter().map(|t| t.id).collect();
+    let editor = |c: &Controller| {
+        let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
+        (patch.edit_index, patch.edit_id, patch.rows.len(), patch.points.len())
+    };
+    assert_eq!((c.panel_type_edit, editor(&c)), (Some(ids[2]), (2, ids[2] as i32, 3, 21)));
+
+    // The last row: the editor shows the one before it, which is now the last.
+    assert!(panel_types::delete_panel_type(&mut c, ids[2]));
+    assert_eq!((c.panel_type_edit, editor(&c)), (Some(ids[1]), (1, ids[1] as i32, 2, 21)));
+    // A value or a name typed for the deleted type arrives after it has gone: nothing changes.
+    let before = c.layout.clone();
+    assert!(!panel_types::enter_panel_type_point(&mut c, ids[2], 4, "0.5"));
+    assert!(!c.layout.rename_panel_type(ids[2], "Late"));
+    assert!(!panel_types::duplicate_panel_type(&mut c, ids[2]));
+    assert_eq!((&c.layout, c.panel_type_edit), (&before, Some(ids[1])));
+
+    // The first row, shown or not: the editor shows the one that took its place.
+    c.panel_type_edit = Some(ids[0]);
+    assert!(panel_types::delete_panel_type(&mut c, ids[0]));
+    assert_eq!((c.panel_type_edit, editor(&c)), (Some(ids[1]), (0, ids[1] as i32, 1, 21)));
+
+    // The only type: the editor shows none, and the chooser has the built-in values alone.
+    assert!(panel_types::delete_panel_type(&mut c, ids[1]));
+    assert_eq!((c.panel_type_edit, editor(&c)), (None, (-1, 0, 0, 0)));
+    let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
+    assert_eq!(patch.choices.len(), 1);
+    assert!(!panel_types::delete_panel_type(&mut c, ids[1]));
 }

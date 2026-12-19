@@ -966,6 +966,45 @@ fn room_kernel_cache_hits_on_speaker_and_furniture_moves_and_misses_on_room_or_t
 }
 
 #[test]
+fn room_kernel_cache_follows_the_values_of_the_panel_types_in_use() {
+    use crate::panel_type::PanelType;
+    let grid = BassGrid::new();
+    let mut lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
+    lay.objects.push(RoomObject::new(ObjectKind::Soffit, 0.2, 0.2));
+    let used = lay.add_panel_type("Used");
+    let spare = lay.add_panel_type("Spare");
+    let key = |l: &Layout| kernel_cache_key(l.room, l.rt60_s, &l.objects, &l.panel_types);
+    let built_in = key(&lay);
+    let k0 = RoomKernel::for_layout(lay.room, &lay, &grid);
+
+    // Giving the trap a type rebuilds the kernel.
+    assert!(lay.set_object_panel_type(0, Some(used)));
+    let assigned = key(&lay);
+    assert!(assigned != built_in);
+    let k1 = RoomKernel::for_layout(lay.room, &lay, &grid);
+    assert!(!std::sync::Arc::ptr_eq(&k0, &k1), "a panel type must rebuild RoomKernel");
+
+    // Renaming it, or editing a type nothing uses, does not: the key is the same. (Other tests
+    // share the small cache, so whether that kernel is still in it is not checked.)
+    assert!(lay.rename_panel_type(used, "Renamed") && lay.set_panel_type_point(spare, 0, Some(0.3)));
+    assert!(key(&lay) == assigned);
+
+    // Changing one of its values does, and so does blanking a value.
+    assert!(lay.set_panel_type_point(used, 0, Some(0.3)));
+    let edited = key(&lay);
+    assert!(edited != assigned);
+    let k2 = RoomKernel::for_layout(lay.room, &lay, &grid);
+    assert!(!std::sync::Arc::ptr_eq(&k1, &k2), "an edited panel type must rebuild RoomKernel");
+    assert!(lay.set_panel_type_point(used, 0, None));
+    assert!(key(&lay) != edited);
+    // A type that stops being usable counts as none.
+    lay.panel_types[0] = PanelType { id: used, name: "Broken".into(), alpha: [None; 21] };
+    let broken = key(&lay);
+    lay.panel_types.clear();
+    assert!(key(&lay) == broken);
+}
+
+#[test]
 fn planner_bass_context_manual_tuning_update_matches_fresh_build() {
     let mut lay = Layout::preset(living_room(), LayoutPreset::StereoSub);
     lay.auto_align_subs = false;

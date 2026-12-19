@@ -14,14 +14,21 @@ export component PropField inherits VerticalLayout {
     out property <string> text <=> edit.text;
     out property <bool> editing <=> edit.has-focus;
     private property <bool> dirty;
+    // What the field belongs to, where the same field is re-used for another thing (a list
+    // row); `edit-tag` is the tag of the thing the text being committed was typed for.
+    in property <int> tag;
+    out property <int> edit-tag;
     callback commit();
+    // Enter or Esc ended the edit (not sent when the field only lost the focus).
+    callback done();
 
     spacing: 2px;
     horizontal-stretch: 1;
     min-width: 0px;
 
     changed value => {
-        if (!edit.has-focus) {
+        // A typed text still to be committed is kept until it has been.
+        if (!edit.has-focus && !root.dirty) {
             edit.text = root.value;
         }
     }
@@ -57,6 +64,7 @@ export component PropField inherits VerticalLayout {
                         root.dirty = false;
                         edit.text = root.value;
                         edit.clear-focus();
+                        root.done();
                         return accept;
                     }
                     return reject;
@@ -71,12 +79,21 @@ export component PropField inherits VerticalLayout {
                     vertical-alignment: center;
                     single-line: true;
                     selection-background-color: Theme.accent.with-alpha(0.35);
-                    edited => { root.dirty = true; }
+                    edited => {
+                        if (!root.dirty) {
+                            root.edit-tag = root.tag;
+                        }
+                        root.dirty = true;
+                    }
                     accepted => {
+                        if (!root.dirty) {
+                            root.edit-tag = root.tag;
+                        }
                         root.dirty = false;
                         self.clear-focus();
                         root.commit();
                         edit.text = root.value;
+                        root.done();
                     }
                 }
             }

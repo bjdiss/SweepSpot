@@ -168,6 +168,8 @@ fn connect_selection_and_preset_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Con
                 next.eq = c.layout.eq;
                 next.bass_shelf_db = c.layout.bass_shelf_db;
                 next.rt60_s = c.layout.rt60_s;
+                // The pieces go, the panel types they could use stay.
+                next.panel_types = c.layout.panel_types.clone();
                 c.layout = next;
                 c.axis_locks.clear();
                 let n = item_count(&c.layout);

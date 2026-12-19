@@ -393,6 +393,8 @@ pub(super) fn prepare_full_patch(c: &mut Controller, include_room: bool) -> UiPa
     patch.guides = Some(guides);
     patch.markers = Some(markers);
     patch.panels = Some(build_panels(&c.layout));
+    c.panel_type_edit = panel_types::shown_panel_type(&c.layout, c.panel_type_edit);
+    patch.panel_types = Some(panel_types::build_panel_types(&c.layout, c.panel_type_edit));
     patch.analysis = Some(prepare_analysis_patch(c));
     patch.ghost_curve = Some(c.ghost_curve.clone());
     patch.history = Some((c.undo.can_undo(), c.undo.can_redo()));

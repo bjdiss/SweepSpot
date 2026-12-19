@@ -226,7 +226,7 @@ fn side_heatmap_frequency(
     let f_max = MODAL_MAX_HZ.max(freq * 1.35).min(600.0);
     let rt60 = safe_rt60(layout.rt60_s);
     let mut model = ModalModel::new(room, f_max, rt60, SPEED_OF_SOUND);
-    crate::treatment::apply_modal_damping(&mut model, &layout.objects);
+    crate::treatment::apply_modal_damping_typed(&mut model, &layout.objects, &layout.panel_types);
     if cancel.load(Ordering::Relaxed) {
         return None;
     }

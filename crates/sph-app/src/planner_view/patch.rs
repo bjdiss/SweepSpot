@@ -45,6 +45,7 @@ pub(super) struct UiPatch {
     pub(super) guides: Option<Vec<PlannerGuide>>,
     pub(super) markers: Option<Vec<PlannerMarker>>,
     pub(super) panels: Option<Vec<PlannerPanel>>,
+    pub(super) panel_types: Option<panel_types::PanelTypesPatch>,
     pub(super) analysis: Option<AnalysisPatch>,
     pub(super) sub_panel: Option<sub_controls::SubPanelPatch>,
     pub(super) ghost_curve: Option<String>,
@@ -105,6 +106,7 @@ impl UiPatch {
             guides: None,
             markers: None,
             panels: None,
+            panel_types: None,
             analysis: None,
             sub_panel: None,
             ghost_curve: None,
@@ -191,6 +193,9 @@ impl UiPatch {
         }
         if let Some(panels) = self.panels {
             sync_model(p.get_panels(), |m| p.set_panels(m), panels);
+        }
+        if let Some(types) = self.panel_types {
+            panel_types::apply_panel_types(&p, types);
         }
         if let Some(guides) = self.guides {
             sync_model(p.get_guides(), |m| p.set_guides(m), guides);

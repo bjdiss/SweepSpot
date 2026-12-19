@@ -48,6 +48,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         items_model: items_model.clone(),
         cards_model: cards_model.clone(),
         properties_show_all: false,
+        panel_type_edit: None,
         marker_actions: Vec::new(),
         bass_view_mode: 0,
         current_curve: initial_curve,
@@ -134,6 +135,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     selection_actions::connect_selection_callbacks(ui, &ctrl);
     bay::connect_bay_callbacks(ui, &ctrl);
     item_ops::connect_item_ops_callbacks(ui, &ctrl);
+    panel_types::connect_panel_type_callbacks(ui, &ctrl);
     sub_controls::connect_sub_callbacks(ui, &ctrl);
 
     // Kick off the initial background heatmap and acoustics without blocking startup.

@@ -304,6 +304,8 @@ pub(super) fn build_selected_cards(
                 }
             })
             .unwrap_or((false, -1));
+        // A treatment piece: where its type is in the chooser (0: the built-in values).
+        let treatment = object_index(layout, idx).filter(|&k| layout.objects[k].kind.is_treatment());
         // A wall panel's bottom and top edge above the floor as it hangs now.
         let panel_z = object_index(layout, idx)
             .map(|k| layout.objects[k])
@@ -364,6 +366,8 @@ pub(super) fn build_selected_cards(
             panel_thickness_index,
             panel_bottom_text: panel_z.map(|(lo, _)| units::field(lo)).unwrap_or_default().into(),
             panel_top_text: panel_z.map(|(_, hi)| format!("Top at {}", units::len(hi))).unwrap_or_default().into(),
+            is_treatment: treatment.is_some(),
+            panel_type_index: treatment.map_or(0, |k| super::panel_types::chooser_index(layout, k)),
             is_sub,
             sub_facing_auto: card.sub_facing_auto,
             sub_facing_label: card.sub_facing_label.into(),

@@ -7,6 +7,7 @@ import { Planner, PlannerSelectedCard } from "planner_api.slint";
 import { PlannerToggle, ToggleRow, GlazingDrapes } from "planner_utils.slint";
 import { SubTunePanel } from "sub_controls.slint";
 import { PropField, PropChip, SpeakerOrientSection } from "planner_item_card_parts.slint";
+import { PanelTypeChooser } from "planner_panel_types.slint";
 
 export component PlannerItemCard inherits Rectangle {
     in property <PlannerSelectedCard> card;
@@ -340,6 +341,12 @@ export component PlannerItemCard inherits Rectangle {
                     current: root.card.panel-thickness-index;
                     changed(i) => { Planner.item-panel-thickness-chosen(root.card.item-index, i); }
                 }
+            }
+
+            // Wall panel or soffit: built-in absorption or a named panel type.
+            if root.card.is-treatment: PanelTypeChooser {
+                opacity: root.card.disabled ? 0.62 : 1.0;
+                card: root.card;
             }
 
             // Subwoofer alignment controls.

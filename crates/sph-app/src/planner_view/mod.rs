@@ -9,6 +9,7 @@ mod ceiling;
 mod drag;
 mod item_edits;
 mod item_ops;
+mod panel_types;
 mod render;
 mod selection;
 mod selection_actions;
@@ -425,6 +426,8 @@ pub(super) struct Controller {
     pub(super) items_model: Rc<VecModel<PlannerItem>>,
     pub(super) cards_model: Rc<VecModel<PlannerSelectedCard>>,
     pub(super) properties_show_all: bool,
+    /// The panel type the editor shows.
+    pub(super) panel_type_edit: Option<u32>,
     marker_actions: Vec<MarkerAction>,
     pub(super) bass_view_mode: i32,
     pub(super) current_curve: String,
