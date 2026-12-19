@@ -330,8 +330,13 @@ mod tests {
     #[test]
     fn absorb_keeps_one_entry_per_player() {
         let p = |id: &str| PausedPlayer { id: id.into(), name: id.into() };
-        let mut a = PausedMedia { players: vec![p("a")], ..Default::default() };
-        a.absorb(PausedMedia { players: vec![p("a"), p("b")], ..Default::default() });
+        let media = |players| PausedMedia {
+            players,
+            #[cfg(windows)]
+            sessions: Vec::new(),
+        };
+        let mut a = media(vec![p("a")]);
+        a.absorb(media(vec![p("a"), p("b")]));
         assert_eq!(a.names(), vec!["a", "b"]);
         // Nothing paused: resume is a no-op.
         assert!(PausedMedia::default().resume().is_empty());
