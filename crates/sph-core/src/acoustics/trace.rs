@@ -221,7 +221,7 @@ pub(super) fn first_reflections(
         let t = s[2] / (s[2] + r[2]);
         let p = lerp3(image, r, t);
         if scene.shape.contains_xy(p[0], p[1]) {
-            let mat = if scene.on_rug(p[0], p[1]) { &RUG } else { &FLOOR };
+            let mat = scene.floor_material(p[0], p[1]);
             if let Some(refl) = emit(Surface::Floor, mat, image, p) {
                 out.push(refl);
             }

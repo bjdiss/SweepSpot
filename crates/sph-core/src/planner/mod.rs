@@ -279,6 +279,9 @@ pub struct Layout {
     /// ([`RoomObject::panel_type`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panel_types: Vec<crate::panel_type::PanelType>,
+    /// What covers the whole floor: the bare hard floor unless set.
+    #[serde(default, skip_serializing_if = "crate::floor_covering::FloorCovering::is_hard")]
+    pub floor_covering: crate::floor_covering::FloorCovering,
 }
 
 /// How much the room's furnishings soak up bass ringing, in words: each sets [`Layout::rt60_s`].
@@ -397,6 +400,9 @@ pub struct FloorReflection {
     pub y: f64,
     /// A rug lies under it.
     pub on_rug: bool,
+    /// A rug lies under it, or the floor has a covering that softens it as a rug does
+    /// ([`crate::floor_covering::FloorCovering::treats_floor_reflection`]).
+    pub treated: bool,
 }
 
 /// Where the sound of one speaker bounces off the ceiling on its way to the seat (mirror image of

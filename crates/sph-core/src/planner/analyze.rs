@@ -103,7 +103,8 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
         .collect();
 
     let reflections = compute_reflections(room, seat, &layout.speakers, &layout.panels, &layout.objects, &obstacles);
-    let floor_reflections = compute_floor_reflections(room, seat, &layout.speakers, &layout.objects);
+    let floor_reflections =
+        compute_floor_reflections(room, seat, &layout.speakers, &layout.objects, layout.floor_covering);
     let ceiling_reflections = compute_ceiling_reflections(room, seat, &layout.speakers, &layout.objects);
 
     let b_lo = effective_boundary_lo_hz(layout, eff_xo);

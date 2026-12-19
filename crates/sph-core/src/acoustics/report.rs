@@ -175,8 +175,10 @@ fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {
         Surface::Floor => {
             if material == RUG.name {
                 "rug".into()
-            } else {
+            } else if material == FLOOR.name {
                 "floor".into()
+            } else {
+                "carpet".into()
             }
         }
         Surface::Ceiling => "ceiling".into(),
@@ -295,10 +297,11 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
     let (lo, hi) = rt_target(a.volume_m3);
     if rt > hi {
         let mut ideas = Vec::new();
-        let floor_a = FLOOR.alpha;
-        if scene.rugs.is_empty() {
+        let floor_a = scene.floor.alpha;
+        // No rug is suggested on a carpet that already softens the floor as one does.
+        if scene.rugs.is_empty() && !layout.floor_covering.treats_floor_reflection() {
             let area = 2.8_f64.min(0.3 * scene.dims.width * scene.dims.length);
-            let after = scene.eyring_with(std::array::from_fn(|b| area * (RUG.alpha[b] - floor_a[b])), 0.0);
+            let after = scene.eyring_with(std::array::from_fn(|b| area * (scene.rug.alpha[b] - floor_a[b])), 0.0);
             ideas.push(format!("a rug → {:.2} s", mid(&after)));
         }
         if !layout.objects.iter().any(|o| !o.disabled && (o.kind == ObjectKind::Sofa || o.kind == ObjectKind::Bed)) {

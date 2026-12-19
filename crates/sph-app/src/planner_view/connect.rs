@@ -442,6 +442,15 @@ fn connect_room_resize_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
 }
 
 fn connect_ceiling_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
+    // ---- floor-covering-chosen ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_floor_covering_chosen(move |index| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            commit_edit(&ctrl, None, move |c| item_ops::apply_floor_covering(c, index));
+        });
+    }
+
     // ---- ceiling-changed ----
     {
         let weak = Rc::downgrade(ctrl);

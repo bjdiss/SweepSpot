@@ -81,6 +81,7 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
                 c.heatmap_cancel.store(true, Ordering::Relaxed);
                 c.heatmap_gen = c.heatmap_gen.wrapping_add(1);
                 c.heatmap_pending = None;
+                c.heatmap_asked = None;
                 c.cached_heatmap = None;
                 c.cached_ramp = None;
                 c.cached_wave = None;
@@ -97,6 +98,7 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
             Some(kind) => {
                 let cells_per_m = if is_coarse { DRAG_CELLS_PER_M } else { c.idle_cells_per_m() };
                 let req = HeatmapJobRequest { layout: c.layout.clone(), kind, cells_per_m, is_coarse };
+                c.heatmap_asked = Some(req.clone());
                 let dark = c.ui.upgrade().is_some_and(|u| u.get_is_dark());
 
                 if c.heatmap_running {
@@ -205,6 +207,9 @@ pub(super) fn on_heatmap_finished(
                 let (guides, markers) = prepare_guides_and_markers(&mut c);
                 patch.guides = Some(guides);
                 patch.markers = Some(markers);
+            } else {
+                // The newest job gave no map: the next edit asks again.
+                c.heatmap_asked = None;
             }
         }
 

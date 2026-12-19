@@ -1,7 +1,8 @@
 pub(super) use super::items::{driver_clearances, populate};
-use super::mesh::{rgb, Block, Mesh, MAT_FLAT, MAT_FLOOR, MAT_SIDE_SLICE, MAT_WALL};
+use super::mesh::{pile, rgb, Block, Mesh, MAT_FLAT, MAT_SIDE_SLICE, MAT_WALL};
 use super::openings;
 use glam::{vec2, vec3, Vec2, Vec3};
+use sph_core::floor_covering::FloorCovering;
 use sph_core::planner::RoomObject;
 use sph_core::room::{RoomDims, RoomPlane};
 
@@ -57,16 +58,26 @@ fn ceiling_edges(room: RoomDims) -> Vec<[Vec3; 2]> {
     seams
 }
 
+/// The floor's base colour: the wood tone for a hard floor, a neutral grey about as light as the
+/// wood for a carpet, a little darker for a deeper pile.
+pub(super) fn floor_colour(covering: FloorCovering, dark: bool) -> Vec3 {
+    if covering.is_hard() {
+        rgb(if dark { 0xac9176 } else { 0xe2cbae })
+    } else {
+        rgb(if dark { 0x98958f } else { 0xd2d0cb }) * (1.03 - 0.03 * pile(covering))
+    }
+}
+
 pub fn shell(m: &mut Mesh, objects: &[RoomObject], dark: bool, side_slice: Option<f64>) {
     let r = m.room;
-    let floor = rgb(if dark { 0xac9176 } else { 0xe2cbae });
+    let floor = floor_colour(m.covering, dark);
     let wall = rgb(if dark { 0x748298 } else { 0xdde5ee });
     let trim = rgb(if dark { 0x9caec2 } else { 0xf6f7fa });
     let outline = rgb(if dark { 0x99a9c2 } else { 0x7d8da5 });
     for [x, y, x1, y1] in r.floor_rects() {
         let base = Block::aligned(vec3(x as f32, y as f32, -0.13), vec3(x1 as f32, y1 as f32, 0.));
         m.block_mat(base, outline, MAT_FLAT);
-        m.face(base.corners(1.), floor, MAT_FLOOR);
+        m.floor_face(base.corners(1.), floor);
     }
     openings::bay_floor(m, floor, outline);
     let seams = ceiling_edges(r);

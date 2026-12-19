@@ -34,6 +34,7 @@ pub mod crossover;
 pub mod deconv;
 pub mod fft;
 pub mod filters;
+pub mod floor_covering;
 pub mod groupdelay;
 pub mod insights;
 pub mod level;

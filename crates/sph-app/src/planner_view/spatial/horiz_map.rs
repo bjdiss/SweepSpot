@@ -54,12 +54,21 @@ struct Key {
 impl Key {
     fn new(layout: &Layout, kind: MapKind, z: f64, coarse: bool) -> Self {
         let mut norm = layout_at_z(layout, kind, z);
+        // What no map of this kind reads (for the bass maps the floor covering) is no part of
+        // the key.
+        norm.keep_map_inputs(kind);
         if matches!(kind, MapKind::Seat) {
             norm.seat.x = 0.0;
             norm.seat.y = 0.0;
         }
         Self { layout: norm, kind, z_mm: (z * 1000.0).round() as i32, coarse }
     }
+}
+
+/// Whether `a` and `b` share one slice map of `kind` at height `z`.
+#[cfg(test)]
+pub(super) fn same_key(a: &Layout, b: &Layout, kind: MapKind, z: f64) -> bool {
+    Key::new(a, kind, z, false) == Key::new(b, kind, z, false)
 }
 
 struct Job {

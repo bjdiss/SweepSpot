@@ -440,13 +440,15 @@ pub(super) fn compute_reflections(
 }
 
 /// Where each main speaker's sound bounces off the floor on its way to the ears (mirror image
-/// of the tweeter in the floor), and whether a rug lies there. Skips speakers whose direct 2D
-/// path is blocked by an inner room wall (L/U cutout).
+/// of the tweeter in the floor), and whether a rug lies there or the floor covering `covering`
+/// softens it as a rug does. Skips speakers whose direct 2D path is blocked by an inner room
+/// wall (L/U cutout).
 pub(super) fn compute_floor_reflections(
     room: RoomDims,
     seat: Point3,
     speakers: &[PlannedSpeaker],
     objects: &[RoomObject],
+    covering: crate::floor_covering::FloorCovering,
 ) -> Vec<FloorReflection> {
     speakers
         .iter()
@@ -457,7 +459,7 @@ pub(super) fn compute_floor_reflections(
             let t = if zs + ze > 1e-9 { zs / (zs + ze) } else { 0.5 };
             let (x, y) = (sp.pos.x + t * (seat.x - sp.pos.x), sp.pos.y + t * (seat.y - sp.pos.y));
             let on_rug = objects.iter().any(|o| !o.disabled && o.kind == ObjectKind::Rug && o.gap(x, y) <= 0.0);
-            FloorReflection { speaker: idx, x, y, on_rug }
+            FloorReflection { speaker: idx, x, y, on_rug, treated: on_rug || covering.treats_floor_reflection() }
         })
         .collect()
 }

@@ -82,6 +82,7 @@ impl Layout {
             objects: Vec::new(),
             panels: Vec::new(),
             panel_types: Vec::new(),
+            floor_covering: crate::floor_covering::FloorCovering::Hard,
         };
         layout.clamp_into_room();
         layout
@@ -659,5 +660,30 @@ impl Layout {
         spots.iter().copied().find(|&(x, y)| clearance(x, y) >= 0.0).unwrap_or_else(|| {
             spots.iter().copied().max_by(|a, b| clearance(a.0, a.1).total_cmp(&clearance(b.0, b.1))).unwrap()
         })
+    }
+
+    /// Put what no map of `kind` reads back to its default ([`heatmap`], [`side_heatmap_at`],
+    /// [`wave_volume`]): for every map but [`MapKind::Clarity`] the floor covering (the bass model
+    /// does not use it). Two layouts that are equal after this have the same map.
+    pub fn keep_map_inputs(&mut self, kind: MapKind) {
+        if kind != MapKind::Clarity {
+            self.floor_covering = crate::floor_covering::FloorCovering::Hard;
+        }
+    }
+
+    /// Whether a map of `kind` is the same for `other` as for this layout: they are equal in
+    /// everything such a map reads ([`Self::keep_map_inputs`]).
+    pub fn same_map_as(&self, other: &Layout, kind: MapKind) -> bool {
+        if self == other {
+            return true;
+        }
+        let covering = kind != MapKind::Clarity && self.floor_covering != other.floor_covering;
+        if !covering {
+            return false;
+        }
+        let (mut a, mut b) = (self.clone(), other.clone());
+        a.keep_map_inputs(kind);
+        b.keep_map_inputs(kind);
+        a == b
     }
 }

@@ -64,13 +64,15 @@ export global Tip {
 
 export component TipArea inherits TouchArea {
     in property <string> tip;
+    // Extra room under this area that the bubble must keep clear (the rest of an open list).
+    in property <length> tip-clear: 0px;
     changed has-hover => {
         if (self.has-hover && root.tip != "") {
             Tip.text = root.tip;
             Tip.x = root.absolute-position.x;
             Tip.y = root.absolute-position.y;
             Tip.w = root.width;
-            Tip.h = root.height;
+            Tip.h = root.height + root.tip-clear;
             Tip.shown = true;
         } else if (Tip.text == root.tip) {
             Tip.shown = false;
@@ -83,7 +85,7 @@ export component TipArea inherits TouchArea {
             Tip.x = root.absolute-position.x;
             Tip.y = root.absolute-position.y;
             Tip.w = root.width;
-            Tip.h = root.height;
+            Tip.h = root.height + root.tip-clear;
             Tip.shown = root.tip != "";
             if (root.tip == "") {
                 Tip.ready = false;

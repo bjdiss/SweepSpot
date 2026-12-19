@@ -1,6 +1,7 @@
 use super::*;
-use crate::acoustics::{object_absorption_typed, obstacle_box, Scene, CEILING, WALLS};
+use crate::acoustics::{object_absorption_on, obstacle_box, Scene, CEILING, WALLS};
 use crate::channels::Role;
+use crate::floor_covering::FloorCovering;
 use crate::mounting::{
     air_gap_limit, backing_wall, lf_alpha_gap, material_gap, mounting, occupied, CEILING_PANEL_MIN_UNDERSIDE_M,
 };
@@ -193,7 +194,7 @@ fn it_absorbs_with_its_underside_and_edges_and_covers_ceiling() {
     for gap in [None, Some(0.2)] {
         let p = ceiling_panel(gap);
         let mat = material_gap(&p, &[], gap.unwrap_or(0.0)).unwrap();
-        let got = object_absorption_typed(room, &p, &[]).unwrap();
+        let got = object_absorption_on(room, &p, &[], FloorCovering::Hard).unwrap();
         for b in 0..6 {
             let want = (face + edges) * mat.alpha[b] - face * CEILING.alpha[b];
             assert!(near(got[b], want), "band {b}: {} vs {want}", got[b]);
@@ -228,7 +229,7 @@ fn it_absorbs_with_its_underside_and_edges_and_covers_ceiling() {
     let corner = RoomObject { x: 0.0, y: 0.0, ..ceiling_panel(None) };
     let against = (0.6 + 1.2) * 0.10;
     let cornered = Scene::new(&layout_with(vec![corner])).absorption();
-    let got = object_absorption_typed(room, &corner, &[]).unwrap();
+    let got = object_absorption_on(room, &corner, &[], FloorCovering::Hard).unwrap();
     for b in 0..6 {
         assert!(near(row(&bare, WALLS.name)[b] - row(&cornered, WALLS.name)[b], against * WALLS.alpha[b]));
         assert!(near(row(&cornered, CEILING.name)[b], row(&with, CEILING.name)[b]));
@@ -641,4 +642,84 @@ fn the_tip_for_a_ceiling_panel_that_blocks_a_speaker_does_not_say_to_lower_it() 
     let tip = stood.tips.iter().find(|t| t.text.contains("blocks the")).expect("a tip about the blocked speaker");
     assert!(tip.text.ends_with("Move it out of the line or lower it."), "{}", tip.text);
     assert!(tip.detail.starts_with("It stands directly between"), "{}", tip.detail);
+}
+
+/// A room object as the release before these additions reads it: only the fields it had then.
+/// A key it does not know is passed over, as that reader does.
+#[derive(Debug, PartialEq, serde::Deserialize)]
+struct ObjectBefore {
+    kind: ObjectKind,
+    x: f64,
+    y: f64,
+    w: f64,
+    d: f64,
+    #[serde(default)]
+    h: f64,
+    #[serde(default)]
+    disabled: bool,
+    #[serde(default)]
+    open: bool,
+    #[serde(default)]
+    side_wall: bool,
+    #[serde(default)]
+    double_door: bool,
+    #[serde(default)]
+    hinge_flip: bool,
+    #[serde(default)]
+    window: crate::planner::WindowSpec,
+}
+
+/// What a reader without the newer fields gets from a layout that uses every one of them. This
+/// only writes down what is in the file for such a reader; it cannot say what an older program
+/// then does with it.
+#[test]
+fn a_reader_without_the_new_fields_still_reads_a_layout_that_uses_them() {
+    let mut lay = layout_with(vec![]);
+    lay.panel_types = vec![crate::panel_type::report_type(1)];
+    let hung = RoomObject { panel_type: Some(1), ..ceiling_panel(Some(0.05)) }.with_thickness(Some(0.025));
+    let on_wall = RoomObject {
+        air_gap: Some(0.10),
+        bottom: Some(0.4),
+        ..RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.10, 0.60)
+    };
+    let door = RoomObject { open: true, ..RoomObject::sized(ObjectKind::Door, 0.0, 4.0, 0.9, 0.9) };
+    lay.objects = vec![hung, on_wall, door, RoomObject::new(ObjectKind::Sofa, 2.25, 4.6)];
+    assert!(lay.set_floor_covering(FloorCovering::Carpet));
+    lay.clamp_into_room();
+    let written = serde_json::to_value(&lay).unwrap();
+    let plain = serde_json::to_value(layout_with(vec![RoomObject::new(ObjectKind::Sofa, 2.25, 4.6)])).unwrap();
+
+    // What the newer fields add to the file, and nothing else: these keys, which an older
+    // reader passes over.
+    let keys = |v: &serde_json::Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+    let added = |new: &serde_json::Value, old: &serde_json::Value| -> Vec<String> {
+        let old = keys(old);
+        let mut extra: Vec<String> = keys(new).into_iter().filter(|k| !old.contains(k)).collect();
+        extra.sort();
+        extra
+    };
+    assert_eq!(added(&written, &plain), ["floor_covering", "panel_types"]);
+    assert!(added(&plain, &written).is_empty());
+    let (objects, sofa) = (written["objects"].as_array().unwrap(), &plain["objects"][0]);
+    assert_eq!(added(&objects[0], sofa), ["air_gap", "mount", "panel_type", "thickness"]);
+    assert_eq!(added(&objects[1], sofa), ["air_gap", "bottom"]);
+    assert!(added(&objects[2], sofa).is_empty());
+    assert_eq!(objects[3], *sofa);
+    assert!(objects.iter().all(|o| added(sofa, o).is_empty()));
+
+    // Every object still reads, and the fields that reader has hold what they did before.
+    let read: Vec<ObjectBefore> = objects.iter().map(|o| serde_json::from_value(o.clone()).unwrap()).collect();
+    for (old, new) in read.iter().zip(&lay.objects) {
+        assert_eq!((old.kind, old.x, old.y, old.w, old.d, old.h), (new.kind, new.x, new.y, new.w, new.d, new.h));
+        assert_eq!((old.disabled, old.open, old.window), (new.disabled, new.open, new.window));
+    }
+    // A ceiling panel, to that reader: a panel of the kind it is saved as (for one 2.5 cm thick,
+    // the 5 cm kind) with the same face on the floor plan and no height set. That it hangs under
+    // the ceiling, its thickness, its air gap and its panel type are not there for it.
+    assert_eq!((read[0].kind, read[0].h), (ObjectKind::Panel5, 0.0));
+    assert_eq!((read[0].w, read[0].d), CEILING_PANEL_SIZE_M);
+    assert!(near(read[0].x + 0.5 * read[0].w, 2.25) && near(read[0].y + 0.5 * read[0].d, 3.0));
+    // A wall panel with an air gap: flush on its wall. An open door: an open door.
+    assert_eq!((read[1].x, read[1].w, read[1].d), (0.0, 0.10, 0.60));
+    assert!(read[2].kind == ObjectKind::Door && read[2].open);
 }
