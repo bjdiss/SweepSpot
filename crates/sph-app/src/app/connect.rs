@@ -52,6 +52,7 @@ pub(super) fn connect(ui: &AppWindow, shared: &Shared) {
     connect_devices_and_calibration(ui, shared);
     connect_speakers(ui, shared);
     connect_level_and_view(ui, shared);
+    freq_limits::connect(ui, shared);
     connect_positions(ui, shared);
 }
 
@@ -67,21 +68,31 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             let mut st = sh.lock().unwrap();
             st.settings.theme_mode = mode;
             st.settings.save();
-            st.room.cache_key = None;
+            st.room.invalidate();
             view::push_room(&ui, &st);
             crate::bass_view::refresh_with_state(&ui, &st);
+            crate::eq_view::refresh_with_state(&ui, &st);
         }
         crate::planner_view::refresh_theme(&ui, dark);
         view::maybe_compute_room(&ui, sh);
     });
 
     on_win_shared!(ui, shared, on_units_changed, |ui, sh, imperial: bool| {
+        let prev_ref_m = {
+            let st = sh.lock().unwrap();
+            parse_ref_distance(&st.settings.ref_distance)
+        };
+        sph_core::units::set_imperial(imperial);
         {
             let mut st = sh.lock().unwrap();
             st.settings.imperial = imperial;
+            if let Some(m) = prev_ref_m {
+                let formatted = sph_core::units::field(m);
+                st.settings.ref_distance = formatted.clone();
+                ui.set_ref_distance(formatted.into());
+            }
             st.settings.save();
         }
-        sph_core::units::set_imperial(imperial);
         ui.global::<crate::Planner>().set_imperial(imperial);
         crate::planner_view::refresh_units(&ui);
         let st = sh.lock().unwrap();
@@ -90,10 +101,11 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
         view::push_results(&ui, &st);
         view::push_room(&ui, &st);
         crate::bass_view::refresh_with_state(&ui, &st);
+        crate::eq_view::refresh_with_state(&ui, &st);
     });
 
     on_win_shared!(ui, shared, on_app_mode_changed, |ui, shared, mode: i32| {
-        let mode = mode.clamp(0, 2);
+        let mode = mode.clamp(0, 3);
         let (prev_mode, synced) = {
             let mut st = shared.lock().unwrap();
             let prev = st.settings.app_mode;
@@ -109,6 +121,8 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             };
             (prev, s)
         };
+        crate::planner_view::on_app_mode_changed(&ui, mode == 0);
+        setup::sync_meter_timer(&ui, shared);
         if mode == 1 {
             ui.invoke_focus_measure_shortcuts();
             if synced {
@@ -116,6 +130,8 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             }
         } else if mode == 2 {
             crate::bass_view::on_tab_entered(&ui, prev_mode);
+        } else if mode == 3 {
+            crate::eq_view::on_tab_entered(&ui, prev_mode);
         }
     });
 
@@ -180,10 +196,8 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             }
             5 => rank_finalists(&ui, shared),
             6 => {
-                let mut st = shared.lock().unwrap();
-                st.settings.app_mode = 0;
-                st.settings.save();
                 ui.set_app_mode(0);
+                ui.invoke_app_mode_changed(0);
             }
             _ => {}
         }
@@ -200,18 +214,29 @@ fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
     on_measure!(ui, shared, on_refresh_devices, |ui, st| {
         refresh_devices(&ui, st);
     });
+    on_measure!(ui, shared, on_launch_demo, |ui, st| {
+        select_demo_devices(&ui, st);
+    });
 
     on_measure!(ui, shared, on_input_selected, |ui, st, index: i32| {
         st.input = index.max(0) as usize;
         let is_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
         let out_demo = st.is_demo();
         if is_demo != out_demo {
-            // Keep demo devices paired.
-            st.output = if is_demo {
-                st.outputs.iter().position(|d| d.is_demo()).unwrap_or(0)
+            // Keep demo devices paired; if no real output exists, keep both on demo.
+            if is_demo {
+                st.output = st.outputs.iter().position(|d| d.is_demo()).unwrap_or(0);
+            } else if let Some(real_out) = st
+                .outputs
+                .iter()
+                .position(|d| d.is_default && !d.is_demo())
+                .or_else(|| st.outputs.iter().position(|d| !d.is_demo()))
+            {
+                st.output = real_out;
             } else {
-                st.outputs.iter().position(|d| d.is_default).unwrap_or(0)
-            };
+                st.input = st.inputs.iter().position(|d| d.is_demo()).unwrap_or(st.input);
+                ui.set_input_index(st.input as i32);
+            }
             ui.set_output_index(st.output as i32);
             output_changed(&ui, st);
         }
@@ -226,14 +251,19 @@ fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
         let is_demo = st.is_demo();
         let in_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
         if is_demo != in_demo {
-            st.input = if is_demo {
-                st.inputs.iter().position(|d| d.is_demo()).unwrap_or(0)
+            if is_demo {
+                st.input = st.inputs.iter().position(|d| d.is_demo()).unwrap_or(0);
             } else {
                 let real: Vec<DeviceInfo> = st.inputs.iter().filter(|d| !d.is_demo()).cloned().collect();
-                sph_audio::suggest_microphone(&real)
-                    .and_then(|i| st.inputs.iter().position(|d| d.id == real[i].id))
-                    .unwrap_or(0)
-            };
+                if let Some(real_in) =
+                    sph_audio::suggest_microphone(&real).and_then(|i| st.inputs.iter().position(|d| d.id == real[i].id))
+                {
+                    st.input = real_in;
+                } else {
+                    st.output = st.outputs.iter().position(|d| d.is_demo()).unwrap_or(st.output);
+                    ui.set_output_index(st.output as i32);
+                }
+            }
             ui.set_input_index(st.input as i32);
             reset_meter(st);
             restart_monitor(st);
@@ -527,6 +557,7 @@ fn connect_level_and_view(ui: &AppWindow, shared: &Shared) {
         };
         if let Some(shelf) = shelf_changed {
             crate::planner_view::set_bass_shelf_db(&ui, shelf);
+            crate::eq_view::set_bass_shelf_db(&ui, shelf);
         }
         if rescore {
             options_changed(&ui, shared);

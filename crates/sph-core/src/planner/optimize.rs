@@ -30,9 +30,10 @@ pub(super) fn eval_overall_impl(layout: &Layout, kernel: &RoomKernel, grid: &Bas
     let image_01 = find_lr(&layout.speakers)
         .map(|(li, ri)| image_from_lr(room, seat, layout.speakers[li].pos, layout.speakers[ri].pos, &obstacles).0);
     let los_01 = direct_los_factor(room, seat, &layout.speakers, |i| layout.speakers[i].pos, &obstacles);
-    let b_lo = effective_boundary_lo_hz(layout, sub_res.effective_crossover_hz);
-    let boundary_01 = eval_boundary_all(room, &layout.speakers, seat, b_lo);
-    combine_overall(sub_res.bass_01, sub_res.consistency_01, image_01, boundary_01, los_01)
+    let b_band = effective_boundary_band(layout, sub_res.effective_crossover_hz);
+    let boundary_01 = eval_boundary_all(room, &layout.speakers, seat, b_band);
+    let reflections_01 = ReflectionCache::new(room, layout).eval(layout, &obstacles, seat, |i| layout.speakers[i].pos);
+    combine_overall(sub_res.bass_01, sub_res.consistency_01, image_01, boundary_01, reflections_01, los_01)
 }
 
 // ---------------------------------------------------------------------------
@@ -291,6 +292,18 @@ fn refine_seat_step(
                 let max_hd = (cand2.seat.x - 0.1).min(room.width - 0.1 - cand2.seat.x);
                 let hd60 = ((cand2.seat.y - py) * 30.0_f64.to_radians().tan()).clamp(0.3, max_hd.max(0.3));
                 set_pair(&mut cand2, l, r, hd60, py);
+                if dx != 0.0 {
+                    for &(ol, or) in &groups.other_pairs {
+                        let hw = 0.5 * (cand2.speakers[or].pos.x - cand2.speakers[ol].pos.x).abs();
+                        cand2.speakers[ol].pos.x = (cand2.seat.x - hw).clamp(0.1, room.width - 0.1);
+                        cand2.speakers[or].pos.x = (cand2.seat.x + hw).clamp(0.1, room.width - 0.1);
+                    }
+                    for &ci in &groups.solo_mains {
+                        if cand2.speakers[ci].role == Role::Center {
+                            cand2.speakers[ci].pos.x = cand2.seat.x;
+                        }
+                    }
+                }
                 if candidate_valid(&cand2, room, what) {
                     let s = eval_cand(&cand2);
                     if s > next_score + 1e-9 {

@@ -445,3 +445,43 @@ pub fn build_system(
     data.legend = leg;
     data
 }
+
+/// Overlay subtle vertical dashed lines at custom rating frequency limits inside `(f0, f1)`.
+pub fn add_rating_limit_markers(
+    plot: &mut PlotData,
+    range: (f64, f64),
+    limits: sph_core::freq_limits::RatingFreqLimits,
+) {
+    let lim = limits.sanitized();
+    if lim.is_auto() {
+        return;
+    }
+    let (f0, f1) = range;
+    let axes = Axes { f0, f1, top: 0.0, bottom: -1.0 };
+    let color = Color::from_argb_u8(170, 245, 158, 11);
+    let mut added = false;
+    for f in [lim.min_hz, lim.max_hz].into_iter().flatten() {
+        if f > f0 * 1.01 && f < f1 * 0.99 {
+            let x = axes.x(f);
+            let mut cmd = String::new();
+            let mut y = 18.0_f64;
+            while y < 1000.0 {
+                let y2 = (y + 18.0).min(1000.0);
+                let _ = write!(cmd, "M {x:.1} {y:.1} L {x:.1} {y2:.1} ");
+                y += 34.0;
+            }
+            plot.curves.push(line(cmd, color, 1.3, false));
+            added = true;
+        }
+    }
+    if added {
+        if let Some(lbl) = lim.summary() {
+            plot.legend.push(legend_tip(
+                format!("rating {lbl}"),
+                format!("Configured rating frequency limits ({lbl}); frequencies outside are excluded from scores"),
+                color,
+                2,
+            ));
+        }
+    }
+}

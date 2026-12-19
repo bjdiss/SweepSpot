@@ -1,10 +1,102 @@
 // Reusable subwoofer tuning & summary controls shared across Room planner, Measure, and Bass graphs.
 
-import { Slider } from "std-widgets.slint";
-import { Theme, Segmented, GhostButton, InfoTip, TipArea, ElideText } from "widgets.slint";
+import { Theme, Segmented, GhostButton, InfoTip, TipArea, ElideText, ProSlider } from "widgets.slint";
+import { Planner } from "planner_api.slint";
 import { SubCrossoverControl, SubModePill, SubStepBtn } from "sub_crossover.slint";
 
 export { SubCrossoverControl }
+
+component SignedFloatBox inherits Rectangle {
+    in property <float> value: 0;
+    in property <string> display-text: "0";
+    in property <string> unit: "";
+    in property <float> minimum: -15;
+    in property <float> maximum: 15;
+    in property <float> step: 0.25;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback committed(float);
+
+    private property <bool> dirty: false;
+    min-width: 58px;
+    height: 24px;
+    border-radius: 6px;
+    background: edit.has-focus ? Theme.card : (ta.has-hover && root.enabled ? Theme.card-hover : transparent);
+    border-width: 1px;
+    border-color: edit.has-focus ? Theme.accent : (ta.has-hover && root.enabled ? Theme.line-strong : transparent);
+    animate background, border-color { duration: 100ms; }
+
+    changed display-text => {
+        if (!edit.has-focus) {
+            edit.text = root.display-text;
+        }
+    }
+    init => { edit.text = root.display-text; }
+
+    FocusScope {
+        width: parent.width;
+        height: parent.height;
+        forward-focus: edit;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape && edit.has-focus) {
+                root.dirty = false;
+                edit.text = root.display-text;
+                edit.clear-focus();
+                return accept;
+            } else if (edit.has-focus && root.enabled && (ev.text == Key.UpArrow || ev.text == Key.DownArrow)) {
+                let inc = root.step * (ev.modifiers.shift ? 4.0 : 1.0) * (ev.text == Key.UpArrow ? 1.0 : -1.0);
+                let stepped = Math.round((root.value + inc) / root.step) * root.step;
+                let next = Math.max(root.minimum, Math.min(root.maximum, stepped));
+                root.dirty = false;
+                root.committed(next);
+                edit.text = root.display-text;
+                return accept;
+            }
+            return reject;
+        }
+        edit := TextInput {
+            x: 4px;
+            width: Math.max(8px, parent.width - 8px);
+            height: parent.height;
+            font-size: 11px;
+            font-weight: 700;
+            color: root.enabled ? Theme.text : Theme.faint;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            single-line: true;
+            read-only: !root.enabled;
+            selection-background-color: Theme.accent.with-alpha(0.35);
+            edited => { root.dirty = true; }
+            accepted => {
+                root.dirty = false;
+                self.clear-focus();
+                let next = Planner.parse-float-clamped(self.text, root.value, root.minimum, root.maximum, root.step);
+                root.committed(next);
+                self.text = root.display-text;
+            }
+            changed has-focus => {
+                if (!self.has-focus) {
+                    if (root.dirty) {
+                        root.dirty = false;
+                        let next = Planner.parse-float-clamped(self.text, root.value, root.minimum, root.maximum, root.step);
+                        root.committed(next);
+                    }
+                    self.text = root.display-text;
+                }
+            }
+        }
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        enabled: !edit.has-focus && root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.text : default;
+        clicked => {
+            edit.focus();
+            edit.select-all();
+        }
+    }
+}
 
 component PhaseInputBox inherits Rectangle {
     in property <int> phase-deg: 0;
@@ -31,31 +123,54 @@ component PhaseInputBox inherits Rectangle {
         padding-left: 6px;
         padding-right: 5px;
         spacing: 2px;
-        edit := TextInput {
+        FocusScope {
             horizontal-stretch: 1;
             min-width: 24px;
-            font-size: 11px;
-            font-weight: 700;
-            color: Theme.text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            single-line: true;
-            read-only: root.disabled;
-            selection-background-color: Theme.accent.with-alpha(0.35);
-            edited => { root.dirty = true; }
-            accepted => {
-                root.dirty = false;
-                self.clear-focus();
-                root.entered(self.text);
-                self.text = "" + root.phase-deg;
-            }
-            changed has-focus => {
-                if (!self.has-focus) {
-                    if (root.dirty) {
+            forward-focus: edit;
+            key-pressed(ev) => {
+                if (ev.text == Key.Escape && edit.has-focus) {
+                    root.dirty = false;
+                    edit.text = "" + root.phase-deg;
+                    edit.clear-focus();
+                    return accept;
+                } else if (edit.has-focus && !root.disabled && (ev.text == Key.UpArrow || ev.text == Key.DownArrow)) {
+                    let next = Planner.step-field(edit.text, "°", ev.text == Key.UpArrow ? 1 : -1, ev.modifiers.shift);
+                    if (next != "") {
                         root.dirty = false;
-                        root.entered(self.text);
+                        edit.text = next;
+                        root.entered(next);
+                        edit.text = "" + root.phase-deg;
                     }
+                    return accept;
+                }
+                return reject;
+            }
+            edit := TextInput {
+                width: parent.width;
+                height: parent.height;
+                font-size: 11px;
+                font-weight: 700;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                single-line: true;
+                read-only: root.disabled;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                edited => { root.dirty = true; }
+                accepted => {
+                    root.dirty = false;
+                    self.clear-focus();
+                    root.entered(self.text);
                     self.text = "" + root.phase-deg;
+                }
+                changed has-focus => {
+                    if (!self.has-focus) {
+                        if (root.dirty) {
+                            root.dirty = false;
+                            root.entered(self.text);
+                        }
+                        self.text = "" + root.phase-deg;
+                    }
                 }
             }
         }
@@ -64,6 +179,16 @@ component PhaseInputBox inherits Rectangle {
             font-size: 10.5px;
             color: Theme.faint;
             vertical-alignment: center;
+        }
+    }
+
+    TipArea {
+        tip: "Type exact phase (0–360°). ↑/↓ steps by 1° (Shift = 5°).";
+        enabled: !edit.has-focus && !root.disabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            edit.focus();
+            edit.select-all();
         }
     }
 }
@@ -101,9 +226,6 @@ export component SubTunePanel inherits Rectangle {
     property <string> noun: root.is-sub ? "subwoofer" : "speaker";
     property <bool> has-manual-tweak: !root.is-auto && (root.is-sub
         || Math.abs(root.delay-ms) > 0.01 || Math.abs(root.gain-db) > 0.01 || root.invert);
-
-    changed delay-ms => { delay-slider.value = root.delay-ms; }
-    changed gain-db => { gain-slider.value = root.gain-db; }
 
     height: col.preferred-height;
     border-radius: 8px;
@@ -212,16 +334,17 @@ export component SubTunePanel inherits Rectangle {
                         root.delay-changed(next);
                     }
                 }
-                Text {
-                    min-width: 50px;
-                    text: root.delay-enabled
+                SignedFloatBox {
+                    value: root.delay-ms;
+                    display-text: root.delay-enabled
                         ? ((root.delay-ms > 0.005 ? "+" : "") + (Math.round(root.delay-ms * 100) / 100) + " ms")
                         : "Off";
-                    font-size: 11px;
-                    font-weight: 700;
-                    color: root.delay-enabled ? Theme.text : Theme.faint;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                    minimum: -15;
+                    maximum: 15;
+                    step: 0.25;
+                    enabled: root.delay-enabled;
+                    tip: "Click to type exact delay (−15 to +15 ms). ↑/↓ steps by 0.25 ms.";
+                    committed(v) => { root.delay-changed(v); }
                 }
                 SubStepBtn {
                     text: "+";
@@ -233,12 +356,16 @@ export component SubTunePanel inherits Rectangle {
                     }
                 }
             }
-            delay-slider := Slider {
+            delay-slider := ProSlider {
+                controlled: true;
                 minimum: -15;
                 maximum: 15;
                 step: 0.25;
+                bipolar: true;
+                has-reset: true;
+                reset-value: 0;
                 enabled: root.delay-enabled;
-                opacity: root.delay-enabled ? 1.0 : 0.42;
+                tip: "Drag to adjust delay (Shift = fine · Double-click = 0 ms)";
                 value: root.delay-ms;
                 changed(v) => {
                     let q = Math.round(v * 4) / 4;
@@ -314,8 +441,6 @@ export component SubTunePanel inherits Rectangle {
 
         // Continuous Phase control (0°–360° slider + numeric input + 0°/180° quick chips).
         if root.use-continuous-phase: VerticalLayout {
-            property <float> synced-phase: root.phase-deg;
-            changed synced-phase => { phase-slider.value = self.synced-phase; }
             spacing: 2px;
             HorizontalLayout {
                 spacing: 4px;
@@ -347,10 +472,14 @@ export component SubTunePanel inherits Rectangle {
                     entered(t) => { root.phase-text-entered(t); }
                 }
             }
-            phase-slider := Slider {
+            phase-slider := ProSlider {
+                controlled: true;
                 minimum: 0;
                 maximum: 360;
                 step: 1;
+                has-reset: true;
+                reset-value: 0;
+                tip: "Drag to adjust phase (Shift = fine · Double-click = 0°)";
                 value: root.phase-deg;
                 changed(v) => {
                     let q = Math.round(v);
@@ -389,14 +518,15 @@ export component SubTunePanel inherits Rectangle {
                         root.gain-changed(next);
                     }
                 }
-                Text {
-                    min-width: 50px;
-                    text: (root.gain-db > 0.05 ? "+" : "") + (Math.round(root.gain-db * 10) / 10) + " dB";
-                    font-size: 11px;
-                    font-weight: 700;
-                    color: Theme.text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                SignedFloatBox {
+                    value: root.gain-db;
+                    display-text: (root.gain-db > 0.05 ? "+" : "") + (Math.round(root.gain-db * 10) / 10) + " dB";
+                    minimum: -12;
+                    maximum: 12;
+                    step: 0.5;
+                    enabled: true;
+                    tip: "Click to type exact level trim (−12 to +12 dB). ↑/↓ steps by 0.5 dB.";
+                    committed(v) => { root.gain-changed(v); }
                 }
                 SubStepBtn {
                     text: "+";
@@ -408,10 +538,15 @@ export component SubTunePanel inherits Rectangle {
                     }
                 }
             }
-            gain-slider := Slider {
+            gain-slider := ProSlider {
+                controlled: true;
                 minimum: -12;
                 maximum: 12;
                 step: 0.5;
+                bipolar: true;
+                has-reset: true;
+                reset-value: 0;
+                tip: "Drag to adjust level trim (Shift = fine · Double-click = 0 dB)";
                 value: root.gain-db;
                 changed(v) => {
                     let q = Math.round(v * 2) / 2;

@@ -12,16 +12,22 @@
 
 mod analyze;
 mod bass_eval;
+mod bass_fixed;
 mod boundary;
+mod ceiling_reflections;
+mod early_score;
 mod frame;
 mod heatmap;
 mod heatmap_general;
 mod heatmap_speaker;
 mod heatmap_speaker_general;
 mod layout;
+mod layout_spots;
 mod optimize;
 mod optimize_search;
 mod planner_bass;
+mod planner_bass_components;
+mod planner_mount;
 mod planner_objects;
 mod planner_orient;
 mod planner_side;
@@ -42,20 +48,25 @@ mod tests;
 
 pub use analyze::{analyze, analyze_drag, analyze_ready, prepare_analyze};
 pub(crate) use bass_eval::is_front_main;
-pub use bass_eval::SEAT_PITCH_M;
+pub use bass_eval::{resolve_planner_bass_band, SEAT_PITCH_M};
 pub use frame::{listener_facing, snap8, Anchor, Dir};
 pub use heatmap::{heatmap, MapMask};
 pub use optimize::blocked_by_objects;
 pub use optimize_search::optimize;
 pub use planner_bass::{PlannerBassComponent, PlannerBassContext, SeatSpread};
+pub use planner_mount::{
+    BOOKSHELF_BELOW_TWEETER_M, DEFAULT_DESKTOP_STAND_M, DEFAULT_FLOOR_STAND_M, MAIN_ABOVE_TWEETER_M,
+    STAND_HEIGHT_MAX_M, STAND_HEIGHT_MIN_M, SUPPORT_SURFACE_TOL_M, TOWER_BELOW_TWEETER_M,
+};
 pub use planner_objects::{
     Drapes, Mount, ObjectKind, Panel, RoomObject, SeatStyle, WindowSpec, AIR_GAP_MAX_M, CEILING_PANEL_SIZE_M,
-    CEILING_PANEL_THICKNESS_RANGE_M, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M,
+    CEILING_PANEL_THICKNESS_RANGE_M, MIN_TV_HEIGHT_M, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M, TV_BOTTOM_M,
 };
 pub use planner_orient::{
-    auto_sub_facing, clamp_speaker_pos, speaker_axis_3d, speaker_bass_pos, speaker_dir_xy, speaker_toe_deg,
-    sub_driver_free_gap_m, sub_driver_wall_gap, sub_facing_wall, sub_wall_loading_factor, MAIN_WIDTH_M, TOE_MAX_DEG,
-    TOE_MIN_DEG,
+    auto_sub_facing, clamp_speaker_pos, speaker_axis_3d, speaker_bass_pos, speaker_dir_xy, speaker_tilt_deg,
+    speaker_toe_deg, sub_driver_free_gap_m, sub_driver_wall_gap, sub_facing_wall, sub_wall_loading_factor,
+    BOOKSHELF_TILT_MAX_DEG, BOOKSHELF_TILT_MIN_DEG, MAIN_WIDTH_M, TOE_MAX_DEG, TOE_MIN_DEG, TOWER_TILT_MAX_DEG,
+    TOWER_TILT_MIN_DEG,
 };
 pub use planner_side::{side_heatmap, side_heatmap_at, side_slice_x};
 pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
@@ -64,6 +75,8 @@ pub use speaker_set::{SetAsideSpeaker, SET_ASIDE_MAX};
 
 use bass_eval::*;
 use boundary::*;
+use ceiling_reflections::compute_ceiling_reflections;
+use early_score::*;
 use frame::{
     around, facing_lr, left_of, listener_facing_by, ray_to_wall, ray_to_wall_in, reflect, snap8_index, unit,
     wall_from_side, Frame, CORNER_GAP_M, DIRS8, R2,
@@ -84,6 +97,7 @@ use reflections::*;
 use tips::build_tips;
 
 use crate::channels::Role;
+use crate::freq_limits::RatingFreqLimits;
 use crate::lin_to_db;
 #[cfg(test)]
 use crate::room::SlopeWall;
@@ -127,7 +141,11 @@ const SUB_HP_HZ: f64 = 22.0;
 const OUT_POINTS: usize = 89;
 /// Padding on each side of the fine grid for symmetric 1/6-octave smoothing (5 bins = 4/24.15 oct).
 const SMOOTH_PAD: usize = 2;
-const FINE_POINTS: usize = OUT_POINTS + 2 * SMOOTH_PAD;
+pub(super) const FINE_POINTS: usize = OUT_POINTS + 2 * SMOOTH_PAD;
+
+fn rating_limits_is_auto(r: &RatingFreqLimits) -> bool {
+    r.is_auto()
+}
 
 /// One speaker in the plan.
 ///
@@ -163,10 +181,25 @@ pub struct PlannedSpeaker {
     /// negative = toe-out away from the centre line. Ignored for subwoofers.
     #[serde(default)]
     pub toe_deg: Option<f64>,
+    /// Vertical tilt angle for main speakers, degrees (`None` = auto-aim at ear height, clamped to
+    /// [`PlannedSpeaker::tilt_range`]). `0°` = level/upright; positive = tilted up; negative =
+    /// tilted down. Stand-mount/bookshelf speakers allow twice the tilt range of towers
+    /// (`±20°` vs `±10°`). Ignored for subwoofers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_deg: Option<f64>,
     /// Cardinal wall a subwoofer faces toward (`None` = auto-align parallel to the nearest wall,
     /// facing into the room). Ignored for main speakers.
     #[serde(default)]
     pub sub_facing: Option<Wall>,
+    /// Stand-mount (bookshelf) speakers: hide/remove the floor stand (for desktop, shelf, or
+    /// wall-bracket setups). Ignored for towers and subwoofers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stand_disabled: bool,
+    /// Stand-mount (bookshelf) speakers: explicit stand / desktop riser height in metres (`None` =
+    /// auto floor stand extending from the floor up to the cabinet bottom). Ignored when
+    /// `stand_disabled` is true or for towers and subwoofers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_height_m: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -193,7 +226,10 @@ impl PlannedSpeaker {
             sub_tune: SubTune { delay_ms: 0.0, invert: false, phase_deg: 0.0, gain_db: 0.0 },
             disabled: false,
             toe_deg: None,
+            tilt_deg: None,
             sub_facing: None,
+            stand_disabled: false,
+            stand_height_m: None,
         }
     }
 
@@ -217,14 +253,15 @@ impl PlannedSpeaker {
         }
     }
 
-    /// Height the bass comes from, m: a tower's woofers, otherwise `pos.z`.
+    /// Height the bass comes from, m: a tower's woofers (moving up with the cabinet when lifted),
+    /// otherwise `pos.z`.
     pub fn bass_z(&self) -> f64 {
         if !self.is_tower() {
             self.pos.z
         } else if self.woofer_z.is_finite() && self.woofer_z > 0.0 {
             self.woofer_z.clamp(0.05, 3.0)
         } else {
-            TOWER_WOOFER_Z_M.min(self.pos.z)
+            (self.cabinet_bottom_z() + TOWER_WOOFER_Z_M).min(self.pos.z)
         }
     }
 
@@ -274,6 +311,9 @@ pub struct Layout {
     /// User preference curve bass shelf (Harman in-room target, 0–10 dB; default +4 dB).
     #[serde(default = "default_bass_shelf_db")]
     pub bass_shelf_db: f64,
+    /// Configurable lower/upper frequency limits for scoring and diagnostic hints (synced with Settings).
+    #[serde(default, skip_serializing_if = "rating_limits_is_auto")]
+    pub rating_limits: RatingFreqLimits,
     /// RT60 at low frequencies, s (typical furnished living room: 0.4; see [`Liveliness`]).
     pub rt60_s: f64,
     /// Furniture, doors and rugs: Auto-place keeps speakers and the seat off the ones that
@@ -352,6 +392,9 @@ pub struct Scores {
     pub overall: f64,
     /// Bass smoothness at the seat / over the listening area (from the predicted roughness).
     pub bass: f64,
+    /// Effective bass scoring frequency band `(lo_hz, hi_hz)`, or `None` when outside `rating_limits`
+    /// (or the layout has no speakers).
+    pub bass_band: Option<(f64, f64)>,
     /// Seat-to-seat consistency of the bass over the listening area (area > 0 only).
     pub consistency: Option<f64>,
     /// Stereo image: angle at the seat (ideal 60°), equal distances, symmetric surroundings
@@ -360,6 +403,11 @@ pub struct Scores {
     /// Speaker-boundary interference: how far the first boundary-cancellation dip of the main
     /// speakers lands from the 80–300 Hz region where it hurts most.
     pub boundary: f64,
+    /// True when speaker-boundary interference was scored (at least one main speaker inside `rating_limits`).
+    pub boundary_available: bool,
+    /// Early-reflection quality (1–15 ms first-order walls, floor, ceiling), 0..100, or `None`
+    /// when there are no active main speakers or reflections lie outside `rating_limits`.
+    pub reflections: Option<f64>,
     /// Predicted bass roughness, dB (what `bass` is derived from).
     pub rough_db: f64,
 }

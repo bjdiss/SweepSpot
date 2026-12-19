@@ -67,7 +67,7 @@ impl PlannedSubAlignment {
 
 /// Complete bass evaluation result for a Room planner layout.
 pub(super) struct PlannerSubResult {
-    pub bass_01: f64,
+    pub bass_01: Option<f64>,
     pub rough_db: f64,
     pub consistency_01: Option<f64>,
     pub area_db: [f64; OUT_POINTS],
@@ -199,7 +199,7 @@ fn sum_modes(kernel: &RoomKernel, r_shp: &[f64], w: &[f64], n_modes: usize) -> [
 }
 
 struct EvalMetrics {
-    bass_01: f64,
+    bass_01: Option<f64>,
     rough_db: f64,
     consistency_01: Option<f64>,
     area_db: [f64; OUT_POINTS],
@@ -223,7 +223,7 @@ fn eval_tunes(
     let n_pts = if pre.n_mains > 0 { pre.h_main.len() } else { pre.h_subs.first().map_or(0, Vec::len) };
     if n_pts == 0 {
         return EvalMetrics {
-            bass_01: 0.0,
+            bass_01: None,
             rough_db: 0.0,
             consistency_01: None,
             area_db: [0.0; OUT_POINTS],
@@ -253,7 +253,10 @@ fn eval_tunes(
 
     let mut area_power = [0.0; FINE_POINTS];
     let mut point_curves = [[0.0; OUT_POINTS]; 5];
-    let (xo_lo, xo_hi) = (fc / 1.6, fc * 1.6);
+    let (xo_lo, xo_hi) = match grid.bass_band(n_subs > 0) {
+        Some((lo, hi)) => ((fc / 1.6).max(lo), (fc * 1.6).min(hi)),
+        None => (f64::INFINITY, f64::NEG_INFINITY),
+    };
     let (mut eff_sum, mut eff_w) = (0.0, 0.0);
 
     for pi in 0..n_pts {
@@ -328,7 +331,7 @@ fn optimize_sub_tunes(
     let n_subs = pre.sub_indices.len();
     let mut tunes = vec![SubTune::default(); n_subs];
     let before = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
-    if n_subs == 0 || (pre.n_mains == 0 && n_subs < 2) {
+    if n_subs == 0 || (pre.n_mains == 0 && n_subs < 2) || grid.score_range(true).is_none() {
         let after = eval_tunes(pre, fc, mode, &tunes, seat_w, eq, target_db, grid);
         return (tunes, before, after);
     }
@@ -462,7 +465,7 @@ pub(super) fn eval_bass_for_layout_with_hint(
     };
     if layout.speakers.is_empty() || pts.is_empty() {
         return PlannerSubResult {
-            bass_01: 0.0,
+            bass_01: None,
             rough_db: 0.0,
             consistency_01: None,
             area_db: [0.0; OUT_POINTS],
@@ -621,7 +624,7 @@ pub(super) fn eval_bass_for_layout_with_hint(
         seat_spread_raw: best_after.seat_spread_raw,
         effective_crossover_hz: best_fc,
         alignments: build_alignments(&best_tunes, best_fc),
-        rms_before_db: best_before.as_ref().map(|b| b.rough_db),
+        rms_before_db: best_before.as_ref().filter(|_| best_after.bass_01.is_some()).map(|b| b.rough_db),
         efficiency_before_db: best_before.as_ref().map(|b| b.eff_db),
         efficiency_after_db: Some(best_after.eff_db),
     }

@@ -1,11 +1,12 @@
 // Shared interactive controls & re-exports of theme tokens, metrics, and diagrams.
 
 import { Theme, Icons, Tip, TipArea, ElideText, InfoTip, TipBubble, AppMark, Card, Overline, Badge } from "theme.slint";
+import { ProSlider } from "pro_slider.slint";
 import { Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter } from "metrics_widgets.slint";
 import { CeilingDiagram } from "ceiling_diagram.slint";
 import { RoomShapeDiagram } from "room_shape_diagram.slint";
 
-export { Theme, Icons, Tip, TipArea, ElideText, InfoTip, TipBubble, AppMark, Card, Overline, Badge, Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter, CeilingDiagram, RoomShapeDiagram }
+export { Theme, Icons, Tip, TipArea, ElideText, InfoTip, TipBubble, AppMark, Card, Overline, Badge, ProSlider, Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter, CeilingDiagram, RoomShapeDiagram }
 
 // Mutually exclusive tabs with keyboard focus support and optional disabled state.
 export component Segmented inherits Rectangle {

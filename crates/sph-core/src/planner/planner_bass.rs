@@ -1,23 +1,22 @@
 //! Precomputed per-speaker modal bass breakdown for the Room planner.
 
-use super::planner_sub::{
-    eval_bass_for_layout, source_factors_for_mode, sub_align_dt, PlannedSubAlignment, SubEvalMode,
-};
+use super::planner_sub::{eval_bass_for_layout, source_factors_for_mode, sub_align_dt, SubEvalMode};
 use super::{
     bass_roles, layout_points, listener_facing, manual_sub_tune_for, safe_room, safe_xover, same_bass_geometry,
     smooth_sixth_oct, snap8, speaker_bass_pos_in, sub_driver_wall_gap_in, sub_wall_loading_factor, BassGrid, BassRole,
-    Layout, RoomKernel, FINE_POINTS, OUT_POINTS,
+    Layout, RoomKernel, CURVE_HI_HZ, CURVE_LO_HZ, FINE_POINTS, OUT_POINTS,
 };
 use crate::bass_breakdown::{
     disambiguate_labels, summarize_impact, summarize_interference, BassBreakdown, BassComponent, ComponentOverride,
 };
-use crate::room::Point3;
 use crate::score::{bass_target_roughness, EqPlan};
 use crate::seat_weights;
 use crate::sub_config::{CrossoverFilterMode, SubTune};
 use crate::units::len;
 use rustfft::num_complex::Complex64;
 use std::ops::Range;
+
+pub(super) use super::planner_bass_components::compute_planner_components;
 
 /// Multi-seat min/max bass envelope `(lo, hi)` on the 20–250 Hz output grid.
 pub type SeatSpread = (Vec<(f64, f64)>, Vec<(f64, f64)>);
@@ -33,8 +32,9 @@ pub struct PlannerBassComponent {
     /// 1/6-octave smoothed response (20–250 Hz), aligned to the same 0 dB reference as
     /// [`super::Analysis::curve`] so individual curves overlay directly with the combined sum.
     pub curve: Vec<(f64, f64)>,
-    /// RMS deviation against the user's preference curve over the component's passband, dB.
-    pub rough_db: f64,
+    /// RMS deviation against the user's preference curve over the component's passband inside the
+    /// configured rating range, dB (`None` when the passband lies outside the rating range).
+    pub rough_db: Option<f64>,
 }
 
 /// Precomputed per-speaker modal transfer functions for a [`Layout`], enabling sub-millisecond
@@ -65,7 +65,7 @@ pub struct PlannerBassContext {
 impl PlannerBassContext {
     pub fn new(layout: &Layout) -> Option<Self> {
         let room = safe_room(layout.room);
-        let grid = BassGrid::new();
+        let grid = BassGrid::for_limits(layout.rating_limits);
         let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
         let active_indices: Vec<usize> =
             b_roles.iter().enumerate().filter(|(_, r)| !matches!(r, BassRole::None)).map(|(i, _)| i).collect();
@@ -152,7 +152,7 @@ impl PlannerBassContext {
             })
             .collect();
 
-        let score_range = if n_subs > 0 { grid.score_range.clone() } else { grid.bookshelf_score_range.clone() };
+        let score_range = grid.score_range(n_subs > 0).unwrap_or(0..0);
         let area_note = seat_weights::summary_text(layout.seat_weights, layout.area);
         let source_label = format!("Room planner · {} × {} ({area_note})", len(room.width), len(room.length));
 
@@ -446,7 +446,11 @@ impl PlannerBassContext {
             (nans.clone(), nans.clone(), nans, None, 0.0)
         };
 
-        let band = (self.grid_out[sr.start], self.grid_out[sr.end.saturating_sub(1)]);
+        let band = if sr.is_empty() {
+            (CURVE_LO_HZ, CURVE_HI_HZ)
+        } else {
+            (self.grid_out[sr.start], self.grid_out[sr.end - 1])
+        };
         let grid_vec = self.grid_out.to_vec();
         let (mean_interference_db, worst_cancellation) = summarize_interference(&grid_vec, &interference_db, band);
         let components = self.build_component_breakdowns(
@@ -512,142 +516,4 @@ fn compute_phase_vs_rest(eff: &[Complex64; FINE_POINTS], rest: &[Complex64; FINE
         }
     }
     ph
-}
-
-/// Fast per-component bass curves for [`super::analyze`], reusing the already-built `kernel`,
-/// seat weights, effective crossover, and subwoofer alignments.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn compute_planner_components(
-    kernel: &RoomKernel,
-    layout: &Layout,
-    pts: &[Point3],
-    eff_xo: f64,
-    alignments: &[PlannedSubAlignment],
-    target_db: &[f64; OUT_POINTS],
-    norm_mean: f64,
-    grid: &BassGrid,
-) -> Vec<PlannerBassComponent> {
-    let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
-    let active_indices: Vec<usize> =
-        b_roles.iter().enumerate().filter(|(_, r)| !matches!(r, BassRole::None)).map(|(i, _)| i).collect();
-    if active_indices.is_empty() || pts.is_empty() {
-        return Vec::new();
-    }
-
-    let room = kernel.model.room;
-    let seat_w = seat_weights::normalize(layout.seat_weights, pts.len());
-    let align_dt = if layout.sub_use_delay { sub_align_dt(room, pts[0], &layout.speakers) } else { 0.0 };
-    let axis = snap8(listener_facing(pts[0], &layout.speakers));
-    let walls = if room.is_rectangular() { Vec::new() } else { room.wall_segments() };
-    let n_modes = kernel.model.modes.len();
-    let mut tx = vec![0.0; kernel.nx_count];
-    let mut ty = vec![0.0; kernel.ny_count];
-    let mut tz = vec![0.0; kernel.nz_count];
-    let mut r_shapes: Vec<Vec<f64>> = Vec::with_capacity(pts.len());
-    for &pt in pts {
-        let mut r_shp = vec![0.0; n_modes];
-        kernel.shapes_into(pt, &mut r_shp, &mut tx, &mut ty, &mut tz);
-        r_shapes.push(r_shp);
-    }
-
-    let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
-    let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
-    for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) = source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, align_dt);
-        g_main[fi] = gm;
-        g_sub_base[fi] = gs;
-    }
-
-    let raw_labels: Vec<(String, String, bool)> = active_indices
-        .iter()
-        .map(|&idx| {
-            let sp = &layout.speakers[idx];
-            if sp.role.is_sub() {
-                ("Subwoofer".to_string(), "Sub".to_string(), true)
-            } else if sp.is_tower() {
-                (format!("{} tower", sp.role.name()), format!("{} tower", sp.role.short()), false)
-            } else {
-                (sp.role.name().to_string(), sp.role.short().to_string(), false)
-            }
-        })
-        .collect();
-    let labels = disambiguate_labels(&raw_labels);
-
-    let mut sp_shp = vec![0.0; n_modes];
-    let mut out = Vec::with_capacity(active_indices.len());
-    for (k, &sp_idx) in active_indices.iter().enumerate() {
-        let sp = &layout.speakers[sp_idx];
-        let is_sub = sp.role.is_sub();
-        let pos = speaker_bass_pos_in(room, &walls, axis, sp);
-        kernel.shapes_into(pos, &mut sp_shp, &mut tx, &mut ty, &mut tz);
-
-        let mut factor = g_main;
-        if is_sub {
-            let tune =
-                alignments.iter().find(|a| a.speaker_index == sp_idx).map_or_else(SubTune::default, |a| a.tune());
-            let gap = sub_driver_wall_gap_in(room, &walls, axis, sp).1;
-            for fi in 0..FINE_POINTS {
-                factor[fi] = g_sub_base[fi]
-                    * tune.factor(grid.fine[fi])
-                    * sub_wall_loading_factor(grid.fine[fi], sp.depth(), gap);
-            }
-        }
-
-        let mut comp_pow = [0.0; FINE_POINTS];
-        for (pi, r_shp) in r_shapes.iter().enumerate() {
-            let w_pt = seat_w[pi];
-            if w_pt <= 0.0 {
-                continue;
-            }
-            for fi in 0..FINE_POINTS {
-                let kr = &kernel.k_re[fi * n_modes..(fi + 1) * n_modes];
-                let ki = &kernel.k_im[fi * n_modes..(fi + 1) * n_modes];
-                let (mut re, mut im) = (0.0, 0.0);
-                for m in 0..n_modes {
-                    let c = r_shp[m] * sp_shp[m];
-                    re += c * kr[m];
-                    im += c * ki[m];
-                }
-                let p = Complex64::new(re, im) * factor[fi];
-                comp_pow[fi] += p.norm_sqr() * w_pt;
-            }
-        }
-
-        let raw_db = smooth_sixth_oct(&comp_pow);
-        let shifted: [f64; OUT_POINTS] = std::array::from_fn(|i| raw_db[i] - norm_mean);
-        let score_range = component_score_range(is_sub, n_subs > 0, eff_xo, layout.crossover_mode, grid);
-        let rough_db = bass_target_roughness(&shifted[score_range.clone()], &target_db[score_range], layout.eq);
-        let curve = grid.out.iter().zip(&shifted).map(|(&f, &db)| (f, db)).collect();
-        out.push(PlannerBassComponent {
-            speaker_index: sp_idx,
-            label: labels[k].0.clone(),
-            short_label: labels[k].1.clone(),
-            is_sub,
-            curve,
-            rough_db,
-        });
-    }
-    out
-}
-
-fn component_score_range(
-    is_sub: bool,
-    has_sub: bool,
-    eff_xo: f64,
-    mode: CrossoverFilterMode,
-    grid: &BassGrid,
-) -> Range<usize> {
-    if is_sub {
-        let hi_hz = eff_xo.clamp(45.0, 180.0);
-        let end = grid.out.iter().position(|&f| f > hi_hz).unwrap_or(grid.score_range.end);
-        let start = grid.score_range.start.min(end.saturating_sub(2));
-        start..end.max(start + 2).min(OUT_POINTS)
-    } else if has_sub && mode == CrossoverFilterMode::Lr24Both {
-        let lo_hz = eff_xo.clamp(45.0, 180.0);
-        let start = grid.out.iter().position(|&f| f >= lo_hz).unwrap_or(grid.bookshelf_score_range.start);
-        let end = grid.score_range.end.max(start + 2).min(OUT_POINTS);
-        start.min(end.saturating_sub(2))..end
-    } else {
-        grid.bookshelf_score_range.clone()
-    }
 }

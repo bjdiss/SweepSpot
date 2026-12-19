@@ -105,6 +105,7 @@ export component CeilingGridPopup inherits Rectangle {
                     width: (parent.width - parent.spacing) / 2;
                     label: "ROWS";
                     unit: "";
+                    scrubbable: false;
                     tip: "How many rows; the panels in a row follow from the count. A last row that is not full is centred";
                     value: root.rows-text;
                     commit => { root.rows-text = self.text; }
@@ -114,6 +115,7 @@ export component CeilingGridPopup inherits Rectangle {
                     width: (parent.width - parent.spacing) / 2;
                     label: "SPACING";
                     unit: "";
+                    scrubbable: false;
                     tip: Planner.imperial
                         ? "Space between neighbouring panels; 0 puts them edge to edge (a number alone is inches)"
                         : "Space between neighbouring panels; 0 puts them edge to edge (a number alone is centimetres)";

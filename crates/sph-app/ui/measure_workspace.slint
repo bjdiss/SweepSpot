@@ -1,15 +1,46 @@
 // Three-column Measure workspace with hands-free keyboard shortcuts.
 
+import { Theme } from "widgets.slint";
 import { MeasureUi } from "measure_api.slint";
 import { SetupColumn } from "measure_setup_col.slint";
 import { PositionsColumn } from "measure_positions_col.slint";
 import { ResultsColumn } from "measure_results_col.slint";
 
+component MeasureSplitter inherits Rectangle {
+    in property <bool> active: true;
+    callback dragged(length);
+
+    width: root.active ? 5px : 1px;
+    background: transparent;
+    horizontal-stretch: 0;
+
+    Rectangle {
+        x: parent.width / 2 - 0.5px;
+        width: (ta.has-hover || ta.pressed) && root.active ? 2px : 1px;
+        background: (ta.has-hover || ta.pressed) && root.active ? Theme.accent : Theme.line;
+        animate background { duration: 100ms; }
+    }
+
+    ta := TouchArea {
+        enabled: root.active;
+        mouse-cursor: root.active ? col-resize : default;
+        moved => {
+            if (self.pressed) {
+                root.dragged(self.mouse-x - self.pressed-x);
+            }
+        }
+    }
+}
+
 export component MeasureWorkspace inherits Rectangle {
     in property <int> app-mode: 1;
     property <bool> compact: root.width < 1360px;
-    property <length> setup-w: root.compact ? 296px : 318px;
-    property <length> positions-w: root.compact ? 256px : 300px;
+    private property <length> user-setup-w: 318px;
+    private property <length> user-positions-w: 296px;
+    property <length> setup-w: MeasureUi.setup-rail-open
+        ? Math.max(252px, Math.min(400px, root.compact ? Math.min(root.user-setup-w, 296px) : root.user-setup-w))
+        : 36px;
+    property <length> positions-w: Math.max(228px, Math.min(380px, root.compact ? Math.min(root.user-positions-w, 256px) : root.user-positions-w));
 
     public function scroll-positions-to(i: int) {
         pos-col.scroll-positions-to(i);
@@ -32,6 +63,10 @@ export component MeasureWorkspace inherits Rectangle {
             }
             if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
                 return reject;
+            }
+            if (event.text == "[") {
+                MeasureUi.setup-rail-open = !MeasureUi.setup-rail-open;
+                return accept;
             }
             if (event.text == " ") {
                 if (MeasureUi.measuring || MeasureUi.countdown-remaining > 0) {
@@ -139,17 +174,34 @@ export component MeasureWorkspace inherits Rectangle {
 
             SetupColumn {
                 width: root.setup-w;
+                horizontal-stretch: 0;
                 compact: root.compact;
                 request-focus => { measure-focus.focus(); }
             }
 
+            MeasureSplitter {
+                active: MeasureUi.setup-rail-open;
+                dragged(dx) => {
+                    root.user-setup-w = Math.max(252px, Math.min(400px, root.user-setup-w + dx));
+                }
+            }
+
             pos-col := PositionsColumn {
                 width: root.positions-w;
+                horizontal-stretch: 0;
                 request-focus => { measure-focus.focus(); }
+            }
+
+            MeasureSplitter {
+                active: true;
+                dragged(dx) => {
+                    root.user-positions-w = Math.max(228px, Math.min(380px, root.user-positions-w + dx));
+                }
             }
 
             ResultsColumn {
                 horizontal-stretch: 1;
+                min-width: 360px;
                 compact: root.compact;
                 request-focus => { measure-focus.focus(); }
             }

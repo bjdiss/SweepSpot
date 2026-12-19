@@ -151,7 +151,7 @@ fn reassess_pos(ui: &AppWindow, shared: &Shared, full: bool) {
     let version = st.version;
     st.ranking = evaluate(&mut st.positions, cal.as_ref(), &opts, version);
     if full {
-        st.room.cache_key = None;
+        st.room.invalidate();
         st.touch();
     }
     if ui.get_app_mode() == 1 {
@@ -276,13 +276,14 @@ pub fn set_measure_pos_auto_align(ui: &AppWindow, shared: &Shared, pos_id: usize
             if !st.settings.align_subs {
                 st.settings.align_subs = true;
                 st.settings.save();
-                st.version += 1;
             }
+            st.version = st.version.wrapping_add(1);
             sync_setup_props(ui, &st);
             true
         } else {
             seed_position_manual(pos);
             pos.force_reassess();
+            st.version = st.version.wrapping_add(1);
             true
         }
     };

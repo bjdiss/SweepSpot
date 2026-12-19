@@ -436,21 +436,41 @@ fn the_gap_damps_the_modes_from_where_the_panel_stands() {
     let room = room();
     let m = mounting(room, &spaced);
     // Each mode's added damping: the area of the flush panel, the shifted curve, and the mode's
-    // shape at four points of the panel where it stands.
+    // shape integrated with tensor-product midpoint quadrature where the panel stands.
     let model = ModalModel::new(room, 300.0, 0.7, crate::SPEED_OF_SOUND);
     let area = crate::treatment::exposed_and_covered_areas(room, m.flush.0, m.flush.1).0;
     let (lo, hi) = m.panel;
-    let at = |i: usize, t: f64| lo[i] + t * (hi[i] - lo[i]);
-    let points = [(0.25, 0.25, 0.25), (0.75, 0.75, 0.25), (0.25, 0.75, 0.75), (0.75, 0.25, 0.75)]
-        .map(|(u, v, w)| crate::room::Point3::new(at(0, u), at(1, v), at(2, w)));
+    let nodes = |extent: f64| -> &'static [f64] {
+        if extent < 0.25 {
+            &[0.5]
+        } else if extent < 1.5 {
+            &[1.0 / 6.0, 0.5, 5.0 / 6.0]
+        } else {
+            &[0.125, 0.375, 0.625, 0.875]
+        }
+    };
+    let (us, vs, ws) = (nodes(hi[0] - lo[0]), nodes(hi[1] - lo[1]), nodes(hi[2] - lo[2]));
+    let mut points = Vec::with_capacity(us.len() * vs.len() * ws.len());
+    for &u in us {
+        for &v in vs {
+            for &w in ws {
+                points.push(crate::room::Point3::new(
+                    lo[0] + u * (hi[0] - lo[0]),
+                    lo[1] + v * (hi[1] - lo[1]),
+                    lo[2] + w * (hi[2] - lo[2]),
+                ));
+            }
+        }
+    }
+    let wt = 1.0 / points.len() as f64;
     let n = model.modes.len();
     let mut psi2 = vec![0.0; n];
     let mut shapes = vec![0.0; n];
     for p in points {
         model.shapes_into(&room.clamp(p, 0.01), &mut shapes);
-        psi2.iter_mut().zip(&shapes).for_each(|(acc, v)| *acc += 0.25 * v * v);
+        psi2.iter_mut().zip(&shapes).for_each(|(acc, v)| *acc += wt * v * v);
     }
-    let coeff = model.c / (8.0 * room.volume());
+    let coeff = model.c / (16.0 * room.volume());
     let mut checked = 0;
     for (i, mode) in model.modes.iter().enumerate() {
         let f = mode.omega / (2.0 * PI);
@@ -592,7 +612,7 @@ fn a_reflection_whose_path_passes_through_a_spaced_panel_stays_and_is_treated() 
     let coord = if r.wall == Wall::Left { 0.0 } else { room.width };
     let treating = |objects: &[RoomObject]| {
         crate::treatment::wall_panel_treating(room, objects, q.panel, q.wall, coord, q.wall_x, q.wall_y, q.z)
-            .or_else(|| crate::treatment::wall_panel_through(room, objects, q.through, q.wall))
+            .or_else(|| crate::treatment::wall_panel_through(room, objects, q.through, q.wall, coord))
     };
     assert_eq!(treating(&lay.objects), Some(0));
     // Not once the panel is disabled, off its wall or on another wall, or gone.
@@ -794,4 +814,18 @@ fn only_a_wall_panel_with_an_air_gap_is_stored_away_from_where_it_stands() {
         let (fx, fy) = footprint_for_panel_at(narrow, &wide_gap, x, 2.0);
         assert!(near(fx, 0.0) && near(fy, 2.0), "{x}: {fx} {fy}");
     }
+}
+
+#[test]
+fn wall_panel_through_rejects_panel_on_parallel_wall_segment_with_different_coord() {
+    let room = RoomDims::new(5.0, 6.0, 2.6).with_footprint(crate::room::Footprint::LShape {
+        corner: crate::room::CutoutCorner::BackRight,
+        cut_width: 2.0,
+        cut_length: 2.5,
+    });
+    // Panel mounted on the inner cutout's Right wall at x = 3.0, not the outer Right wall at x = 5.0.
+    let inner = RoomObject::sized(ObjectKind::Panel10, 2.9, 4.0, 0.10, 0.60);
+    assert_eq!(backing_wall_coord(room, &inner), Some((Wall::Right, 3.0)));
+    assert_eq!(crate::treatment::wall_panel_through(room, &[inner], Some(0), Wall::Right, 3.0), Some(0));
+    assert_eq!(crate::treatment::wall_panel_through(room, &[inner], Some(0), Wall::Right, 5.0), None);
 }

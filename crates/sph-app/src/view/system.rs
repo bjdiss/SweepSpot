@@ -13,7 +13,7 @@ use sph_core::channels::Role;
 use sph_core::crossover::CrossoverRecommendation;
 use sph_core::groupdelay::{longest_ringing, ringing_decays, TimeFrequencyMap, RINGING_DROP_DB};
 use sph_core::insights::{HintKind, SpeakerReport};
-use sph_core::score::{RINGING_BAD_MS, RINGING_GOOD_MS, SW_BASS, SW_REFLECTIONS, SW_RINGING, SW_TONAL};
+use sph_core::score::{SW_BASS, SW_REFLECTIONS, SW_RINGING, SW_TONAL};
 use sph_core::stereo_sub::StereoSubKind;
 use std::fmt::Write as _;
 
@@ -131,21 +131,22 @@ pub(super) fn component_tip(kind: ComponentKind) -> String {
             sph_core::score::ROUGH_BAD_DB
         ),
         ComponentKind::BassDecay => format!(
-            "How long the bass keeps sounding after a note stops, at the frequency that rings \
-             longest (time to fade {RINGING_DROP_DB:.0} dB). Long ringing is a room mode excited \
-             strongly by this placement, heard as boom or one note that hangs on. Only \
-             frequencies your speakers actually play count (from just above their low-end limit). \
-             {RINGING_GOOD_MS:.0} ms or shorter scores 100, {RINGING_BAD_MS:.0} ms scores 0."
+            "How long modal bass keeps sounding after a note stops (20–{:.0} Hz, time to fade \
+             {RINGING_DROP_DB:.0} dB), judged against Fazenda et al.'s (2015) frequency-dependent \
+             perceptual modal-decay threshold with a realistic healthy-room reverberation floor. \
+             Long ringing is a room mode excited strongly by this placement, heard as boom or one \
+             note that hangs on.",
+            sph_core::score::RINGING_TOP_HZ
         ),
         ComponentKind::BassLevel => "Whether the bass of the whole system sits where your preference curve \
             puts it (bass shelf) relative to the midrange. Placement near walls and corners adds \
             bass; this tells you whether that is welcome. A subwoofer's level can be set on the \
             amplifier, so with a sub this only counts what its trim cannot fix."
             .to_string(),
-        ComponentKind::Reflections => "Sound bouncing off the desk, floor, side walls or ceiling that arrives \
-            1–15 ms after the direct sound (0.7–5 kHz). Strong early reflections cause comb \
-            filtering and blur the stereo image. Scored from the strongest one (−18 dB or weaker \
-            = 100, −4 dB = 0) and the total early energy, averaged over the main speakers."
+        ComponentKind::Reflections => "Sound bouncing off the desk, floor, side walls, rear wall or ceiling \
+            that arrives 1–15 ms after the direct sound (0.7–5 kHz). Ultra-early comb-filtering \
+            reflections (1–5 ms, −15 dB = 100 to −3 dB = 0) carry the main weight, with 5–15 ms \
+            lateral reflections (−12 to −1 dB) and total 1–15 ms early energy (−6 to +6 dB) blended in."
             .to_string(),
         ComponentKind::Tonal => "How well the response above the bass follows your preference curve \
             without narrow peaks and dips (300 Hz–12 kHz), and its overall tilt. Narrow \
@@ -197,15 +198,12 @@ pub(super) fn speaker_parts(s: &SpeakerReport, ringing_vs: Option<String>) -> Ve
             )
         },
     );
-    let band = if s.is_sub { "20–120 Hz" } else { "35–250 Hz" };
+    let bass_detail = match s.bass_band {
+        Some((lo, hi)) => format!("±{:.1} dB, {:.0}–{:.0} Hz", s.bass_rough_db, lo, hi),
+        None => "outside rating band".to_string(),
+    };
     vec![
-        part(
-            "Bass on its own",
-            Some(sc.bass),
-            format!("±{:.1} dB, {band}", s.bass_rough_db),
-            &component_tip(ComponentKind::BassSmoothness),
-            SW_BASS,
-        ),
+        part("Bass on its own", sc.bass, bass_detail, &component_tip(ComponentKind::BassSmoothness), SW_BASS),
         part("Bass decay", sc.ringing, ringing_detail, &component_tip(ComponentKind::BassDecay), SW_RINGING),
         part("Reflections", sc.reflections, refl_detail, &component_tip(ComponentKind::Reflections), SW_REFLECTIONS),
         part("Tonal balance", sc.tonal, tonal_detail, &component_tip(ComponentKind::Tonal), SW_TONAL),

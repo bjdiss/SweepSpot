@@ -54,9 +54,14 @@ fn join_with_and(parts: &[&str]) -> String {
     }
 }
 
-/// The default room Reset puts back (the preference curve and typed panel types stay).
+/// The default room Reset puts back (the preference curve, rating limits, and panel types stay).
 fn fresh_layout(current: &Layout) -> Layout {
-    Layout { bass_shelf_db: current.bass_shelf_db, panel_types: current.panel_types.clone(), ..Layout::default() }
+    Layout {
+        bass_shelf_db: current.bass_shelf_db,
+        rating_limits: current.rating_limits,
+        panel_types: current.panel_types.clone(),
+        ..Layout::default()
+    }
 }
 
 /// What resetting `current` to `fresh` removes or puts back, or `None` when the room holds no
@@ -188,8 +193,10 @@ fn apply_import(ctrl: &Rc<RefCell<Controller>>, imported: Layout, tip: PlannerTi
         c.selection.clear();
         c.axis_locks.clear();
         c.sub_drag_start_layout = None;
-        c.toe_drag_start_layout = None;
+        c.orient_drag_start_layout = None;
+        let rating_limits = c.layout.rating_limits;
         c.layout = imported;
+        c.layout.rating_limits = rating_limits;
         c.sync_active_walls();
         true
     });

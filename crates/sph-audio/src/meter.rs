@@ -8,7 +8,8 @@
 //! * [`crate::play_and_record_with`]: the recording stream of a measurement / level check,
 //! * the demo device (simulated noise floor, then the simulated recording).
 //!
-//! The audio callback only ever `try_lock`s, so it never blocks on the UI.
+//! The audio callback pushes samples into a lock-free ring buffer (`rtrb`) without contending
+//! with the UI or running IIR weighting filters on the real-time thread.
 
 use crate::devices::{build_stream_with_fallback, choose_input_config, find_device, DEMO_ID, DEMO_RATE};
 use crate::AudioError;
@@ -16,10 +17,13 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use sph_core::level::{Weighting, WeightingFilter};
 use sph_core::rng::Rng;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+
+/// Ring-buffer capacity in samples (~1.36 s at 48 kHz), absorbing UI stalls without dropping blocks.
+const RING_CAP: usize = 65_536;
 
 /// A sample at or above this magnitude counts as clipping (≈ −0.1 dBFS).
 pub const CLIP_LEVEL: f32 = 0.989;
@@ -40,19 +44,23 @@ pub struct MeterReading {
     pub sample_rate: f64,
 }
 
-struct Acc {
-    reading: MeterReading,
-    sum: f64,
-    wsum: f64,
+struct ConsumerState {
+    rx: rtrb::Consumer<f32>,
     filter: WeightingFilter,
     filter_fs: f64,
     weighting: Weighting,
-    error: Option<String>,
 }
 
 /// Shared, thread-safe level meter.
+///
+/// The producer (`feed`) and consumer (`take` / `set_weighting`) use separate locks around an
+/// `rtrb` ring buffer so real-time audio callbacks never contend with the UI thread and IIR
+/// weighting filters only run on the consumer side.
 pub struct InputMeter {
-    acc: Mutex<Acc>,
+    tx: Mutex<rtrb::Producer<f32>>,
+    rx: Mutex<ConsumerState>,
+    sample_rate_bits: AtomicU64,
+    error: Mutex<Option<String>>,
 }
 
 impl Default for InputMeter {
@@ -63,83 +71,96 @@ impl Default for InputMeter {
 
 impl InputMeter {
     pub fn new() -> Self {
+        let (tx, rx) = rtrb::RingBuffer::new(RING_CAP);
         Self {
-            acc: Mutex::new(Acc {
-                reading: MeterReading::default(),
-                sum: 0.0,
-                wsum: 0.0,
+            tx: Mutex::new(tx),
+            rx: Mutex::new(ConsumerState {
+                rx,
                 filter: WeightingFilter::new(Weighting::Z, 48_000.0),
                 filter_fs: 48_000.0,
                 weighting: Weighting::Z,
-                error: None,
             }),
+            sample_rate_bits: AtomicU64::new(0.0_f64.to_bits()),
+            error: Mutex::new(None),
         }
     }
 
     /// Choose the frequency weighting of `weighted_mean_square`.
     pub fn set_weighting(&self, w: Weighting) {
-        if let Ok(mut a) = self.acc.lock() {
-            if a.weighting != w {
-                a.weighting = w;
-                a.filter = WeightingFilter::new(w, a.filter_fs);
+        if let Ok(mut st) = self.rx.lock() {
+            if st.weighting != w {
+                st.weighting = w;
+                st.filter = WeightingFilter::new(w, st.filter_fs);
             }
         }
     }
 
-    /// Add mono samples at `fs`. Never blocks: drops the block if the UI holds the lock.
+    /// Push mono samples at `fs` into the ring buffer. Never contends with the UI (`take`).
     pub fn feed(&self, samples: impl Iterator<Item = f32>, fs: f64) {
-        let Ok(mut a) = self.acc.try_lock() else { return };
-        if (a.filter_fs - fs).abs() > 0.5 {
-            a.filter_fs = fs;
-            a.filter = WeightingFilter::new(a.weighting, fs);
-        }
-        let (mut sum, mut wsum, mut peak, mut clipped, mut n) = (0.0f64, 0.0f64, a.reading.peak, 0usize, 0usize);
+        self.sample_rate_bits.store(fs.to_bits(), Ordering::Relaxed);
+        let Ok(mut tx) = self.tx.try_lock() else { return };
         for raw in samples {
             let v = if raw.is_finite() { raw } else { 0.0 };
-            let x = v as f64;
-            sum += x * x;
-            let y = a.filter.tick(x);
-            wsum += y * y;
-            let m = v.abs();
-            if m > peak {
-                peak = m;
+            if tx.push(v).is_err() {
+                break;
             }
-            if m >= CLIP_LEVEL {
-                clipped += 1;
-            }
-            n += 1;
         }
-        a.sum += sum;
-        a.wsum += wsum;
-        a.reading.frames += n;
-        a.reading.peak = peak;
-        a.reading.clipped += clipped;
-        a.reading.sample_rate = fs;
     }
 
     /// Record a stream error (shown by the UI).
     pub fn set_error(&self, e: Option<String>) {
-        if let Ok(mut a) = self.acc.lock() {
-            a.error = e;
+        if let Ok(mut err) = self.error.lock() {
+            *err = e;
         }
     }
 
     pub fn error(&self) -> Option<String> {
-        self.acc.lock().ok().and_then(|a| a.error.clone())
+        self.error.lock().ok().and_then(|e| e.clone())
     }
 
-    /// Drain the accumulated reading.
+    /// Drain all queued samples and compute RMS, weighted RMS, peak and clip count.
     pub fn take(&self) -> MeterReading {
-        let Ok(mut a) = self.acc.lock() else { return MeterReading::default() };
-        let mut r = a.reading;
-        if r.frames > 0 {
-            r.mean_square = a.sum / r.frames as f64;
-            r.weighted_mean_square = a.wsum / r.frames as f64;
+        let fs = f64::from_bits(self.sample_rate_bits.load(Ordering::Relaxed));
+        let Ok(mut guard) = self.rx.lock() else {
+            return MeterReading { sample_rate: fs, ..Default::default() };
+        };
+        let st = &mut *guard;
+        if fs > 0.0 && (st.filter_fs - fs).abs() > 0.5 {
+            st.filter_fs = fs;
+            st.filter = WeightingFilter::new(st.weighting, fs);
         }
-        a.reading = MeterReading { sample_rate: r.sample_rate, ..Default::default() };
-        a.sum = 0.0;
-        a.wsum = 0.0;
-        r
+        let avail = st.rx.slots();
+        if avail == 0 {
+            return MeterReading { sample_rate: fs, ..Default::default() };
+        }
+        let (mut sum, mut wsum, mut peak, mut clipped, mut frames) = (0.0f64, 0.0f64, 0.0f32, 0usize, 0usize);
+        let filter = &mut st.filter;
+        if let Ok(chunk) = st.rx.read_chunk(avail) {
+            let (s1, s2) = chunk.as_slices();
+            for &v in s1.iter().chain(s2.iter()) {
+                let x = v as f64;
+                sum += x * x;
+                let y = filter.tick(x);
+                wsum += y * y;
+                let m = v.abs();
+                if m > peak {
+                    peak = m;
+                }
+                if m >= CLIP_LEVEL {
+                    clipped += 1;
+                }
+                frames += 1;
+            }
+            chunk.commit_all();
+        }
+        MeterReading {
+            frames,
+            mean_square: if frames > 0 { sum / frames as f64 } else { 0.0 },
+            weighted_mean_square: if frames > 0 { wsum / frames as f64 } else { 0.0 },
+            peak,
+            clipped,
+            sample_rate: fs,
+        }
     }
 }
 
@@ -302,5 +323,34 @@ mod tests {
         m.feed(sine.iter().copied(), 48_000.0);
         let r = m.take();
         assert!(r.mean_square.is_finite() && r.weighted_mean_square.is_finite() && r.weighted_mean_square > 0.0);
+    }
+
+    #[test]
+    fn meter_drops_zero_samples_under_concurrent_ui_polling() {
+        let m = Arc::new(InputMeter::new());
+        let done = Arc::new(AtomicBool::new(false));
+        let total_sent = 40 * 512usize;
+        let m_prod = m.clone();
+        let done_prod = done.clone();
+        let prod = std::thread::spawn(move || {
+            for b in 0..40 {
+                let block: Vec<f32> = (0..512).map(|i| ((b * 512 + i) as f32 * 0.1).sin() * 0.4).collect();
+                m_prod.feed(block.into_iter(), 48_000.0);
+                std::thread::yield_now();
+            }
+            done_prod.store(true, Ordering::Release);
+        });
+        let mut received = 0usize;
+        let mut toggle = 0usize;
+        while !done.load(Ordering::Acquire) {
+            if toggle.is_multiple_of(5) {
+                m.set_weighting(if toggle.is_multiple_of(10) { Weighting::A } else { Weighting::C });
+            }
+            received += m.take().frames;
+            toggle += 1;
+        }
+        prod.join().unwrap();
+        received += m.take().frames;
+        assert_eq!(received, total_sent, "audio callback must not drop samples while UI polls take()");
     }
 }

@@ -128,10 +128,10 @@ fn a_group_offers_the_fields_all_of_its_objects_have() {
     assert_eq!(f, GroupFields { panel_type: true, ..none });
     assert_eq!(group(vec![left_panel(1.0), soffit]).fields, GroupFields { panel_type: true, ..none });
 
-    // Furniture of one kind: its sizes and height. A rug and a door have no height to set.
+    // Furniture of one kind: its sizes and height. A rug has no height to set; a door does.
     assert_eq!(group(vec![sofa, sofa]).fields, GroupFields { size: true, height: true, ..none });
     assert_eq!(group(vec![rug, rug]).fields, GroupFields { size: true, ..none });
-    assert_eq!(group(vec![door, door]).fields, GroupFields { size: true, ..none });
+    assert_eq!(group(vec![door, door]).fields, GroupFields { size: true, height: true, ..none });
     assert_eq!(group(vec![window, window]).fields, GroupFields { size: true, height: true, ..none });
     assert_eq!(group(vec![soffit, soffit]).fields, GroupFields { panel_type: true, size: true, height: true, ..none });
 

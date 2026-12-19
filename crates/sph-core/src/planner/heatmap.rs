@@ -96,6 +96,7 @@ impl MapMask {
                 let partner = if mirror { layout.mirror_of(index) } else { None };
                 let mirror_sp = partner.map(|p| layout.speakers[p]);
                 let mirror_z = mirror_sp.map_or(sp.pos.z, |p| p.pos.z);
+                let sup_z = sp.support_z().min(mirror_sp.map_or(sp.support_z(), |p| p.support_z()));
                 Some(Self {
                     room,
                     wall_gap_m: 0.1,
@@ -104,7 +105,7 @@ impl MapMask {
                     objects: layout
                         .objects
                         .iter()
-                        .filter(|o| o.blocks_speakers())
+                        .filter(|o| o.blocks_speaker_at(sup_z))
                         .map(|o| crate::mounting::occupied(room, o))
                         .collect(),
                     object_gap_m: OBJECT_SPEAKER_GAP_M,
@@ -319,16 +320,16 @@ fn build_seat_modal_spectra(
     let mut w_main = vec![0.0; n_modes];
     let mut sub_entries: Vec<(Vec<f64>, [Complex64; FINE_POINTS])> = Vec::with_capacity(n_subs);
 
+    let (eff_xo, tunes) = resolved_sub_state_with_kernel(room, layout, kernel, grid);
     let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) =
-            planner_sub::source_factors_for_mode(f, n_mains, n_subs, layout.crossover_hz, layout.crossover_mode, 0.0);
+        let (gm, gs) = planner_sub::source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, 0.0);
         g_main[fi] = gm;
         g_sub_base[fi] = gs;
     }
 
-    for (sp, &br) in layout.speakers.iter().zip(b_roles) {
+    for (idx, (sp, &br)) in layout.speakers.iter().zip(b_roles).enumerate() {
         match br {
             BassRole::Main => {
                 kernel.shapes_into(sp.bass_pos(), &mut shp, &mut tx, &mut ty, &mut tz);
@@ -340,7 +341,7 @@ fn build_seat_modal_spectra(
                 let mut s_vec = vec![0.0; n_modes];
                 let pos = speaker_bass_pos_in(room, &walls, axis, sp);
                 let gap = sub_driver_wall_gap_in(room, &walls, axis, sp).1;
-                let tune = active_map_sub_tune(layout, sp);
+                let tune = tunes[idx];
                 kernel.shapes_into(pos, &mut s_vec, &mut tx, &mut ty, &mut tz);
                 let filt = std::array::from_fn(|fi| {
                     let f = grid.fine[fi];
@@ -426,8 +427,9 @@ struct SeatChunkCtx<'a> {
     lr: Option<(Point3, Point3)>,
     spectra: &'a SeatModalSpectra,
     cos_xo: &'a [Vec<f64>],
-    boundary_pow: &'a [(f64, Point3)],
+    boundary_pow: &'a [(f64, Point3, f64, f64)],
     obstacles: &'a [DirectObstacle],
+    refl: &'a ReflectionCache,
     target_db: &'a [f64; OUT_POINTS],
     grid: &'a BassGrid,
     kernel: &'a RoomKernel,
@@ -531,7 +533,8 @@ fn eval_seat_chunk(ctx: &SeatChunkCtx<'_>, j_start: usize, chunk: &mut [f64], ca
             let los_01 =
                 direct_los_factor(ctx.room, cell, &ctx.layout.speakers, |k| ctx.layout.speakers[k].pos, ctx.obstacles);
             let boundary_01 = eval_boundary_cached(ctx.boundary_pow, cell);
-            row[i] = combine_overall(bass_01, consistency_01, image_01, boundary_01, los_01) / 100.0;
+            let reflections_01 = ctx.refl.eval(ctx.layout, ctx.obstacles, cell, |k| ctx.layout.speakers[k].pos);
+            row[i] = combine_overall(bass_01, consistency_01, image_01, boundary_01, reflections_01, los_01) / 100.0;
         }
     }
 }
@@ -546,7 +549,7 @@ pub(super) fn heatmap_seat(
     let nx = xs.len();
     let ny = ys.len();
     let seat = room.clamp(layout.seat, 0.05);
-    let grid = BassGrid::new();
+    let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
 
     if cancel.load(Ordering::Relaxed) {
@@ -559,13 +562,14 @@ pub(super) fn heatmap_seat(
     let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
     let spectra = build_seat_modal_spectra(layout, &kernel, &grid, seat.z, &b_roles, n_mains, n_subs);
 
-    let b_lo = effective_boundary_lo_hz(layout, layout.crossover_hz);
-    let boundary_pow = boundary_powers(room, &layout.speakers, b_lo);
+    let b_band = effective_boundary_band(layout, layout.crossover_hz);
+    let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
     let n_area = area_count(layout.area);
     let n_offs = area_offs_needed(n_area);
     let cos_xo = build_seat_cos_x(&kernel, room, xs, seat.z, n_offs);
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));
     let obstacles = direct_obstacles(room, &layout.objects);
+    let refl = ReflectionCache::new(room, layout);
     let target_db = grid.target_curve(layout.bass_shelf_db);
 
     let ctx = SeatChunkCtx {
@@ -588,6 +592,7 @@ pub(super) fn heatmap_seat(
         cos_xo: &cos_xo,
         boundary_pow: &boundary_pow,
         obstacles: &obstacles,
+        refl: &refl,
         target_db: &target_db,
         grid: &grid,
         kernel: &kernel,

@@ -7,6 +7,28 @@ pub(super) fn connect_shape_and_selection(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
     connect_shape_and_cutout_callbacks(&p, ctrl);
     connect_selection_and_preset_callbacks(&p, ctrl);
     connect_io_and_arrange_callbacks(&p, ctrl);
+    connect_rating_limits_callbacks(&p, ui);
+}
+
+fn connect_rating_limits_callbacks(p: &Planner<'_>, ui: &AppWindow) {
+    let weak = ui.as_weak();
+    p.on_rating_min_accepted(move |text| {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<crate::MeasureUi>().invoke_rating_min_accepted(text);
+        }
+    });
+    let weak = ui.as_weak();
+    p.on_rating_max_accepted(move |text| {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<crate::MeasureUi>().invoke_rating_max_accepted(text);
+        }
+    });
+    let weak = ui.as_weak();
+    p.on_rating_limits_reset(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<crate::MeasureUi>().invoke_reset_rating_limits();
+        }
+    });
 }
 
 fn connect_shape_and_cutout_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {

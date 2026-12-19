@@ -1,0 +1,94 @@
+// Slim, unmistakable Active Source status header for the middle EQ visualiser.
+// Read-only identity (no duplicated pickers — source & position selection live in the Left Rail).
+
+import { EqStudio } from "eq_api.slint";
+import { BassTogglePill } from "bass_component_card.slint";
+import { Theme, Badge, GhostButton, TipArea } from "widgets.slint";
+
+export component EqSourceBar inherits Rectangle {
+    property <color> banner-tint: EqStudio.source-is-measured ? Theme.green : Theme.accent;
+
+    height: 36px;
+    border-radius: 9px;
+    background: EqStudio.source-is-measured
+        ? Theme.green.with-alpha(Theme.dark ? 0.11 : 0.08)
+        : Theme.card;
+    border-width: 1.5px;
+    border-color: EqStudio.source-is-measured
+        ? Theme.green.with-alpha(Theme.dark ? 0.48 : 0.38)
+        : Theme.line;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 8px;
+        alignment: start;
+
+        // Live status dot
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.banner-tint;
+            }
+        }
+
+        // Mode & rank badge
+        VerticalLayout {
+            alignment: center;
+            Badge {
+                text: EqStudio.source-badge;
+                tint: root.banner-tint;
+            }
+        }
+
+        // Bold position / room title
+        Text {
+            text: EqStudio.source-is-measured
+                ? ("Equalizing: " + EqStudio.source-title)
+                : EqStudio.source-title;
+            font-size: 13px;
+            font-weight: 750;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        // Subtle metadata (score, takes, follow mode)
+        Text {
+            text: "· " + EqStudio.source-meta;
+            font-size: 11px;
+            color: Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        // Quick jump to Measured when currently viewing simulation and measurements exist
+        if !EqStudio.source-is-measured && EqStudio.has-measured: VerticalLayout {
+            alignment: center;
+            GhostButton {
+                text: "Use Measured (" + EqStudio.measured-count + ")";
+                tint: Theme.green;
+                clicked => {
+                    EqStudio.source-mode = 1;
+                    EqStudio.source-changed(1);
+                }
+            }
+        }
+
+        // Prominent A/B toggle right on the visualiser header
+        VerticalLayout {
+            alignment: center;
+            BassTogglePill {
+                text: EqStudio.bypass ? "Bypassed (Before)" : "EQ Active (After)";
+                active-color: EqStudio.bypass ? Theme.amber : Theme.green;
+                checked: !EqStudio.bypass;
+                tip: "Instant A/B toggle between uncorrected room response and active EQ (Hotkey: Space).";
+                toggled(active) => { EqStudio.toggle-bypass(!active); }
+            }
+        }
+    }
+}

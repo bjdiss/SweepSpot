@@ -8,7 +8,7 @@ use slint::{ComponentHandle, SharedString, Weak};
 use sph_core::assess::{mic_pattern, SystemView};
 use sph_core::channels::Role;
 use sph_core::insights::bass_grid;
-use sph_core::room::{bass_map, fit, BassMap, Ceiling, Geometry, MapRequest, Point3, PredictMember};
+use sph_core::room::{bass_map, fit, fit_in_band, BassMap, Ceiling, Geometry, MapRequest, Point3, PredictMember};
 use sph_core::score::EqPlan;
 use sph_core::stereo_sub::StereoSubKind;
 use sph_core::sub_config::CrossoverFilterMode;
@@ -149,11 +149,8 @@ pub(super) fn room_job(st: &State) -> Result<RoomJob, String> {
         return Err(format!("Place {name} on the map (or add it in the Room Planner and sync)."));
     }
     let targets = map_targets(st);
-    let (moving, mirror, label) = targets
-        .get(st.room.map_index.max(0) as usize)
-        .cloned()
-        .or_else(|| targets.first().cloned())
-        .ok_or("Nothing to move.")?;
+    let idx = if targets.is_empty() { 0 } else { st.room.map_index.clamp(0, targets.len() as i32 - 1) as usize };
+    let (moving, mirror, label) = targets.get(idx).cloned().ok_or("Nothing to move.")?;
     let main = p.main();
     let measured: BTreeMap<usize, Vec<f64>> = main
         .report
@@ -218,7 +215,10 @@ pub(super) fn room_job(st: &State) -> Result<RoomJob, String> {
 }
 
 pub(super) fn run_room_job(job: RoomJob) -> RoomPrediction {
-    let Some(f) = fit(&job.geometry, &bass_grid(), &job.measured, job.c) else {
+    let bgrid = bass_grid();
+    let Some(f) = fit_in_band(&job.geometry, &bgrid, &job.measured, job.c, job.band)
+        .or_else(|| fit(&job.geometry, &bgrid, &job.measured, job.c))
+    else {
         return RoomPrediction {
             map: None,
             fit_residual_db: None,
@@ -270,7 +270,7 @@ pub fn maybe_compute_room(ui: &AppWindow, shared: &Shared) {
     }
     push_room(ui, &st);
     let Some(sel) = st.selected.filter(|s| *s < st.positions.len()) else { return };
-    let key = (sel, st.positions[sel].takes.len(), st.room.map_index, st.version);
+    let key = (sel, st.positions[sel].takes.len(), st.room.map_index, st.version, st.room.gen);
     if st.room.cache_key == Some(key) || st.room.computing {
         return;
     }
@@ -296,25 +296,24 @@ pub fn maybe_compute_room(ui: &AppWindow, shared: &Shared) {
     let weak: Weak<AppWindow> = ui.as_weak();
     let shared = shared.clone();
     std::thread::spawn(move || {
-        let pred = run_room_job(job);
+        let pred = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_room_job(job))).ok();
         let _ = weak.upgrade_in_event_loop(move |ui| {
             {
                 let mut st = shared.lock().unwrap();
                 st.room.computing = false;
                 ui.set_room_busy(false);
-                // Store only if nothing changed meanwhile (otherwise recompute below).
+                // Store only if nothing (including room geometry `gen`) changed meanwhile.
                 let now = st
                     .selected
                     .filter(|s| *s < st.positions.len())
-                    .map(|s| (s, st.positions[s].takes.len(), st.room.map_index, st.version));
-                if now == Some(key) && st.room.cache_key.is_none_or(|k| k != key) {
-                    st.room.cache = Some(pred);
-                    st.room.cache_key = Some(key);
+                    .map(|s| (s, st.positions[s].takes.len(), st.room.map_index, st.version, st.room.gen));
+                if now == Some(key) {
+                    if let Some(pred) = pred {
+                        st.room.cache = Some(pred);
+                        st.room.cache_key = Some(key);
+                    }
                     push_room(&ui, &st);
                     push_next_move(&ui, &st);
-                    return;
-                }
-                if now == Some(key) {
                     return;
                 }
             }
@@ -337,8 +336,10 @@ pub fn push_room(ui: &AppWindow, st: &State) {
     }
     ui.set_place_chips(model(place_chips));
     ui.set_place_index(st.room.place_index.clamp(-1, targets.len() as i32));
-    ui.set_map_options(model(map_targets(st).into_iter().map(|(_, _, l)| SharedString::from(l)).collect()));
-    ui.set_map_index(st.room.map_index);
+    let map_opts = map_targets(st);
+    let map_idx = if map_opts.is_empty() { 0 } else { st.room.map_index.clamp(0, map_opts.len() as i32 - 1) };
+    ui.set_map_options(model(map_opts.iter().map(|(_, _, l)| SharedString::from(l.as_str())).collect()));
+    ui.set_map_index(map_idx);
     ui.set_room_summary(crate::planner_view::room_summary(g.room).into());
     ui.set_room_entered(entered);
     ui.set_room_aspect((g.room.width / g.room.length) as f32);
@@ -354,7 +355,7 @@ pub fn push_room(ui: &AppWindow, st: &State) {
     ui.set_room_ceiling_badge(ceiling_badge.into());
 
     let sel = st.selected.filter(|s| *s < st.positions.len());
-    let key_now = sel.map(|s| (s, st.positions[s].takes.len(), st.room.map_index, st.version));
+    let key_now = sel.map(|s| (s, st.positions[s].takes.len(), st.room.map_index, st.version, st.room.gen));
     let pred = st.room.cache.as_ref().filter(|_| st.room.cache_key.is_some() && st.room.cache_key == key_now);
     let map = pred.and_then(|p| p.map.as_ref());
     let pattern = mic_pattern(5, st.settings.mic_spacing_m());
@@ -421,10 +422,8 @@ pub fn push_room(ui: &AppWindow, st: &State) {
         // Re-format suggestion dynamically in case imperial/metric changed since caching.
         let (title, detail) = match p.map.as_ref().and_then(|m| m.suggestion.map(|s| (m, s))) {
             Some((m, s)) => {
-                let lbl = map_targets(st)
-                    .get(st.room.map_index.max(0) as usize)
-                    .map(|(_, _, l)| l.clone())
-                    .unwrap_or_else(|| "speaker".to_string());
+                let lbl =
+                    map_opts.get(map_idx as usize).map(|(_, _, l)| l.clone()).unwrap_or_else(|| "speaker".to_string());
                 (
                     format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m)),
                     format!(

@@ -9,6 +9,12 @@ use rustfft::num_complex::Complex64;
 pub const MAIN_WIDTH_M: f64 = 0.22;
 pub const TOE_MIN_DEG: f64 = -30.0;
 pub const TOE_MAX_DEG: f64 = 60.0;
+/// Stand-mount / bookshelf vertical tilt limits (wedges, tilted stands, brackets), degrees.
+pub const BOOKSHELF_TILT_MIN_DEG: f64 = -20.0;
+pub const BOOKSHELF_TILT_MAX_DEG: f64 = 20.0;
+/// Floor-standing tower vertical tilt limits (angled plinth / floor-spike rake; half of bookshelf), degrees.
+pub const TOWER_TILT_MIN_DEG: f64 = -10.0;
+pub const TOWER_TILT_MAX_DEG: f64 = 10.0;
 
 impl Wall {
     /// Unit 2D vector pointing toward this wall (`Back` = down `+y`, `Right` = `+x`, etc.).
@@ -80,7 +86,7 @@ impl PlannedSpeaker {
         if self.role.is_sub() {
             0.5 * self.depth()
         } else {
-            0.135
+            super::MAIN_ABOVE_TWEETER_M
         }
     }
 
@@ -90,6 +96,25 @@ impl PlannedSpeaker {
             return None;
         }
         self.toe_deg.filter(|v| v.is_finite()).map(|v| v.clamp(TOE_MIN_DEG, TOE_MAX_DEG))
+    }
+
+    /// Physical vertical tilt range `(min_deg, max_deg)` for this speaker type.
+    /// Bookshelf / stand-mount speakers tilt up to `±20°`; floor-standing towers get half (`±10°`).
+    pub fn tilt_range(&self) -> (f64, f64) {
+        if self.is_tower() {
+            (TOWER_TILT_MIN_DEG, TOWER_TILT_MAX_DEG)
+        } else {
+            (BOOKSHELF_TILT_MIN_DEG, BOOKSHELF_TILT_MAX_DEG)
+        }
+    }
+
+    /// Clamped explicit vertical tilt angle in degrees, if manual tilt is set (mains only).
+    pub fn clamped_tilt_deg(&self) -> Option<f64> {
+        if self.role.is_sub() {
+            return None;
+        }
+        let (lo, hi) = self.tilt_range();
+        self.tilt_deg.filter(|v| v.is_finite()).map(|v| v.clamp(lo, hi))
     }
 }
 
@@ -112,6 +137,13 @@ impl Layout {
     pub fn speaker_toe_deg(&self, idx: usize) -> f64 {
         let Some(sp) = self.speakers.get(idx) else { return 0.0 };
         speaker_toe_deg(self.seat, self.mirror_axis(), sp)
+    }
+
+    /// Effective vertical tilt angle of main speaker `idx`, degrees (`0°` = level, positive = up,
+    /// negative = down). Clamped to the speaker type's physical range (bookshelf vs tower).
+    pub fn speaker_tilt_deg(&self, idx: usize) -> f64 {
+        let Some(sp) = self.speakers.get(idx) else { return 0.0 };
+        speaker_tilt_deg(self.seat, sp)
     }
 
     /// Effective cardinal wall that subwoofer `idx` faces toward.
@@ -317,23 +349,36 @@ pub fn speaker_dir_xy(room: RoomDims, seat: Point3, axis: Dir, sp: &PlannedSpeak
     }
 }
 
-/// Unit 3D acoustic aiming vector for any speaker (`sp`), combining horizontal toe with ear-height
-/// pitch toward the seat (exact match with `unit3(seat - sp)` when `toe_deg` is `None`).
+/// Effective vertical tilt angle of a main speaker in degrees (`0°` = level, positive = tilted up,
+/// negative = tilted down). When `tilt_deg` is `None`, auto-aims toward `seat.z` clamped to
+/// [`PlannedSpeaker::tilt_range`] (`±20°` for bookshelf/stand-mount, `±10°` for floor-standing tower).
+pub fn speaker_tilt_deg(seat: Point3, sp: &PlannedSpeaker) -> f64 {
+    if sp.role.is_sub() {
+        return 0.0;
+    }
+    if let Some(deg) = sp.clamped_tilt_deg() {
+        return deg;
+    }
+    let (lo, hi) = sp.tilt_range();
+    let dxy = (seat.x - sp.pos.x).hypot(seat.y - sp.pos.y);
+    let dz = seat.z - sp.pos.z;
+    if dxy <= 1e-9 && dz.abs() <= 1e-9 {
+        0.0
+    } else {
+        dz.atan2(dxy).to_degrees().clamp(lo, hi)
+    }
+}
+
+/// Unit 3D acoustic aiming vector for any speaker (`sp`), combining horizontal toe with vertical
+/// tilt (`speaker_tilt_deg`, which auto-aims at ear height within the speaker's tilt range when
+/// `tilt_deg` is `None`).
 pub fn speaker_axis_3d(room: RoomDims, seat: Point3, axis: Dir, sp: &PlannedSpeaker) -> (f64, f64, f64) {
     let dir = speaker_dir_xy(room, seat, axis, sp);
     if sp.role.is_sub() {
         return (dir.0, dir.1, 0.0);
     }
-    let dxy = (seat.x - sp.pos.x).hypot(seat.y - sp.pos.y);
-    let dz = seat.z - sp.pos.z;
-    let ax = dir.0 * dxy;
-    let ay = dir.1 * dxy;
-    let norm = (ax * ax + ay * ay + dz * dz).sqrt();
-    if norm > 1e-9 {
-        (ax / norm, ay / norm, dz / norm)
-    } else {
-        (dir.0, dir.1, 0.0)
-    }
+    let (s, c) = speaker_tilt_deg(seat, sp).to_radians().sin_cos();
+    (dir.0 * c, dir.1 * c, s)
 }
 
 /// Effective horizontal toe angle of a main speaker in degrees (`0°` = straight ahead, positive =
@@ -464,7 +509,7 @@ pub(super) fn fit_cabinet(room: RoomDims, seat: Point3, sp: &PlannedSpeaker) -> 
     fit_cabinet_oriented(room, seat, (0.0, -1.0), sp)
 }
 
-/// Whether `sp`'s cabinet keeps clear of every active blocking object.
+/// Whether `sp`'s cabinet/stand keeps clear of every active blocking object at `sp.support_z()`.
 pub(super) fn speaker_clear_of_objects(
     room: RoomDims,
     objects: &[RoomObject],
@@ -473,9 +518,10 @@ pub(super) fn speaker_clear_of_objects(
     sp: &PlannedSpeaker,
 ) -> bool {
     let p = sp.pos;
+    let sup_z = sp.support_z();
     // The floor each blocking object takes up, worked out once for all the points below.
     let blocking: Vec<RoomObject> =
-        objects.iter().filter(|o| o.blocks_speakers()).map(|o| crate::mounting::occupied(room, o)).collect();
+        objects.iter().filter(|o| o.blocks_speaker_at(sup_z)).map(|o| crate::mounting::occupied(room, o)).collect();
     let clear = |x: f64, y: f64, r: f64| blocking.iter().all(|o| o.gap(x, y) >= r - 1e-9);
     if sp.role.is_sub() {
         return clear(p.x, p.y, (0.5 * sp.depth()).max(OBJECT_SPEAKER_GAP_M));
@@ -606,5 +652,62 @@ mod tests {
         let old: Layout = serde_json::from_str(&legacy).unwrap();
         assert_eq!(old.speakers[0].toe_deg, None);
         assert_eq!(old.speakers[2].sub_facing, None);
+    }
+
+    #[test]
+    fn speaker_tilt_bookshelf_vs_tower_limits_auto_axis_and_serde() {
+        let room = living_room();
+        let mut lay = Layout::preset(room, LayoutPreset::StereoSub);
+        // Low speaker (0.50 m) aimed toward higher ears (1.35 m) at ~2.0 m distance -> ~23.0° natural pitch.
+        lay.speakers[0].pos = Point3::new(1.2, 1.0, 0.50);
+        lay.speakers[1].pos = Point3::new(3.3, 1.0, 0.50);
+        lay.seat = Point3::new(2.25, 2.7, 1.35);
+
+        // Bookshelf (StandMount) range is ±20°; Tower range is ±10° (half).
+        assert_eq!(lay.speakers[0].tilt_range(), (BOOKSHELF_TILT_MIN_DEG, BOOKSHELF_TILT_MAX_DEG));
+        lay.speakers[1].kind = SpeakerKind::Tower;
+        assert_eq!(lay.speakers[1].tilt_range(), (TOWER_TILT_MIN_DEG, TOWER_TILT_MAX_DEG));
+        const { assert!(TOWER_TILT_MAX_DEG <= BOOKSHELF_TILT_MAX_DEG * 0.5) };
+
+        // Auto tilt clamps to each speaker type's physical limit.
+        assert!((lay.speaker_tilt_deg(0) - BOOKSHELF_TILT_MAX_DEG).abs() < 1e-9);
+        assert!((lay.speaker_tilt_deg(1) - TOWER_TILT_MAX_DEG).abs() < 1e-9);
+
+        // Manual tilt clamps independently per type and updates 3D unit axis accurately.
+        lay.speakers[0].tilt_deg = Some(16.0);
+        lay.speakers[1].tilt_deg = Some(16.0);
+        assert!((lay.speaker_tilt_deg(0) - 16.0).abs() < 1e-9);
+        assert!((lay.speaker_tilt_deg(1) - TOWER_TILT_MAX_DEG).abs() < 1e-9);
+
+        lay.speakers[0].tilt_deg = Some(-18.0);
+        lay.speakers[1].tilt_deg = Some(-18.0);
+        assert!((lay.speaker_tilt_deg(0) - (-18.0)).abs() < 1e-9);
+        assert!((lay.speaker_tilt_deg(1) - TOWER_TILT_MIN_DEG).abs() < 1e-9);
+
+        let ax_book = lay.speaker_axis_3d(0);
+        let ax_tower = lay.speaker_axis_3d(1);
+        assert!(((ax_book.0 * ax_book.0 + ax_book.1 * ax_book.1 + ax_book.2 * ax_book.2) - 1.0).abs() < 1e-12);
+        assert!(((ax_tower.0 * ax_tower.0 + ax_tower.1 * ax_tower.1 + ax_tower.2 * ax_tower.2) - 1.0).abs() < 1e-12);
+        assert!((ax_book.2 - (-18.0_f64).to_radians().sin()).abs() < 1e-12);
+        assert!((ax_tower.2 - TOWER_TILT_MIN_DEG.to_radians().sin()).abs() < 1e-12);
+
+        // Level (0°) produces strictly horizontal axis.
+        lay.speakers[0].tilt_deg = Some(0.0);
+        assert!(lay.speaker_axis_3d(0).2.abs() < 1e-12);
+
+        // Subwoofers ignore tilt completely.
+        lay.speakers[2].tilt_deg = Some(10.0);
+        assert_eq!(lay.speakers[2].clamped_tilt_deg(), None);
+        assert_eq!(lay.speaker_tilt_deg(2), 0.0);
+        assert!(lay.speaker_axis_3d(2).2.abs() < 1e-12);
+
+        // JSON roundtrip & backward compatibility without tilt_deg.
+        lay.speakers[0].tilt_deg = Some(11.0);
+        let json = serde_json::to_string(&lay).unwrap();
+        let back: Layout = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.speakers[0].tilt_deg, Some(11.0));
+        let legacy = json.replace(",\"tilt_deg\":11.0", "");
+        let old: Layout = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(old.speakers[0].tilt_deg, None);
     }
 }

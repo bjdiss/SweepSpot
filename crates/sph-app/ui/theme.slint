@@ -13,17 +13,25 @@ export global Theme {
     out property <color> line-strong: root.dark ? #ffffff2e : #0f172a32;
     out property <color> text: Palette.foreground;
     out property <color> muted: root.dark ? #a8b2c1 : #475569;
-    out property <color> faint: root.dark ? #8893a5 : #64748b;
+    out property <color> faint: root.dark ? #8893a5 : #526075;
     out property <color> accent: root.dark ? #6aa8ff : #2563eb;
     out property <color> accent-fill: #2563eb;
     out property <color> accent-soft: root.accent.with-alpha(root.dark ? 0.16 : 0.10);
     out property <color> red: root.dark ? #f87171 : #dc2626;
     out property <color> amber: root.dark ? #fbbf24 : #b45309;
-    out property <color> green: root.dark ? #4ade80 : #16a34a;
-    out property <color> gold: root.dark ? #fcc419 : #b47b00;
+    out property <color> green: root.dark ? #4ade80 : #15803d;
+    out property <color> gold: root.dark ? #fcc419 : #92400e;
     out property <color> violet: root.dark ? #b197fc : #7048e8;
     out property <color> on-green: root.dark ? #071b0e : #ffffff;
     out property <color> on-amber: root.dark ? #1c1203 : #ffffff;
+
+    // Semantic type scale tokens (enforces readable >= 10.5px floor on desktop DPI).
+    out property <length> fs-xs: 10.5px;
+    out property <length> fs-sm: 11px;
+    out property <length> fs-body: 12px;
+    out property <length> fs-md: 13px;
+    out property <length> fs-lg: 15px;
+    out property <length> fs-xl: 20px;
 
     public pure function score-color(v: float) -> color {
         return v >= 70 ? root.green : v >= 50 ? root.amber : root.red;
@@ -54,10 +62,12 @@ export global Tip {
     in-out property <length> h;
     in-out property <bool> shown;
     in-out property <bool> ready;
+    in-out property <bool> warm;
 
     public function dismiss() {
         root.shown = false;
         root.ready = false;
+        root.warm = false;
         root.text = "";
     }
 }
@@ -140,15 +150,40 @@ export component InfoTip inherits Rectangle {
     width: 16px;
     height: 16px;
     border-radius: 8px;
-    border-width: 1.2px;
-    border-color: area.has-hover ? Theme.accent : Theme.faint;
-    background: area.has-hover ? Theme.accent-soft : transparent;
+    border-width: fs.has-focus ? 1.5px : 1.2px;
+    border-color: (area.has-hover || fs.has-focus) ? Theme.accent : Theme.faint;
+    background: (area.has-hover || fs.has-focus) ? Theme.accent-soft : transparent;
     animate background, border-color { duration: 120ms; }
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-changed-event => {
+            if (self.has-focus && root.text != "") {
+                Tip.text = root.text;
+                Tip.x = root.absolute-position.x;
+                Tip.y = root.absolute-position.y;
+                Tip.w = root.width;
+                Tip.h = root.height;
+                Tip.shown = true;
+                Tip.ready = true;
+            } else if (!self.has-focus && Tip.text == root.text) {
+                Tip.shown = false;
+                Tip.ready = false;
+            }
+        }
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape && Tip.shown) {
+                Tip.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+    }
     Text {
         text: "i";
         font-size: 10px;
         font-weight: 800;
-        color: area.has-hover ? Theme.accent : Theme.muted;
+        color: (area.has-hover || fs.has-focus) ? Theme.accent : Theme.muted;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -165,15 +200,23 @@ export component TipBubble inherits Rectangle {
     property <length> bh: body-layout.preferred-height;
 
     delay-timer := Timer {
-        interval: 260ms;
-        running: Tip.shown && !Tip.ready;
+        interval: Tip.warm ? 55ms : 340ms;
+        running: Tip.shown && Tip.text != "" && !Tip.ready;
         triggered => {
             Tip.ready = true;
-            self.running = false;
+            Tip.warm = true;
         }
     }
 
-    visible: Tip.ready;
+    cool-timer := Timer {
+        interval: 650ms;
+        running: Tip.warm && !Tip.shown;
+        triggered => {
+            Tip.warm = false;
+        }
+    }
+
+    visible: Tip.ready && Tip.text != "";
     width: self.bw;
     height: self.bh;
     x: Math.max(8px, Math.min(Tip.x + Tip.w / 2 - self.bw / 2, root.win-width - self.bw - 8px));

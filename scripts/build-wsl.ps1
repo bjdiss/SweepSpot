@@ -34,7 +34,7 @@ $exeName = 'sweepspot.exe'
 if ($DebugBuild) { $profileDir = 'debug'; $cargoFlags = '' } else { $profileDir = 'release'; $cargoFlags = '--release' }
 
 if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
-    Write-Error 'wsl.exe not found. Install WSL (wsl --install) or build natively with the MSVC toolchain.'
+    Write-Error 'wsl.exe not found. Install WSL (wsl --install) or build natively with the MinGW-w64 GNU toolchain (scripts/build.ps1).'
 }
 
 Write-Host "==> Building $profileDir exe in WSL ($Distro, target $target)"

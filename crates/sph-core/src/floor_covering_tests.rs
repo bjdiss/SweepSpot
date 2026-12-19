@@ -190,7 +190,27 @@ fn the_bass_model_is_the_same_for_every_covering() {
             assert_eq!(a.curve, hard.curve, "{covering:?}");
             assert_eq!(a.bass_components, hard.bass_components);
             assert_eq!(a.modes, hard.modes, "{covering:?}");
-            assert_eq!(a.scores, hard.scores, "{covering:?}");
+            assert_eq!(
+                (
+                    a.scores.bass,
+                    a.scores.bass_band,
+                    a.scores.consistency,
+                    a.scores.image,
+                    a.scores.boundary,
+                    a.scores.boundary_available,
+                    a.scores.rough_db,
+                ),
+                (
+                    hard.scores.bass,
+                    hard.scores.bass_band,
+                    hard.scores.consistency,
+                    hard.scores.image,
+                    hard.scores.boundary,
+                    hard.scores.boundary_available,
+                    hard.scores.rough_db,
+                ),
+                "{covering:?}"
+            );
             assert_eq!(a.schroeder_hz, hard.schroeder_hz);
             assert_eq!(a.boundaries, hard.boundaries);
         }
@@ -307,8 +327,11 @@ fn a_covering_treats_the_floor_reflection_only_if_it_absorbs_as_a_rug_does() {
             let (rug, floor) = (covering.rug_material().alpha, covering.material().alpha);
             assert!((2..NB).all(|i| rug[i] == floor[i]), "{covering:?}");
         }
-        // The flag changes no score.
-        assert_eq!(on.scores, a.scores);
+        // The flag changes no non-reflection score; a rug off the bounce leaves all scores alone.
+        assert_eq!(
+            (on.scores.bass, on.scores.consistency, on.scores.image, on.scores.boundary, on.scores.rough_db),
+            (a.scores.bass, a.scores.consistency, a.scores.image, a.scores.boundary, a.scores.rough_db)
+        );
         assert_eq!(off.scores, a.scores);
     }
 }
@@ -325,34 +348,39 @@ fn the_covering_leaves_the_bass_maps_as_they_are_and_changes_clarity() {
         let m = m.expect("a map");
         m.values.iter().chain(m.phase.iter().flatten()).map(|v| v.to_bits()).collect()
     };
-    let kinds = [MapKind::Seat, MapKind::Speaker { index: 0, mirror: true }, MapKind::Frequency { hz: 52.0 }];
+    let bass_only = MapKind::Frequency { hz: 52.0 };
+    let reads_floor = [MapKind::Seat, MapKind::Speaker { index: 0, mirror: true }, MapKind::Clarity];
     for covering in [FloorCovering::ThinCarpet, FloorCovering::Carpet, FloorCovering::CarpetOnUnderlay] {
         let lay = Layout { floor_covering: covering, ..hard.clone() };
-        for kind in kinds {
-            assert!(lay.same_map_as(&hard, kind) && hard.same_map_as(&lay, kind), "{covering:?} {kind:?}");
-            assert!(bits(heatmap(&lay, kind, 2.0, &cancel)) == bits(heatmap(&hard, kind, 2.0, &cancel)), "{kind:?}");
-            assert!(bits(side_heatmap(&lay, kind, 2.0, &cancel)) == bits(side_heatmap(&hard, kind, 2.0, &cancel)));
-            let mut kept = lay.clone();
-            kept.keep_map_inputs(kind);
-            assert_eq!(kept, hard);
-        }
+        assert!(lay.same_map_as(&hard, bass_only) && hard.same_map_as(&lay, bass_only), "{covering:?}");
+        assert!(bits(heatmap(&lay, bass_only, 2.0, &cancel)) == bits(heatmap(&hard, bass_only, 2.0, &cancel)));
+        assert!(
+            bits(side_heatmap(&lay, bass_only, 2.0, &cancel)) == bits(side_heatmap(&hard, bass_only, 2.0, &cancel))
+        );
+        let mut kept = lay.clone();
+        kept.keep_map_inputs(bass_only);
+        assert_eq!(kept, hard);
         let (v, v_hard) =
             (wave_volume(&lay, 52.0, 2.0, &cancel).unwrap(), wave_volume(&hard, 52.0, 2.0, &cancel).unwrap());
         assert!(format!("{v:?}") == format!("{v_hard:?}"));
 
-        // Clarity and the simulation follow the covering.
-        assert!(!lay.same_map_as(&hard, MapKind::Clarity), "{covering:?}");
+        // Seat, Speaker, and Clarity maps (all include early-reflection scoring) and the
+        // simulation follow the covering.
+        for kind in reads_floor {
+            assert!(!lay.same_map_as(&hard, kind), "{covering:?} {kind:?}");
+            let mut kept = lay.clone();
+            kept.keep_map_inputs(kind);
+            assert_eq!(kept, lay);
+        }
         assert!(
             bits(heatmap(&lay, MapKind::Clarity, 2.0, &cancel)) != bits(heatmap(&hard, MapKind::Clarity, 2.0, &cancel))
         );
         assert!(run(&lay) != run(&hard));
-        let mut kept = lay.clone();
-        kept.keep_map_inputs(MapKind::Clarity);
-        assert_eq!(kept, lay);
         // A covering and another change together: nothing is kept.
         let mut moved = lay.clone();
         moved.seat.x += 0.2;
-        assert!(kinds.into_iter().all(|kind| !moved.same_map_as(&hard, kind)));
+        assert!(!moved.same_map_as(&hard, bass_only));
+        assert!(reads_floor.into_iter().all(|kind| !moved.same_map_as(&hard, kind)));
     }
 }
 

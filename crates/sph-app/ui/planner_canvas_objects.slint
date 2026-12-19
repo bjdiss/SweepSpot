@@ -44,6 +44,7 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                 property <bool> treat-panel: it.kind == 7;
                 property <bool> treatment: self.soffit || self.treat-panel;
                 property <bool> window: it.kind == 8;
+                property <bool> tv: it.kind == 9;
                 // A window runs along its longer side; in a wall, along that wall (front or back
                 // as door-wall 2 or 3).
                 property <bool> window-across: self.window-in-wall ? it.door-wall >= 2 : self.pw >= self.ph;
@@ -52,11 +53,11 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                 // Door hinge corner (angle): 0 top-left, 90 top-right, 180 bottom-right, 270 bottom-left.
                 property <bool> hinge-right: it.angle > 45 && it.angle < 225;
                 property <bool> hinge-bottom: it.angle > 135;
-                // Guarantee thin 5/10/15 cm wall panels stay visible and easy to grab on the plan.
+                // Guarantee thin 5/10/15 cm wall panels, windows, and TVs stay visible and easy to grab on the plan.
                 property <length> raw-w: it.width * root.ppm;
                 property <length> raw-h: it.depth * root.ppm;
-                property <length> draw-w: self.treat-panel || self.window ? Math.max(8px, self.raw-w) : self.raw-w;
-                property <length> draw-h: self.treat-panel || self.window ? Math.max(8px, self.raw-h) : self.raw-h;
+                property <length> draw-w: self.treat-panel || self.window || self.tv ? Math.max(8px, self.raw-w) : self.raw-w;
+                property <length> draw-h: self.treat-panel || self.window || self.tv ? Math.max(8px, self.raw-h) : self.raw-h;
                 // How far the drawn box reaches past the item on each side (a thin window or panel
                 // when zoomed out): the wall line of a window in a wall is this far inside the box.
                 property <length> inset-w: (self.draw-w - self.raw-w) / 2;
@@ -92,7 +93,7 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                 width: self.draw-w;
                 height: self.draw-h;
                 opacity: it.disabled ? 0.46 : 1.0;
-                border-radius: self.rug ? 7px : self.treat-panel || self.window ? 2.5px : 4px;
+                border-radius: self.rug ? 7px : self.treat-panel || self.window || self.tv ? 2.5px : 4px;
                 background: it.disabled
                     ? Theme.sunken.with-alpha(Theme.dark ? 0.36 : 0.48)
                     : self.rug
@@ -101,6 +102,8 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                             ? Theme.green.with-alpha(Theme.dark ? 0.26 : 0.22)
                             : self.treat-panel
                                 ? Theme.green.with-alpha(Theme.dark ? 0.46 : 0.38)
+                                : self.tv
+                                    ? (Theme.dark ? #1e293b : #334155)
                                 : self.window
                                     ? (self.window-in-wall
                                         ? (obj-touch.has-hover || self.is-selected ? Theme.card.with-alpha(0.35) : transparent)
@@ -389,15 +392,45 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                     LineTo { x: obj.pw - 3; y: obj.ph - 3; }
                 }
 
+                // Bed orientation cue in 2D: subtle pillows along the headboard edge matching 3D facing.
+                if it.kind == 3 && it.label == "Bed" && !it.disabled && obj.pw >= 28 && obj.ph >= 28: Rectangle {
+                    property <bool> horiz-head: it.angle < 45 || (it.angle > 135 && it.angle < 225);
+                    property <bool> far-edge: it.angle > 45 && it.angle < 225;
+                    x: self.horiz-head ? 4px : (self.far-edge ? obj.width - Math.min(14px, obj.width * 0.22) - 4px : 4px);
+                    y: !self.horiz-head ? 4px : (self.far-edge ? obj.height - Math.min(14px, obj.height * 0.22) - 4px : 4px);
+                    width: self.horiz-head ? obj.width - 8px : Math.min(14px, obj.width * 0.22);
+                    height: self.horiz-head ? Math.min(14px, obj.height * 0.22) : obj.height - 8px;
+                    background: transparent;
+                    for p in [0, 1]: Rectangle {
+                        x: parent.horiz-head ? (p == 0 ? 0px : parent.width * 0.54) : 0px;
+                        y: !parent.horiz-head ? (p == 0 ? 0px : parent.height * 0.54) : 0px;
+                        width: parent.horiz-head ? parent.width * 0.46 : parent.width;
+                        height: parent.horiz-head ? parent.height : parent.height * 0.46;
+                        border-radius: 2px;
+                        background: Theme.line-strong.with-alpha(Theme.dark ? 0.55 : 0.45);
+                    }
+                }
+
+                // TV screen facing highlight strip along its front edge in 2D.
+                if obj.tv && !it.disabled: Rectangle {
+                    property <bool> horiz: it.angle < 45 || (it.angle > 135 && it.angle < 225);
+                    x: self.horiz ? 2px : (it.angle > 225 ? obj.width - 2.5px : 0.5px);
+                    y: !self.horiz ? 2px : (it.angle < 45 ? obj.height - 2.5px : 0.5px);
+                    width: self.horiz ? Math.max(2px, obj.width - 4px) : 2px;
+                    height: self.horiz ? 2px : Math.max(2px, obj.height - 4px);
+                    border-radius: 1px;
+                    background: Theme.accent.with-alpha(0.85);
+                }
+
                 // Show text label when the box is large enough to read cleanly (always for furniture/soffit,
-                // and for panels when wide enough).
-                if !obj.treat-panel || obj.pw >= 26: Text {
+                // and for panels/TVs when wide enough).
+                if (!obj.treat-panel && !obj.tv) || (obj.pw >= 26 && obj.ph >= 14): Text {
                     text: it.disabled ? (it.label + " (off)") : it.label;
-                    font-size: obj.treatment ? 9px : 10px;
+                    font-size: obj.treatment || obj.tv ? 9px : 10px;
                     font-weight: 650;
                     color: obj.is-selected
                         ? Theme.accent
-                        : it.disabled ? Theme.faint : obj.treatment ? Theme.green : Theme.muted;
+                        : it.disabled ? Theme.faint : obj.treatment ? Theme.green : obj.tv ? #e2e8f0 : Theme.muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
@@ -415,9 +448,7 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                     }
 
                     double-clicked => {
-                        Planner.item-focus(i);
-                        Planner.inspector-open = true;
-                        Planner.inspector-tab = 1;
+                        Planner.item-double-clicked(i);
                     }
 
                     pointer-event(e) => {

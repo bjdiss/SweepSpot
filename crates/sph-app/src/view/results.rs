@@ -171,7 +171,8 @@ fn push_result_graph(
                         .then(|| sv.effective_crossover_hz.or(opts.assess.crossover_hz))
                         .flatten()
                 };
-                let plot = plot::build_system(sv, cmp, Some((target, mode)), active_fc);
+                let mut plot = plot::build_system(sv, cmp, Some((target, mode)), active_fc);
+                plot::add_rating_limit_markers(&mut plot, View::Bass.range(), opts.assess.freq_limits);
                 let pts = eval.map_or(1, |e| e.assessment.points.len());
                 let area = if pts > 1 { format!(" · average of {pts} mic points") } else { String::new() };
                 apply_plot(ui, plot, format!("dB · 1/{smoothing:.0} octave · {calibrated}{area}"));
@@ -224,7 +225,8 @@ fn push_result_graph(
         }
         _ => {
             let compare = compare_idx.map(|b| (st.positions[b].report(), st.positions[b].name.as_str()));
-            let plot = plot::build_response(r, compare, view, Some((target, mode)), channel_filter);
+            let mut plot = plot::build_response(r, compare, view, Some((target, mode)), channel_filter);
+            plot::add_rating_limit_markers(&mut plot, view.range(), opts.assess.freq_limits);
             apply_plot(ui, plot, format!("dB (relative) · 1/{smoothing:.0} octave · {calibrated}"));
             if let Some((cmp_rep, cmp_name)) = compare {
                 let (dplot, dnotes) = plot::build_response_delta(r, &pos.name, cmp_rep, cmp_name, view, channel_filter);

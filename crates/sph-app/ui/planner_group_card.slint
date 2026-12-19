@@ -95,6 +95,7 @@ export component GroupCard inherits Rectangle {
                 width: (parent.width - parent.spacing) / 2;
                 label: "THICKNESS";
                 unit: "";
+                scrubbable: false;
                 tip: Planner.imperial
                     ? "Thickness of every selected panel, 0.8″ to 11.8″ (Enter to apply; a number alone is inches; 1/8 in, 2.5 cm or 25 mm work too)"
                     : "Thickness of every selected panel, 2 to 30 cm (Enter to apply; a number alone is centimetres; 25 mm or 1 in work too)";
@@ -118,6 +119,7 @@ export component GroupCard inherits Rectangle {
                 width: (parent.width - parent.spacing) / 2;
                 label: "AIR GAP";
                 unit: "";
+                scrubbable: false;
                 tip: (root.g.has-grid
                     ? "Air space between every selected panel and the ceiling above it"
                     : "Air space between every selected panel and the wall behind it")

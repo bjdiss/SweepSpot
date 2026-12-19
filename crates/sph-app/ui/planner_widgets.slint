@@ -13,12 +13,24 @@ export component AddItemButton inherits Rectangle {
     background: touch.pressed
         ? Theme.accent-soft
         : touch.has-hover ? Theme.card-hover : Theme.card;
-    border-width: 1px;
-    border-color: touch.has-hover ? Theme.accent.with-alpha(0.65) : Theme.line-strong;
+    border-width: fs.has-focus ? 1.5px : 1px;
+    border-color: (fs.has-focus || touch.has-hover) ? Theme.accent.with-alpha(0.75) : Theme.line-strong;
     drop-shadow-blur: touch.has-hover ? 8px : 0px;
     drop-shadow-offset-y: touch.has-hover ? 2px : 0px;
     drop-shadow-color: Theme.dark ? #00000044 : #0f172a12;
     animate background, border-color, drop-shadow-blur { duration: 130ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     VerticalLayout {
         alignment: center;
@@ -91,10 +103,23 @@ export component HistoryButton inherits Rectangle {
         ? Theme.sunken.with-alpha(0.6)
         : touch.pressed ? Theme.line-strong
         : touch.has-hover ? Theme.card-hover : Theme.card;
-    border-width: 1px;
-    border-color: root.enabled && touch.has-hover ? Theme.line-strong : Theme.line;
+    border-width: fs.has-focus ? 1.5px : 1px;
+    border-color: fs.has-focus ? Theme.accent : (root.enabled && touch.has-hover ? Theme.line-strong : Theme.line);
     opacity: root.enabled ? 1.0 : 0.45;
     animate background, border-color, opacity { duration: 120ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     HorizontalLayout {
         alignment: center;

@@ -130,7 +130,9 @@ pub(super) fn build_sub_panel(
     } else if !any_active_sub {
         "Disabled".to_string()
     } else if layout.auto_align_subs {
-        if let Some(before) = analysis.sub_align_rms_before_db {
+        if analysis.scores.bass_band.is_none() && !layout.rating_limits.is_auto() {
+            "Outside rating range".to_string()
+        } else if let Some(before) = analysis.sub_align_rms_before_db {
             if before - analysis.scores.rough_db >= 0.15 {
                 format!("Auto · ±{before:.1} → ±{:.1} dB", analysis.scores.rough_db)
             } else {

@@ -45,6 +45,7 @@ fn make_measurement(fs: f64, speakers: Vec<SpeakerCapture>, thd: Vec<ThdPoint>) 
         latency_s: 0.1,
         repeatability_db: Some(0.05),
         input_peak_dbfs: -12.0,
+        sweep_band_hz: None,
     }
 }
 

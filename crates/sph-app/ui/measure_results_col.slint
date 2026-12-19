@@ -133,13 +133,31 @@ export component ResultsColumn inherits Rectangle {
                         Rectangle {
                             border-radius: 8px;
                             background: Theme.accent-soft;
+                            border-width: 1px;
+                            border-color: Theme.accent.with-alpha(0.32);
                             HorizontalLayout {
                                 padding: 10px;
+                                spacing: 10px;
                                 Text {
-                                    text: "No hardware: choose the Demo microphone and Demo speakers (simulated room).";
+                                    horizontal-stretch: 1;
+                                    text: "No microphone handy? Explore with the simulated Demo room.";
                                     font-size: 12px;
                                     wrap: word-wrap;
                                     color: Theme.text;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    PrimaryButton {
+                                        text: "Try Demo Room";
+                                        btn-height: 28px;
+                                        enabled: !MeasureUi.busy;
+                                        tip: "Select the simulated Demo microphone and Demo speakers in one click.";
+                                        clicked => {
+                                            MeasureUi.launch-demo();
+                                            root.request-focus();
+                                        }
+                                    }
                                 }
                             }
                         }

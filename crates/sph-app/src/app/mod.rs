@@ -9,6 +9,7 @@ mod checks;
 mod connect;
 mod connect_positions;
 mod devices;
+mod freq_limits;
 mod measure;
 mod measure_run;
 mod session_io;
@@ -287,15 +288,25 @@ pub struct RoomUi {
     pub place_index: i32,
     /// Which speaker the prediction map moves (index into `view::map_targets`).
     pub map_index: i32,
-    /// Last computed map: (position index, take count, map target, options version).
-    pub cache_key: Option<(usize, usize, i32, u64)>,
+    /// Monotonic generation bumped on every room-geometry or invalidation change so an in-flight
+    /// worker cannot cache stale predictions after geometry edits.
+    pub gen: u64,
+    /// Last computed map: (position index, take count, map target, options version, room gen).
+    pub cache_key: Option<(usize, usize, i32, u64, u64)>,
     pub cache: Option<view::RoomPrediction>,
     pub computing: bool,
 }
 
+impl RoomUi {
+    pub fn invalidate(&mut self) {
+        self.cache_key = None;
+        self.gen = self.gen.wrapping_add(1);
+    }
+}
+
 impl Default for RoomUi {
     fn default() -> Self {
-        Self { place_index: -1, map_index: 0, cache_key: None, cache: None, computing: false }
+        Self { place_index: -1, map_index: 0, gen: 0, cache_key: None, cache: None, computing: false }
     }
 }
 
@@ -371,6 +382,7 @@ impl State {
                 speed_of_sound: speed_of_sound(s.temperature_c().unwrap_or(20.0)),
                 target,
                 eq_plan,
+                freq_limits: s.rating_limits(),
                 ..Default::default()
             },
             assess: AssessOptions {
@@ -386,6 +398,7 @@ impl State {
                 stereo_angle_deg: None,
                 include_image: s.include_image,
                 display_smoothing: smoothing,
+                freq_limits: s.rating_limits(),
             },
         }
     }

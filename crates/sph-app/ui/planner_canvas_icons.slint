@@ -18,8 +18,9 @@ export component SpeakerIcon inherits Rectangle {
         transform-rotation: root.facing;
         transform-scale: root.scale-factor;
 
-        // Subtle animated sound-wave ripples from the front baffle when selected or dragged.
-        if root.selected || root.dragging: Rectangle {
+        // Subtle animated sound-wave ripples from the front baffle while actively dragged
+        // (avoids keeping Slint's animation-tick running continuously while idle/selected).
+        if root.dragging: Rectangle {
             property <float> t1: Math.mod(animation-tick(), 1400ms) / 1400ms;
             property <float> t2: Math.mod(animation-tick() + 700ms, 1400ms) / 1400ms;
             x: (parent.width - self.width) / 2;
@@ -125,8 +126,9 @@ export component SubwooferIcon inherits Rectangle {
         transform-rotation: root.facing;
         transform-scale: root.scale-factor;
 
-        // Subtle omnidirectional bass ripple when selected or dragged.
-        if root.selected || root.dragging: Rectangle {
+        // Subtle omnidirectional bass ripple while actively dragged
+        // (avoids keeping Slint's animation-tick running continuously while idle/selected).
+        if root.dragging: Rectangle {
             property <float> t: Math.mod(animation-tick(), 1500ms) / 1500ms;
             property <length> pad: 4px + self.t * 16px;
             x: -self.pad;

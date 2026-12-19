@@ -528,7 +528,7 @@ fn a_room_with_no_panels_has_the_reflections_and_scores_it_had() {
     assert!(s.consistency.is_some() && s.image.is_some(), "{s:?}");
     let got = [s.overall, s.bass, s.consistency.unwrap(), s.image.unwrap(), s.boundary, s.rough_db];
     let want = [
-        36.77510655904067,
+        31.744557436598782,
         9.74191281789351,
         91.99685345917271,
         78.56791804319127,

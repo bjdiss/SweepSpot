@@ -137,7 +137,13 @@ export component PlannerBassChart inherits Rectangle {
             if (ev.text == Key.Control || ev.text == Key.Shift) {
                 return reject;
             }
-            if (ev.text == Key.UpArrow) {
+            if (ev.modifiers.control && ev.text == Key.UpArrow) {
+                root.zoom-y(true);
+                return accept;
+            } else if (ev.modifiers.control && ev.text == Key.DownArrow) {
+                root.zoom-y(false);
+                return accept;
+            } else if (ev.text == Key.UpArrow) {
                 root.pan-y(ev.modifiers.shift ? -1.0 : -5.0);
                 return accept;
             } else if (ev.text == Key.DownArrow) {
@@ -341,6 +347,20 @@ export component PlannerBassChart inherits Rectangle {
             stroke-width: 2.2px;
             stroke-line-cap: round;
             stroke-line-join: round;
+        }
+
+        // Rating frequency limit vertical dashed delimiters (same amber style as Measure mode).
+        if Planner.rating-limit-commands != "": Path {
+            x: 0px;
+            y: 0px;
+            width: area.width;
+            height: area.height;
+            viewbox-width: 1000;
+            viewbox-height: 1000;
+            fit: fill;
+            commands: Planner.rating-limit-commands;
+            stroke: #f59e0b.with-alpha(0.67);
+            stroke-width: 1.3px;
         }
 
         if !root.has-curve: Text {

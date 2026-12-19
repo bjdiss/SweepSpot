@@ -4,6 +4,7 @@
 use super::speaker_color;
 use crate::{Planner, PlannerBassComp, PlannerMode, PlannerSeatWeight, PlannerTip};
 use slint::Color;
+use sph_core::freq_limits::RatingFreqLimits;
 use sph_core::planner::{Analysis, Layout, ObjectKind, RoomObject, TipKind};
 use sph_core::room::RoomDims;
 use sph_core::{mounting, seat_weights, treatment, units};
@@ -113,6 +114,34 @@ pub(super) fn active_curve_path(analysis: &Analysis, mode: i32) -> String {
     curve_path(&analysis.curve)
 }
 
+/// Vertical dashed lines at custom rating frequency limits inside `(20.0, 250.0)` Hz
+/// in a `1000 × 1000` view box, matching Measure mode's `plot::add_rating_limit_markers`.
+///
+/// Returns `(svg_commands, any_marker_inside_plot)`.
+pub(super) fn rating_limit_path(limits: RatingFreqLimits) -> (String, bool) {
+    let lim = limits.sanitized();
+    if lim.is_auto() {
+        return (String::new(), false);
+    }
+    let (f0, f1) = (20.0_f64, 250.0_f64);
+    let log_span = (f1 / f0).ln();
+    let mut cmd = String::new();
+    let mut added = false;
+    for f in [lim.min_hz, lim.max_hz].into_iter().flatten() {
+        if f > f0 * 1.01 && f < f1 * 0.99 {
+            let x = (1000.0 * (f / f0).ln() / log_span).clamp(0.0, 1000.0);
+            let mut y = 18.0_f64;
+            while y < 1000.0 {
+                let y2 = (y + 36.0).min(1000.0);
+                let _ = write!(cmd, "M {x:.1} {y:.1} L {x:.1} {y2:.1} ");
+                y += 66.0;
+            }
+            added = true;
+        }
+    }
+    (cmd, added)
+}
+
 pub(super) struct BassViewPatch {
     pub view_mode: i32,
     pub curve_commands: String,
@@ -123,6 +152,9 @@ pub(super) struct BassViewPatch {
     pub curve_sum_ref_commands: String,
     pub curve_sum_ref_samples: Vec<f32>,
     pub curve_spread_commands: String,
+    pub rating_limit_commands: String,
+    pub rating_limit_visible: bool,
+    pub rating_limit_label: String,
     pub curve_caption: String,
     pub bass_area_badge: String,
     pub components: Vec<PlannerBassComp>,
@@ -148,13 +180,17 @@ pub(super) fn build_bass_view(
             short_label: c.short_label.clone().into(),
             color: speaker_color(&layout.speakers, c.speaker_index),
             commands: curve_path(&c.curve).into(),
-            rough_text: format!("±{:.1} dB", c.rough_db).into(),
+            rough_text: c.rough_db.map_or_else(|| "outside rating range".into(), |r| format!("±{r:.1} dB").into()),
             is_sub: c.is_sub,
         })
         .collect();
 
     let sum_samples = crate::plot::sample_log_pairs(20.0, 250.0, &analysis.curve);
     let target_curve_samples = crate::plot::sample_log_pairs(20.0, 250.0, &analysis.target_curve);
+
+    let (rating_limit_commands, rating_limit_visible) = rating_limit_path(layout.rating_limits);
+    let rating_limit_label = layout.rating_limits.sanitized().summary().unwrap_or_default();
+    let outside_rating = analysis.scores.bass_band.is_none() && !layout.speakers.is_empty();
 
     let (
         curve_commands,
@@ -167,6 +203,16 @@ pub(super) fn build_bass_view(
     ) = if mode >= 2 {
         let comp = &analysis.bass_components[(mode - 2) as usize];
         let ui_comp = &components[(mode - 2) as usize];
+        let caption = if outside_rating {
+            format!("{} alone · outside rating range ({rating_limit_label})", comp.label)
+        } else if let Some(r) = comp.rough_db {
+            format!("{} alone · ±{r:.1} dB vs +{shelf:.0} dB (sum ±{:.1} dB)", comp.label, analysis.scores.rough_db)
+        } else {
+            format!(
+                "{} alone · outside rating range ({rating_limit_label}) · sum ±{:.1} dB",
+                comp.label, analysis.scores.rough_db
+            )
+        };
         (
             ui_comp.commands.to_string(),
             ui_comp.color,
@@ -174,31 +220,22 @@ pub(super) fn build_bass_view(
             crate::plot::sample_log_pairs(20.0, 250.0, &comp.curve),
             sum_path,
             sum_samples,
-            format!(
-                "{} alone · ±{:.1} dB vs +{shelf:.0} dB (sum ±{:.1} dB)",
-                comp.label, comp.rough_db, analysis.scores.rough_db
-            ),
+            caption,
         )
     } else if mode == 1 {
-        (
-            sum_path,
-            ACCENT_DEFAULT,
-            "Sum".to_string(),
-            sum_samples,
-            String::new(),
-            Vec::new(),
-            format!("Sum + {} components · ±{:.1} dB vs +{shelf:.0} dB", components.len(), analysis.scores.rough_db),
-        )
+        let caption = if outside_rating {
+            format!("Sum + {} components · outside rating range ({rating_limit_label})", components.len())
+        } else {
+            format!("Sum + {} components · ±{:.1} dB vs +{shelf:.0} dB", components.len(), analysis.scores.rough_db)
+        };
+        (sum_path, ACCENT_DEFAULT, "Sum".to_string(), sum_samples, String::new(), Vec::new(), caption)
     } else {
-        (
-            sum_path,
-            ACCENT_DEFAULT,
-            "Sum".to_string(),
-            sum_samples,
-            String::new(),
-            Vec::new(),
-            format!("±{:.1} dB vs +{shelf:.0} dB curve · Schroeder ≈ {schroeder_hz:.0} Hz", analysis.scores.rough_db),
-        )
+        let caption = if outside_rating {
+            format!("Outside rating range ({rating_limit_label}) · Schroeder ≈ {schroeder_hz:.0} Hz")
+        } else {
+            format!("±{:.1} dB vs +{shelf:.0} dB curve · Schroeder ≈ {schroeder_hz:.0} Hz", analysis.scores.rough_db)
+        };
+        (sum_path, ACCENT_DEFAULT, "Sum".to_string(), sum_samples, String::new(), Vec::new(), caption)
     };
 
     let bass_area_badge = if layout.area > 0 {
@@ -222,6 +259,9 @@ pub(super) fn build_bass_view(
         curve_sum_ref_commands,
         curve_sum_ref_samples,
         curve_spread_commands: spread_path,
+        rating_limit_commands,
+        rating_limit_visible,
+        rating_limit_label,
         curve_caption,
         bass_area_badge,
         components,
@@ -238,6 +278,9 @@ pub(super) fn apply_bass_view(p: &Planner<'_>, patch: BassViewPatch) {
     p.set_curve_sum_ref_commands(patch.curve_sum_ref_commands.into());
     super::sync_model(p.get_curve_sum_ref_samples(), |m| p.set_curve_sum_ref_samples(m), patch.curve_sum_ref_samples);
     p.set_curve_spread_commands(patch.curve_spread_commands.into());
+    p.set_rating_limit_commands(patch.rating_limit_commands.into());
+    p.set_rating_limit_visible(patch.rating_limit_visible);
+    p.set_rating_limit_label(patch.rating_limit_label.into());
     p.set_curve_caption(patch.curve_caption.into());
     p.set_bass_area_badge(patch.bass_area_badge.into());
     super::sync_model(p.get_bass_components(), |m| p.set_bass_components(m), patch.components);
@@ -457,5 +500,72 @@ mod tests {
         let mid = curve_path(&[(5000.0_f64.sqrt(), 5.0)]);
         assert_eq!(mid, "M 500.0 100.0");
         assert_eq!(curve_path(&[]), "");
+    }
+
+    #[test]
+    fn rating_limit_path_and_bass_view_reflect_configured_limits() {
+        let (auto_cmd, auto_vis) = rating_limit_path(RatingFreqLimits::default());
+        assert!(auto_cmd.is_empty() && !auto_vis);
+
+        // Single lower limit at 50 Hz: dashed vertical line at exact log-x position.
+        let (lo_cmd, lo_vis) = rating_limit_path(RatingFreqLimits::new(Some(50.0), None));
+        assert!(lo_vis);
+        let expected_x50 = 1000.0 * (50.0_f64 / 20.0).ln() / (250.0_f64 / 20.0).ln();
+        let prefix50 = format!("M {expected_x50:.1} 18.0 L {expected_x50:.1} 54.0 ");
+        assert!(lo_cmd.starts_with(&prefix50), "expected {prefix50:?}, got {lo_cmd:?}");
+        let single_dashes = lo_cmd.matches("M ").count();
+        assert!(single_dashes >= 12, "expected vertical dash segments, got {single_dashes}");
+
+        // Single upper limit at 150 Hz.
+        let (hi_cmd, hi_vis) = rating_limit_path(RatingFreqLimits::new(None, Some(150.0)));
+        assert!(hi_vis);
+        let expected_x150 = 1000.0 * (150.0_f64 / 20.0).ln() / (250.0_f64 / 20.0).ln();
+        assert!(hi_cmd.starts_with(&format!("M {expected_x150:.1} 18.0")));
+        assert_eq!(hi_cmd.matches("M ").count(), single_dashes);
+
+        // Both inside (50 Hz and 150 Hz): draws two vertical dashed lines.
+        let (both_cmd, both_vis) = rating_limit_path(RatingFreqLimits::new(Some(50.0), Some(150.0)));
+        assert!(both_vis);
+        assert_eq!(both_cmd.matches("M ").count(), single_dashes * 2);
+
+        // Mixed (50 Hz inside, 10 kHz outside): draws only the 50 Hz line.
+        let (mix_cmd, mix_vis) = rating_limit_path(RatingFreqLimits::new(Some(50.0), Some(10_000.0)));
+        assert!(mix_vis);
+        assert_eq!(mix_cmd.matches("M ").count(), single_dashes);
+
+        // Plot border (20 / 250 Hz) and out-of-range (300 Hz+) emit no delimiter lines.
+        assert_eq!(rating_limit_path(RatingFreqLimits::new(Some(20.0), Some(250.0))), (String::new(), false));
+        assert_eq!(rating_limit_path(RatingFreqLimits::new(Some(300.0), Some(10_000.0))), (String::new(), false));
+
+        // build_bass_view wires marker commands/label and surfaces outside-rating caption cleanly.
+        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
+        lay.rating_limits = RatingFreqLimits::new(Some(50.0), Some(150.0));
+        let a_in = analyze(&lay);
+        let v_in = build_bass_view(&lay, &a_in, 0, a_in.schroeder_hz);
+        assert!(v_in.rating_limit_visible);
+        assert_eq!(v_in.rating_limit_commands, both_cmd);
+        assert_eq!(v_in.rating_limit_label, "50 Hz–150 Hz");
+        assert!(!v_in.curve_caption.contains("Outside rating range"));
+
+        lay.rating_limits = RatingFreqLimits::new(Some(100.0), Some(200.0));
+        let a_no_sub = analyze(&lay);
+        let sub_pos = a_no_sub.bass_components.iter().position(|c| c.is_sub).unwrap();
+        let v_sub = build_bass_view(&lay, &a_no_sub, (sub_pos + 2) as i32, a_no_sub.schroeder_hz);
+        assert_eq!(v_sub.components[sub_pos].rough_text.as_str(), "outside rating range");
+        assert!(v_sub.curve_caption.contains("outside rating range"), "{}", v_sub.curve_caption);
+
+        lay.rating_limits = RatingFreqLimits::new(Some(300.0), None);
+        let a_out = analyze(&lay);
+        for mode in [0, 1, 2] {
+            let v_out = build_bass_view(&lay, &a_out, mode, a_out.schroeder_hz);
+            assert!(!v_out.rating_limit_visible);
+            assert!(v_out.rating_limit_commands.is_empty());
+            assert_eq!(v_out.rating_limit_label, "300 Hz+");
+            assert!(
+                v_out.curve_caption.to_ascii_lowercase().contains("outside rating range"),
+                "mode={mode}: {}",
+                v_out.curve_caption
+            );
+        }
     }
 }

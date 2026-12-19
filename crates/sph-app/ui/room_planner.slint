@@ -110,6 +110,10 @@ export component RoomPlanner inherits Rectangle {
                     Planner.cancel-auto-place();
                     return accept;
                 }
+                if (canvas.distance-editor-open) {
+                    canvas.close-distance-editor();
+                    return accept;
+                }
                 if (canvas.context-menu-open) {
                     canvas.close-context-menu();
                     return accept;
@@ -162,6 +166,9 @@ export component RoomPlanner inherits Rectangle {
                     Planner.toggle-axis-lock(1);
                     return accept;
                 }
+            } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "g" || event.text == "G")) {
+                Planner.toggle-group-lock();
+                return accept;
             } else if (!event.modifiers.control && !event.modifiers.alt && (event.text == "r" || event.text == "R")) {
                 if (Planner.selected-count > 0) {
                     Planner.rotate-selected();

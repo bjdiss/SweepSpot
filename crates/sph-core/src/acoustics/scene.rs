@@ -157,11 +157,18 @@ impl Scene {
                 obstacles.push(Obstacle { lo, hi, mat, object: k, type_name, area_box, ceiling: m.ceiling });
                 continue;
             }
-            let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
-            let h = o.height().min((max_h - 0.05).max(0.05));
             let (lo_z, hi_z) = match o.kind {
-                ObjectKind::Desk => ((h - DESK_TOP_M).max(0.0), h),
-                _ => (0.0, h),
+                ObjectKind::Tv => o.tv_z(room),
+                ObjectKind::Desk => {
+                    let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
+                    let h = o.height().min((max_h - 0.05).max(0.05));
+                    ((h - DESK_TOP_M).max(0.0), h)
+                }
+                _ => {
+                    let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
+                    let h = o.height().min((max_h - 0.05).max(0.05));
+                    (0.0, h)
+                }
             };
             obstacles.push(Obstacle {
                 lo: [o.x, o.y, lo_z],
@@ -396,11 +403,12 @@ impl Scene {
         })
     }
 
-    pub(super) fn obstacle(&self, object: usize) -> Option<&Obstacle> {
-        self.obstacles.iter().find(|o| o.object == object)
+    pub(super) fn obstacle_at(&self, idx: usize) -> Option<&Obstacle> {
+        self.obstacles.get(idx)
     }
 
-    /// The direct sound's loss to objects or inner room corners in the way per band (dB), and those objects.
+    /// The direct sound's loss to objects or inner room corners in the way per band (dB), and the
+    /// indices into `self.obstacles` of those blocking boxes.
     pub(super) fn shadow(&self, s: V3, r: V3) -> (Bands, Vec<usize>) {
         let mut by = Vec::new();
         let total_delta = self.shadow_delta(s, r, wall_detour_m(self.dims, s, r), Some(&mut by));
@@ -412,15 +420,15 @@ impl Scene {
         (loss, by)
     }
 
-    /// The total detour, m, of the direct path `s → r` over the furniture in the way (listed in
-    /// `by`) and round the walls (`wall`, from [`wall_detour_m`]).
+    /// The total detour, m, of the direct path `s → r` over the furniture in the way (obstacle
+    /// indices listed in `by`) and round the walls (`wall`, from [`wall_detour_m`]).
     pub(super) fn shadow_delta(&self, s: V3, r: V3, wall: Option<f64>, mut by: Option<&mut Vec<usize>>) -> f64 {
         let mut total_delta = 0.0;
-        for ob in &self.obstacles {
+        for (obs_idx, ob) in self.obstacles.iter().enumerate() {
             let Some(delta) = box_detour_m(s, r, ob.lo, ob.hi) else { continue };
             total_delta += delta;
             if let Some(by) = by.as_deref_mut() {
-                by.push(ob.object);
+                by.push(obs_idx);
             }
         }
         // Re-entrant wall corner diffraction (L/U-shaped rooms when speaker and seat lack line of sight).

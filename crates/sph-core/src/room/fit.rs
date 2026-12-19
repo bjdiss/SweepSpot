@@ -59,14 +59,26 @@ pub struct RoomFit {
     pub residual_db: f64,
 }
 
-/// Fit RT60 and per-speaker corrections. `measured` holds each channel's 1/6-octave bass curve
-/// on `bass_grid` at the main seat.
+/// Fit RT60 and per-speaker corrections over [`FIT_BAND`]. `measured` holds each channel's
+/// 1/6-octave bass curve on `bass_grid` at the main seat.
 pub fn fit(geometry: &Geometry, bass_grid: &[f64], measured: &BTreeMap<usize, Vec<f64>>, c: f64) -> Option<RoomFit> {
+    fit_in_band(geometry, bass_grid, measured, c, FIT_BAND)
+}
+
+/// Like [`fit`], restricting the modal calibration band to `band` (clamped inside [`FIT_BAND`]).
+pub fn fit_in_band(
+    geometry: &Geometry,
+    bass_grid: &[f64],
+    measured: &BTreeMap<usize, Vec<f64>>,
+    c: f64,
+    band: (f64, f64),
+) -> Option<RoomFit> {
     if !geometry.room.is_valid() {
         return None;
     }
-    let sel: Vec<usize> =
-        (0..bass_grid.len()).filter(|&i| bass_grid[i] >= FIT_BAND.0 && bass_grid[i] <= FIT_BAND.1).collect();
+    let lo = band.0.max(FIT_BAND.0);
+    let hi = band.1.min(FIT_BAND.1);
+    let sel: Vec<usize> = (0..bass_grid.len()).filter(|&i| bass_grid[i] >= lo && bass_grid[i] <= hi).collect();
     let grid: Vec<f64> = sel.iter().map(|&i| bass_grid[i]).collect();
     let chans: Vec<usize> = measured.keys().copied().filter(|ch| geometry.speakers.contains_key(ch)).collect();
     if chans.is_empty() || grid.len() < 8 {
@@ -223,7 +235,10 @@ pub fn bass_map(fit: &RoomFit, req: &MapRequest) -> BassMap {
         let mut m = req.members.to_vec();
         m[req.moving].pos = p;
         if let Some(k) = req.mirror {
-            m[k].pos = room.clamp(mirror_pos(p), 0.1);
+            let mp = mirror_pos(p);
+            let c = room.clamp(mp, 0.1);
+            let max_z = (room.ceiling_height_at(c.x, c.y) - 0.05).max(0.05);
+            m[k].pos = Point3 { z: mp.z.clamp(0.05, max_z), ..c };
         }
         fit.roughness(&m, req.points, req.plan, req.band)
     };

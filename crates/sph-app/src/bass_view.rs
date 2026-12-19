@@ -196,7 +196,7 @@ impl BassController {
             .filter(|&i| i < bd.components.len());
         push_summary_and_focused(&studio, &ev, self.source_mode, focused);
 
-        let overlay = build_bass_overlay(
+        let mut overlay = build_bass_overlay(
             bd,
             &BassOverlayOptions {
                 focused,
@@ -207,6 +207,7 @@ impl BassController {
                 f_max_hz: ev.f_max_hz,
             },
         );
+        crate::plot::add_rating_limit_markers(&mut overlay, (20.0, ev.f_max_hz), st.settings.rating_limits());
         push_overlay_plot(&studio, overlay, &build_overlay_caption(bd, focused));
 
         let impact_mode = if self.layout_mode == 1 {
@@ -590,4 +591,12 @@ pub fn refresh_with_state(ui: &AppWindow, st: &State) {
             c.render_with_state(ui, st);
         }
     });
+}
+
+pub(crate) fn snapshot_data(st: &State) -> Option<crate::debug_snapshot::BassLiveData> {
+    ACTIVE.with(|slot| {
+        let ctrl = slot.borrow().upgrade()?;
+        let mut c = ctrl.try_borrow_mut().ok()?;
+        Some(eval::build_live_snapshot(&mut c, st))
+    })
 }

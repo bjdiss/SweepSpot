@@ -351,6 +351,7 @@ export component PanelTypeEditor inherits Rectangle {
                     if root.has-type: PropField {
                         label: "NAME";
                         unit: "";
+                        scrubbable: false;
                         tip: "Rename this panel type (Enter to apply; two types cannot have the same name)";
                         value: Planner.panel-type-edit-name;
                         tag: Planner.panel-type-edit-id;
@@ -380,6 +381,7 @@ export component PanelTypeEditor inherits Rectangle {
                             height: grid.row-h;
                             label: pt.required ? pt.label + " *" : pt.label;
                             unit: "";
+                            scrubbable: false;
                             tip: pt.required
                                 ? "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (required; Enter to apply)"
                                 : "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (Enter to apply; leave blank if the report has no value)";

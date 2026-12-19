@@ -2,12 +2,13 @@
 //! objects with the settings all of them have, its edits, the line that lists their own cards,
 //! and moving a selection together with a dragged item.
 
+use super::distance_locks::{apply_item_move_with_locks, DistanceLocks};
 use super::item_ops::apply_panel_thickness;
 use super::selection::SelectionState;
 use super::selection_actions::refresh_selection_only;
 use super::{
-    apply_item_move, commit_edit, heatmap_depends_on_item, item_locks, object_index, object_item, panel_types,
-    parse_len, shown_height, Controller,
+    commit_edit, heatmap_depends_on_item, item_locks, object_index, object_item, panel_types, parse_len, shown_height,
+    Controller,
 };
 use crate::{AppWindow, Planner, PlannerGroup};
 use slint::{ComponentHandle, SharedString};
@@ -332,7 +333,7 @@ fn is_pinned(layout: &Layout, idx: usize) -> bool {
 /// Whether item `idx`, one of the items `items` of `layout`, stays where it is when they move
 /// together: a pinned seat or speaker moves only when it is itself the dragged item `dragged`,
 /// or the only item.
-fn stays_pinned(layout: &Layout, items: &[usize], dragged: Option<usize>, idx: usize) -> bool {
+pub(super) fn stays_pinned(layout: &Layout, items: &[usize], dragged: Option<usize>, idx: usize) -> bool {
     items.len() > 1 && dragged != Some(idx) && is_pinned(layout, idx)
 }
 
@@ -350,11 +351,12 @@ pub(super) fn focus_item(c: &mut Controller, idx: usize) {
 /// seat and speakers among them, takes the others along ([`move_selection`]).
 pub(super) fn move_dragged(c: &mut Controller, idx: usize, x: f64, y: f64) {
     let mirror = c.mirror_lock;
+    let locks = c.distance_locks();
     let group = drags_selection(c, idx);
     let Controller { layout, drag_start_layout, selection, axis_locks, .. } = c;
     match drag_start_layout.as_ref().filter(|_| group) {
         Some(start) => move_selection(layout, start, selection.items(), idx, x, y, mirror, axis_locks),
-        None => apply_item_move(layout, idx, x, y, mirror),
+        None => apply_item_move_with_locks(layout, idx, x, y, mirror, locks),
     }
 }
 
@@ -405,7 +407,7 @@ pub(super) fn move_selection(
 ) {
     let same_items = start.speakers.len() == layout.speakers.len() && start.objects.len() == layout.objects.len();
     let Some(from) = item_place(start, dragged).filter(|_| same_items) else {
-        apply_item_move(layout, dragged, x, y, mirror);
+        apply_item_move_with_locks(layout, dragged, x, y, mirror, DistanceLocks::default());
         return;
     };
     let (dx, dy) = group_offset(start, items, Some(dragged), x - from.0, y - from.1, axis_locks);
@@ -446,7 +448,14 @@ pub(super) fn shift_items(
         let is_speaker = idx > 0 && object_index(start, idx).is_none();
         let partner_selected =
             is_speaker && start.mirror_of(idx - 1).is_some_and(|partner| items.contains(&(partner + 1)));
-        apply_item_move(layout, idx, px + step_x, py + step_y, mirror && !partner_selected);
+        apply_item_move_with_locks(
+            layout,
+            idx,
+            px + step_x,
+            py + step_y,
+            mirror && !partner_selected,
+            DistanceLocks::default(),
+        );
     }
 }
 

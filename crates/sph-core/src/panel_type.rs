@@ -8,7 +8,6 @@
 
 use crate::acoustics::{Bands, NB};
 use crate::planner::{Layout, RoomObject};
-use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
@@ -210,8 +209,39 @@ impl<'de> Deserialize<'de> for SavedEntry {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
                 Ok(SavedEntry(None))
             }
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<SavedEntry, A::Error> {
-                PanelType::deserialize(MapAccessDeserializer::new(map)).map(|t| SavedEntry(Some(t)))
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<SavedEntry, A::Error> {
+                let (mut id, mut name, mut points) = (0, String::new(), Vec::new());
+                let (mut seen_id, mut seen_name, mut seen_points, mut dup) = (false, false, false, false);
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "id" if !seen_id => {
+                            seen_id = true;
+                            id = map.next_value::<Loose>()?.id().unwrap_or(0);
+                        }
+                        "name" if !seen_name => {
+                            seen_name = true;
+                            name = match map.next_value::<Loose>()? {
+                                Loose::Text(s) => s,
+                                _ => String::new(),
+                            };
+                        }
+                        "points" if !seen_points => {
+                            seen_points = true;
+                            points = match map.next_value::<Loose>()? {
+                                Loose::List(v) => v.iter().filter_map(Loose::point).collect(),
+                                _ => Vec::new(),
+                            };
+                        }
+                        "id" | "name" | "points" => {
+                            dup = true;
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(SavedEntry((!dup).then(|| SavedPanelType { id, name, points }.into())))
             }
         }
 
@@ -222,16 +252,51 @@ impl<'de> Deserialize<'de> for SavedEntry {
 /// [`Layout::panel_types`] from a file: the entries of a list that are written as objects.
 /// Anything else than a list is read as no panel types.
 pub(crate) fn saved_types<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PanelType>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Saved {
-        List(Vec<SavedEntry>),
-        Other(IgnoredAny),
+    struct ListVisitor;
+    impl<'de> Visitor<'de> for ListVisitor {
+        type Value = Vec<PanelType>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a list of panel types")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<PanelType>, A::Error> {
+            let mut out = Vec::new();
+            while let Some(SavedEntry(entry)) = seq.next_element::<SavedEntry>()? {
+                if let Some(t) = entry {
+                    out.push(t);
+                }
+            }
+            Ok(out)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Vec<PanelType>, E> {
+            Ok(Vec::new())
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Vec<PanelType>, E> {
+            Ok(Vec::new())
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Vec<PanelType>, E> {
+            Ok(Vec::new())
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Vec<PanelType>, E> {
+            Ok(Vec::new())
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Vec<PanelType>, E> {
+            Ok(Vec::new())
+        }
+        fn visit_unit<E>(self) -> Result<Vec<PanelType>, E> {
+            Ok(Vec::new())
+        }
+        fn visit_none<E>(self) -> Result<Vec<PanelType>, E> {
+            Ok(Vec::new())
+        }
+        fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Vec<PanelType>, D::Error> {
+            d.deserialize_any(self)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Vec<PanelType>, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(Vec::new())
+        }
     }
-    Ok(match Saved::deserialize(d)? {
-        Saved::List(entries) => entries.into_iter().filter_map(|SavedEntry(entry)| entry).collect(),
-        Saved::Other(_) => Vec::new(),
-    })
+    d.deserialize_any(ListVisitor)
 }
 
 impl From<PanelType> for SavedPanelType {

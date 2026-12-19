@@ -103,7 +103,10 @@ pub fn geometry_for(output_id: &str) -> Geometry {
             Geometry { room: s.room.dims, listener: s.seat, speakers }
         })
     } else {
-        geometry()
+        let ch = demo_channels(output_id) as usize;
+        let mut g = geometry();
+        g.speakers.retain(|&k, _| k < ch);
+        g
     }
 }
 
@@ -162,4 +165,17 @@ pub(crate) fn run(
     }
     progress(1.0);
     Ok(Capture { samples, input_rate: room.input_rate, xruns: 0, overflowed: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devices::{DEMO_ID, DEMO_SURROUND_ID};
+
+    #[test]
+    fn geometry_for_matches_demo_output_channel_count() {
+        assert_eq!(geometry_for(DEMO_ID).speakers.len(), 2);
+        assert_eq!(geometry_for(DEMO_STEREO_SUB_ID).speakers.len(), 3);
+        assert_eq!(geometry_for(DEMO_SURROUND_ID).speakers.len(), 6);
+    }
 }

@@ -333,3 +333,140 @@ fn geometry_from_planner_skips_disabled_subwoofer() {
         "geometry_from_planner must pick active Sub 2, not disabled Sub 1: {sub_pos:?}"
     );
 }
+
+#[test]
+fn ref_distance_parses_cm_and_explicit_meters_and_formats_whole_cm() {
+    sph_core::units::set_imperial(false);
+    let m = checks::parse_ref_distance("2.3m").unwrap();
+    assert!((m - 2.3).abs() < 1e-12);
+    assert_eq!(sph_core::units::field(m), "230");
+    assert_eq!(sph_core::units::len(m), "230 cm");
+
+    let bare = checks::parse_ref_distance("245").unwrap();
+    assert!((bare - 2.45).abs() < 1e-12);
+    assert_eq!(sph_core::units::field(bare), "245");
+
+    // Decimal cm input formats as whole cm without .0.
+    let dec = checks::parse_ref_distance("234.0").unwrap();
+    assert_eq!(sph_core::units::field(dec), "234");
+
+    // Out-of-range values (< 10 cm or > 3000 cm) are rejected rather than guessed.
+    assert_eq!(checks::parse_ref_distance("5"), None);
+    assert_eq!(checks::parse_ref_distance("2.3"), None);
+    assert_eq!(checks::parse_ref_distance("3500"), None);
+    assert_eq!(checks::parse_ref_distance("35m"), None);
+}
+
+#[test]
+fn freq_limits_edit_validation_badge_and_mismatch_warning() {
+    let mut s = Settings::default();
+    assert_eq!(freq_limits::summary_badge(&s), "");
+
+    // Set rating min to 50 Hz (small speakers).
+    assert!(freq_limits::apply_rating_edit(&mut s, true, "50 Hz").unwrap());
+    assert_eq!(s.rating_min_hz, Some(50.0));
+    assert_eq!(s.rating_max_hz, None);
+    assert_eq!(freq_limits::summary_badge(&s), "Rate 50 Hz+");
+
+    // Invalid inputs return Err without mutating settings.
+    assert!(freq_limits::apply_rating_edit(&mut s, false, "40").is_err());
+    assert!(freq_limits::apply_rating_edit(&mut s, true, "abc").is_err());
+    assert!(freq_limits::apply_rating_edit(&mut s, true, "5").is_err());
+    assert_eq!(s.rating_min_hz, Some(50.0));
+    assert_eq!(s.rating_max_hz, None);
+
+    // Valid upper rating limit with `k` suffix.
+    assert!(freq_limits::apply_rating_edit(&mut s, false, "10k").unwrap());
+    assert_eq!(s.rating_max_hz, Some(10_000.0));
+    assert_eq!(freq_limits::summary_badge(&s), "Rate 50 Hz–10 kHz");
+
+    // Empty or "auto" clears back to Auto.
+    assert!(freq_limits::apply_rating_edit(&mut s, false, "auto").unwrap());
+    assert_eq!(s.rating_max_hz, None);
+
+    // Sweep edits enforce >= 1 octave span and valid range.
+    assert!(freq_limits::apply_sweep_edit(&mut s, true, "80").unwrap());
+    assert_eq!(s.sweep_min_hz, 80.0);
+    assert!(freq_limits::apply_sweep_edit(&mut s, false, "100").is_err());
+    assert_eq!(s.sweep_max_hz, 20_000.0);
+
+    // Mismatch warning triggers when rating min (50 Hz) < sweep min (80 Hz).
+    let st = State {
+        settings: s.clone(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        input: 0,
+        output: 0,
+        output_channels: 2,
+        enabled: vec![true, true],
+        roles: vec![Role::Left, Role::Right],
+        reference: Some(0),
+        calibration: None,
+        positions: Vec::new(),
+        ranking: Ranking::default(),
+        selected: None,
+        compare: None,
+        pending_note: String::new(),
+        next_position: 1,
+        busy: false,
+        reanalysing: false,
+        reanalyse_again: false,
+        version: 1,
+        cancel: Arc::new(AtomicBool::new(false)),
+        autorun: 0,
+        focus: None,
+        meter: Arc::new(InputMeter::new()),
+        monitor: None,
+        meter_ui: MeterUi::default(),
+        noise_playing: false,
+        level_ok: false,
+        moved: BTreeSet::new(),
+        stereo_tune: StereoTuneMode::Both,
+        countdown: None,
+        sequence: None,
+        pending_mains: None,
+        mains_baseline: None,
+        paused: None,
+        geometry: None,
+        chain: None,
+        room: RoomUi::default(),
+        autosave_due: None,
+        session_path: None,
+        demo_session: false,
+    };
+    let warn = freq_limits::setup_warning(&st).expect("expected sweep/rating mismatch warning");
+    assert!(warn.contains("50 Hz") && warn.contains("80 Hz"), "{warn}");
+
+    // State::options() propagates RatingFreqLimits to both ReportOptions and AssessOptions.
+    let opts = st.options();
+    assert_eq!(opts.report.freq_limits.min_hz, Some(50.0));
+    assert_eq!(opts.assess.freq_limits.min_hz, Some(50.0));
+
+    // Resetting only rating limits clears Rating range while preserving custom Sweep range.
+    assert!(freq_limits::reset_rating_only(&mut s));
+    assert!(!freq_limits::reset_rating_only(&mut s));
+    assert!(s.rating_limits().is_auto());
+    assert_eq!(s.sweep_min_hz, 80.0);
+
+    // Restore rating min so reset_all verifies resetting both together.
+    assert!(freq_limits::apply_rating_edit(&mut s, true, "50 Hz").unwrap());
+
+    // Reset restores defaults cleanly.
+    let (sw_ch, rt_ch) = freq_limits::reset_all(&mut s);
+    assert!(sw_ch && rt_ch);
+    assert!(s.sweep_limits().is_default());
+    assert!(s.rating_limits().is_auto());
+    assert_eq!(freq_limits::summary_badge(&s), "");
+}
+
+#[test]
+fn meter_timer_idles_outside_measure_mode() {
+    // Room Planner (0), Bass Analysis (2), EQ (3): idle when no noise/countdown is running.
+    for mode in [0, 2, 3] {
+        assert!(!setup::needs_meter_timer(mode, false, false));
+        assert!(setup::needs_meter_timer(mode, true, false));
+        assert!(setup::needs_meter_timer(mode, false, true));
+    }
+    // Measure mode (1): always active.
+    assert!(setup::needs_meter_timer(1, false, false));
+}

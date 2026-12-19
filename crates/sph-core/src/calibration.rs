@@ -32,8 +32,11 @@ pub enum CalibrationError {
 pub struct Calibration {
     /// (frequency Hz, correction dB), sorted by frequency, unique frequencies.
     pub points: Vec<(f64, f64)>,
-    /// "Sens Factor" from a UMIK header (dB), if present.
+    /// "Sens Factor" from a UMIK or measurement-mic header (dB), if present.
     pub sens_factor_db: Option<f64>,
+    /// "AGain" analog gain from a UMIK-2 header (dB), if present.
+    #[serde(default)]
+    pub analog_gain_db: Option<f64>,
     /// Serial number from a UMIK header, if present.
     pub serial: Option<String>,
     /// File name (for display).
@@ -84,6 +87,13 @@ impl Calibration {
                 self.sens_factor_db = Some(v);
             }
         }
+        if let Some(i) = lower.find("again") {
+            let rest = &line[i + "again".len()..];
+            let rest = rest.trim_start().trim_start_matches(['=', ':']).trim_start();
+            if let Some(v) = leading_number(rest) {
+                self.analog_gain_db = Some(v);
+            }
+        }
         if let Some(i) = lower.find("serno") {
             let rest = line[i + "serno".len()..].trim_start_matches([':', ' ', '=']);
             let serial: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
@@ -91,6 +101,21 @@ impl Calibration {
                 self.serial = Some(serial);
             }
         }
+    }
+
+    /// True if this calibration file appears to belong to a miniDSP UMIK-1 or UMIK-2
+    /// (which uses REW's +30 dB `Sens Factor` convention rather than literal dBFS at 94 dB SPL).
+    pub fn is_umik(&self) -> bool {
+        if self.analog_gain_db.is_some() || self.source_name.to_ascii_lowercase().contains("umik") {
+            return true;
+        }
+        if let Some(s) = &self.serial {
+            // miniDSP UMIK-1 serials are 7-digit 7xxxxxx; UMIK-2 serials are 7-digit 8xxxxxx.
+            if s.len() == 7 && (s.starts_with('7') || s.starts_with('8')) && s.chars().all(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Correction in dB at `f` (log-frequency linear interpolation, held flat beyond the ends).
@@ -179,7 +204,9 @@ mod tests {
         let text = "* comment\n\"Sens Factor =.5dB, AGain =18dB, SERNO: 8000123\"\n10,1.0,0.0\n100;2.0\n";
         let c = Calibration::parse(text, "x").unwrap();
         assert_eq!(c.sens_factor_db, Some(0.5));
+        assert_eq!(c.analog_gain_db, Some(18.0));
         assert_eq!(c.serial.as_deref(), Some("8000123"));
+        assert!(c.is_umik());
         assert_eq!(c.points, vec![(10.0, 1.0), (100.0, 2.0)]);
     }
 

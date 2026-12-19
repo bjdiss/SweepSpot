@@ -1,0 +1,215 @@
+// Inline floating distance editor popover opened when clicking a stereo-triangle
+// distance pill directly on the floor plan canvas (L ↔ R, L ↔ Head, R ↔ Head).
+
+import { Theme, Icons, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+export component CanvasDistancePopover inherits Rectangle {
+    in property <length> canvas-w;
+    in property <length> canvas-h;
+    callback closed();
+
+    property <length> pop-w: 186px;
+    property <length> pop-h: col.preferred-height;
+    property <bool> is-lr: CanvasState.dist-edit-kind == 1;
+    property <bool> locked: self.is-lr ? Planner.lr-distance-lock : Planner.head-distance-lock;
+    property <string> title: self.is-lr
+        ? "L ↔ R spacing"
+        : (Planner.mirror-lock || Planner.lr-distance-lock)
+            ? "Head ↔ Speakers"
+            : (CanvasState.dist-edit-kind == 2 ? "Left ↔ Head" : "Right ↔ Head");
+
+    public function open-and-focus(text: string) {
+        input.text = text;
+        input.focus();
+        input.select-all();
+    }
+
+    function apply-and-close() {
+        let txt = input.text;
+        let kind = CanvasState.dist-edit-kind;
+        let item = CanvasState.dist-edit-item;
+        CanvasState.dist-edit-open = false;
+        if (kind == 1) {
+            Planner.lr-distance-entered(txt);
+        } else if (item >= 1) {
+            Planner.item-head-distance-entered(item, txt);
+        } else {
+            Planner.head-distance-entered(txt);
+        }
+        root.closed();
+    }
+
+    x: Math.max(8px, Math.min(CanvasState.dist-edit-x - self.pop-w / 2, root.canvas-w - self.pop-w - 8px));
+    y: Math.max(8px, Math.min(CanvasState.dist-edit-y - self.pop-h - 14px, root.canvas-h - self.pop-h - 8px));
+    width: self.pop-w;
+    height: self.pop-h;
+    border-radius: 10px;
+    background: Theme.card;
+    border-width: 1.2px;
+    border-color: Theme.accent.with-alpha(0.65);
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+
+    TouchArea { enabled: CanvasState.dist-edit-open; }
+
+    col := VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 5px;
+            Text {
+                text: root.title;
+                font-size: 11px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+
+            // Inline lock toggle for this distance.
+            Rectangle {
+                width: 22px;
+                height: 20px;
+                border-radius: 5px;
+                background: root.locked ? Theme.accent-soft : (lck-ta.has-hover ? Theme.line : transparent);
+                border-width: root.locked ? 1px : 0px;
+                border-color: Theme.accent.with-alpha(0.6);
+                Path {
+                    width: 11px;
+                    height: 11px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: root.locked ? Theme.accent : (lck-ta.has-hover ? Theme.text : Theme.muted);
+                    stroke-width: 1.6px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: root.locked
+                        ? "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5"
+                        : "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 3.6";
+                }
+                lck-ta := TipArea {
+                    tip: root.is-lr
+                        ? (root.locked ? "Unlock L–R spacing" : "Lock L–R spacing")
+                        : (root.locked ? "Unlock Head–Speaker distance" : "Lock Head–Speaker distance");
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (root.is-lr) {
+                            Planner.distance-locks-changed(!Planner.lr-distance-lock, Planner.head-distance-lock);
+                        } else {
+                            Planner.distance-locks-changed(Planner.lr-distance-lock, !Planner.head-distance-lock);
+                        }
+                    }
+                }
+            }
+
+            // Close button.
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 5px;
+                background: x-ta.has-hover ? Theme.line : transparent;
+                Path {
+                    width: 8px;
+                    height: 8px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: x-ta.has-hover ? Theme.text : Theme.muted;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                    commands: Icons.close;
+                }
+                x-ta := TipArea {
+                    tip: "Cancel (Esc)";
+                    mouse-cursor: pointer;
+                    clicked => {
+                        CanvasState.dist-edit-open = false;
+                        root.closed();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 5px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 26px;
+                border-radius: 6px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: input.has-focus ? Theme.accent : Theme.line-strong;
+
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 6px;
+                    spacing: 3px;
+
+                    FocusScope {
+                        horizontal-stretch: 1;
+                        key-pressed(ev) => {
+                            if (ev.text == Key.Escape) {
+                                CanvasState.dist-edit-open = false;
+                                root.closed();
+                                return accept;
+                            } else if (ev.text == Key.UpArrow || ev.text == Key.DownArrow) {
+                                let next = Planner.step-field(input.text, Planner.length-unit, ev.text == Key.UpArrow ? 1 : -1, ev.modifiers.shift);
+                                if (next != "") {
+                                    input.text = next;
+                                }
+                                return accept;
+                            }
+                            return reject;
+                        }
+                        input := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            font-size: 11.5px;
+                            font-weight: 650;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            single-line: true;
+                            selection-background-color: Theme.accent.with-alpha(0.35);
+                            accepted => { root.apply-and-close(); }
+                        }
+                    }
+
+                    Text {
+                        text: Planner.length-unit;
+                        font-size: 10px;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 28px;
+                height: 26px;
+                border-radius: 6px;
+                background: ok-ta.pressed ? Theme.accent-fill.darker(0.14)
+                    : ok-ta.has-hover ? Theme.accent-fill.brighter(0.08) : Theme.accent-fill;
+                Path {
+                    width: 11px;
+                    height: 11px;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    stroke: white;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: "M 2 6.2 L 4.8 9.0 L 10 3.0";
+                }
+                ok-ta := TipArea {
+                    tip: "Apply distance (Enter)";
+                    mouse-cursor: pointer;
+                    clicked => { root.apply-and-close(); }
+                }
+            }
+        }
+    }
+}

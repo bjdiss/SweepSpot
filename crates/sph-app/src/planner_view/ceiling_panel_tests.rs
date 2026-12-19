@@ -99,7 +99,7 @@ fn a_ceiling_panel_card_has_size_thickness_type_and_air_gap() {
     assert!(card.is_ceiling_panel && card.is_wall_panel && card.is_treatment && card.rotatable);
     assert_eq!(card.panel_thickness_index, 1);
     assert_eq!((card.label_2.as_str(), card.label_3.as_str()), ("WIDTH", "LENGTH"));
-    assert_eq!((card.z_text.as_str(), card.depth_text.as_str()), ("0.60", "1.20"));
+    assert_eq!((card.z_text.as_str(), card.depth_text.as_str()), ("60", "120"));
     // No panel height, no height above the floor, no "Top at" line.
     assert!(card.height_text.is_empty() && card.panel_bottom_text.is_empty() && card.panel_top_text.is_empty());
     assert!(card.air_gap_enabled);
@@ -158,13 +158,13 @@ fn a_ceiling_panel_card_has_size_thickness_type_and_air_gap() {
     // Resizing it through the card keeps its kind, however narrow it gets; a wall panel's kind
     // follows its thinner side.
     let (x, y) = (shown[panel].x_text.to_string(), shown[panel].y_text.to_string());
-    assert!(selection_actions::apply_position_for_item(&mut c, panel, &x, &y, "0.10", "0.90"));
+    assert!(selection_actions::apply_position_for_item(&mut c, panel, &x, &y, "10", "90"));
     let o = c.layout.objects[0];
     assert!(near(o.w, 0.10) && near(o.d, 0.90));
     assert!(o.kind == ObjectKind::Panel15 && o.is_ceiling_panel());
     let shown = cards(&c);
     let (x, y) = (shown[wall_panel].x_text.to_string(), shown[wall_panel].y_text.to_string());
-    assert!(selection_actions::apply_position_for_item(&mut c, wall_panel, &x, &y, "0.05", "0.60"));
+    assert!(selection_actions::apply_position_for_item(&mut c, wall_panel, &x, &y, "5", "60"));
     assert_eq!(c.layout.objects[1].kind, ObjectKind::Panel5);
 
     // Rotate 90° swaps its sides and leaves it under the ceiling.

@@ -10,8 +10,8 @@ export struct PlannerItem {
     // x, y (and every distance shown) are the item's reference point: the listener's ears for
     // the seat, the middle of the front baffle for a main speaker, the centre for a subwoofer.
     // 0 seat (listener + mic), 1 main speaker (L, R, C, surrounds, full range), 2 subwoofer,
-    // 3 furniture (bed, desk, cabinet, sofa), 4 rug, 5 door, 6 soffit bass trap,
-    // 7 acoustic wall panel (5/10/15 cm), 8 window. Objects (3..8) are drawn under everything else;
+    // 3 furniture (bed, desk, cabinet, sofa, TV console), 4 rug, 5 door, 6 soffit bass trap,
+    // 7 acoustic wall panel (5/10/15 cm), 8 window, 9 TV. Objects (3..9) are drawn under everything else;
     // their x, y is their centre. A panel under the ceiling is kind 7 with `ceiling` set.
     kind: int,
     // Short label drawn on the icon: "L", "R", "C", "Sub", "SL"… (seat: "").
@@ -138,6 +138,11 @@ export struct PlannerGuide {
     // 2 reflection path (speaker → wall point → seat), 3 suggestion arrow (item → better spot).
     kind: int,
     color: color,
+    // Interactive stereo-triangle distance editing & lock indicator (0 none, 1 L↔R, 2 L↔Head, 3 R↔Head).
+    edit-kind: int,
+    edit-value: string,
+    edit-item: int,
+    locked: bool,
 }
 
 // A point marker on the plan.
@@ -350,6 +355,8 @@ export struct PlannerSelectedCard {
     y-text: string,
     z-text: string,
     depth-text: string,
+    // Distance from this speaker to the listener's head (ears), current units ("" for seat & objects).
+    head-dist-text: string,
     label-0: string,
     label-1: string,
     label-2: string,
@@ -361,11 +368,33 @@ export struct PlannerSelectedCard {
     kind-editable: bool,
     kind-index: int,
     woofer-text: string,
+    // Speaker stand mount & base elevation ("lift") controls (stand for StandMount mains; lift for all speakers).
+    is-speaker: bool,
+    stand-mode: int, // 0 Auto floor stand, 1 Custom stand height, 2 No stand (disabled)
+    stand-height-m: float,
+    stand-height-max-m: float,
+    stand-height-text: string,
+    stand-summary: string,
+    lift-m: float,
+    lift-max-m: float,
+    lift-text: string,
+    lift-label: string,
+    surface-label: string,
+    surface-height-m: float,
+    surface-tip: string,
     // Main speakers: toe-in/toe-out (`toe-auto` = aim at seat; `toe-deg` = effective angle in °).
     toe-auto: bool,
     toe-deg: float,
     toe-text: string,
     toe-label: string,
+    // Main speakers: vertical tilt (`tilt-auto` = aim at ear height clamped by speaker type;
+    // `tilt-min`/`tilt-max` = ±20° for stand-mount/bookshelf, ±10° for tower).
+    tilt-auto: bool,
+    tilt-deg: float,
+    tilt-min: float,
+    tilt-max: float,
+    tilt-text: string,
+    tilt-label: string,
     height-text: string,
     // A 5/10/15 cm panel, on a wall or under the ceiling (then `is-ceiling-panel` too).
     is-wall-panel: bool,
@@ -395,7 +424,9 @@ export struct PlannerSelectedCard {
     sub-phase-deg: float,
     sub-hw: string,
     // Windows: glazing, drapes (0 none, 1 light, 2 heavy) and the sill height (current units).
+    // TVs: `is-tv` is true and `sill-text` holds the screen bottom elevation above the floor.
     is-window: bool,
+    is-tv: bool,
     double-glazed: bool,
     drapes: int,
     drapes-closed: bool,
@@ -482,11 +513,11 @@ export global Planner {
     in property <string> ceiling-run-text;
     in property <float> ceiling-flat-frac: 0;
     in property <string> ceiling-flat-label;
-    // The same in the current units, for the edit fields ("4.50" or "14′ 9″").
-    in property <string> room-w-text: "4.50";
-    in property <string> room-l-text: "6.00";
-    in property <string> room-h-text: "2.60";
-    in property <string> room-h-high-text: "2.60";
+    // The same in the current units, for the edit fields ("450" or "14′ 9″").
+    in property <string> room-w-text: "450";
+    in property <string> room-l-text: "600";
+    in property <string> room-h-text: "260";
+    in property <string> room-h-high-text: "260";
     in property <string> ceiling-low-label;
     in property <string> ceiling-high-label;
     in property <float> ceiling-angle-deg: 0;
@@ -500,12 +531,12 @@ export global Planner {
     // Fraction (0..1) of the slope run where ceiling height is under 2.0 m (standing headroom).
     in property <float> ceiling-low-zone-frac: 0;
     in property <[PlannerCeilingContour]> ceiling-contours;
-    in property <string> room-summary; // "4.50 m × 6.00 m × 2.60 m"
+    in property <string> room-summary; // "450 cm × 600 cm × 260 cm"
 
     // ---- Units ----
-    // Feet and inches instead of metres (labels, rulers, fields). Values stay in metres.
+    // Feet and inches instead of centimetres (labels, rulers, fields). Values stay in metres.
     in property <bool> imperial;
-    in property <string> length-unit: "m"; // shown next to length fields: "m" or "ft"
+    in property <string> length-unit: "cm"; // shown next to length fields: "cm" or "ft"
     in property <[string]> layout-presets; // "Stereo", "Stereo + sub", "Stereo + 2 subs", "5.1"
     // Per kind of object, indexed like `add-object` (0 bed … 9 15 cm panel, 10 window), in the
     // current units:
@@ -663,6 +694,15 @@ export global Planner {
 
     // ---- Options ----
     in-out property <bool> mirror-lock: true; // moving L moves R mirrored (and SL/SR, …)
+    in-out property <bool> lr-distance-lock: false; // lock L ↔ R spacing when dragging
+    in-out property <bool> head-distance-lock: false; // lock Head ↔ Speakers distance when dragging
+    in property <bool> has-lr-pair: false;
+    in property <bool> has-any-speaker: false;
+    in property <string> lr-distance-text;
+    in property <string> head-distance-text;
+    in property <string> head-distance-note;
+    in property <string> stereo-angle-text;
+    in property <bool> stereo-angle-good: true;
     in-out property <bool> show-reflections: true;
     in-out property <bool> show-ceiling: true; // ceiling slope contours, arrows & height tags on the plan
     in-out property <int> area-index: 1; // listening area: 0 seat, 1 three seats, 2 five
@@ -674,6 +714,14 @@ export global Planner {
     in-out property <int> eq-index: 0; // 0 no EQ, 1 EQ cuts only, 2 full room EQ
     in-out property <int> bass-shelf-index: 4; // preference curve bass shelf: 0..=10 dB (synced with Settings)
     in-out property <int> liveliness-index: 1; // room sound: 0 bare, 1 furnished, 2 treated
+    // Rating frequency range (synced with MeasureUi / Settings; "" = Auto).
+    in-out property <string> rating-min-hz: "";
+    in-out property <string> rating-max-hz: "";
+    in property <string> rating-limit-label: ""; // e.g. "50 Hz+" or "50–150 Hz" when non-auto
+    // Vertical dashed rating-limit delimiter lines in 1000 × 1000 view box over 20–250 Hz.
+    in property <string> rating-limit-commands: "";
+    // Whether at least one rating limit line sits inside the 20–250 Hz Bass-at-seat plot.
+    in property <bool> rating-limit-visible: false;
 
     // ---- Scores & insight ----
     in property <float> overall: 0; // 0..100
@@ -778,13 +826,30 @@ export global Planner {
     callback item-remove(int); // remove specific item from the room
     // Exact position typed for a specific item in the Properties panel.
     callback item-position-entered(int, string, string, string, string);
+    // Manual relative distances (L ↔ R spacing, Head ↔ Speakers, or per-speaker ↔ Head).
+    callback lr-distance-entered(string);
+    callback head-distance-entered(string);
+    callback item-head-distance-entered(int, string);
+    callback distance-locks-changed(bool, bool); // (lr_lock, head_lock)
+    callback toggle-group-lock(); // one-click lock/unlock whole stereo group (Hotkey: G)
     callback item-toggle-pin(int); // pin / unpin specific item (a mirrored pair together)
     callback item-kind-chosen(int, bool); // true: main speaker is a tower
     callback item-woofer-entered(int, string); // tower woofer height (current units)
+    callback item-stand-mode-chosen(int, int); // stand-mount: 0 Auto floor, 1 Custom height, 2 No stand
+    callback item-stand-height-live(int, float); // stand-mount: live stand height slider drag, metres
+    callback item-stand-height-changed(int, float); // stand-mount: commit stand height, metres
+    callback item-stand-height-text-entered(int, string); // stand-mount: typed stand height ("15cm", "auto", "off")
+    callback item-lift-live(int, float); // any speaker: live base elevation slider drag, metres
+    callback item-lift-changed(int, float); // any speaker: commit base elevation, metres
+    callback item-lift-text-entered(int, string); // any speaker: typed base elevation ("75cm", "floor", "0")
     callback item-toe-auto(int); // main speaker: auto-aim at the listening seat
     callback item-toe-live(int, float); // main speaker: live toe slider drag, degrees
     callback item-toe-changed(int, float); // main speaker: commit toe angle, degrees
     callback item-toe-text-entered(int, string); // main speaker: typed toe angle ("15", "-10", "auto")
+    callback item-tilt-auto(int); // main speaker: auto-aim vertically at ear height (clamped by type)
+    callback item-tilt-live(int, float); // main speaker: live tilt slider drag, degrees
+    callback item-tilt-changed(int, float); // main speaker: commit tilt angle, degrees
+    callback item-tilt-text-entered(int, string); // main speaker: typed tilt angle ("10", "-5", "auto")
     callback item-sub-facing-auto(int); // subwoofer: auto-align parallel to the nearest wall
     callback item-height-entered(int, string); // furniture/treatment height (current units)
     callback item-panel-thickness-chosen(int, int); // (item_idx, 0 = 5cm/2", 1 = 10cm/4", 2 = 15cm/6")
@@ -824,7 +889,8 @@ export global Planner {
     callback item-toggle-double-glazed(int); // a window: single / double glazing
     callback item-drapes-chosen(int, int); // a window's drapes: 0 none, 1 light, 2 heavy
     callback item-toggle-drapes-closed(int); // a window's drapes: drawn across / gathered
-    callback item-sill-entered(int, string); // a window's sill height (current units)
+    callback item-sill-entered(int, string); // a window's sill or TV's bottom height (current units)
+    callback item-double-clicked(int); // door: open/close, draped window: close/open drapes, else open inspector
     callback item-toggle-axis-lock(int, int); // (item_idx, axis: 0 X, 1 Y)
     callback item-sub-delay-live(int, float);
     callback item-sub-delay-changed(int, float);
@@ -848,8 +914,11 @@ export global Planner {
     callback toggle-axis-lock(int); // 0 = toggle X lock, 1 = toggle Y lock on selected item
     callback nudge-selected(float, float); // nudge selected item by (dx_m, dy_m)
     callback bass-shelf-changed(int); // preference curve bass shelf changed (0..=10 dB)
+    callback rating-min-accepted(string); // rating range min frequency entered ("" / "auto" = Auto)
+    callback rating-max-accepted(string); // rating range max frequency entered ("" / "auto" = Auto)
+    callback rating-limits-reset(); // reset rating range back to Auto (leaves Measure sweep range intact)
     callback add-item(int); // 0 main speaker (Rust picks the role: L, R, C, …), 1 subwoofer
-    callback add-object(int); // 0 bed, 1 desk, 2 cabinet, 3 door, 4 rug, 5 sofa, 6 soffit, 7 5cm, 8 10cm, 9 15cm, 10 window
+    callback add-object(int); // 0 bed, 1 desk, 2 cabinet, 3 door, 4 rug, 5 sofa, 6 soffit, 7 5cm, 8 10cm, 9 15cm, 10 window, 11 tv console, 12 tv
     callback add-ceiling-panel(); // a 10 cm panel under the ceiling, between the main speakers and the seat
     // The floor object (item index, -1 for none) under the point x, y (metres), within the given
     // distance of its edge: what a click on an already selected ceiling panel reaches.
@@ -905,6 +974,11 @@ export global Planner {
     callback reset-room();
     callback dismiss-toast();
     callback confirm-chosen(bool); // true: the confirm button; false: Cancel, Escape or a click beside it
+    in-out property <bool> cvd-palette: false;
+    pure callback step-field(string, string, int, bool) -> string;
+    pure callback parse-float-clamped(string, float, float, float, float) -> float;
+    callback cvd-palette-toggled(bool);
+    callback open-measure();
     callback undo();
     callback redo();
     callback intro-dismissed();

@@ -259,6 +259,7 @@ impl SideMap {
                 let side_active = v.get_mode() == 2;
                 let slice_3d_active = v.get_mode() == 1 && v.get_map_3d_style() == 1 && v.get_slice_x_enabled();
                 let active = ui.get_app_mode() == 0
+                    && !ui.window().is_minimized()
                     && (side_active || slice_3d_active)
                     && v.get_layer() == v.get_map_layer()
                     && p.get_map_mode() == 2
@@ -305,7 +306,10 @@ fn on_finished(
     let p = ui.global::<Planner>();
     let side_active = v.get_mode() == 2;
     let slice_3d_active = v.get_mode() == 1 && v.get_map_3d_style() == 1 && v.get_slice_x_enabled();
-    let active = ui.get_app_mode() == 0 && (side_active || slice_3d_active) && v.get_layer() == v.get_map_layer();
+    let active = ui.get_app_mode() == 0
+        && !ui.window().is_minimized()
+        && (side_active || slice_3d_active)
+        && v.get_layer() == v.get_map_layer();
     let wave_playing = active && p.get_wave_playing() && p.get_map_mode() == 2;
     let mut state = state_rc.borrow_mut();
     let sm = &mut state.side_map;

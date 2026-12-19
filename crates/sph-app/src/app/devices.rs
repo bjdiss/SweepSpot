@@ -8,7 +8,7 @@ use sph_audio::Monitor;
 use sph_core::assess::mic_pattern;
 use sph_core::chain::device_warnings;
 use sph_core::channels::Role;
-use sph_core::level::{dbfs_to_spl, spl_offset_from_sens_factor, LevelVerdict};
+use sph_core::level::{dbfs_to_spl, spl_offset_from_calibration, LevelVerdict};
 use sph_core::room::{Geometry, Point3, RoomDims};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -49,7 +49,7 @@ pub(super) fn edit_geometry(st: &mut State, f: impl Fn(&mut Geometry)) {
         p.force_reassess();
     }
     st.geometry = Some(g);
-    st.room.cache_key = None;
+    st.room.invalidate();
     reevaluate(st);
     st.touch();
 }
@@ -82,6 +82,23 @@ pub fn default_geometry(st: &State) -> Geometry {
 // ------------------------------------------------------------------------------------------
 // Devices
 // ------------------------------------------------------------------------------------------
+
+pub(super) fn select_demo_devices(ui: &AppWindow, st: &mut State) {
+    if let Some(i) = st.inputs.iter().position(|d| d.is_demo()) {
+        st.input = i;
+    }
+    if let Some(o) = st.outputs.iter().position(|d| d.is_demo()) {
+        st.output = o;
+    }
+    ui.set_input_index(st.input as i32);
+    ui.set_output_index(st.output as i32);
+    output_changed(ui, st);
+    save_devices(st);
+    reset_meter(st);
+    restart_monitor(st);
+    push_setup_warnings(ui, st);
+    set_status(ui, OK, "Demo room ready — press Space or Measure Position 1 to try a simulated sweep.");
+}
 
 pub(super) fn refresh_devices(ui: &AppWindow, st: &mut State) {
     st.monitor = None;
@@ -165,7 +182,7 @@ pub(super) fn maybe_sync_planner_geometry(st: &mut State) -> bool {
     }
     let layout = crate::planner_view::current_layout();
     st.geometry = Some(geometry_from_planner(st, &layout));
-    st.room.cache_key = None;
+    st.room.invalidate();
     true
 }
 
@@ -277,7 +294,7 @@ pub(super) fn rank_finalists(ui: &AppWindow, shared: &Shared) {
     }) {
         st.pending_mains = None;
     }
-    st.room.cache_key = None;
+    st.room.invalidate();
     let opts = st.options();
     let cal = st.calibration.clone();
     relink(&mut st.positions, cal.as_ref(), &opts);
@@ -307,11 +324,14 @@ pub(super) fn save_devices(st: &mut State) {
 pub(super) fn push_setup_warnings(ui: &AppWindow, st: &State) {
     let o = st.outputs.get(st.output).map(|d| d.name.clone()).unwrap_or_default();
     let i = st.inputs.get(st.input).map(|d| d.name.clone()).unwrap_or_default();
-    let list: Vec<HintItem> = if st.is_demo() {
+    let mut list: Vec<HintItem> = if st.is_demo() {
         Vec::new()
     } else {
         device_warnings(&o, &i).into_iter().map(|t| HintItem { kind: 4, text: t.into() }).collect()
     };
+    if let Some(w) = freq_limits::setup_warning(st) {
+        list.push(HintItem { kind: 4, text: w.into() });
+    }
     ui.set_setup_warnings(model(list));
 }
 
@@ -356,7 +376,7 @@ pub(super) fn spl_offset(st: &State) -> Option<(f64, SplSource)> {
     if let Some(&k) = st.settings.spl_offsets.get(&input.id) {
         return Some((k, SplSource::User));
     }
-    st.calibration.as_ref().and_then(|c| c.sens_factor_db).map(|s| (spl_offset_from_sens_factor(s), SplSource::File))
+    st.calibration.as_ref().and_then(spl_offset_from_calibration).map(|k| (k, SplSource::File))
 }
 
 pub(super) fn ms_to_db(ms: f64) -> f64 {

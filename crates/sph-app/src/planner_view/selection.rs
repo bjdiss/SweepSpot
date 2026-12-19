@@ -300,6 +300,7 @@ fn item_kind_and_color(layout: &Layout, idx: usize) -> (i32, Color) {
             ObjectKind::Soffit => 6,
             ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 7,
             ObjectKind::Window => 8,
+            ObjectKind::Tv => 9,
             _ => 3,
         };
         let color = if o.kind.is_treatment() {
@@ -331,8 +332,11 @@ fn item_subtitle(layout: &Layout, idx: usize) -> String {
             format!("{} wide · glass {} tall", units::len(o.w.max(o.d)), units::len(z1 - z0))
         } else if o.is_ceiling_panel() {
             format!("{} × {} · under the ceiling", units::len(o.w), units::len(o.d))
+        } else if o.kind == ObjectKind::Tv {
+            let (z0, z1) = o.tv_z(room);
+            format!("{} wide · screen {} tall", units::len(o.w.max(o.d)), units::len(z1 - z0))
         } else if o.kind.has_height() {
-            format!("{} × {} × {}", units::len(o.w), units::len(o.d), units::len(o.height()))
+            format!("{} × {} × {}", units::len(o.w), units::len(o.d), units::len(super::shown_height(room, &o)))
         } else {
             format!("{} × {}", units::len(o.w), units::len(o.d))
         };
@@ -398,6 +402,7 @@ pub(super) fn build_selected_cards(
         let (kind, color) = item_kind_and_color(layout, idx);
         let door = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.kind == ObjectKind::Door);
         let window = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.kind == ObjectKind::Window);
+        let tv = object_index(layout, idx).map(|k| layout.objects[k]).filter(|o| o.kind == ObjectKind::Tv);
         let (is_sub, sub_delay_ms, sub_gain_db, sub_invert, sub_phase_deg, sub_hw) =
             sub_controls::sub_card_fields(layout, analysis, idx);
         // A 5/10/15 cm panel, on a wall or under the ceiling: it has a thickness to choose.
@@ -458,6 +463,7 @@ pub(super) fn build_selected_cards(
             y_text: card.y.into(),
             z_text: card.z.into(),
             depth_text: card.depth.into(),
+            head_dist_text: card.head_dist.into(),
             label_0: card.labels[0].clone().into(),
             label_1: card.labels[1].clone().into(),
             label_2: card.labels[2].clone().into(),
@@ -469,10 +475,37 @@ pub(super) fn build_selected_cards(
             kind_editable: card.kind_editable,
             kind_index: i32::from(card.tower),
             woofer_text: card.woofer.into(),
+            is_speaker: card.is_speaker,
+            stand_mode: card.mount.stand_mode,
+            stand_height_m: card.mount.stand_height_m,
+            stand_height_max_m: card.mount.stand_height_max_m.max(0.05),
+            stand_height_text: card.mount.stand_height_text.into(),
+            stand_summary: card.mount.stand_summary.into(),
+            lift_m: card.mount.lift_m,
+            lift_max_m: card.mount.lift_max_m.max(0.05),
+            lift_text: card.mount.lift_text.into(),
+            lift_label: card.mount.lift_label.into(),
+            surface_label: card.mount.surface_label.into(),
+            surface_height_m: card.mount.surface_height_m,
+            surface_tip: card.mount.surface_tip.into(),
             toe_auto: card.toe_auto,
             toe_deg: card.toe_deg,
             toe_text: card.toe_text.into(),
             toe_label: card.toe_label.into(),
+            tilt_auto: card.tilt_auto,
+            tilt_deg: card.tilt_deg,
+            tilt_min: if card.tilt_min < 0.0 {
+                card.tilt_min
+            } else {
+                sph_core::planner::BOOKSHELF_TILT_MIN_DEG as f32
+            },
+            tilt_max: if card.tilt_max > 0.0 {
+                card.tilt_max
+            } else {
+                sph_core::planner::BOOKSHELF_TILT_MAX_DEG as f32
+            },
+            tilt_text: card.tilt_text.into(),
+            tilt_label: card.tilt_label.into(),
             height_text: card.height.into(),
             is_wall_panel,
             is_ceiling_panel,
@@ -494,11 +527,13 @@ pub(super) fn build_selected_cards(
             sub_phase_deg,
             sub_hw: sub_hw.into(),
             is_window: window.is_some(),
+            is_tv: tv.is_some(),
             double_glazed: window.is_some_and(|o| o.window.double),
             drapes: window.map_or(0, |o| o.window.drapes as i32),
             drapes_closed: window.is_some_and(|o| o.window.drapes_closed),
             sill_text: window
                 .map(|o| units::field(sph_core::openings::window_z(layout.room, &o).0))
+                .or_else(|| tv.map(|o| units::field(o.tv_z(layout.room).0)))
                 .unwrap_or_default()
                 .into(),
         });

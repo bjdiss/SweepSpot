@@ -36,15 +36,15 @@ pub(super) fn build_seat_basis_spectra(
     let mut shp = vec![0.0; n_modes];
     let mut w_main = vec![0.0; n_modes];
     let mut sub_entries: Vec<(Vec<f64>, [Complex64; FINE_POINTS])> = Vec::with_capacity(n_subs);
+    let (eff_xo, tunes) = resolved_sub_state_with_kernel(room, layout, kernel, grid);
     let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) =
-            planner_sub::source_factors_for_mode(f, n_mains, n_subs, layout.crossover_hz, layout.crossover_mode, 0.0);
+        let (gm, gs) = planner_sub::source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, 0.0);
         g_main[fi] = gm;
         g_sub_base[fi] = gs;
     }
-    for (sp, &br) in layout.speakers.iter().zip(b_roles) {
+    for (idx, (sp, &br)) in layout.speakers.iter().zip(b_roles).enumerate() {
         match br {
             BassRole::Main => {
                 kernel.model.shapes_into(&sp.bass_pos(), &mut shp);
@@ -56,7 +56,7 @@ pub(super) fn build_seat_basis_spectra(
                 let mut s_vec = vec![0.0; n_modes];
                 let pos = speaker_bass_pos_in(room, &walls, axis, sp);
                 let gap = sub_driver_wall_gap_in(room, &walls, axis, sp).1;
-                let tune = active_map_sub_tune(layout, sp);
+                let tune = tunes[idx];
                 kernel.model.shapes_into(&pos, &mut s_vec);
                 let filt = std::array::from_fn(|fi| {
                     let f = grid.fine[fi];
@@ -135,12 +135,14 @@ pub(super) fn heatmap_seat_general(
     let (b_re, b_im, bs_re, bs_im) =
         build_seat_basis_spectra(layout, room, kernel, grid, &b_roles, n_mains, n_subs, Some(seat.z));
 
-    let b_lo = effective_boundary_lo_hz(layout, layout.crossover_hz);
-    let boundary_pow = boundary_powers(room, &layout.speakers, b_lo);
+    let b_band = effective_boundary_band(layout, layout.crossover_hz);
+    let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
     let n_area = area_count(layout.area);
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));
     let obstacles = direct_obstacles(room, &layout.objects);
     let obstacles_ref = &obstacles;
+    let refl = ReflectionCache::new(room, layout);
+    let refl_ref = &refl;
     let has_sub = n_subs > 0;
     let eq = layout.eq;
     let target_db = grid.target_curve(layout.bass_shelf_db);
@@ -230,7 +232,10 @@ pub(super) fn heatmap_seat_general(
                         let los_01 =
                             direct_los_factor(room, cell, &layout.speakers, |k| layout.speakers[k].pos, obstacles_ref);
                         let boundary_01 = eval_boundary_cached(boundary_ref, cell);
-                        row[i] = combine_overall(bass_01, consistency_01, image_01, boundary_01, los_01) / 100.0;
+                        let reflections_01 = refl_ref.eval(layout, obstacles_ref, cell, |k| layout.speakers[k].pos);
+                        row[i] =
+                            combine_overall(bass_01, consistency_01, image_01, boundary_01, reflections_01, los_01)
+                                / 100.0;
                     }
                 }
             });

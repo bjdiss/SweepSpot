@@ -265,6 +265,12 @@ impl RoomDims {
         if !xy_ok || !self.height.is_finite() {
             return false;
         }
+        let [mx0, my0, mx1, my1] = self.main_box_raw();
+        let mw = mx1 - mx0;
+        let ml = my1 - my0;
+        if mw < MIN_MAIN_M - 1e-6 || ml < MIN_MAIN_M - 1e-6 {
+            return false;
+        }
         let ceil_ok = match self.ceiling {
             Ceiling::Flat => (1.5..=40.0).contains(&self.height),
             Ceiling::Slanted { high_height, .. } => {
@@ -283,19 +289,13 @@ impl RoomDims {
                 flat_height.is_finite()
                     && slope_run.is_finite()
                     && slope_run > 0.0
-                    && slope_run <= 0.5 * self.width.min(self.length) + 1e-6
+                    && slope_run <= 0.5 * mw.min(ml) + 1e-6
                     && self.height.min(flat_height) >= 0.5
                     && self.height.max(flat_height) >= 1.5
                     && self.height.max(flat_height) <= 40.0
             }
         };
         if !ceil_ok {
-            return false;
-        }
-        let [mx0, my0, mx1, my1] = self.main_box_raw();
-        let mw = mx1 - mx0;
-        let ml = my1 - my0;
-        if mw < MIN_MAIN_M - 1e-6 || ml < MIN_MAIN_M - 1e-6 {
             return false;
         }
         let bay_ok = self.bays().into_iter().all(|b| {

@@ -664,3 +664,18 @@ fn ids_stay_in_range() {
     let mut raw = layout_with(vec![], vec![report_type(u32::MAX)]);
     assert_eq!(raw.add_panel_type(""), 1);
 }
+
+#[test]
+fn one_bad_entry_in_panel_types_does_not_wipe_valid_entries() {
+    let raw = r#"{
+        "panel_types": [
+            {"id": 1, "name": "Good one", "points": [[125,0.2],[250,0.4],[500,0.7],[1000,0.9],[2000,0.95],[4000,0.9]]},
+            {"id": 1, "id": 2, "name": "Duplicate key", "points": []},
+            "not-an-object",
+            {"id": 3, "name": "Good two", "points": [[125,0.3],[250,0.5],[500,0.8],[1000,0.9],[2000,0.9],[4000,0.85]]}
+        ]
+    }"#;
+    let lay: Layout = serde_json::from_str(raw).unwrap();
+    let names: Vec<&str> = lay.panel_types.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Good one", "Good two"]);
+}

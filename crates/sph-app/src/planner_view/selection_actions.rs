@@ -3,21 +3,24 @@
 #[cfg(test)]
 pub(super) use super::item_edits::parse_item_height;
 pub(super) use super::item_edits::{
-    apply_air_gap_for_item, apply_center_for_item, apply_height_for_item, apply_kind_for_item,
-    apply_panel_bottom_for_item, apply_panel_centre_on_ear, apply_pin_for_item, apply_position_for_item,
-    apply_rotate_for_item, apply_sill_for_item, apply_woofer_for_item, toggle_disable_selected,
+    apply_air_gap_for_item, apply_center_for_item, apply_double_click_toggle, apply_height_for_item,
+    apply_kind_for_item, apply_panel_bottom_for_item, apply_panel_centre_on_ear, apply_pin_for_item,
+    apply_position_for_item, apply_rotate_for_item, apply_sill_for_item, apply_woofer_for_item,
+    toggle_disable_selected,
 };
 use super::selection::prepare_cards_update;
 use super::{
-    build_selection_card_with_locks, commit_edit, group_tools, item_count, item_ops, object_index, orientation_of,
-    prepare_full_patch, prepare_guides_and_markers, prepare_items_update, request_heatmap, schedule_save,
-    shift_axis_locks_removed, sub_controls, toe_controls, Controller, UiPatch,
+    apply_item_move_with_locks, build_selection_card_with_locks, commit_edit, distance_locks, group_tools, item_count,
+    item_locks, item_ops, object_index, orientation_of, prepare_full_patch, prepare_guides_and_markers,
+    prepare_items_update, request_heatmap, schedule_save, shift_axis_locks_removed, sub_controls, toe_controls,
+    Controller, UiPatch,
 };
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
 use sph_core::planner::{Drapes, ObjectKind, RoomObject, WindowSpec};
 use sph_core::sub_config::parse_phase_deg;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Take the items `indices` out of the layout (the seat stays; repeats and indices that are
@@ -109,11 +112,61 @@ pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
     }
     let before = c.layout.clone();
     let mirror = c.mirror_lock;
-    let Controller { layout, selection, axis_locks, .. } = c;
-    let items = selection.items();
-    let (dx, dy) =
-        if items.len() > 1 { group_tools::group_offset(&before, items, None, dx, dy, axis_locks) } else { (dx, dy) };
-    group_tools::shift_items(layout, &before, items, None, dx, dy, mirror, axis_locks);
+    let locks = c.distance_locks();
+    if c.selection.items().len() > 1 {
+        let selected: Vec<usize> = c.selection.items().to_vec();
+        let (dx, dy) = group_tools::group_offset(&before, &selected, None, dx, dy, &c.axis_locks);
+        if locks.lr || locks.head {
+            let object_items: Vec<usize> =
+                selected.iter().copied().filter(|&i| object_index(&before, i).is_some()).collect();
+            group_tools::shift_items(&mut c.layout, &before, &object_items, None, dx, dy, mirror, &c.axis_locks);
+            let mut moved_items = HashSet::new();
+            let seat_first = selected
+                .iter()
+                .copied()
+                .filter(|&i| i == 0)
+                .chain(selected.iter().copied().filter(|&i| i != 0 && object_index(&before, i).is_none()));
+            for idx in seat_first {
+                if moved_items.contains(&idx) || group_tools::stays_pinned(&before, &selected, None, idx) {
+                    continue;
+                }
+                let (lx, ly) = item_locks(&c.axis_locks, idx);
+                let (step_x, step_y) = (if lx { 0.0 } else { dx }, if ly { 0.0 } else { dy });
+                if step_x == 0.0 && step_y == 0.0 {
+                    continue;
+                }
+                let cur = if idx == 0 {
+                    Some((c.layout.seat.x, c.layout.seat.y))
+                } else {
+                    c.layout.speakers.get(idx - 1).map(|sp| (sp.pos.x, sp.pos.y))
+                };
+                let Some((cur_x, cur_y)) = cur else { continue };
+                for m in distance_locks::coupled_move_items(&c.layout, idx, mirror, locks) {
+                    moved_items.insert(m);
+                }
+                apply_item_move_with_locks(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, mirror, locks);
+            }
+        } else {
+            let Controller { layout, selection, axis_locks, .. } = c;
+            group_tools::shift_items(layout, &before, selection.items(), None, dx, dy, mirror, axis_locks);
+        }
+    } else if let Some(&idx) = c.selection.items().first() {
+        let (lx, ly) = item_locks(&c.axis_locks, idx);
+        let step_x = if lx { 0.0 } else { dx };
+        let step_y = if ly { 0.0 } else { dy };
+        if step_x != 0.0 || step_y != 0.0 {
+            let cur = if idx == 0 {
+                Some((c.layout.seat.x, c.layout.seat.y))
+            } else if let Some(k) = object_index(&c.layout, idx) {
+                Some(c.layout.objects[k].centre())
+            } else {
+                c.layout.speakers.get(idx - 1).map(|sp| (sp.pos.x, sp.pos.y))
+            };
+            if let Some((cur_x, cur_y)) = cur {
+                apply_item_move_with_locks(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, mirror, locks);
+            }
+        }
+    }
     c.layout != before
 }
 
@@ -178,7 +231,13 @@ fn edit_object(c: &mut Controller, idx: usize, kind: ObjectKind, f: impl FnOnce(
 
 pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
+    connect_selection_state_callbacks(&p, ctrl);
+    connect_item_property_callbacks(&p, ctrl);
+    connect_sub_item_callbacks(&p, ctrl);
+    connect_double_click_callback(&p, ctrl);
+}
 
+fn connect_selection_state_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
     {
         let weak = Rc::downgrade(ctrl);
         p.on_item_toggle_select(move |index| {
@@ -262,6 +321,9 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             });
         });
     }
+}
+
+fn connect_item_property_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
     {
         let weak = Rc::downgrade(ctrl);
         p.on_item_remove(move |index| {
@@ -295,7 +357,7 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             commit_edit(&ctrl, None, move |c| apply_woofer_for_item(c, idx, &text));
         });
     }
-    toe_controls::register_callbacks(&p, ctrl);
+    toe_controls::register_callbacks(p, ctrl);
     {
         let weak = Rc::downgrade(ctrl);
         p.on_item_height_entered(move |index, text| {
@@ -409,6 +471,9 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             });
         });
     }
+}
+
+fn connect_sub_item_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
     {
         let ctrl = ctrl.clone();
         p.on_item_sub_delay_live(move |index, v| {
@@ -484,4 +549,32 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             }
         });
     }
+}
+
+fn connect_double_click_callback(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
+    let weak = Rc::downgrade(ctrl);
+    p.on_item_double_clicked(move |index| {
+        let (Some(ctrl), Ok(idx)) = (weak.upgrade(), usize::try_from(index)) else { return };
+        let is_toggle = {
+            let c = ctrl.borrow();
+            object_index(&c.layout, idx).is_some_and(|k| {
+                let o = c.layout.objects[k];
+                o.kind == ObjectKind::Door || (o.kind == ObjectKind::Window && o.window.drapes != Drapes::None)
+            })
+        };
+        if is_toggle {
+            commit_edit(&ctrl, None, |c| apply_double_click_toggle(c, idx).unwrap_or(false));
+        } else {
+            refresh_selection_only(&ctrl, true, move |c| {
+                if idx < item_count(&c.layout) {
+                    c.selection.focus_item(idx);
+                }
+            });
+            if let Some(ui) = ctrl.borrow().ui.upgrade() {
+                let p = ui.global::<Planner>();
+                p.set_inspector_open(true);
+                p.set_inspector_tab(1);
+            }
+        }
+    });
 }

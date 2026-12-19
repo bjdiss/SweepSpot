@@ -156,9 +156,9 @@ fn the_group_card_offers_the_fields_every_selected_object_has() {
     // Wall panels with ceiling panels, a panel with a soffit trap: the panel type only.
     assert_eq!(fields(&[LEFT_A, FRONT, CLOUD_A, CLOUD_B]), "type");
     assert_eq!(fields(&[LEFT_A, SOFFIT]), "type");
-    // Furniture of one kind: its sizes. Doors have no height to set, rugs neither.
+    // Furniture of one kind: its sizes. Rugs have no height to set; doors do.
     assert_eq!(fields(&[SOFA_A, SOFA_B]), "size height");
-    assert_eq!(fields(&[DOOR_A, DOOR_B]), "size");
+    assert_eq!(fields(&[DOOR_A, DOOR_B]), "size height");
     // Different kinds: only what the card always has.
     assert_eq!(fields(&[SOFA_A, LEFT_A]), "");
     assert_eq!(fields(&[DOOR_A, WINDOW]), "");
@@ -276,7 +276,7 @@ fn sizes_a_height_and_a_thickness_go_to_every_object_of_one_kind() {
     let sofas = |c: &Controller| [c.layout.objects[SOFA_A], c.layout.objects[SOFA_B]];
 
     // A width typed, the depth left as it was shown: only the width changes, the left edges stay.
-    assert!(edit(&mut c, |c| apply_group_size(c, "1.37", &g.depth_text)));
+    assert!(edit(&mut c, |c| apply_group_size(c, "137", &g.depth_text)));
     for (now, was) in sofas(&c).iter().zip([start.objects[SOFA_A], start.objects[SOFA_B]]) {
         assert_eq!((now.w, now.d, now.x, now.y), (1.37, was.d, was.x, was.y));
     }
@@ -289,12 +289,12 @@ fn sizes_a_height_and_a_thickness_go_to_every_object_of_one_kind() {
     undo(&mut c);
     // No length, or one no single card would take: nothing changes.
     assert!(!edit(&mut c, |c| apply_group_size(c, "wide", &g.depth_text)));
-    assert!(!edit(&mut c, |c| apply_group_size(c, "0.01", &g.depth_text)));
+    assert!(!edit(&mut c, |c| apply_group_size(c, "1", &g.depth_text)));
     assert!(!edit(&mut c, |c| apply_group_size(c, &g.width_text, &g.depth_text)));
     assert_eq!(c.layout, start);
 
     // Height: both sofas, one undo step.
-    assert!(edit(&mut c, |c| apply_group_height(c, "0.57")));
+    assert!(edit(&mut c, |c| apply_group_height(c, "57")));
     assert!(sofas(&c).iter().all(|o| (o.height() - 0.57).abs() < 1e-9));
     assert_eq!(group(&c).height_text.as_str(), units::field(0.57));
     assert!(!edit(&mut c, |c| apply_group_height(c, &units::field(0.57))));
@@ -445,19 +445,19 @@ fn a_size_typed_on_its_own_card_keeps_a_wall_panel_on_its_wall() {
     // A thinner panel on the right wall, its place left as the card shows it: the edge on the
     // wall stays, as with the same size typed on the group card.
     let own = build_selection_card(&c.layout, &c.analysis, Some(item));
-    assert!(selection_actions::apply_position_for_item(&mut c, item, &own.x, &own.y, "0.05", &own.depth));
+    assert!(selection_actions::apply_position_for_item(&mut c, item, &own.x, &own.y, "5", &own.depth));
     let o = c.layout.objects[RIGHT];
     assert!((o.x - 4.45).abs() < 1e-9 && (o.w - 0.05).abs() < 1e-9 && o.kind == ObjectKind::Panel5, "{o:?}");
     assert_eq!(mounted(&c), Some(Wall::Right));
     // Thicker again.
     let own = build_selection_card(&c.layout, &c.analysis, Some(item));
-    assert!(selection_actions::apply_position_for_item(&mut c, item, &own.x, &own.y, "0.15", &own.depth));
+    assert!(selection_actions::apply_position_for_item(&mut c, item, &own.x, &own.y, "15", &own.depth));
     let o = c.layout.objects[RIGHT];
     assert!((o.x - 4.35).abs() < 1e-9 && o.kind == ObjectKind::Panel15, "{o:?}");
     assert_eq!(mounted(&c), Some(Wall::Right));
     // A place typed for it is where it goes.
     let own = build_selection_card(&c.layout, &c.analysis, Some(item));
-    assert!(selection_actions::apply_position_for_item(&mut c, item, &units::field(3.0), &own.y, "0.05", &own.depth));
+    assert!(selection_actions::apply_position_for_item(&mut c, item, &units::field(3.0), &own.y, "5", &own.depth));
     assert!((c.layout.objects[RIGHT].x - 3.0).abs() < 1e-9);
     assert_eq!(mounted(&c), None);
 
@@ -465,7 +465,7 @@ fn a_size_typed_on_its_own_card_keeps_a_wall_panel_on_its_wall() {
     let back = RoomObject::sized(ObjectKind::Panel10, 2.0, 5.9, 0.60, 0.10);
     c.layout.objects[RIGHT] = back;
     let own = build_selection_card(&c.layout, &c.analysis, Some(item));
-    assert!(selection_actions::apply_position_for_item(&mut c, item, &own.x, &own.y, &own.z, "0.05"));
+    assert!(selection_actions::apply_position_for_item(&mut c, item, &own.x, &own.y, &own.z, "5"));
     let o = c.layout.objects[RIGHT];
     assert!((o.y - 5.95).abs() < 1e-9 && (o.d - 0.05).abs() < 1e-9, "{o:?}");
     assert_eq!(mounted(&c), Some(Wall::Back));

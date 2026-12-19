@@ -43,48 +43,9 @@ pub(super) fn object_item(layout: &Layout, k: usize) -> usize {
 /// Move item `item_idx` (0 = seat, >= 1 = speaker) to `(x, y)` and mirror its partner when
 /// enabled (about the mirror axis as it was before the move: through the seat along the way it
 /// faces, so a pair dragged behind or level with the seat stays symmetric).
+#[cfg(test)]
 pub(super) fn apply_item_move(layout: &mut Layout, item_idx: usize, x: f64, y: f64, mirror_lock: bool) {
-    if let Some(k) = object_index(layout, item_idx) {
-        // An object: (x, y) is its centre; all of it stays inside the room.
-        let o = layout.objects[k];
-        let moved = RoomObject { x: x - 0.5 * o.w, y: y - 0.5 * o.d, ..o };
-        layout.objects[k] = moved.clamped(layout.room);
-        return;
-    }
-    if item_idx == 0 {
-        let (nx, ny) = clamp_xy(layout.room, x, y);
-        layout.seat.x = nx;
-        layout.seat.y = ny;
-        // Moving the seat can rotate auto-aimed speakers; pull any newly wall-clipping cabinet back inside.
-        let axis = layout.mirror_axis();
-        let room = layout.room;
-        let seat = layout.seat;
-        for sp in &mut layout.speakers {
-            sp.pos = clamp_speaker_pos(room, seat, axis, sp, 0.0);
-        }
-        return;
-    }
-    let sp_idx = item_idx - 1;
-    if sp_idx >= layout.speakers.len() {
-        return;
-    }
-    let axis = layout.mirror_axis();
-    let partner = if mirror_lock { layout.mirror_of(sp_idx) } else { None };
-    let mut probe = layout.speakers[sp_idx];
-    probe.pos.x = x;
-    probe.pos.y = y;
-    let clamped = clamp_speaker_pos(layout.room, layout.seat, axis, &probe, 0.0);
-    let mirrored = layout.mirror_point(clamped);
-    layout.speakers[sp_idx].pos.x = clamped.x;
-    layout.speakers[sp_idx].pos.y = clamped.y;
-    if let Some(partner) = partner {
-        let mut partner_probe = layout.speakers[partner];
-        partner_probe.pos.x = mirrored.x;
-        partner_probe.pos.y = mirrored.y;
-        let mc = clamp_speaker_pos(layout.room, layout.seat, axis, &partner_probe, 0.0);
-        layout.speakers[partner].pos.x = mc.x;
-        layout.speakers[partner].pos.y = mc.y;
-    }
+    apply_item_move_with_locks(layout, item_idx, x, y, mirror_lock, DistanceLocks::default());
 }
 
 /// The mirror axis clipped to the room `(x1, y1, x2, y2)`, the anchor the seat faces, and a
@@ -296,17 +257,16 @@ pub(super) fn build_items_with_locks(
         let idx = object_item(layout, k);
         let (lx, ly) = item_locks(axis_locks, idx);
         let (cx, cy) = o.centre();
-        // A door's corner at its hinge (its own setting); everything else, the nearer corner.
-        let (right, bottom) = if o.kind == ObjectKind::Door {
-            sph_core::openings::door_hinge(layout.room, o)
+        let angle = if o.kind == ObjectKind::Door {
+            let (right, bottom) = sph_core::openings::door_hinge(layout.room, o);
+            match (right, bottom) {
+                (false, false) => 0.0,
+                (true, false) => 90.0,
+                (true, true) => 180.0,
+                (false, true) => 270.0,
+            }
         } else {
-            (cx > layout.room.width * 0.5, cy > layout.room.length * 0.5)
-        };
-        let angle = match (right, bottom) {
-            (false, false) => 0.0,
-            (true, false) => 90.0,
-            (true, true) => 180.0,
-            (false, true) => 270.0,
+            f32::from(o.facing_steps()) * 90.0
         };
         let name = if o.disabled { format!("{} (disabled)", o.display_name()) } else { o.display_name() };
         let (gap_x, gap_y) = plan_gap_offset(layout.room, o);
@@ -326,6 +286,7 @@ pub(super) fn build_items_with_locks(
                 ObjectKind::Soffit => 6,
                 ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 7,
                 ObjectKind::Window => 8,
+                ObjectKind::Tv => 9,
                 _ => 3,
             },
             label: o.short_label().into(),
@@ -403,18 +364,40 @@ pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerS
     let mut rows = Vec::with_capacity(4);
 
     let shelf = layout.bass_shelf_db.clamp(0.0, 10.0);
-    let band_label = if layout.speakers.iter().any(|s| s.role.is_sub()) { "30–200 Hz" } else { "50–200 Hz" };
+    let (bass_available, bass_detail, bass_tip) = match sc.bass_band {
+        Some((lo, hi)) => {
+            let band_label =
+                format!("{}–{}", sph_core::freq_limits::format_freq_hz(lo), sph_core::freq_limits::format_freq_hz(hi));
+            (
+                true,
+                format!("±{:.1} dB vs +{shelf:.0} dB curve", sc.rough_db),
+                format!(
+                    "How closely the predicted bass at the seat follows your Harman +{shelf:.0} dB preference curve over \
+                     {band_label} (1/6-octave smoothed, after the room EQ you plan). Lower ±dB means smoother bass matching \
+                     your preferred bass shelf."
+                ),
+            )
+        }
+        None => {
+            let reason = if !layout.speakers.is_empty() && !layout.rating_limits.is_auto() {
+                "Outside rating range"
+            } else {
+                "Not available"
+            };
+            (
+                false,
+                reason.to_string(),
+                "The configured Rating range excludes the room planner's bass band (20–200 Hz), so bass smoothness is omitted from the overall score."
+                    .to_string(),
+            )
+        }
+    };
     rows.push(PlannerScore {
         label: "Bass at seat".into(),
         value: sc.bass.clamp(0.0, 100.0) as f32,
-        available: true,
-        detail: format!("±{:.1} dB vs +{shelf:.0} dB curve", sc.rough_db).into(),
-        tip: format!(
-            "How closely the predicted bass at the seat follows your Harman +{shelf:.0} dB preference curve over \
-             {band_label} (1/6-octave smoothed, after the room EQ you plan). Lower ±dB means smoother bass matching \
-             your preferred bass shelf."
-        )
-        .into(),
+        available: bass_available,
+        detail: bass_detail.into(),
+        tip: bass_tip.into(),
     });
 
     if layout.area > 0 {
@@ -428,6 +411,8 @@ pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerS
             } else {
                 format!("Varies strongly across {seats}")
             }
+        } else if !layout.speakers.is_empty() && !layout.rating_limits.is_auto() && sc.bass_band.is_none() {
+            "Outside rating range".to_string()
         } else {
             "Not available".to_string()
         };
@@ -497,15 +482,50 @@ pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerS
             let floor = analysis.boundaries.iter().map(|b| b.floor_hz).fold(f64::INFINITY, f64::min);
             format!("dip {} dB at {:.0} Hz · floor bounce {:.0} Hz", signed_db(b.dip_db), b.dip_hz, floor)
         }
+        None if layout.speakers.iter().any(|s| !s.role.is_sub()) && !layout.rating_limits.is_auto() => {
+            "Outside rating range".to_string()
+        }
         None => "No main speakers".to_string(),
     };
     rows.push(PlannerScore {
         label: "Wall & floor bounce".into(),
         value: sc.boundary.clamp(0.0, 100.0) as f32,
-        available: !analysis.boundaries.is_empty(),
+        available: sc.boundary_available,
         detail: boundary_detail.into(),
         tip: "Speaker-boundary interference (Allison effect): the floor and the two nearest walls reflect each woofer's output back at it and cancel it at some frequencies. Similar distances to the three stack the cancellations into one deep dip; different distances spread it out. The floor bounce on the way to your ears counts for a quarter.".into(),
     });
 
+    rows.push(reflections_score_row(layout, analysis));
+
     rows
+}
+
+fn reflections_score_row(layout: &Layout, analysis: &Analysis) -> PlannerScore {
+    let sc = &analysis.scores;
+    let has_mains = layout.speakers.iter().any(|s| !s.role.is_sub() && !s.disabled);
+    let detail = if sc.reflections.is_some() {
+        let strongest = analysis
+            .reflections
+            .iter()
+            .filter(|r| r.delay_ms <= sph_core::planner::EARLY_REFLECTION_MS)
+            .max_by(|a, b| a.level_db.total_cmp(&b.level_db));
+        match strongest {
+            Some(r) => format!("strongest side {:.0} dB at {:.1} ms", r.level_db, r.delay_ms),
+            None => "first-order walls, floor & ceiling".to_string(),
+        }
+    } else if has_mains && !layout.rating_limits.is_auto() {
+        "Outside rating range".to_string()
+    } else {
+        "No main speakers".to_string()
+    };
+    PlannerScore {
+        label: "Early reflections".into(),
+        value: sc.reflections.unwrap_or(0.0).clamp(0.0, 100.0) as f32,
+        available: sc.reflections.is_some(),
+        detail: detail.into(),
+        tip: "First-order reflections off the walls (including behind the seat), floor (with or without a rug), and \
+              ceiling arriving within 15 ms (1–4 kHz), scored on the same scale as Measure. Pulling speakers and \
+              seat away from nearby walls, adding a rug, or placing acoustic panels improves it."
+            .into(),
+    }
 }

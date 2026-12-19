@@ -144,11 +144,10 @@ pub fn detect_shared_sub(m: &Measurement, left_ch: usize, right_ch: usize) -> Op
     };
 
     // Conservative high-precision detection: a shared mono subwoofer produces near-identical
-    // complex L and R responses in 25–46 Hz (< −34 dB differential power, r ≥ 0.999) while L and
-    // R diverge strongly as separate physical speakers above the crossover (≥ 18 dB jump).
-    // Even in a near-symmetric 2.0 room on the centerline, two physical mains rarely stay below
-    // −33 dB common-mode while jumping ≥ 18 dB in the upper band.
-    let detected = common_mode_db <= -34.0
+    // complex L and R responses in 25–46 Hz (<= −31 dB residual, tolerating up to ~0.45 dB
+    // analog summing mismatch, while strict shape correlation r >= 0.9985 rejects 2.0 pairs)
+    // and L and R diverge strongly above the crossover (>= 18 dB contrast).
+    let detected = common_mode_db <= -31.0
         && upper_diff_db >= -8.0
         && (upper_diff_db - common_mode_db) >= 18.0
         && deep_corr >= 0.9985
@@ -294,18 +293,21 @@ pub fn extract_stereo_sub(
     let tau_s = hf_time_offset_s(&spec_ref_a, &spec_ref_b, fs, n);
 
     // 4. Coherent complex subtraction on the aligned common axis:
-    //    H_sub_eff = (M_L − H_L) + (M_R − H_R) = (α_L + α_R) H_sub.
+    //    H_sub_eff = (g_L M_L − H_L) + (g_R M_R − H_R) = (α_L + α_R) H_sub.
+    //    Compensate tiny Pass-2 HF level drift per channel so mains bass cancels cleanly.
     let spec_la = place(la, 0.0);
     let spec_ra = place(ra, 0.0);
     let spec_lb = place(lb, -tau_s);
     let spec_rb = place(rb, -tau_s);
+    let gain_l = crate::db_to_lin(-lvl_l);
+    let gain_r = crate::db_to_lin(-lvl_r);
 
     let mut sub_spec = vec![Complex64::new(0.0, 0.0); n / 2 + 1];
     for k in 1..sub_spec.len() {
         let f = k as f64 * df;
         let hp = 1.0 / (1.0 + (8.0 / f).powi(4));
         let lp = 1.0 / (1.0 + (f / SUB_CLEAN_LP_HZ).powi(8));
-        let diff_sum = (spec_lb[k] - spec_la[k]) + (spec_rb[k] - spec_ra[k]);
+        let diff_sum = (spec_lb[k] * gain_l - spec_la[k]) + (spec_rb[k] * gain_r - spec_ra[k]);
         sub_spec[k] = diff_sum * (hp * lp);
     }
     let sub_ir_full = irfft(sub_spec.clone(), n);
@@ -384,6 +386,7 @@ pub fn extract_stereo_sub(
         latency_s: mains_only.latency_s,
         repeatability_db,
         input_peak_dbfs: mains_only.input_peak_dbfs.max(full_21.input_peak_dbfs),
+        sweep_band_hz: crate::freq_limits::intersect_sweep_bands(mains_only.sweep_band_hz, full_21.sweep_band_hz),
     };
 
     Ok(SeparateSubResult {

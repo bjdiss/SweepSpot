@@ -209,9 +209,28 @@ pub fn smooth_band_db(power: &[f64], lo: usize, df: f64, grid: &[f64], frac: f64
     let last = power.len().saturating_sub(1);
     grid.iter()
         .map(|&f| {
-            let a = (((f / k) / df).ceil() as usize).saturating_sub(lo).min(last);
-            let b = ((((f * k) / df).floor() as usize).saturating_sub(lo)).min(last).max(a);
-            let p = (prefix[b + 1] - prefix[a]) / (b + 1 - a) as f64;
+            let a_raw = ((f / k) / df).ceil() as usize;
+            let b_raw = ((f * k) / df).floor() as usize;
+            let p = if b_raw > a_raw && b_raw >= lo {
+                let a = a_raw.saturating_sub(lo).min(last);
+                let b = (b_raw - lo).min(last);
+                if b > a {
+                    (prefix[b + 1] - prefix[a]) / (b + 1 - a) as f64
+                } else {
+                    power[a]
+                }
+            } else {
+                // Band narrower than one FFT bin: linearly interpolate at `f` instead of snapping
+                // upward to `ceil`, matching `Spectrum::smoothed_db`.
+                let x = (f / df - lo as f64).clamp(0.0, last as f64);
+                let i = x.floor() as usize;
+                if i >= last {
+                    power[last]
+                } else {
+                    let t = x - i as f64;
+                    power[i] * (1.0 - t) + power[i + 1] * t
+                }
+            };
             10.0 * p.max(1e-30).log10()
         })
         .collect()
@@ -269,6 +288,7 @@ pub fn integration_band(fc: f64) -> (f64, f64) {
 struct Evaluator<'a> {
     points: &'a [&'a Prepared],
     calibrations: &'a [Option<&'a Calibration>],
+    is_sub: &'a [bool],
     band: (f64, f64),
     xo: (f64, f64),
     grid: Vec<f64>,
@@ -279,12 +299,41 @@ impl Evaluator<'_> {
     fn eval(&self, cfg: &[MemberCfg]) -> (f64, f64) {
         let mut rms = 0.0;
         let mut eff = 0.0;
+        let has_mains = self.is_sub.iter().any(|&s| !s);
         for (pi, p) in self.points.iter().enumerate() {
             let cal = self.calibrations.get(pi).copied().flatten();
             let (lo, hi) = p.bin_range(self.band.0 / 1.2, self.band.1 * 1.2);
-            let mut sum = vec![Complex64::new(0.0, 0.0); hi - lo + 1];
-            let mut inc = vec![0.0; hi - lo + 1];
-            p.combine_into(cfg, lo, hi, &mut sum, Some(&mut inc));
+            let n_bins = hi - lo + 1;
+            let mut sum = vec![Complex64::new(0.0, 0.0); n_bins];
+            let mut inc = vec![0.0; n_bins];
+            // Group main speakers coherently first (`|Σ H_main|² + Σ |H_sub|²`, matching
+            // `planner_sub`) so L/R comb filtering is not misattributed to sub-vs-mains phase error.
+            if has_mains {
+                let mut main_sum = vec![Complex64::new(0.0, 0.0); n_bins];
+                let mains_cfg: Vec<MemberCfg> = cfg
+                    .iter()
+                    .enumerate()
+                    .map(|(k, c)| if self.is_sub[k] { MemberCfg { gain_db: -300.0, ..*c } } else { *c })
+                    .collect();
+                p.combine_into(&mains_cfg, lo, hi, &mut main_sum, None);
+                for (i, v) in main_sum.iter().enumerate() {
+                    sum[i] += *v;
+                    inc[i] += v.norm_sqr();
+                }
+            }
+            for (k, c) in cfg.iter().enumerate() {
+                if !self.is_sub[k] {
+                    continue;
+                }
+                let mut sub_only = vec![MemberCfg { gain_db: -300.0, ..Default::default() }; cfg.len()];
+                sub_only[k] = *c;
+                let mut sub_v = vec![Complex64::new(0.0, 0.0); n_bins];
+                p.combine_into(&sub_only, lo, hi, &mut sub_v, None);
+                for (i, v) in sub_v.iter().enumerate() {
+                    sum[i] += *v;
+                    inc[i] += v.norm_sqr();
+                }
+            }
             let coh: Vec<f64> = sum.iter().map(|v| v.norm_sqr()).collect();
             let mut db = smooth_band_db(&coh, lo, p.df(), &self.grid, 12.0);
             if let Some(c) = cal {
@@ -335,12 +384,27 @@ fn sub_trim(
     cfg: &[MemberCfg],
     fc: f64,
     target: &TargetCurve,
+    band: (f64, f64),
+    sweep_band: Option<(f64, f64)>,
 ) -> f64 {
-    let hi_band = (300.0, 3_000.0);
+    let hi_end = if let Some((_, s_hi)) = crate::freq_limits::sanitize_sweep_band(sweep_band) {
+        if s_hi < 300.0 * 1.15 {
+            return 0.0;
+        }
+        s_hi.min(3_000.0)
+    } else {
+        3_000.0
+    };
+    let hi_band = (300.0, hi_end);
     // Only where the subwoofer's level is what decides the level: below the crossover. Above
     // it the mains dominate, and asking the sub to make up for their cancellations there
     // would only make the deep bass boom.
-    let lo_band = (30.0, (0.8 * fc).max(45.0));
+    let lo_start = 30.0_f64.max(band.0);
+    let lo_end = (0.8 * fc).max(45.0).min(band.1);
+    if lo_end < lo_start * 1.15 {
+        return 0.0;
+    }
+    let lo_band = (lo_start, lo_end);
     let mut total = 0.0;
     for (pi, p) in points.iter().enumerate() {
         let cal = calibrations.get(pi).copied().flatten();
@@ -387,21 +451,50 @@ pub fn align_subs_calibrated(
     fc: f64,
     target: &TargetCurve,
 ) -> Option<Alignment> {
+    align_subs_with_limits(
+        points,
+        calibrations,
+        base,
+        is_sub,
+        fc,
+        target,
+        crate::freq_limits::RatingFreqLimits::default(),
+        None,
+    )
+}
+
+/// Like [`align_subs_calibrated`], restricting the integration and level-trim bands to
+/// `freq_limits` (and optional `sweep_band`).
+#[allow(clippy::too_many_arguments)]
+pub fn align_subs_with_limits(
+    points: &[&Prepared],
+    calibrations: &[Option<&Calibration>],
+    base: &[MemberCfg],
+    is_sub: &[bool],
+    fc: f64,
+    target: &TargetCurve,
+    freq_limits: crate::freq_limits::RatingFreqLimits,
+    sweep_band: Option<(f64, f64)>,
+) -> Option<Alignment> {
     let subs: Vec<usize> = is_sub.iter().enumerate().filter(|(_, s)| **s).map(|(i, _)| i).collect();
     if subs.is_empty() || subs.len() == is_sub.len() || points.is_empty() {
         return None;
     }
-    let band = integration_band(fc);
-    let ev = Evaluator { points, calibrations, band, xo: (fc / 1.6, fc * 1.6), grid: log_grid(band.0, band.1, 48) };
+    let band = freq_limits.resolve_sub_integration_band(fc, sweep_band)?;
+    let xo = ((fc / 1.6).max(band.0), (fc * 1.6).min(band.1));
+    let xo = if xo.1 >= xo.0 * 1.15 { xo } else { band };
+    let ev = Evaluator { points, calibrations, is_sub, band, xo, grid: log_grid(band.0, band.1, 48) };
 
     let mut cfg = base.to_vec();
-    let trim0 = sub_trim(points, calibrations, &cfg, fc, target);
+    let trim0 = sub_trim(points, calibrations, &cfg, fc, target, band, sweep_band);
     for &s in &subs {
         cfg[s].gain_db += trim0;
     }
     let delays: Vec<f64> = (-60..=60).map(|i| i as f64 * 0.25).collect();
     let gains: Vec<f64> = if subs.len() > 1 { (-6..=3).map(|g| g as f64).collect() } else { vec![0.0] };
-    let mut best_cost = ev.cost(&cfg) + subs.iter().map(|&s| 0.02 * cfg[s].delay_ms.abs()).sum::<f64>();
+    let delay_penalty =
+        |c: &[MemberCfg]| -> f64 { subs.iter().map(|&k| 0.02 * (c[k].delay_ms - base[k].delay_ms).abs()).sum() };
+    let mut best_cost = ev.cost(&cfg) + delay_penalty(&cfg);
     for _round in 0..3 {
         let mut improved = false;
         for &s in &subs {
@@ -411,10 +504,17 @@ pub fn align_subs_calibrated(
                 for &d in &delays {
                     for &g in &gains {
                         let mut trial = cfg.clone();
-                        trial[s] = MemberCfg { delay_ms: d, invert, gain_db: base[s].gain_db + trim0 + g, ..current };
+                        let delta_g =
+                            (trim0 + g).clamp(crate::sub_config::SUB_GAIN_MIN_DB, crate::sub_config::SUB_GAIN_MAX_DB);
+                        trial[s] = MemberCfg {
+                            delay_ms: base[s].delay_ms + d,
+                            invert,
+                            gain_db: base[s].gain_db + delta_g,
+                            ..current
+                        };
                         // Several delays work about equally well (one period apart, or half a
                         // period with the polarity flipped): prefer the smallest change.
-                        let c = ev.cost(&trial) + subs.iter().map(|&k| 0.02 * trial[k].delay_ms.abs()).sum::<f64>();
+                        let c = ev.cost(&trial) + delay_penalty(&trial);
                         if c < best_cost - 1e-6 {
                             best_cost = c;
                             best = trial[s];
@@ -431,10 +531,13 @@ pub fn align_subs_calibrated(
             break;
         }
     }
-    // Re-trim after alignment (summation changes the level), keeping relative sub levels.
-    let trim1 = sub_trim(points, calibrations, &cfg, fc, target);
+    // Re-trim after alignment (summation changes the level), keeping relative sub levels
+    // and respecting the cumulative ±12 dB gain limit.
+    let trim1 = sub_trim(points, calibrations, &cfg, fc, target, band, sweep_band);
     for &s in &subs {
-        cfg[s].gain_db += trim1;
+        let delta = (cfg[s].gain_db + trim1 - base[s].gain_db)
+            .clamp(crate::sub_config::SUB_GAIN_MIN_DB, crate::sub_config::SUB_GAIN_MAX_DB);
+        cfg[s].gain_db = base[s].gain_db + delta;
     }
     let (rms_after, eff_after) = ev.eval(&cfg);
     // "Before" = as measured (timing and polarity) but at the final level, so the comparison
@@ -486,6 +589,7 @@ mod tests {
             latency_s: 0.0,
             repeatability_db: None,
             input_peak_dbfs: -20.0,
+            sweep_band_hz: None,
         }
     }
 

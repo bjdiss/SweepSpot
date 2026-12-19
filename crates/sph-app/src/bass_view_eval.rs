@@ -208,3 +208,37 @@ fn build_measured_context(st: &State, pos_id: usize) -> Option<((usize, usize, u
     let ctx = MeasuredBassContext::new(label, &inputs, &ao, alignment)?;
     Some(((pos_id, pos.takes.len(), st.version), ctx))
 }
+
+pub(super) fn build_live_snapshot(c: &mut super::BassController, st: &State) -> crate::debug_snapshot::BassLiveData {
+    let mut ov_p = c.overrides_planner.clone();
+    let mut foc_p = c.focused_planner;
+    let planner_breakdown = eval_planner(&mut c.planner_cache, &mut ov_p, &mut foc_p).map(|ev| ev.bd);
+
+    let active_ids = crate::view::active_indices(st);
+    let pos_id = c
+        .measured_pos_id
+        .filter(|id| active_ids.contains(id))
+        .or_else(|| st.selected.filter(|id| active_ids.contains(id)))
+        .or_else(|| active_ids.first().copied());
+    let mut ov_m = c.overrides_measured.clone();
+    let mut foc_m = c.focused_measured;
+    let measured_breakdown = pos_id.and_then(|id| {
+        eval_measured(st, id, c.range_index, &mut c.measured_cache, &mut ov_m, &mut foc_m).map(|ev| ev.bd)
+    });
+
+    crate::debug_snapshot::BassLiveData {
+        source_mode: c.source_mode,
+        measured_pos_id: pos_id,
+        range_index: c.range_index,
+        show_target: c.show_target,
+        show_power_sum: c.show_power_sum,
+        bottom_mode: c.bottom_mode,
+        layout_mode: c.layout_mode,
+        focused_planner: c.focused_planner,
+        focused_measured: c.focused_measured,
+        overrides_planner: c.overrides_planner.clone(),
+        overrides_measured: c.overrides_measured.clone(),
+        planner_breakdown,
+        measured_breakdown,
+    }
+}

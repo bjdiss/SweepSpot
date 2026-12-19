@@ -1,0 +1,692 @@
+// Right Zone of the Equalisation page: dedicated collapsible, resizable PEQ Points rail.
+// Designed to be both effortlessly readable from across the room (live phone-to-subwoofer entry)
+// and directly controllable (live +/- Freq/Gain/Q steppers, type cycling, bypass, add/delete).
+
+import { ScrollView } from "std-widgets.slint";
+import { EqStudio, EqFilterRow } from "eq_api.slint";
+import { Theme, Icons, Overline, Badge, GhostButton, PrimaryButton, TipArea } from "widgets.slint";
+
+component MiniStepBtn inherits Rectangle {
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 18px;
+    height: 20px;
+    border-radius: 4px;
+    background: !root.enabled
+        ? transparent
+        : ta.pressed
+            ? Theme.line-strong
+            : ta.has-hover
+                ? Theme.line
+                : Theme.sunken;
+    border-width: root.enabled ? 1px : 0px;
+    border-color: ta.has-hover ? Theme.line-strong : Theme.line;
+    opacity: !root.enabled ? 0.25 : (ta.has-hover ? 1.0 : 0.72);
+
+    Text {
+        text: root.label;
+        font-size: 11px;
+        font-weight: 700;
+        color: ta.has-hover ? Theme.text : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ParamCell inherits Rectangle {
+    in property <string> caption;
+    in property <string> value-text;
+    in property <color> value-color: Theme.text;
+    in property <bool> enabled: true;
+    in property <string> dec-tip;
+    in property <string> inc-tip;
+    callback dec();
+    callback inc();
+
+    horizontal-stretch: 1;
+    height: 42px;
+    border-radius: 6px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    VerticalLayout {
+        padding-left: 3px;
+        padding-right: 3px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 2px;
+        alignment: center;
+
+        Text {
+            text: root.caption;
+            font-size: 8.5px;
+            font-weight: 750;
+            letter-spacing: 0.45px;
+            color: Theme.faint;
+            horizontal-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 2px;
+            alignment: center;
+
+            VerticalLayout {
+                alignment: center;
+                MiniStepBtn {
+                    label: "−";
+                    tip: root.dec-tip;
+                    enabled: root.enabled;
+                    clicked => { root.dec(); }
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.value-text;
+                font-size: 13px;
+                font-weight: 800;
+                color: root.enabled ? root.value-color : Theme.faint;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                MiniStepBtn {
+                    label: "+";
+                    tip: root.inc-tip;
+                    enabled: root.enabled;
+                    clicked => { root.inc(); }
+                }
+            }
+        }
+    }
+}
+
+component FilterShapeGlyph inherits Rectangle {
+    in property <int> kind-index;
+    in property <float> gain-db;
+    in property <float> q;
+    in property <color> stroke-col;
+    in property <bool> enabled: true;
+
+    width: 34px;
+    height: 22px;
+    border-radius: 5px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.line;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    Rectangle {
+        x: 3px;
+        y: 11px;
+        width: parent.width - 6px;
+        height: 1px;
+        background: Theme.line-strong;
+    }
+
+    Path {
+        x: 2px;
+        y: 2px;
+        width: 30px;
+        height: 18px;
+        viewbox-width: 34;
+        viewbox-height: 22;
+        stroke: root.stroke-col;
+        stroke-width: 2.1px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.kind-index == 4
+            ? "M 1 19 L 9 19 C 13 19 15 5 20 5 L 33 5"
+            : root.kind-index == 3
+                ? "M 1 5 L 14 5 C 19 5 21 19 25 19 L 33 19"
+                : root.kind-index == 1
+                    ? (root.gain-db >= 0 ? "M 1 5 L 12 5 C 16 5 18 11 22 11 L 33 11" : "M 1 17 L 12 17 C 16 17 18 11 22 11 L 33 11")
+                    : root.kind-index == 2
+                        ? (root.gain-db >= 0 ? "M 1 11 L 12 11 C 16 11 18 5 22 5 L 33 5" : "M 1 11 L 12 11 C 16 11 18 17 22 17 L 33 17")
+                        : root.kind-index == 5 || root.kind-index == 6
+                            ? "M 1 11 C 9 11 12 4 17 11 C 22 18 25 11 33 11"
+                            : (root.gain-db > 0.05
+                                ? (root.q < 1.8
+                                    ? "M 1 11 C 7 11 11 3 17 3 C 23 3 27 11 33 11"
+                                    : root.q < 4.5
+                                        ? "M 1 11 L 7 11 C 11 11 13 3 17 3 C 21 3 23 11 27 11 L 33 11"
+                                        : "M 1 11 L 12 11 C 14 11 15 3 17 3 C 19 3 20 11 22 11 L 33 11")
+                                : (root.q < 1.8
+                                    ? "M 1 11 C 7 11 11 19 17 19 C 23 19 27 11 33 11"
+                                    : root.q < 4.5
+                                        ? "M 1 11 L 7 11 C 11 11 13 19 17 19 C 21 19 23 11 27 11 L 33 11"
+                                        : "M 1 11 L 12 11 C 14 11 15 19 17 19 C 19 19 20 11 22 11 L 33 11"));
+    }
+}
+
+component CompactGainBar inherits Rectangle {
+    in property <float> gain-norm;
+    in property <bool> uses-gain: true;
+    in property <bool> enabled: true;
+
+    horizontal-stretch: 1;
+    min-width: 32px;
+    height: 7px;
+    border-radius: 3.5px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.line;
+    clip: true;
+    opacity: root.enabled ? 1.0 : 0.35;
+
+    // Zero center tick
+    Rectangle {
+        x: parent.width / 2 - 0.5px;
+        y: 0px;
+        width: 1px;
+        height: parent.height;
+        background: Theme.line-strong;
+    }
+
+    // Cut bar (left)
+    if root.uses-gain && root.gain-norm < -0.01: Rectangle {
+        property <length> w: Math.max(3px, Math.min(parent.width / 2 - 1px, -root.gain-norm * (parent.width / 2 - 1px)));
+        x: parent.width / 2 - self.w;
+        y: 1px;
+        width: self.w;
+        height: parent.height - 2px;
+        border-radius: 2.5px;
+        background: Theme.accent;
+    }
+
+    // Boost bar (right)
+    if root.uses-gain && root.gain-norm > 0.01: Rectangle {
+        property <length> w: Math.max(3px, Math.min(parent.width / 2 - 1px, root.gain-norm * (parent.width / 2 - 1px)));
+        x: parent.width / 2;
+        y: 1px;
+        width: self.w;
+        height: parent.height - 2px;
+        border-radius: 2.5px;
+        background: Theme.amber;
+    }
+}
+
+component PeqPointCard inherits Rectangle {
+    in property <EqFilterRow> flt;
+    property <bool> highlighted: EqStudio.highlighted-filter-id == root.flt.id;
+    property <color> band-tint: root.flt.applied
+        ? Theme.green
+        : !root.flt.uses-gain
+            ? Theme.violet
+            : root.flt.gain-db < -0.05
+                ? Theme.accent
+                : root.flt.gain-db > 0.05
+                    ? Theme.amber
+                    : Theme.muted;
+
+    border-radius: 9px;
+    background: root.highlighted
+        ? root.band-tint.with-alpha(Theme.dark ? 0.16 : 0.10)
+        : root.flt.applied
+            ? Theme.green.with-alpha(Theme.dark ? 0.09 : 0.06)
+            : root.flt.enabled ? Theme.sunken : transparent;
+    border-width: root.highlighted ? 1.5px : 1px;
+    border-color: root.highlighted
+        ? root.band-tint
+        : root.flt.applied
+            ? Theme.green.with-alpha(0.45)
+            : root.flt.enabled ? Theme.line : Theme.line.with-alpha(0.45);
+    opacity: root.flt.enabled ? 1.0 : 0.52;
+
+    // Clicking empty card space highlights the matching band marker on the main ResponsePlot
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { EqStudio.highlight-filter(root.flt.id); }
+    }
+
+    VerticalLayout {
+        padding: 7px;
+        spacing: 6px;
+
+        // ---- Row 1: Check-off, Band #, Filter Type, Visual Shape & Cut/Boost Bar, ON/OFF, Delete ----
+        HorizontalLayout {
+            spacing: 6px;
+            height: 22px;
+            alignment: start;
+
+            // Phone-entry check-off
+            Rectangle {
+                width: 18px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 4.5px;
+                        background: root.flt.applied
+                            ? Theme.green
+                            : chk-ta.has-hover ? Theme.line : Theme.card;
+                        border-width: 1.5px;
+                        border-color: root.flt.applied ? Theme.green : Theme.line-strong;
+                        Text {
+                            text: root.flt.applied ? "✓" : "";
+                            font-size: 11px;
+                            font-weight: 800;
+                            color: #ffffff;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                chk-ta := TipArea {
+                    tip: root.flt.applied
+                        ? "Marked entered in your phone/subwoofer app (click to uncheck)"
+                        : "Check off after entering this band into your phone/subwoofer app";
+                    mouse-cursor: pointer;
+                    clicked => { EqStudio.toggle-filter-applied(root.flt.id); }
+                }
+            }
+
+            // Numbered band badge synced with ResponsePlot markers
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 21px;
+                    height: 21px;
+                    border-radius: 10.5px;
+                    background: root.flt.enabled ? root.band-tint : Theme.card;
+                    border-width: root.flt.enabled ? 0px : 1.5px;
+                    border-color: root.band-tint;
+                    Text {
+                        text: root.flt.band-num + "";
+                        font-size: 10.5px;
+                        font-weight: 800;
+                        color: root.flt.enabled ? #ffffff : root.band-tint;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Clickable filter type pill
+            Rectangle {
+                width: type-txt.preferred-width + 12px;
+                height: 20px;
+                y: 1px;
+                border-radius: 5px;
+                background: kind-ta.has-hover ? root.band-tint.with-alpha(0.24) : root.band-tint.with-alpha(0.12);
+                type-txt := Text {
+                    text: root.flt.scope-label == "Shared"
+                        ? root.flt.kind-name
+                        : (root.flt.scope-label + " · " + root.flt.kind-code);
+                    font-size: 10.5px;
+                    font-weight: 750;
+                    color: root.band-tint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                kind-ta := TipArea {
+                    tip: "Click to cycle filter type (PK / LS / HS / LP / HP / AP1 / AP2 / NO)";
+                    mouse-cursor: pointer;
+                    clicked => { EqStudio.cycle-filter-kind(root.flt.id); }
+                }
+            }
+
+            // Mini filter shape SVG
+            FilterShapeGlyph {
+                kind-index: root.flt.kind-index;
+                gain-db: root.flt.gain-db;
+                q: root.flt.q;
+                stroke-col: root.band-tint;
+                enabled: root.flt.enabled;
+            }
+
+            // Compact bipolar Cut/Boost meter
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                CompactGainBar {
+                    gain-norm: root.flt.gain-norm;
+                    uses-gain: root.flt.uses-gain;
+                    enabled: root.flt.enabled;
+                }
+            }
+
+            // Quick ON/OFF pill
+            Rectangle {
+                width: 34px;
+                height: 20px;
+                y: 1px;
+                border-radius: 10px;
+                background: root.flt.enabled
+                    ? Theme.green.with-alpha(Theme.dark ? 0.22 : 0.16)
+                    : Theme.card;
+                border-width: 1px;
+                border-color: root.flt.enabled ? Theme.green.with-alpha(0.55) : Theme.line;
+                Text {
+                    text: root.flt.enabled ? "ON" : "OFF";
+                    font-size: 9px;
+                    font-weight: 800;
+                    color: root.flt.enabled ? Theme.green : Theme.faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TipArea {
+                    tip: root.flt.enabled ? "Bypass this band to A/B its effect" : "Re-enable this band";
+                    mouse-cursor: pointer;
+                    clicked => { EqStudio.toggle-filter(root.flt.id); }
+                }
+            }
+
+            // Delete button
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                y: 1px;
+                border-radius: 4px;
+                background: del-ta.has-hover ? Theme.red.with-alpha(0.18) : transparent;
+                Text {
+                    text: "×";
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: del-ta.has-hover ? Theme.red : Theme.faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                del-ta := TipArea {
+                    tip: "Remove this filter";
+                    mouse-cursor: pointer;
+                    clicked => { EqStudio.delete-filter(root.flt.id); }
+                }
+            }
+        }
+
+        // ---- Row 2: Big, Easy-to-Read & Directly Controllable FREQ / GAIN / Q cells ----
+        HorizontalLayout {
+            spacing: 5px;
+
+            ParamCell {
+                caption: "FREQ";
+                value-text: root.flt.freq-text;
+                dec-tip: "Decrease frequency 5%";
+                inc-tip: "Increase frequency 5%";
+                dec => { EqStudio.nudge-filter-freq(root.flt.id, 0.95); }
+                inc => { EqStudio.nudge-filter-freq(root.flt.id, 1.05); }
+            }
+
+            ParamCell {
+                caption: "GAIN";
+                value-text: root.flt.uses-gain ? root.flt.gain-text : "0 dB";
+                value-color: root.flt.gain-db > 0.05 ? Theme.amber : root.flt.gain-db < -0.05 ? Theme.accent : Theme.text;
+                enabled: root.flt.uses-gain;
+                dec-tip: "Cut 0.5 dB";
+                inc-tip: "Boost 0.5 dB";
+                dec => { EqStudio.nudge-filter-gain(root.flt.id, -0.5); }
+                inc => { EqStudio.nudge-filter-gain(root.flt.id, 0.5); }
+            }
+
+            ParamCell {
+                caption: "Q";
+                value-text: root.flt.uses-q ? root.flt.q-text : "1st";
+                enabled: root.flt.uses-q;
+                dec-tip: "Wider bandwidth (lower Q)";
+                inc-tip: "Narrower bandwidth (higher Q)";
+                dec => { EqStudio.nudge-filter-q(root.flt.id, 0.85); }
+                inc => { EqStudio.nudge-filter-q(root.flt.id, 1.18); }
+            }
+        }
+    }
+}
+
+export component EqRightRail inherits Rectangle {
+    in property <length> expanded-width: 344px;
+    width: EqStudio.right-rail-open ? root.expanded-width : 32px;
+    horizontal-stretch: 0;
+    background: Theme.panel;
+    clip: true;
+
+    // ---- Collapsed vertical strip (matches Left Rail) ----
+    if !EqStudio.right-rail-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: expand-ta.has-hover ? Theme.card-hover : Theme.panel;
+
+        VerticalLayout {
+            padding-top: 12px;
+            spacing: 10px;
+            alignment: start;
+
+            HorizontalLayout {
+                alignment: center;
+                Path {
+                    width: 12px; height: 12px; viewbox-width: 16; viewbox-height: 16;
+                    stroke: expand-ta.has-hover ? Theme.accent : Theme.muted;
+                    stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+                    commands: Icons.chevron-left;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: EqStudio.enabled-filter-count > 0 ? Theme.accent-soft : Theme.sunken;
+                    border-width: 1px;
+                    border-color: EqStudio.enabled-filter-count > 0 ? Theme.accent.with-alpha(0.45) : Theme.line;
+                    Text {
+                        text: EqStudio.enabled-filter-count + "";
+                        font-size: 10px;
+                        font-weight: 800;
+                        color: EqStudio.enabled-filter-count > 0 ? Theme.accent : Theme.faint;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        expand-ta := TipArea {
+            tip: "Expand PEQ Points panel (Hotkey: ])";
+            mouse-cursor: pointer;
+            clicked => { EqStudio.right-rail-open = true; }
+        }
+    }
+
+    // ---- Expanded PEQ Points Rail ----
+    if EqStudio.right-rail-open: VerticalLayout {
+        padding: 12px;
+        spacing: 9px;
+
+        // ---- Fixed Header ----
+        HorizontalLayout {
+            height: 24px;
+            spacing: 6px;
+            alignment: start;
+
+            Rectangle {
+                width: 22px; height: 22px; border-radius: 5px;
+                background: fold-ta.has-hover ? Theme.line : transparent;
+                Path {
+                    width: 11px; height: 11px; viewbox-width: 16; viewbox-height: 16;
+                    stroke: fold-ta.has-hover ? Theme.text : Theme.muted;
+                    stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+                    commands: Icons.chevron-right;
+                }
+                fold-ta := TipArea {
+                    tip: "Collapse PEQ Points panel (Hotkey: ])";
+                    mouse-cursor: pointer;
+                    clicked => { EqStudio.right-rail-open = false; }
+                }
+            }
+
+            Overline { text: "PEQ POINTS"; vertical-alignment: center; }
+
+            Badge {
+                text: EqStudio.peq-limit-mode && (EqStudio.mode-index == 0 || EqStudio.mode-index == 3)
+                    ? (EqStudio.enabled-filter-count + "/" + EqStudio.peq-point-limit + " pts" + (EqStudio.has-fir ? " + FIR" : ""))
+                    : (EqStudio.enabled-filter-count + (EqStudio.enabled-filter-count == 1 ? " band" : " bands")
+                        + (EqStudio.has-fir ? " + FIR" : ""));
+                tint: Theme.accent;
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            if EqStudio.applied-filter-count > 0: Badge {
+                text: EqStudio.applied-filter-count + "/" + EqStudio.filters.length + " ✓";
+                tint: Theme.green;
+            }
+        }
+
+        // ---- Preamp & Quick Actions Strip ----
+        HorizontalLayout {
+            spacing: 5px;
+            alignment: start;
+
+            PrimaryButton {
+                text: "Copy PEQ";
+                subtle: true;
+                btn-height: 24px;
+                enabled: EqStudio.has-data && EqStudio.enabled-filter-count > 0;
+                tip: "Copy Freq / Gain / Q cheat-sheet straight to clipboard for your phone or notes.";
+                clicked => { EqStudio.copy-peq-summary(); }
+            }
+
+            PrimaryButton {
+                text: "+ Add";
+                subtle: true;
+                btn-height: 24px;
+                enabled: EqStudio.has-data;
+                tip: "Append a manual peaking filter band.";
+                clicked => { EqStudio.add-filter(); }
+            }
+
+            if EqStudio.applied-filter-count > 0: GhostButton {
+                text: "Reset ✓";
+                tint: Theme.muted;
+                clicked => { EqStudio.clear-applied-filters(); }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            GhostButton {
+                text: "Clear";
+                tint: Theme.muted;
+                enabled: EqStudio.filters.length > 0 || EqStudio.has-fir;
+                tip: "Clear all parametric filters and channel trims to evaluate flat baseline.";
+                clicked => { EqStudio.reset-filters(); }
+            }
+        }
+
+        // ---- Preamp headroom callout ----
+        if EqStudio.has-data: Rectangle {
+            height: 24px;
+            border-radius: 6px;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: Theme.line;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+                Text {
+                    text: EqStudio.preamp-label;
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: "Sorted low → high Hz";
+                    font-size: 10px;
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // ---- Per-channel delay/trim strip (when multi-sub / MSO / invert) ----
+        if EqStudio.has-data && (EqStudio.channels.length > 1 || (EqStudio.channels.length == 1 && EqStudio.channels[0].invert)): VerticalLayout {
+            spacing: 4px;
+            for ch in EqStudio.channels: Rectangle {
+                height: 26px;
+                border-radius: 6px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: ch.art-active && EqStudio.mode-index == 2 ? Theme.accent.with-alpha(0.4) : Theme.line;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    Text {
+                        text: ch.label;
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if ch.invert: Badge { text: "INV"; tint: Theme.amber; }
+                    Text {
+                        text: EqStudio.mode-index == 2
+                            ? (ch.art-active ? (ch.art-band + " · " + Math.round(ch.art-share-pct) + "%") : "ART muted")
+                            : (ch.delay-text + " · " + ch.gain-text);
+                        font-size: 10.5px;
+                        font-weight: 650;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.line; }
+
+        // ---- Empty state ----
+        if !EqStudio.has-data || EqStudio.filters.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            padding: 12px;
+            spacing: 6px;
+            Text {
+                text: !EqStudio.has-data
+                    ? "Run or load a room / measurement to generate PEQ points."
+                    : EqStudio.has-fir
+                        ? "MIMO FIR matrix is active for low-frequency modal control. Click + Add above to layer manual IIR tweaks."
+                        : "No PEQ bands active. Click Optimize EQ on the left or + Add above.";
+                font-size: 12px;
+                color: Theme.muted;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        // ---- Scrollable PEQ Point Cards ----
+        if EqStudio.has-data && EqStudio.filters.length > 0: sv := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: cards-col.preferred-height;
+
+            cards-col := VerticalLayout {
+                width: sv.visible-width;
+                spacing: 7px;
+
+                for flt in EqStudio.filters: PeqPointCard {
+                    flt: flt;
+                }
+            }
+        }
+    }
+}

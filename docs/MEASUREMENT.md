@@ -21,8 +21,8 @@ One measurement is one continuous play+record session:
 | 0.5 s | REF sweep | gap | spk 2 sweep | gap | … | REF sweep | 1 s tail |
 ```
 
-- Every sweep is the same **synchronized exponential sine sweep** (10 Hz – 20 kHz, ~3 s),
-  per Novak et al. (2015).
+- Every sweep is the same **synchronized exponential sine sweep** (10 Hz – 20 kHz by default,
+  configurable via `SweepFreqLimits` / Setup → Sweep range, ~3 s), per Novak et al. (2015).
 - The **reference speaker** (first ticked) is swept first *and* last.
 
 ## Analysis (`sph-core/src/analysis.rs`)
@@ -58,23 +58,32 @@ Accuracy (simulated, see `crates/sph-core/tests/end_to_end.rs`): relative delay 
   300 Hz (subwoofers: 20–150 Hz) after removing a straight-line trend on a log-frequency
   axis (so speaker roll-off doesn't count). Lower is better; the position list ranks on
   the mean over the main speakers.
-- **Bass ringing** (`groupdelay.rs`): from a wavelet-like time–frequency map (20–300 Hz,
-  bandwidth f/8, −20…400 ms), the time each frequency takes to fall 20 dB below its peak,
-  with the analysis filter's own Gaussian decay k = √(2 ln 10)/(2πσ) removed in quadrature,
-  √(t² − k²). The longest above the low edge (1.15 × the −6 dB extension, kept within
-  25–60 Hz; for a subwoofer the extension is taken against its 40–100 Hz level) is the
-  speaker's bass ringing; on the summed response it is 15 % of the placement score
-  (80 ms or less = 100, 350 ms = 0). A clean impulse reads ≈ 0 ms and an RBJ peaking
-  resonance reads within a few percent of its theoretical 20 dB decay (unit tests).
+- **Bass ringing** (`groupdelay.rs`, `score.rs`): from a wavelet-like time–frequency map
+  (20–300 Hz, bandwidth f/8, −20…400 ms), the time each frequency takes to fall 20 dB below its
+  peak, with the analysis filter's own Gaussian decay k = √(2 ln 10)/(2πσ) removed in quadrature,
+  √(t² − k²). Over the modal bass band (from the low edge `1.15 × −6 dB extension`, clamped to
+  25–60 Hz, up to 200 Hz — below the Schroeder transition to diffuse reverberation), the
+  perceptually worst frequency is selected and scored against Fazenda et al.'s (2015)
+  frequency-dependent modal-decay threshold combined in quadrature with a 55 ms T20 healthy-room
+  reverberation floor (`0.85×` = 100, `3.2×` = 0); on the summed response it is 15 % of the
+  placement score. A clean impulse reads ≈ 0 ms and an RBJ peaking resonance reads within a few
+  percent of its theoretical 20 dB decay (unit tests).
 - **Dip** (≤ −6 dB vs trend, 1/12 octave): reported with the quarter-wave boundary distance
   `d = c / (4 f)`, the classic speaker-boundary interference relation (Allison, 1974).
 - **Peak** (≥ +5 dB vs trend, ≤ 200 Hz): likely a room mode.
-- **Early reflection**: strongest Hilbert-envelope peak 1–20 ms after the direct sound,
-  if within 12 dB of it, with its extra path length.
+- **Early reflection**: strongest zero-phase band-limited (700 Hz–5 kHz) Hilbert-envelope peak
+  1–15 ms after the direct sound, split into ultra-early (1–5 ms, comb filtering) and lateral
+  (5–15 ms) windows plus total 1–15 ms early energy relative to direct sound.
 - **Left/right**: distance difference (from relative delays), level difference
   (300 Hz–3 kHz), RMS response difference after level matching (200 Hz–5 kHz).
+- **Frequency limits (`freq_limits.rs`)**: optional lower/upper rating limits (`RatingFreqLimits`,
+  Auto by default) restrict all bass, ringing, tonal, reflection, symmetry, and subwoofer-alignment
+  metrics so frequencies outside a speaker's usable range (e.g. a 32 Hz dip on small speakers
+  rated from 50 Hz up) do not affect scores or hints. Recorded sweeps also clamp effective rating
+  bands inside the swept span (`Measurement::sweep_band_hz`) so unmeasured out-of-band noise is
+  never scored.
 - **Quality**: per-speaker IR SNR, repeatability of the two reference sweeps (dB RMS,
-  100 Hz–10 kHz), clipping, audio dropouts.
+  in-band), clipping, audio dropouts.
 
 ## Judging a placement (`assess.rs`, `sum.rs`)
 
@@ -86,7 +95,7 @@ to the sub before summing; "already in the chain" sums them as measured. An end-
 checks the measured sum against the simulator's own impulse responses added sample by sample
 (roughness matches within 0.01 dB).
 
-**Subwoofer alignment.** Per placement, each sub's delay (−12…+12 ms, 0.25 ms grid),
+**Subwoofer alignment.** Per placement, each sub's delay (−15…+15 ms, 0.25 ms grid),
 polarity and relative level are found by coordinate descent minimising the detrended
 1/12-octave RMS of the sum over the integration band (25 Hz to 2.5 × crossover), minus a
 reward for coherent summation (coherent vs power sum around the crossover), plus a small

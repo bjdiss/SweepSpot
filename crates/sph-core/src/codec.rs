@@ -86,6 +86,9 @@ pub mod samples_f32 {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f32>, D::Error> {
         let text = String::deserialize(d)?;
         let bytes = base64_decode(&text).map_err(serde::de::Error::custom)?;
+        if !bytes.len().is_multiple_of(4) {
+            return Err(serde::de::Error::custom("sample byte length not a multiple of 4"));
+        }
         Ok(bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect())
     }
 }

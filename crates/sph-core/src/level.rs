@@ -177,6 +177,20 @@ pub fn spl_offset_from_sens_factor(sens_factor_db: f64) -> f64 {
     94.0 - sens_factor_db + UMIK_SENS_CORRECTION_DB
 }
 
+/// SPL offset `K` derived from a loaded [`crate::calibration::Calibration`] file.
+///
+/// Applies [`UMIK_SENS_CORRECTION_DB`] only for miniDSP UMIK-1 / UMIK-2 files
+/// ([`crate::calibration::Calibration::is_umik`]); generic calibration files that specify a
+/// literal `"Sens Factor"` (dBFS at 94 dB SPL, e.g. Dayton UMM-6) use `94.0 - sens_factor_db`.
+pub fn spl_offset_from_calibration(cal: &crate::calibration::Calibration) -> Option<f64> {
+    let s = cal.sens_factor_db?;
+    if cal.is_umik() {
+        Some(spl_offset_from_sens_factor(s))
+    } else {
+        Some(94.0 - s)
+    }
+}
+
 /// Convert an RMS level (dBFS, full-scale sine = −3.01 dBFS) to dB SPL with an SPL offset
 /// from [`spl_offset_from_sens_factor`] or from a user calibration.
 pub fn dbfs_to_spl(rms_dbfs: f64, spl_offset_db: f64) -> f64 {

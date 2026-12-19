@@ -1,7 +1,6 @@
 // Floating map bar, legend, ceiling slope arrows, and first-time intro coach card.
 
-import { Slider } from "std-widgets.slint";
-import { Theme, Icons, TipArea, Segmented } from "widgets.slint";
+import { Theme, Icons, TipArea, Segmented, ProSlider } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 import { PlannerFmt, PlannerSpinner, PlannerToggle } from "planner_utils.slint";
 
@@ -251,12 +250,13 @@ export component FloatingMapBar inherits Rectangle {
                 vertical-alignment: center;
             }
 
-            Slider {
+            ProSlider {
                 horizontal-stretch: 1;
                 min-width: 80px;
                 minimum: 20;
                 maximum: 200;
                 step: 1;
+                tip: "Drag to sweep standing-wave frequency (Shift = fine)";
                 value <=> Planner.map-freq;
                 changed(v) => { Planner.map-freq-changed(v); }
             }
@@ -285,10 +285,13 @@ export component FloatingMapBar inherits Rectangle {
 
 export component FloatingLegend inherits Rectangle {
     in property <length> max-w: 640px;
-    in property <string> caption: Planner.map-mode <= 1 ? "Relative estimate · P5–P95" : Planner.map-caption;
-    in property <string> tip-caption: (Planner.map-mode <= 1 ? "Relative map · 5th–95th percentiles.\n" : "") + Planner.map-caption;
-    in property <string> lo-label: Planner.map-lo-label;
-    in property <string> hi-label: Planner.map-hi-label;
+    in property <string> caption: Planner.map-mode <= 1 ? "Relative map" : Planner.map-caption;
+    in property <string> tip-caption: (Planner.map-mode <= 1 ? "Relative map (5th–95th percentile range across the room).\n" : "") + Planner.map-caption;
+    in property <string> lo-label: Planner.map-mode <= 1 ? "Worse" : Planner.map-lo-label;
+    in property <string> hi-label: Planner.map-mode <= 1 ? "Better" : Planner.map-hi-label;
+    in property <string> raw-lo-label: Planner.map-lo-label;
+    in property <string> raw-hi-label: Planner.map-hi-label;
+    in property <bool> show-palette-toggle: Planner.map-mode != 2 && Planner.map-mode != 4;
     width: Math.min(root.max-w, row.preferred-width);
     height: row.preferred-height;
     border-radius: 10px;
@@ -299,11 +302,19 @@ export component FloatingLegend inherits Rectangle {
     drop-shadow-offset-y: 3px;
     drop-shadow-color: Theme.dark ? #00000050 : #0f172a16;
 
+    TipArea {
+        tip: root.tip-caption
+            + (root.raw-lo-label != "" || root.raw-hi-label != ""
+                ? (root.tip-caption != "" ? " · " : "") + root.raw-lo-label + " → " + root.raw-hi-label
+                : "");
+        mouse-cursor: help;
+    }
+
     row := VerticalLayout {
       padding-top: 6px;
       padding-bottom: 6px;
       padding-left: 12px;
-      padding-right: 12px;
+      padding-right: 10px;
       spacing: 4px;
 
       HorizontalLayout {
@@ -363,15 +374,42 @@ export component FloatingLegend inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-      }
-    }
 
-    TipArea {
-        tip: root.tip-caption
-            + (root.lo-label != "" || root.hi-label != ""
-                ? (root.tip-caption != "" ? " · " : "") + root.lo-label + " → " + root.hi-label
-                : "");
-        mouse-cursor: help;
+        if root.show-palette-toggle && root.max-w >= 300px: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 19px;
+                width: pal-row.preferred-width;
+                border-radius: 5px;
+                background: Planner.cvd-palette
+                    ? Theme.accent-soft
+                    : (pal-ta.has-hover ? Theme.line : Theme.sunken);
+                border-width: 1px;
+                border-color: Planner.cvd-palette ? Theme.accent.with-alpha(0.6) : Theme.line;
+                animate background, border-color { duration: 110ms; }
+                pal-row := HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    alignment: center;
+                    Text {
+                        text: Planner.cvd-palette ? "CVD" : "Color";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Planner.cvd-palette ? Theme.accent : Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+                pal-ta := TipArea {
+                    tip: Planner.cvd-palette
+                        ? "Colorblind-safe perceptual palette active (indigo → teal → gold). Click for Classic red → green."
+                        : "Switch to Colorblind-safe perceptual heatmap palette (indigo → teal → gold).";
+                    mouse-cursor: pointer;
+                    clicked => { Planner.cvd-palette-toggled(!Planner.cvd-palette); }
+                }
+            }
+        }
+      }
     }
 }
 
@@ -507,8 +545,8 @@ export component IntroCoach inherits Rectangle {
         IntroStep {
             tint: Theme.green;
             icon-commands: "M 3 13 C 5 5 8 11 10 6 C 12 2 14 9 15 4 M 2.5 15 L 15.5 15";
-            title: "Read the map: green is better";
-            subtitle: "Score and advice on the right update as you drag.";
+            title: "Read the heatmap & contours";
+            subtitle: "Better spots sit at the high end of the legend (toggle CVD for a colorblind-safe palette). Score and advice update as you drag.";
         }
 
         IntroStep {

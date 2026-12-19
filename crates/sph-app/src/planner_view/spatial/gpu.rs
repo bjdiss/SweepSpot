@@ -384,6 +384,9 @@ impl Renderer {
             return false;
         };
         let (width, height) = (pixels.width(), pixels.height());
+        if width == 0 || height == 0 {
+            return false;
+        }
         let mut recreated = false;
         if tex.width() != width || tex.height() != height {
             *tex = map_texture(device, label, width, height);
@@ -404,6 +407,9 @@ impl Renderer {
         }
         self.last_vol_id = data.id;
         let (w, h, d) = data.dims;
+        if w == 0 || h == 0 || d == 0 {
+            return false;
+        }
         let mut recreated = false;
         if self.volume_dims != data.dims {
             self.volume_tex = volume_texture(device, w, h, d);

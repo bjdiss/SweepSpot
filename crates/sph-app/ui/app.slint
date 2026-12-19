@@ -4,12 +4,14 @@
 // window chrome, global keyboard shortcuts, and public Rust/Slint bindings.
 
 import { Palette } from "std-widgets.slint";
-import { PlotProbe, PlotSync, Curve, AxisTick, LegendItem } from "plot.slint";
+import { PlotProbe, PlotSync, Curve, AxisTick, LegendItem, PlotMarker } from "plot.slint";
 import { TitleBar } from "titlebar.slint";
 import { RoomPlanner } from "room_planner.slint";
 import { RoomView, SceneTag, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, BayPoly, BayRect, BayLine } from "planner_api.slint";
 import { BassAnalysis } from "bass_analysis.slint";
 import { BassStudio, BassComponentItem } from "bass_api.slint";
+import { EqPage } from "eq_panel.slint";
+import { EqStudio, EqFilterRow, EqChannelSummary } from "eq_api.slint";
 import { CrossoverOption, MeasureSubRow } from "measure_sub_ui.slint";
 import { ShortcutsOverlay } from "shortcuts_overlay.slint";
 import { AboutOverlay } from "about_overlay.slint";
@@ -19,7 +21,7 @@ import { SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, Roo
 import { MeasureUi } from "measure_api.slint";
 import { MeasureWorkspace } from "measure_workspace.slint";
 
-export { PlotProbe, Curve, AxisTick, LegendItem, Tip, RoomView, SceneTag, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, BayPoly, BayRect, BayLine, BassStudio, BassComponentItem, CrossoverOption, MeasureSubRow, SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick, MeasureUi }
+export { PlotProbe, Curve, AxisTick, LegendItem, PlotMarker, Tip, RoomView, SceneTag, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, BayPoly, BayRect, BayLine, BassStudio, BassComponentItem, EqStudio, EqFilterRow, EqChannelSummary, CrossoverOption, MeasureSubRow, SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick, MeasureUi }
 
 export component AppWindow inherits Window {
     title: "SweepSpot";
@@ -31,10 +33,11 @@ export component AppWindow inherits Window {
     min-height: 560px;
     background: Theme.window;
     no-frame: true;
-    resize-border-width: root.maximized ? 0px : 4px;
+    resize-border-width: root.maximized ? 0px : 6px;
     callback request-minimize();
     callback request-toggle-maximize();
     callback open-data-folder();
+    callback export-debug-snapshot();
     callback open-github();
     in-out property <int> app-mode;
     callback app-mode-changed(int);
@@ -294,6 +297,13 @@ export component AppWindow inherits Window {
                 root.show-shortcuts = !root.show-shortcuts;
                 return accept;
             }
+            if (ev.modifiers.control && ev.modifiers.shift && !ev.modifiers.alt && (ev.text == "d" || ev.text == "D")) {
+                Tip.dismiss();
+                root.show-about = false;
+                root.show-shortcuts = false;
+                root.export-debug-snapshot();
+                return accept;
+            }
             if (ev.modifiers.control && !ev.modifiers.alt) {
                 if (ev.text == "1") {
                     Tip.dismiss();
@@ -309,6 +319,11 @@ export component AppWindow inherits Window {
                     Tip.dismiss();
                     root.app-mode = 2;
                     root.app-mode-changed(2);
+                    return accept;
+                } else if (ev.text == "4") {
+                    Tip.dismiss();
+                    root.app-mode = 3;
+                    root.app-mode-changed(3);
                     return accept;
                 } else if (root.app-mode == 1 && !MeasureUi.busy) {
                     if (ev.text == "o" || ev.text == "O") {
@@ -379,6 +394,11 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
+            // Dedicated SOTA Equalisation, Multi-Sub MSO, MIMO ART & DSP export workspace.
+            if root.app-mode == 3: EqPage {
+                width: parent.width;
+                height: parent.height;
+            }
             // A planner message raised while another mode is open (such as the note at start-up
             // that the saved room could not be read); inside the planner it shows over the planner.
             if root.app-mode != 0 && Planner.confirm-title != "": ConfirmPopup {
@@ -409,6 +429,10 @@ export component AppWindow inherits Window {
         version: root.about-version;
         storage: root.about-storage;
         open-data-folder => { root.open-data-folder(); }
+        export-debug-snapshot => {
+            root.show-about = false;
+            root.export-debug-snapshot();
+        }
         open-github => { root.open-github(); }
         close => { root.show-about = false; }
     }
@@ -419,7 +443,8 @@ export component AppWindow inherits Window {
         border-color: root.is-dark ? #ffffff26 : #00000033;
     }
 
-    if Tip.shown && Tip.text != "": TipBubble {
+    // Keep TipBubble mounted so its cool-down timer can warm-switch between adjacent tooltips.
+    TipBubble {
         win-width: root.width;
         win-height: root.height;
     }

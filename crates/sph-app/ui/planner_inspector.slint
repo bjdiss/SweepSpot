@@ -124,17 +124,20 @@ export component PlannerInspector inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 cost-pill := Rectangle {
-                    property <color> cost-color: Planner.sim-cost-level == 0
-                        ? Theme.green
-                        : Planner.sim-cost-level == 1
+                    property <bool> busy: Planner.acoustics-busy || Planner.heatmap-busy || Planner.optimizing;
+                    property <color> cost-color: self.busy
                         ? Theme.accent
-                        : Planner.sim-cost-level == 2 ? Theme.amber : Theme.red;
+                        : Planner.sim-cost-level >= 3 ? Theme.amber : Theme.muted;
                     height: 20px;
                     width: cost-row.preferred-width;
                     border-radius: 6px;
-                    background: self.cost-color.with-alpha(Theme.dark ? 0.16 : 0.10);
+                    background: self.busy || Planner.sim-cost-level >= 3
+                        ? self.cost-color.with-alpha(Theme.dark ? 0.16 : 0.10)
+                        : Theme.sunken;
                     border-width: 1px;
-                    border-color: self.cost-color.with-alpha(cost-tip.has-hover ? 0.65 : 0.35);
+                    border-color: self.busy || Planner.sim-cost-level >= 3
+                        ? self.cost-color.with-alpha(cost-tip.has-hover ? 0.65 : 0.35)
+                        : (cost-tip.has-hover ? Theme.line-strong : Theme.line);
 
                     cost-row := HorizontalLayout {
                         padding-left: 6px;
@@ -156,7 +159,7 @@ export component PlannerInspector inherits Rectangle {
                             }
                         }
                         Text {
-                            text: (Planner.acoustics-busy || Planner.heatmap-busy || Planner.optimizing)
+                            text: cost-pill.busy
                                 ? ("Sim: " + Planner.sim-cost-label + "…")
                                 : ("Sim: " + Planner.sim-cost-label);
                             font-size: 10px;
@@ -317,6 +320,7 @@ export component PlannerInspector inherits Rectangle {
                             ScoreRing {
                                 size: 76px;
                                 thickness: 8px;
+                                anim-duration: 180ms;
                                 value: Planner.overall;
                                 caption: "/ 100";
                                 empty: Planner.overall <= 0 && Planner.verdict == "";
@@ -380,6 +384,43 @@ export component PlannerInspector inherits Rectangle {
                             spacing: 8px;
                             for t in Planner.tips: PlannerTipRow { item: t; }
                         }
+                    }
+                }
+
+                // Bridge CTA: move seamlessly from simulated plan to real-room measurement.
+                if Planner.has-any-speaker: Rectangle {
+                    height: 36px;
+                    border-radius: 9px;
+                    background: meas-ta.pressed
+                        ? Theme.accent.with-alpha(Theme.dark ? 0.26 : 0.18)
+                        : meas-ta.has-hover ? Theme.accent-soft : Theme.card;
+                    border-width: 1px;
+                    border-color: meas-ta.has-hover ? Theme.accent.with-alpha(0.65) : Theme.line-strong;
+                    animate background, border-color { duration: 110ms; }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        alignment: center;
+                        Text {
+                            text: "Verify with microphone in Measure";
+                            font-size: 11.5px;
+                            font-weight: 650;
+                            color: Theme.accent;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "→";
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: Theme.accent;
+                            vertical-alignment: center;
+                        }
+                    }
+                    meas-ta := TipArea {
+                        tip: "Switch to Measure mode (Ctrl+2) to verify this placement with a microphone (or Demo mode).";
+                        mouse-cursor: pointer;
+                        clicked => { Planner.open-measure(); }
                     }
                 }
             }

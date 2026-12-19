@@ -1,12 +1,13 @@
 //! Coherent multi-speaker bass system evaluation for [`super::assess`].
 
 use super::{extension_hz, mean, AssessOptions, SystemView, TakeInput, BASS_TOP_HZ};
-use crate::groupdelay::{bass_ringing_decays, longest_ringing_above, Ringing};
+use crate::freq_limits::intersect_sweep_bands;
+use crate::groupdelay::{bass_ringing_decays, Ringing};
 use crate::insights::bass_grid;
 use crate::response::{log_grid, Spectrum};
 use crate::score::{bass_low_edge_hz, bass_roughness};
 use crate::sub_config::CrossoverFilterMode;
-use crate::sum::{align_subs_calibrated, Alignment, MemberCfg, Prepared, SubSetting, Xover};
+use crate::sum::{align_subs_with_limits, Alignment, MemberCfg, Prepared, SubSetting, Xover};
 use std::collections::BTreeMap;
 
 struct ResolvedSystemCfg {
@@ -23,6 +24,7 @@ fn resolve_system_cfg(
     mains: &[usize],
     subs: &[usize],
     fc: Option<f64>,
+    sweep_band: Option<(f64, f64)>,
     opts: &AssessOptions,
 ) -> ResolvedSystemCfg {
     let base: Vec<MemberCfg> = members
@@ -43,7 +45,7 @@ fn resolve_system_cfg(
         let pts: Vec<&Prepared> = prepared.iter().map(|(_, _, p)| p).collect();
         let cals: Vec<Option<&crate::calibration::Calibration>> =
             prepared.iter().map(|(_, t, _)| t.calibration).collect();
-        align_subs_calibrated(&pts, &cals, &base, &is_sub, align_fc, &opts.target)
+        align_subs_with_limits(&pts, &cals, &base, &is_sub, align_fc, &opts.target, opts.freq_limits, sweep_band)
     } else {
         None
     };
@@ -101,7 +103,7 @@ fn build_system_notes(
         let gain: Vec<(f64, f64)> = dgrid
             .iter()
             .zip(curve_db.iter().zip(power_sum_db))
-            .filter(|(f, _)| **f >= band.0 && **f <= 200.0)
+            .filter(|(f, _)| **f >= band.0 && **f <= band.1.min(200.0))
             .map(|(f, (a, b))| (*f, a - b))
             .collect();
         if let Some(&(f, g)) = gain.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
@@ -158,6 +160,43 @@ fn build_system_notes(
     notes
 }
 
+fn takes_sweep_band(takes: &[TakeInput]) -> Option<(f64, f64)> {
+    takes.iter().fold(None, |acc, t| intersect_sweep_bands(acc, t.measurement.sweep_band_hz))
+}
+
+fn compute_level_vs_target(
+    takes: &[TakeInput],
+    mains: &[usize],
+    bgrid: &[f64],
+    area_bass: &[f64],
+    band: (f64, f64),
+    sweep_band: Option<(f64, f64)>,
+    opts: &AssessOptions,
+) -> Option<f64> {
+    if mains.is_empty() {
+        return None;
+    }
+    let (lvl_lo, lvl_hi) = opts.freq_limits.resolve_bass_level_band(band, sweep_band)?;
+    let mids: Vec<f64> = takes
+        .iter()
+        .filter_map(|t| {
+            let p: f64 =
+                mains.iter().filter_map(|ch| t.report.speaker(*ch)).map(|s| 10f64.powf(s.level_abs_db / 10.0)).sum();
+            (p > 0.0).then(|| 10.0 * p.log10())
+        })
+        .collect();
+    let mid = mean(mids.iter().copied())?;
+    let mid_grid = log_grid(300.0, 3_000.0, 24);
+    let t_mid = mean(mid_grid.iter().map(|f| opts.target.db_at(*f)))?;
+    let dev: Vec<f64> = bgrid
+        .iter()
+        .zip(area_bass)
+        .filter(|(f, _)| **f >= lvl_lo && **f <= lvl_hi)
+        .map(|(f, y)| y - opts.target.db_at(*f))
+        .collect();
+    (!dev.is_empty()).then(|| crate::sum::median(dev) - (mid - t_mid))
+}
+
 pub(super) fn system_view(
     takes: &[TakeInput],
     mains: &[usize],
@@ -173,9 +212,10 @@ pub(super) fn system_view(
     if prepared.is_empty() {
         return None;
     }
+    let sweep_band = takes_sweep_band(takes);
     let fc = opts.crossover_hz.filter(|_| !subs.is_empty());
     let ResolvedSystemCfg { alignment, base, cfg, has_manual_delta, active_subs } =
-        resolve_system_cfg(&prepared, &members, mains, subs, fc, opts);
+        resolve_system_cfg(&prepared, &members, mains, subs, fc, sweep_band, opts);
 
     let bgrid = bass_grid();
     let report_grid = &takes[0].report.grid;
@@ -253,9 +293,12 @@ pub(super) fn system_view(
     });
 
     let extension = extension_hz(&bgrid, &area_bass);
-    let lo = bass_low_edge_hz(extension);
-    let band = (lo, BASS_TOP_HZ);
+    let auto_lo = bass_low_edge_hz(extension);
+    let band = opts.freq_limits.resolve_bass_band(auto_lo, BASS_TOP_HZ, sweep_band)?;
     let sel: Vec<usize> = (0..bgrid.len()).filter(|&i| bgrid[i] >= band.0 && bgrid[i] <= band.1).collect();
+    if sel.len() < 3 {
+        return None;
+    }
     let g: Vec<f64> = sel.iter().map(|&i| bgrid[i]).collect();
     let y: Vec<f64> = sel.iter().map(|&i| area_bass[i]).collect();
     let roughness_db = bass_roughness(&g, &y, opts.eq_plan);
@@ -268,40 +311,41 @@ pub(super) fn system_view(
         .unwrap_or(0.0)
     });
 
-    let level_vs_target_db = if mains.is_empty() {
-        None
-    } else {
-        let mids: Vec<f64> = takes
-            .iter()
-            .filter_map(|t| {
-                let p: f64 = mains
-                    .iter()
-                    .filter_map(|ch| t.report.speaker(*ch))
-                    .map(|s| 10f64.powf(s.level_abs_db / 10.0))
-                    .sum();
-                (p > 0.0).then(|| 10.0 * p.log10())
-            })
-            .collect();
-        let mid = mean(mids.iter().copied())?;
-        let mid_grid = log_grid(300.0, 3_000.0, 24);
-        let t_mid = mean(mid_grid.iter().map(|f| opts.target.db_at(*f)))?;
-        let lo = band.0.max(35.0);
-        let dev: Vec<f64> = bgrid
-            .iter()
-            .zip(&area_bass)
-            .filter(|(f, _)| **f >= lo && **f <= 120.0)
-            .map(|(f, y)| y - opts.target.db_at(*f))
-            .collect();
-        (!dev.is_empty()).then(|| crate::sum::median(dev) - (mid - t_mid))
-    };
+    let level_vs_target_db = compute_level_vs_target(takes, mains, &bgrid, &area_bass, band, sweep_band, opts);
 
-    let ringing = {
-        let decays: Vec<Ringing> = per.iter().filter_map(|t| longest_ringing_above(&t.ringing, band.0)).collect();
-        decays
-            .iter()
-            .max_by(|a, b| a.decay_ms.total_cmp(&b.decay_ms))
-            .map(|r| Ringing { decay_ms: decays.iter().map(|d| d.decay_ms).sum::<f64>() / decays.len() as f64, ..*r })
-    };
+    let ring_band = opts.freq_limits.resolve_ringing_band(auto_lo, crate::score::RINGING_TOP_HZ, sweep_band);
+    let ringing = ring_band.and_then(|(r_lo, r_hi)| {
+        // Aggregate ringing per frequency bin (first within each point, then across points)
+        // so repeat takes do not bias multi-point scores and `freq_hz` / `open` stay consistent
+        // with the reported `decay_ms`.
+        let first = per.first().map(|t| t.ringing.as_slice()).unwrap_or(&[]);
+        let mut avg_ring = Vec::with_capacity(first.len());
+        for (fi, r0) in first.iter().enumerate() {
+            let freq_hz = r0.freq_hz;
+            let mut pt_sum = 0.0;
+            let mut pt_n = 0usize;
+            let mut all_open = true;
+            for pts in by_point.values() {
+                let mut sum = 0.0;
+                let mut cnt = 0usize;
+                for t in pts {
+                    if let Some(r) = t.ringing.get(fi) {
+                        sum += r.decay_ms;
+                        cnt += 1;
+                        all_open &= r.open;
+                    }
+                }
+                if cnt > 0 {
+                    pt_sum += sum / cnt as f64;
+                    pt_n += 1;
+                }
+            }
+            if pt_n > 0 {
+                avg_ring.push(Ringing { freq_hz, decay_ms: pt_sum / pt_n as f64, open: all_open });
+            }
+        }
+        crate::groupdelay::worst_perceptual_ringing_in_band(&avg_ring, r_lo, r_hi)
+    });
 
     let notes = build_system_notes(
         takes,

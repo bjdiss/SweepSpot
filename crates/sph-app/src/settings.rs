@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use sph_core::channels::Role;
+use sph_core::freq_limits::{RatingFreqLimits, SweepFreqLimits, DEFAULT_SWEEP_MAX_HZ, DEFAULT_SWEEP_MIN_HZ};
+use sph_core::plan::PlanSettings;
 use sph_core::stereo_sub::StereoSubKind;
 use sph_core::sub_config::{clamp_crossover_hz, CrossoverFilterMode};
 use std::collections::BTreeMap;
@@ -87,6 +89,18 @@ pub struct Settings {
     /// Show detailed receiver settings and per-speaker cards in simple 2.0 stereo mode.
     #[serde(default)]
     pub show_advanced_results: bool,
+    /// Measurement sweep lower frequency limit, Hz (default 10 Hz).
+    #[serde(default = "default_sweep_min_hz")]
+    pub sweep_min_hz: f64,
+    /// Measurement sweep upper frequency limit, Hz (default 20 kHz).
+    #[serde(default = "default_sweep_max_hz")]
+    pub sweep_max_hz: f64,
+    /// Optional rating lower frequency limit, Hz (`None` = Auto from speaker extension).
+    #[serde(default)]
+    pub rating_min_hz: Option<f64>,
+    /// Optional rating upper frequency limit, Hz (`None` = Auto metric defaults).
+    #[serde(default)]
+    pub rating_max_hz: Option<f64>,
 }
 
 impl Default for Settings {
@@ -130,8 +144,20 @@ impl Default for Settings {
             countdown_index: 0,
             setup_collapsed: false,
             show_advanced_results: false,
+            sweep_min_hz: DEFAULT_SWEEP_MIN_HZ,
+            sweep_max_hz: DEFAULT_SWEEP_MAX_HZ,
+            rating_min_hz: None,
+            rating_max_hz: None,
         }
     }
+}
+
+fn default_sweep_min_hz() -> f64 {
+    DEFAULT_SWEEP_MIN_HZ
+}
+
+fn default_sweep_max_hz() -> f64 {
+    DEFAULT_SWEEP_MAX_HZ
 }
 
 fn default_true() -> bool {
@@ -256,6 +282,18 @@ impl Settings {
         COUNTDOWN_S[self.countdown_index.clamp(0, 2) as usize]
     }
 
+    pub fn sweep_limits(&self) -> SweepFreqLimits {
+        SweepFreqLimits { min_hz: self.sweep_min_hz, max_hz: self.sweep_max_hz }.sanitized()
+    }
+
+    pub fn rating_limits(&self) -> RatingFreqLimits {
+        RatingFreqLimits { min_hz: self.rating_min_hz, max_hz: self.rating_max_hz }.sanitized()
+    }
+
+    pub fn plan_settings(&self) -> PlanSettings {
+        PlanSettings { level_dbfs: self.level_dbfs, sweep: self.sweep_limits().to_sweep_spec(), ..Default::default() }
+    }
+
     /// Room temperature, °C, if a sensible one was typed. Supports math expressions (e.g.
     /// `"20 + 2"`, `"(72 - 32) * 5 / 9"`) and explicit Fahrenheit (`"72 F"`, `"72°F"`).
     pub fn temperature_c(&self) -> Option<f64> {
@@ -271,6 +309,12 @@ impl Settings {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
+    }
+
+    pub fn load_from(path: &std::path::Path) -> Result<Self, String> {
+        let raw =
+            std::fs::read_to_string(path).map_err(|e| format!("could not read settings {}: {e}", path.display()))?;
+        serde_json::from_str(&raw).map_err(|e| format!("invalid settings {}: {e}", path.display()))
     }
 
     pub fn save(&self) {
@@ -303,10 +347,33 @@ fn save_queue() -> &'static (std::sync::Mutex<PendingSave>, std::sync::Condvar) 
     })
 }
 
-fn ensure_saver_thread() {
-    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    STARTED.get_or_init(|| {
-        let _ = std::thread::Builder::new().name("settings-save".into()).spawn(|| {
+fn write_atomic(path: &std::path::Path, json: &str) {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(".tmp");
+    let tmp = PathBuf::from(tmp_os);
+    if std::fs::write(&tmp, json).is_ok() {
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::write(path, json);
+            let _ = std::fs::remove_file(&tmp);
+        }
+    } else {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn saver_running() -> &'static std::sync::atomic::AtomicBool {
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    &RUNNING
+}
+
+fn ensure_saver_thread() -> bool {
+    static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STARTED.get_or_init(|| {
+        let res = std::thread::Builder::new().name("settings-save".into()).spawn(|| {
+            saver_running().store(true, std::sync::atomic::Ordering::Release);
             let (lock, cv) = save_queue();
             loop {
                 let job = {
@@ -329,21 +396,22 @@ fn ensure_saver_thread() {
                     }
                 };
                 if let Some((path, json)) = job {
-                    if let Some(dir) = path.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let _ = std::fs::write(path, json);
+                    write_atomic(&path, &json);
                 }
                 let mut st = lock.lock().unwrap();
                 st.writing = false;
                 cv.notify_all();
             }
         });
-    });
+        res.is_ok()
+    })
 }
 
 fn enqueue_save(path: PathBuf, json: String) {
-    ensure_saver_thread();
+    if !ensure_saver_thread() {
+        write_atomic(&path, &json);
+        return;
+    }
     let (lock, cv) = save_queue();
     let mut st = lock.lock().unwrap();
     st.latest = Some((path, json));
@@ -356,6 +424,13 @@ pub fn flush_saves() {
     let (lock, cv) = save_queue();
     let mut st = lock.lock().unwrap();
     if st.latest.is_none() && !st.writing {
+        return;
+    }
+    if !saver_running().load(std::sync::atomic::Ordering::Acquire) {
+        if let Some((path, json)) = st.latest.take() {
+            drop(st);
+            write_atomic(&path, &json);
+        }
         return;
     }
     st.flush = true;
@@ -481,5 +556,38 @@ mod tests {
         s.set_crossover_auto(true);
         assert!(s.crossover_auto);
         assert_eq!(s.crossover_hz(), Some(80.0));
+    }
+
+    #[test]
+    fn round_trips_and_defaults_frequency_limits() {
+        // Legacy settings JSON without frequency limit fields defaults cleanly.
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.sweep_limits().is_default());
+        assert!(legacy.rating_limits().is_auto());
+        let ps = legacy.plan_settings();
+        assert_eq!(ps.sweep.f_start, 10.0);
+        assert_eq!(ps.sweep.f_end, 20_000.0);
+
+        let custom = Settings {
+            sweep_min_hz: 45.0,
+            sweep_max_hz: 16_000.0,
+            rating_min_hz: Some(50.0),
+            rating_max_hz: Some(10_000.0),
+            ..Default::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert_eq!(back.sweep_limits(), SweepFreqLimits::new(45.0, 16_000.0));
+        assert_eq!(back.rating_limits(), RatingFreqLimits::new(Some(50.0), Some(10_000.0)));
+        let ps2 = back.plan_settings();
+        assert_eq!(ps2.sweep.f_start, 45.0);
+        assert_eq!(ps2.sweep.f_end, 16_000.0);
+
+        // Corrupted JSON (inverted/negative values) sanitizes safely.
+        let bad: Settings = serde_json::from_str(
+            r#"{"sweep_min_hz": 5000.0, "sweep_max_hz": 100.0, "rating_min_hz": 2000.0, "rating_max_hz": 50.0}"#,
+        )
+        .unwrap();
+        assert!(bad.sweep_limits().validate().is_ok());
+        assert!(bad.rating_limits().validate().is_ok());
     }
 }

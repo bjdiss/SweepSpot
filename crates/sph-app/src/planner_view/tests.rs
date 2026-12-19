@@ -435,16 +435,17 @@ fn undo_redo_stack_cap_and_branching() {
 fn parse_dims_keeps_untouched_fields_exact_and_layout_files_round_trip() {
     let cur = RoomDims::new(4.4987, 6.0, 2.6);
     let _units = test_units::metric();
-    assert_eq!(parse_room_dims("4.50", " 6.5 m ", "2,6", cur), Some(RoomDims::new(4.4987, 6.5, 2.6)));
+    assert_eq!(parse_room_dims("450", " 6.5 m ", "260", cur), Some(RoomDims::new(4.4987, 6.5, 2.6)));
+    assert_eq!(parse_room_dims("2.3m", "600", "2.6m", cur), Some(RoomDims::new(2.3, 6.0, 2.6)));
     // Ceiling toggle + sloped/gable edits keep room valid and normalize.
-    let sloped = apply_ceiling_edit(cur, 1, SlopeWall::Back.index() as i32, "3.4").unwrap();
+    let sloped = apply_ceiling_edit(cur, 1, SlopeWall::Back.index() as i32, "340").unwrap();
     assert!(!sloped.is_flat() && room_summary(sloped).contains("sloped"));
-    let gable = apply_ceiling_edit(sloped, 2, RidgeAxis::FrontToBack.index() as i32, "3.6").unwrap();
+    let gable = apply_ceiling_edit(sloped, 2, RidgeAxis::FrontToBack.index() as i32, "3.6m").unwrap();
     assert!(matches!(gable.ceiling, Ceiling::Gable { .. }) && room_summary(gable).contains("gable"));
     let flat = apply_ceiling_edit(gable, 0, 0, "").unwrap();
     assert!(flat.is_flat());
-    assert_eq!(parse_room_dims("0.5", "6.0", "2.6", cur), None);
-    assert_eq!(parse_room_dims("abc", "6.0", "2.6", cur), None);
+    assert_eq!(parse_room_dims("50", "600", "260", cur), None);
+    assert_eq!(parse_room_dims("abc", "600", "260", cur), None);
 
     // A layout survives export → import, pins and cabinet sizes included.
     let mut l = sample_layout();
@@ -467,6 +468,8 @@ fn saved_planner_json_round_trip() {
         map_mode: 2,
         map_freq: 63.5,
         mirror_lock: false,
+        lr_distance_lock: true,
+        head_distance_lock: true,
         show_reflections: true,
         show_ceiling: true,
         area_index: 2,
@@ -618,11 +621,13 @@ fn verdict_scores_and_selection_card() {
     let a = analyze(&l);
     l.area = 0;
     let rows_single = build_scores(&l, &a);
-    assert_eq!(rows_single.len(), 3);
+    assert_eq!(rows_single.len(), 4);
+    assert_eq!(rows_single[3].label.as_str(), "Early reflections");
     l.area = 1;
     let rows_multi = build_scores(&l, &a);
-    assert_eq!(rows_multi.len(), 4);
+    assert_eq!(rows_multi.len(), 5);
     assert_eq!(rows_multi[1].label.as_str(), "Seat-to-seat");
+    assert_eq!(rows_multi[4].label.as_str(), "Early reflections");
 
     let _units = test_units::metric();
     let card = build_selection_card(&l, &a, Some(0));
@@ -652,6 +657,8 @@ fn atomic_save_to_disk_round_trip() {
         map_mode: 1,
         map_freq: 52.0,
         mirror_lock: true,
+        lr_distance_lock: false,
+        head_distance_lock: true,
         show_reflections: false,
         show_ceiling: false,
         area_index: 1,
@@ -745,7 +752,7 @@ fn l_u_shapes_and_attic_ui_helpers_and_persistence() {
     let base = RoomDims::new(5.0, 6.0, 2.6);
 
     // Switch Rect -> L-Shape -> U-Shape -> Rect while keeping ceiling intact.
-    let attic = apply_ceiling_edit(base, 3, 0, "2.8").unwrap();
+    let attic = apply_ceiling_edit(base, 3, 0, "280").unwrap();
     assert!(matches!(attic.ceiling, Ceiling::DoubleGable { .. }));
     assert!(room_summary(attic).contains("attic"));
     let acontours = build_ceiling_contours(attic);
@@ -817,7 +824,10 @@ fn occluded_speaker_shows_blocked_score_detail_and_red_guide() {
 #[test]
 fn ux_expressions_disabled_furniture_locks_and_target_band() {
     let _units = test_units::metric();
-    assert!((parse_len("1.2/2", 1.0, 0.0, 4.5).unwrap() - 0.6).abs() < 1e-12);
+    assert!((parse_len("120/2", 1.0, 0.0, 4.5).unwrap() - 0.6).abs() < 1e-12);
+    assert!((parse_len("1.2m/2", 1.0, 0.0, 4.5).unwrap() - 0.6).abs() < 1e-12);
+    assert!((parse_len("2.3m", 1.0, 0.0, 4.5).unwrap() - 2.3).abs() < 1e-12);
+    assert_eq!(units::field(parse_len("2.3m", 1.0, 0.0, 4.5).unwrap()), "230");
     assert!((parse_len("90", 1.0, 0.0, 4.5).unwrap() - 0.9).abs() < 1e-12);
     assert!((parse_len("90cm", 1.0, 0.0, 4.5).unwrap() - 0.9).abs() < 1e-12);
     assert!((parse_len("36in", 1.0, 0.0, 4.5).unwrap() - 36.0 * 0.0254).abs() < 1e-9);
@@ -963,7 +973,43 @@ fn undo(c: &mut Controller) {
     c.layout = c.undo.undo(current).expect("an undo step");
 }
 
+#[test]
+fn build_scores_and_storage_respect_rating_limits() {
+    use sph_core::freq_limits::RatingFreqLimits;
+
+    let mut lay = sample_layout();
+    lay.area = 1;
+    lay.rating_limits = RatingFreqLimits::new(Some(60.0), Some(150.0));
+    let a_in = analyze(&lay);
+    let rows_in = build_scores(&lay, &a_in);
+    let bass = rows_in.iter().find(|r| r.label == "Bass at seat").unwrap();
+    assert!(bass.available);
+    assert!(bass.tip.contains("60 Hz–150 Hz"), "expected resolved band in tip: {}", bass.tip);
+
+    // Excluding bass & boundary (300 Hz+) marks them unavailable while keeping Stereo image active.
+    lay.rating_limits = RatingFreqLimits::new(Some(300.0), None);
+    let a_out = analyze(&lay);
+    let rows_out = build_scores(&lay, &a_out);
+    for name in ["Bass at seat", "Seat-to-seat", "Wall & floor bounce"] {
+        let row = rows_out.iter().find(|r| r.label == name).unwrap();
+        assert!(!row.available, "{name} should be unavailable at 300 Hz+");
+        assert_eq!(row.detail.as_str(), "Outside rating range", "{name} detail mismatch");
+    }
+    let img = rows_out.iter().find(|r| r.label == "Stereo image").unwrap();
+    assert!(img.available);
+
+    // SavedPlanner::sanitize clamps invalid/inverted rating limits safely.
+    let mut saved = SavedPlanner { layout: lay, ..SavedPlanner::default() };
+    saved.layout.rating_limits = RatingFreqLimits { min_hz: Some(500.0), max_hz: Some(100.0) };
+    saved.sanitize();
+    assert!(saved.layout.rating_limits.validate().is_ok());
+}
+
 /// A controller with no window, for testing the non-UI state transitions.
+pub(super) fn test_controller_pub(layout: Layout) -> Controller {
+    test_controller(layout)
+}
+
 fn test_controller(layout: Layout) -> Controller {
     let analysis = analyze(&layout);
     Controller {
@@ -976,6 +1022,8 @@ fn test_controller(layout: Layout) -> Controller {
         map_freq: 50.0,
         wave_playing: false,
         mirror_lock: false,
+        lr_distance_lock: false,
+        head_distance_lock: false,
         show_reflections: false,
         show_ceiling: false,
         show_intro: false,
@@ -996,7 +1044,7 @@ fn test_controller(layout: Layout) -> Controller {
         dragging: None,
         drag_start_layout: None,
         sub_drag_start_layout: None,
-        toe_drag_start_layout: None,
+        orient_drag_start_layout: None,
         resize_start_layout: None,
         undo: UndoStack::new(MAX_UNDO),
         heatmap_gen: 0,
@@ -1004,6 +1052,7 @@ fn test_controller(layout: Layout) -> Controller {
         heatmap_cancel: Arc::new(AtomicBool::new(false)),
         heatmap_pending: None,
         heatmap_asked: None,
+        heatmap_for: None,
         cached_heatmap: None,
         cached_ramp: None,
         cached_wave: None,
@@ -1019,6 +1068,7 @@ fn test_controller(layout: Layout) -> Controller {
         opt_cancel: Arc::new(AtomicBool::new(false)),
         modes_pending: false,
         modes_running: false,
+        sim_dirty_while_hidden: false,
         move_anim: None,
         move_timer: Timer::default(),
         wave_start: Instant::now(),
@@ -1140,7 +1190,7 @@ fn a_moved_wall_panel_keeps_the_height_and_the_air_gap_that_were_set() {
     let o = c.layout.objects[0];
     let (mx, my, ..) = main_frame(room);
     let (x, y) = (units::field(o.x - mx), units::field(o.y - my));
-    assert!(selection_actions::apply_position_for_item(&mut c, panel, &x, &y, "0.8", &units::field(o.d)));
+    assert!(selection_actions::apply_position_for_item(&mut c, panel, &x, &y, "80", &units::field(o.d)));
     let stored = c.layout.objects[0].bottom.unwrap();
     assert!((stored - z(&c).0).abs() < 1e-9 && stored < 1.05, "{stored}");
 }
@@ -1160,34 +1210,34 @@ fn a_wall_panel_can_be_hung_at_any_height() {
         build_selected_cards(&c.layout, &c.analysis, &SelectionState::default(), true, false, &HashMap::new())
     };
     let shown = cards(&c);
-    assert_eq!(shown[panel].panel_bottom_text.as_str(), "0.50");
+    assert_eq!(shown[panel].panel_bottom_text.as_str(), "50");
     assert_eq!(shown[panel].panel_top_text.as_str(), format!("Top at {}", units::len(1.70)));
     assert!(shown[bed].panel_bottom_text.is_empty() && shown[bed].panel_top_text.is_empty());
 
     // Typing what the field shows, or something that is not a length, changes nothing.
-    assert!(!selection_actions::apply_panel_bottom_for_item(&mut c, panel, "0.50"));
+    assert!(!selection_actions::apply_panel_bottom_for_item(&mut c, panel, "50"));
     assert!(!selection_actions::apply_panel_bottom_for_item(&mut c, panel, "high"));
     assert_eq!(c.layout.objects[0].bottom, None);
     // Only a wall panel has a bottom edge to set.
-    assert!(!selection_actions::apply_panel_bottom_for_item(&mut c, bed, "0.30"));
+    assert!(!selection_actions::apply_panel_bottom_for_item(&mut c, bed, "30"));
     assert!(!selection_actions::apply_panel_centre_on_ear(&mut c, bed));
     assert_eq!(c.layout.objects[1].bottom, None);
 
     // A length with a unit, or a sum.
     assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "90cm"));
     assert!(near(z(&c), (0.90, 2.10)), "{:?}", z(&c));
-    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "0.2+0.1"));
+    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "20+10"));
     assert!(near(z(&c), (0.30, 1.50)), "{:?}", z(&c));
     let shown = cards(&c);
-    assert_eq!(shown[panel].panel_bottom_text.as_str(), "0.30");
+    assert_eq!(shown[panel].panel_bottom_text.as_str(), "30");
     assert_eq!(shown[panel].panel_top_text.as_str(), format!("Top at {}", units::len(1.50)));
     // Too high: its top stops 2 cm under the 2.6 m ceiling. Below the floor: on the floor.
-    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "2.4"));
+    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "240"));
     assert!(near(z(&c), (1.38, 2.58)), "{:?}", z(&c));
-    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "-0.5"));
+    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "-50"));
     assert!(near(z(&c), (0.0, 1.20)), "{:?}", z(&c));
     // A length beyond the ceiling itself is still brought back under it, however it is written.
-    for (high, low) in [("3", "-3"), ("5m", "-5m"), ("280", "-2.7"), ("12ft", "-12ft")] {
+    for (high, low) in [("300", "-300"), ("5m", "-5m"), ("280", "-270"), ("12ft", "-12ft")] {
         assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, high), "{high}");
         assert!(near(z(&c), (1.38, 2.58)), "{high}: {:?}", z(&c));
         assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, low), "{low}");
@@ -1198,16 +1248,16 @@ fn a_wall_panel_can_be_hung_at_any_height() {
     assert!(near(z(&c), (0.508, 1.708)), "{:?}", z(&c));
 
     // A new panel height keeps the bottom edge where it was set...
-    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "1.2"));
-    assert!(selection_actions::apply_height_for_item(&mut c, panel, "0.6"));
+    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "120"));
+    assert!(selection_actions::apply_height_for_item(&mut c, panel, "60"));
     assert!(near(z(&c), (1.20, 1.80)), "{:?}", z(&c));
     // ...unless the taller panel would then reach the ceiling.
-    assert!(selection_actions::apply_height_for_item(&mut c, panel, "1.5"));
+    assert!(selection_actions::apply_height_for_item(&mut c, panel, "150"));
     assert!((c.layout.objects[0].bottom.unwrap() - 1.08).abs() < 1e-9);
     assert!(near(z(&c), (1.08, 2.58)), "{:?}", z(&c));
     // A panel hung at the usual height stays centred there.
     c.layout.objects[0].bottom = None;
-    assert!(selection_actions::apply_height_for_item(&mut c, panel, "0.6"));
+    assert!(selection_actions::apply_height_for_item(&mut c, panel, "60"));
     assert_eq!(c.layout.objects[0].bottom, None);
     assert!(near(z(&c), (0.80, 1.40)), "{:?}", z(&c));
 
@@ -1230,21 +1280,21 @@ fn a_wall_panel_can_be_hung_at_any_height() {
     assert_eq!(c.layout.objects[0].bottom, None);
     // A panel too tall to centre there stands on the floor.
     c.layout.seat.z = 1.25;
-    assert!(selection_actions::apply_height_for_item(&mut c, panel, "2.55"));
-    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "0.03"));
+    assert!(selection_actions::apply_height_for_item(&mut c, panel, "255"));
+    assert!(selection_actions::apply_panel_bottom_for_item(&mut c, panel, "3"));
     assert!(selection_actions::apply_panel_centre_on_ear(&mut c, panel));
     assert!(near(z(&c), (0.0, 2.55)), "{:?}", z(&c));
     // A panel is at most as tall as the space under the ceiling, so the three numbers on its
     // card always add up: a height that would reach the ceiling is not taken.
-    assert!(!selection_actions::apply_height_for_item(&mut c, panel, "2.6"));
-    assert!(selection_actions::apply_height_for_item(&mut c, panel, "2.58"));
+    assert!(!selection_actions::apply_height_for_item(&mut c, panel, "260"));
+    assert!(selection_actions::apply_height_for_item(&mut c, panel, "258"));
     let shown = cards(&c);
-    assert_eq!(shown[panel].height_text.as_str(), "2.58");
-    assert_eq!(shown[panel].panel_bottom_text.as_str(), "0.00");
+    assert_eq!(shown[panel].height_text.as_str(), "258");
+    assert_eq!(shown[panel].panel_bottom_text.as_str(), "0");
     assert_eq!(shown[panel].panel_top_text.as_str(), format!("Top at {}", units::len(2.58)));
     // A panel saved taller than that shows the height it has under the ceiling.
     c.layout.objects[0].h = 2.6;
-    assert_eq!(cards(&c)[panel].height_text.as_str(), "2.58");
+    assert_eq!(cards(&c)[panel].height_text.as_str(), "258");
     // Every edit leaves the layout as clamping it would.
     let mut clamped = c.layout.clone();
     clamped.clamp_into_room();
@@ -1262,715 +1312,138 @@ fn treated_layout() -> Layout {
     lay
 }
 
+#[path = "panel_type_and_gap_tests.rs"]
+mod panel_type_and_gap_tests;
+
+#[path = "preset_and_confirm_tests.rs"]
+mod preset_and_confirm_tests;
+
 #[test]
-fn files_saved_without_panel_types_load_and_save_unchanged() {
-    // What a version without panel types wrote: no panel-type text anywhere in it.
-    let saved = SavedPlanner { layout: treated_layout(), ..SavedPlanner::default() };
-    let old_json = serde_json::to_string_pretty(&saved).unwrap();
-    assert!(!old_json.contains("panel_type"), "{old_json}");
-    let mut back: SavedPlanner = serde_json::from_str(&old_json).unwrap();
-    back.sanitize();
-    assert!(back.layout.panel_types.is_empty());
-    assert!(back.layout.objects.iter().all(|o| o.panel_type.is_none()));
-    // Once read, it is written back and read again without a change.
-    let json = serde_json::to_string_pretty(&back).unwrap();
-    assert!(!json.contains("panel_type"));
-    let mut again: SavedPlanner = serde_json::from_str(&json).unwrap();
-    again.sanitize();
-    assert_eq!(again, back);
-    assert_eq!(serde_json::to_string_pretty(&again).unwrap(), json);
-    // The same for an exported room file.
-    let file = serde_json::to_string_pretty(&LayoutFile::new(back.layout.clone())).unwrap();
-    assert!(!file.contains("panel_type"));
-    assert_eq!(LayoutFile::parse(&file).unwrap(), back.layout);
+fn apply_tilt_mirrors_and_clamps_on_bookshelf_to_tower_switch() {
+    use sph_core::planner::{BOOKSHELF_TILT_MAX_DEG, TOWER_TILT_MAX_DEG, TOWER_TILT_MIN_DEG};
+    let mut c = test_controller(sample_layout());
+    c.mirror_lock = true;
+
+    // Bookshelf mirror lock sets both L and R to +18°.
+    assert!(toe_controls::apply_tilt_for_item(&mut c, 1, Some(18.0)));
+    assert_eq!(c.layout.speakers[0].tilt_deg, Some(18.0));
+    assert_eq!(c.layout.speakers[1].tilt_deg, Some(18.0));
+
+    // Switching L to Tower mirrors R to Tower and clamps both to +10°.
+    assert!(selection_actions::apply_kind_for_item(&mut c, 1, true));
+    assert_eq!(c.layout.speakers[0].tilt_deg, Some(TOWER_TILT_MAX_DEG));
+    assert_eq!(c.layout.speakers[1].tilt_deg, Some(TOWER_TILT_MAX_DEG));
+
+    // Mixed pair (mirror off to switch only R back to bookshelf, then mirror on): each clamps to its own limit.
+    c.mirror_lock = false;
+    assert!(selection_actions::apply_kind_for_item(&mut c, 2, false));
+    c.mirror_lock = true;
+    assert!(toe_controls::apply_tilt_for_item(&mut c, 2, Some(-20.0)));
+    assert_eq!(c.layout.speakers[1].tilt_deg, Some(-BOOKSHELF_TILT_MAX_DEG));
+    assert_eq!(c.layout.speakers[0].tilt_deg, Some(TOWER_TILT_MIN_DEG));
+
+    // Subwoofers reject tilt edits.
+    assert!(!toe_controls::apply_tilt_for_item(&mut c, 3, Some(5.0)));
 }
 
 #[test]
-fn panel_types_and_their_use_are_saved_with_the_layout() {
-    let mut lay = treated_layout();
-    let id = lay.add_panel_type("Hard board");
-    assert!(lay.set_panel_type_point(id, 3, Some(0.57)) && lay.set_panel_type_point(id, 13, Some(1.09)));
-    assert!(lay.set_object_panel_type(0, Some(id)));
-    // planner.json and the exported room file both carry the types and which piece has one.
-    let saved = SavedPlanner { layout: lay.clone(), ..SavedPlanner::default() };
-    let mut back: SavedPlanner = serde_json::from_str(&serde_json::to_string_pretty(&saved).unwrap()).unwrap();
-    back.sanitize();
-    assert_eq!(back.layout.panel_types, lay.panel_types);
-    assert_eq!(back.layout.objects[0].panel_type, Some(id));
-    let file = serde_json::to_string_pretty(&LayoutFile::new(lay.clone())).unwrap();
-    let loaded = LayoutFile::parse(&file).unwrap();
-    assert_eq!(loaded.panel_types, lay.panel_types);
-    assert_eq!(loaded.objects[0].panel_type, Some(id));
-    // A file whose piece names a type that is not in it loads with the built-in values.
-    let mut dangling = lay.clone();
-    dangling.panel_types.clear();
-    let file = serde_json::to_string(&LayoutFile::new(dangling)).unwrap();
-    assert_eq!(LayoutFile::parse(&file).unwrap().objects[0].panel_type, None);
-}
+fn metric_ui_uses_whole_cm_everywhere_and_accepts_explicit_meters() {
+    units::set_imperial(false);
+    assert_eq!(units::field_unit(), "cm");
 
-#[test]
-fn a_treatment_card_offers_the_panel_types_and_shows_the_one_in_use() {
-    let _units = test_units::metric();
-    let mut c = test_controller(treated_layout());
-    let (panel, soffit, desk) = (object_item(&c.layout, 0), object_item(&c.layout, 1), object_item(&c.layout, 2));
-    let cards =
-        |c: &Controller| build_selected_cards(&c.layout, &c.analysis, &c.selection, true, true, &HashMap::new());
-    let detail = |c: &Controller| build_selection_card(&c.layout, &c.analysis, Some(panel)).detail;
-    let shown = cards(&c);
-    assert!(shown[panel].is_treatment && shown[soffit].is_treatment && !shown[desk].is_treatment);
-    assert_eq!(shown[panel].panel_type_index, 0);
-    let built_in = detail(&c);
-    assert!(built_in.contains("Broadband wall absorber"), "{built_in}");
+    // Room summary, ceiling contours, and object sizes are whole cm with no `.0` or ` m`.
+    let flat = RoomDims::new(4.5, 6.0, 2.6);
+    assert_eq!(room_summary(flat), "450 cm × 600 cm × 260 cm");
 
-    // Two types; the second goes on the panel, and only on the panel.
-    assert!(panel_types::add_panel_type(&mut c) && panel_types::add_panel_type(&mut c));
-    let ids: Vec<u32> = c.layout.panel_types.iter().map(|t| t.id).collect();
-    assert_eq!(c.panel_type_edit, Some(ids[1]));
-    assert!(c.layout.rename_panel_type(ids[1], "Hard board"));
-    let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
-    let choices: Vec<&str> = patch.choices.iter().map(|s| s.as_str()).collect();
-    assert_eq!(choices, ["Built-in", "Panel type", "Hard board"]);
-    assert!(panel_types::apply_panel_type_for_item(&mut c, panel, 2));
-    assert!(!panel_types::apply_panel_type_for_item(&mut c, desk, 2), "furniture has no panel type");
-    assert!(!panel_types::apply_panel_type_for_item(&mut c, panel, 3), "no such entry");
-    assert!(!panel_types::apply_panel_type_for_item(&mut c, 0, 1), "the seat has no panel type");
-    assert_eq!(c.layout.objects[0].panel_type, Some(ids[1]));
-    let shown = cards(&c);
-    assert_eq!((shown[panel].panel_type_index, shown[soffit].panel_type_index), (2, 0));
-    // The plan keeps the piece's own name; the card's text names the type.
-    assert_eq!(shown[panel].title.as_str(), "10 cm panel");
-    assert!(detail(&c).contains("Panel type: Hard board"), "{}", detail(&c));
-
-    // Values typed for the type: 125 Hz octave = (0.57 + 0.64 + 0.84) / 3, shown as typed.
-    for (i, text) in [(3, "0.57"), (4, "0,64"), (5, " 0.84 "), (10, "0.5"), (13, "1.09")] {
-        assert!(panel_types::enter_panel_type_point(&mut c, ids[1], i, text), "{text}");
+    let sloped = RoomDims::slanted(4.5, 6.0, 1.4, 3.4, SlopeWall::Back);
+    let contours = build_ceiling_contours(sloped);
+    assert!(!contours.is_empty());
+    for c in &contours {
+        let lbl = c.label.as_str();
+        if !lbl.is_empty() {
+            assert!(lbl.contains("cm"), "expected cm contour label, got {lbl:?}");
+            assert!(!lbl.contains('.'), "contour label must not contain decimal point: {lbl:?}");
+            assert!(!lbl.contains(" m"), "contour label must not use metres: {lbl:?}");
+        }
     }
-    assert!(detail(&c).contains("0.68 @ 125 Hz · 1.09 @ 1 kHz"), "{}", detail(&c));
-    let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
-    assert_eq!((patch.edit_index, patch.edit_id, patch.edit_name.as_str()), (1, ids[1] as i32, "Hard board"));
-    assert_eq!(patch.points.len(), 21);
-    let point = |i: usize| (patch.points[i].label.as_str(), patch.points[i].value.as_str(), patch.points[i].required);
-    assert_eq!(point(0), ("50 Hz", "", false));
-    assert_eq!(point(4), ("125 Hz", "0.64", true));
-    assert_eq!(point(10), ("500 Hz", "0.50", true));
-    assert_eq!(point(13), ("1 kHz", "1.09", true));
-    assert_eq!(point(14), ("1.25 kHz", "", false));
-    assert!(patch.summary.contains("125 Hz 0.68") && patch.summary.contains("1 kHz 0.99"), "{}", patch.summary);
-    assert_eq!(patch.rows[1].note.as_str(), "Used by 1 piece");
-    assert_eq!(patch.rows[0].note.as_str(), "Not used");
-    // The absorption line of the card follows the type (0.5 at 500 Hz, not the built-in 0.99).
-    assert_ne!(detail(&c).lines().last(), built_in.lines().last());
 
-    // Refused, with nothing changed: not a number, out of range, a required field left blank.
-    let before = c.layout.clone();
-    for (i, text) in [(4, "abc"), (4, "1.6"), (4, "-0.1"), (4, ""), (21, "0.5")] {
-        assert!(!panel_types::enter_panel_type_point(&mut c, ids[1], i, text), "{i} {text:?}");
+    for kind in ObjectKind::ALL {
+        let sz = object_size_text(kind);
+        assert!(sz.contains("cm"), "object_size_text({kind:?}) = {sz:?}");
+        assert!(!sz.contains('.'), "object_size_text({kind:?}) must not contain decimal point: {sz:?}");
+        assert!(!sz.contains(" m"), "object_size_text({kind:?}) must not use metres: {sz:?}");
     }
-    assert!(!panel_types::enter_panel_type_point(&mut c, 99, 4, "0.5"), "no such type");
-    assert!(!c.layout.rename_panel_type(ids[1], "Panel type") && !c.layout.rename_panel_type(ids[1], " "));
-    assert_eq!(c.layout, before);
-    // A field that is not required can be cleared again.
-    assert!(panel_types::enter_panel_type_point(&mut c, ids[1], 3, ""));
-    assert_eq!(c.layout.panel_type(ids[1]).unwrap().alpha[3], None);
 
-    // Typing a size or choosing a thickness leaves the type on the piece and its values alone.
-    let typed = c.layout.panel_types.clone();
-    assert!(item_ops::apply_panel_thickness(&mut c, panel, 2));
-    assert!(selection_actions::apply_position_for_item(&mut c, panel, "0", "2.5", "0.05", "0.9"));
-    assert_eq!(c.layout.objects[0].kind, ObjectKind::Panel5);
-    assert_eq!((c.layout.objects[0].panel_type, &c.layout.panel_types), (Some(ids[1]), &typed));
+    // Typing `2.3m` into room dims and item position fields converts to 2.30 m and formats as "230".
+    let resized = parse_room_dims("2.3m", "600", "2.6 m", flat).unwrap();
+    assert!((resized.width - 2.3).abs() < 1e-12);
+    assert_eq!(units::field(resized.width), "230");
+    assert_eq!(room_summary(resized), "230 cm × 600 cm × 260 cm");
 
-    // A copy shows in the editor; deleting the type in use puts the panel back on Built-in, and
-    // one undo step brings back the type and its use.
-    assert!(panel_types::duplicate_panel_type(&mut c, ids[1]));
-    assert_eq!(c.layout.panel_types[2].name, "Hard board copy");
-    assert_eq!(c.panel_type_edit, Some(c.layout.panel_types[2].id));
-    let prev = c.layout.clone();
-    assert!(panel_types::delete_panel_type(&mut c, ids[1]));
-    assert!(!panel_types::delete_panel_type(&mut c, ids[1]));
-    assert_eq!(c.layout.objects[0].panel_type, None);
-    assert_eq!(cards(&c)[panel].panel_type_index, 0);
-    assert_eq!(c.panel_type_edit, Some(c.layout.panel_types[1].id), "the editor moves to the next type");
-    c.push_undo_step(prev.clone());
-    let current = c.layout.clone();
-    c.layout = c.undo.undo(current).unwrap();
-    assert_eq!(c.layout, prev);
-    assert_eq!(c.layout.objects[0].panel_type, Some(ids[1]));
-    // The editor shows a type that exists, or none when there is none.
-    assert_eq!(panel_types::shown_panel_type(&c.layout, Some(99)), Some(ids[0]));
-    assert_eq!(panel_types::build_panel_types(&sample_layout(), Some(1)).edit_index, -1);
+    let mut ctrl = test_controller(sample_layout());
+    assert!(super::selection_actions::apply_position_for_item(&mut ctrl, 0, "2.3m", "350", "1.1m", ""));
+    assert!((ctrl.layout.seat.x - 2.3).abs() < 1e-12);
+    assert!((ctrl.layout.seat.y - 3.5).abs() < 1e-12);
+    assert!((ctrl.layout.seat.z - 1.1).abs() < 1e-12);
+    let seat_card = build_selection_card(&ctrl.layout, &analyze(&ctrl.layout), Some(0));
+    assert_eq!(seat_card.x, "230");
+    assert_eq!(seat_card.y, "350");
+    assert_eq!(seat_card.z, "110");
+    assert!(!seat_card.detail.contains(" m"), "{}", seat_card.detail);
+    assert!(!seat_card.detail.contains(".0"), "{}", seat_card.detail);
 }
 
 #[test]
-fn deleting_a_panel_type_moves_the_editor_to_one_that_is_left() {
-    let mut c = test_controller(treated_layout());
-    for _ in 0..3 {
-        assert!(panel_types::add_panel_type(&mut c));
-    }
-    let ids: Vec<u32> = c.layout.panel_types.iter().map(|t| t.id).collect();
-    let editor = |c: &Controller| {
-        let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
-        (patch.edit_index, patch.edit_id, patch.rows.len(), patch.points.len())
-    };
-    assert_eq!((c.panel_type_edit, editor(&c)), (Some(ids[2]), (2, ids[2] as i32, 3, 21)));
+fn bed_rotation_cycles_4_way_facing_door_height_and_double_click_toggles_work() {
+    use sph_core::planner::{Drapes, ObjectKind, RoomObject, WindowSpec};
 
-    // The last row: the editor shows the one before it, which is now the last.
-    assert!(panel_types::delete_panel_type(&mut c, ids[2]));
-    assert_eq!((c.panel_type_edit, editor(&c)), (Some(ids[1]), (1, ids[1] as i32, 2, 21)));
-    // A value or a name typed for the deleted type arrives after it has gone: nothing changes.
-    let before = c.layout.clone();
-    assert!(!panel_types::enter_panel_type_point(&mut c, ids[2], 4, "0.5"));
-    assert!(!c.layout.rename_panel_type(ids[2], "Late"));
-    assert!(!panel_types::duplicate_panel_type(&mut c, ids[2]));
-    assert_eq!((&c.layout, c.panel_type_edit), (&before, Some(ids[1])));
-
-    // The first row, shown or not: the editor shows the one that took its place.
-    c.panel_type_edit = Some(ids[0]);
-    assert!(panel_types::delete_panel_type(&mut c, ids[0]));
-    assert_eq!((c.panel_type_edit, editor(&c)), (Some(ids[1]), (0, ids[1] as i32, 1, 21)));
-
-    // The only type: the editor shows none, and the chooser has the built-in values alone.
-    assert!(panel_types::delete_panel_type(&mut c, ids[1]));
-    assert_eq!((c.panel_type_edit, editor(&c)), (None, (-1, 0, 0, 0)));
-    let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
-    assert_eq!(patch.choices.len(), 1);
-    assert!(!panel_types::delete_panel_type(&mut c, ids[1]));
-}
-
-#[test]
-fn a_wall_panel_can_stand_off_its_wall_by_an_air_gap() {
-    let _units = test_units::metric();
     let mut lay = sample_layout();
-    // A 10 cm panel on the left wall, and a bed.
-    lay.objects =
-        vec![RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.10, 0.60), RoomObject::new(ObjectKind::Bed, 3.0, 4.5)];
-    let mut c = test_controller(lay);
-    let room = c.layout.room;
-    let (panel, bed) = (object_item(&c.layout, 0), object_item(&c.layout, 1));
-    let cards = |c: &Controller| {
-        build_selected_cards(&c.layout, &c.analysis, &SelectionState::default(), true, false, &HashMap::new())
-    };
-    let gap = |c: &Controller| c.layout.objects[0].air_gap;
-    let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-9);
-    let shown = cards(&c);
-    assert_eq!(shown[panel].air_gap_text.as_str(), "0 cm");
-    assert!(shown[panel].air_gap_enabled);
-    assert_eq!(shown[panel].air_gap_note.as_str(), "Flush on the wall");
-    assert!(shown[bed].air_gap_text.is_empty() && !shown[bed].air_gap_enabled && shown[bed].air_gap_note.is_empty());
-    let flush_detail = shown[panel].detail.to_string();
-    assert!(flush_detail.contains("Flush against wall") && !flush_detail.contains("Air gap"), "{flush_detail}");
+    lay.objects.clear();
+    let bed = RoomObject::sized(ObjectKind::Bed, 1.0, 1.0, 1.6, 2.0);
+    let door = RoomObject::sized(ObjectKind::Door, 0.0, 0.0, 0.9, 0.9);
+    let mut win_bare = RoomObject::sized(ObjectKind::Window, 1.5, 0.0, 1.2, 0.1);
+    win_bare.window = WindowSpec { drapes: Drapes::None, drapes_closed: false, ..WindowSpec::DEFAULT };
+    let mut win_draped = RoomObject::sized(ObjectKind::Window, 3.0, 0.0, 1.2, 0.1);
+    win_draped.window = WindowSpec { drapes: Drapes::Heavy, drapes_closed: false, ..WindowSpec::DEFAULT };
+    let tv_console = lay.new_object(ObjectKind::TvConsole);
+    lay.objects.extend([bed, door, win_bare, win_draped, tv_console]);
+    let tv = lay.new_object(ObjectKind::Tv);
+    lay.objects.push(tv);
 
-    // Typing what the field shows, or something that is not a length, changes nothing.
-    assert!(!selection_actions::apply_air_gap_for_item(&mut c, panel, "0 cm"));
-    assert!(!selection_actions::apply_air_gap_for_item(&mut c, panel, "0.00"));
-    assert!(!selection_actions::apply_air_gap_for_item(&mut c, panel, "wide"));
-    // Only a wall panel has an air gap to set.
-    assert!(!selection_actions::apply_air_gap_for_item(&mut c, bed, "0.10"));
-    assert_eq!((gap(&c), c.layout.objects[1].air_gap), (None, None));
+    let mut ctrl = test_controller(lay);
+    let base = 1 + ctrl.layout.speakers.len();
+    let (bed_i, door_i, bare_i, draped_i, tv_i) = (base, base + 1, base + 2, base + 3, base + 5);
 
-    // A length with a unit, a sum, metres, and a bare number of centimetres.
-    let before = c.layout.clone();
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "10cm"));
-    assert!(near(gap(&c), 0.10), "{:?}", gap(&c));
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "10+5"));
-    assert!(near(gap(&c), 0.15), "{:?}", gap(&c));
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "0.2 m"));
-    assert!(near(gap(&c), 0.20), "{:?}", gap(&c));
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "5"));
-    assert!(near(gap(&c), 0.05), "{:?}", gap(&c));
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "4in"));
-    assert!(near(gap(&c), 0.1016), "{:?}", gap(&c));
-    // Too large: the largest there is. Negative or zero: none, which is not stored as 0.
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "2 m"));
-    assert!(near(gap(&c), sph_core::planner::AIR_GAP_MAX_M), "{:?}", gap(&c));
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "-0.5"));
-    assert_eq!(gap(&c), None);
-    assert_eq!(c.layout, before);
-    // Just above the largest, with or without a unit, is the largest too.
-    for over in ["31", "35 cm", "0.5 m"] {
-        assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, over), "{over}");
-        assert!(near(gap(&c), sph_core::planner::AIR_GAP_MAX_M), "{over}: {:?}", gap(&c));
-        assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "0"));
+    // Bed rotates through all 4 facings 0 -> 1 -> 2 -> 3 -> 0 while swapping w/d.
+    for expected in [1u8, 2, 3, 0] {
+        assert!(super::selection_actions::apply_rotate_for_item(&mut ctrl, bed_i));
+        assert_eq!(ctrl.layout.objects[0].facing_steps(), expected);
     }
-    assert_eq!(c.layout, before);
-    // A number alone is centimetres, or inches in imperial, however small it is.
-    let read = |text: &str, imperial: bool| units::parse_small_in(text, 0.0, imperial).unwrap();
-    for (text, imperial, m) in [
-        ("0.3", false, 0.003),
-        ("0.5", false, 0.005),
-        ("1", false, 0.01),
-        ("5", false, 0.05),
-        ("30", false, 0.30),
-        ("31", false, 0.31),
-        ("25 mm", false, 0.025),
-        ("0.125", true, 0.003175),
-        ("1/8 in", true, 0.003175),
-        ("0.5", true, 0.0127),
-        ("1", true, 0.0254),
-        ("6", true, 0.1524),
-        ("10 cm", true, 0.10),
-    ] {
-        assert!((read(text, imperial) - m).abs() < 1e-9, "{text} {imperial}: {}", read(text, imperial));
-    }
-    assert!(units::parse_small_in("wide", 0.0, true).is_none());
+    assert!((ctrl.layout.objects[0].w - 1.6).abs() < 1e-9);
+    assert!((ctrl.layout.objects[0].d - 2.0).abs() < 1e-9);
 
-    // The footprint stays on the wall; the card and the plan show the panel 10 cm off it.
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "10"));
-    assert!(near(gap(&c), 0.10), "{:?}", gap(&c));
-    assert_eq!((c.layout.objects[0].x, c.layout.objects[0].w), (0.0, 0.10));
-    let shown = cards(&c);
-    assert_eq!(shown[panel].air_gap_text.as_str(), "10 cm");
-    assert_eq!(shown[panel].air_gap_note.as_str(), format!("Front face {} from the wall", units::short(0.20)));
-    let item = build_items(&c.layout, None)[panel].clone();
-    assert!((item.x - 0.05).abs() < 1e-6 && (item.gap_x - 0.10).abs() < 1e-6 && item.gap_y == 0.0);
-    assert!(build_items(&c.layout, None)[bed].gap_x == 0.0);
-    // Its text names the gap, and its 125 Hz figure is the one the gap gives it.
-    let detail = shown[panel].detail.to_string();
-    let mounted = |o: &RoomObject, types: &[sph_core::panel_type::PanelType]| {
-        sph_core::mounting::material_gap(o, types, sph_core::mounting::mounting(room, o).gap).unwrap().alpha[0]
-    };
-    let with_gap = mounted(&c.layout.objects[0], &[]);
-    let flush = sph_core::acoustics::object_material(ObjectKind::Panel10).unwrap().alpha[0];
-    assert!(with_gap > flush + 0.05, "{with_gap} {flush}");
-    assert!(detail.contains(&format!("Air gap of {} behind it", units::short(0.10))), "{detail}");
-    assert!(detail.contains("about 33% lower in frequency"), "{detail}");
-    assert!(detail.contains("On the wall") && !detail.contains("Flush against wall"), "{detail}");
-    assert!(detail.contains(&format!("{with_gap:.2} @ 125 Hz")), "{detail}");
-    assert!(flush_detail.contains(&format!("{flush:.2} @ 125 Hz")), "{flush_detail}");
-    // A panel with a panel type: the same, on top of the type's values.
-    let id = c.layout.add_panel_type("Hard board");
-    for point in 0..sph_core::panel_type::PANEL_TYPE_HZ.len() {
-        assert!(c.layout.set_panel_type_point(id, point, Some(0.30 + 0.03 * point as f64)));
-    }
-    assert!(c.layout.set_object_panel_type(0, Some(id)));
-    let typed_gap = mounted(&c.layout.objects[0], &c.layout.panel_types);
-    let typed_flush = c.layout.panel_types[0].octave_alpha_typed().unwrap();
-    assert!(typed_gap > typed_flush[0] + 0.01, "{typed_gap} {typed_flush:?}");
-    let detail = cards(&c)[panel].detail.to_string();
-    assert!(detail.contains("Panel type: Hard board") && detail.contains("Air gap of"), "{detail}");
-    // With a gap the thickness is more than a place: the note says so, and only then.
-    assert!(detail.contains("only place it, and the thickness sets what the air gap does)"), "{detail}");
-    assert!(detail.contains(&format!("{typed_gap:.2} @ 125 Hz · {:.2} @ 1 kHz", typed_flush[3])), "{detail}");
-    assert!(c.layout.set_object_panel_type(0, None));
+    // Door has configurable height (default 2.0 m, editable to 2.3 m).
+    assert!((shown_height(ctrl.layout.room, &ctrl.layout.objects[1]) - 2.0).abs() < 1e-9);
+    assert!(super::selection_actions::apply_height_for_item(&mut ctrl, door_i, "230cm"));
+    assert!((ctrl.layout.objects[1].height() - 2.3).abs() < 1e-9);
+    assert!((shown_height(ctrl.layout.room, &ctrl.layout.objects[1]) - 2.3).abs() < 1e-9);
 
-    // A gap that is not a whole centimetre is written in the notes as its field writes it.
-    let ten = c.layout.clone();
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "2.5"));
-    let shown = cards(&c);
-    assert_eq!(shown[panel].air_gap_text.as_str(), "2.5 cm");
-    assert_eq!(shown[panel].air_gap_note.as_str(), "Front face 12.5 cm from the wall");
-    assert!(shown[panel].detail.contains("Air gap of 2.5 cm behind it"), "{}", shown[panel].detail);
-    assert!(c.layout.set_object_panel_type(0, Some(id)));
-    assert!(cards(&c)[panel].detail.contains("Air gap of 2.5 cm behind it"));
-    c.layout = ten;
-    assert!(!cards(&c)[panel].detail.contains("the thickness sets"));
+    // Double-click toggles: Door opens/closes, draped Window closes/opens drapes, bare Window & Bed fall back to inspector.
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, door_i), Some(true));
+    assert!(ctrl.layout.objects[1].open);
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, door_i), Some(true));
+    assert!(!ctrl.layout.objects[1].open);
 
-    // One undo step takes the gap away again.
-    let prev = c.layout.clone();
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "0"));
-    c.push_undo_step(prev.clone());
-    let current = c.layout.clone();
-    c.layout = c.undo.undo(current).unwrap();
-    assert!(near(gap(&c), 0.10));
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, bare_i), None);
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, draped_i), Some(true));
+    assert!(ctrl.layout.objects[3].window.drapes_closed);
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, draped_i), Some(true));
+    assert!(!ctrl.layout.objects[3].window.drapes_closed);
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, bed_i), None);
 
-    // Turned end-on to the wall it stands free: the gap stays set but has no effect, and the
-    // field cannot be edited.
-    assert!(selection_actions::apply_rotate_for_item(&mut c, panel));
-    assert!(near(gap(&c), 0.10));
-    assert!(sph_core::mounting::backing_wall(room, &c.layout.objects[0]).is_none());
-    let shown = cards(&c);
-    assert!(!shown[panel].air_gap_enabled);
-    assert_eq!(shown[panel].air_gap_text.as_str(), "10 cm");
-    assert_eq!(shown[panel].air_gap_note.as_str(), "Not on a wall");
-    assert!(!shown[panel].detail.contains("Air gap"), "{}", shown[panel].detail);
-    assert!(!selection_actions::apply_air_gap_for_item(&mut c, panel, "0.20"));
-    let item = build_items(&c.layout, None)[panel].clone();
-    assert!(item.gap_x == 0.0 && item.gap_y == 0.0);
-    // Turned back and against the wall, the gap is in effect again.
-    assert!(selection_actions::apply_rotate_for_item(&mut c, panel));
-    c.layout.objects[0].x = 0.0;
-    assert!(cards(&c)[panel].air_gap_enabled);
-    assert!((build_items(&c.layout, None)[panel].gap_x - 0.10).abs() < 1e-6);
-
-    // On the back wall the panel is drawn towards the front; in a room with no space for the
-    // whole gap, as far as there is.
-    c.layout.objects[0] =
-        RoomObject { air_gap: Some(0.25), ..RoomObject::sized(ObjectKind::Panel5, 1.0, 5.95, 1.20, 0.05) };
-    let item = build_items(&c.layout, None)[panel].clone();
-    assert!(item.gap_x == 0.0 && (item.gap_y + 0.25).abs() < 1e-6, "{}", item.gap_y);
-    let limit = sph_core::mounting::air_gap_limit(room, &c.layout.objects[0]);
-    assert!((limit - sph_core::planner::AIR_GAP_MAX_M).abs() < 1e-9);
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "40cm"));
-    assert!(near(gap(&c), limit));
-}
-
-/// One step of a drag of item `idx` on the plan, as the canvas does it: the pointer asks for the
-/// item to be drawn with its centre at `(x, y)`, the whole of it inside the room; returns where
-/// it is then drawn.
-fn drag_drawn_to(lay: &mut Layout, idx: usize, x: f32, y: f32) -> (f32, f32) {
-    let it = build_items(lay, None)[idx].clone();
-    let (room_w, room_l) = (lay.room.width as f32, lay.room.length as f32);
-    let x = x.clamp(it.width / 2.0, (room_w - it.width / 2.0).max(it.width / 2.0));
-    let y = y.clamp(it.depth / 2.0, (room_l - it.depth / 2.0).max(it.depth / 2.0));
-    let (px, py) = drag_place_for_drawn(lay, idx, x as f64, y as f64);
-    apply_item_move(lay, idx, px as f32 as f64, py as f32 as f64, false);
-    let it = build_items(lay, None)[idx].clone();
-    (it.x + it.gap_x, it.y + it.gap_y)
-}
-
-#[test]
-fn a_panel_with_an_air_gap_stays_under_the_pointer_while_it_is_dragged() {
-    const IN: f32 = 0.0254;
-    let run = |gap: f32, step: f32| {
-        let mut lay = sample_layout();
-        let room = lay.room;
-        let (w, l) = (room.width as f32, room.length as f32);
-        let (t, len) = (0.10_f32, 0.60_f32);
-        for wall in [Wall::Left, Wall::Right, Wall::Front, Wall::Back] {
-            // The centre of a panel standing `off` in front of the wall.
-            let centre = |off: f32, along: f32| match wall {
-                Wall::Left => (off + t / 2.0, along),
-                Wall::Right => (w - off - t / 2.0, along),
-                Wall::Front => (along, off + t / 2.0),
-                Wall::Back => (along, l - off - t / 2.0),
-            };
-            let side = matches!(wall, Wall::Left | Wall::Right);
-            let (cx, cy) = centre(0.0, 2.0);
-            let (pw, pd) = if side { (t, len) } else { (len, t) };
-            let panel = RoomObject::sized(
-                ObjectKind::Panel10,
-                (cx - pw / 2.0) as f64,
-                (cy - pd / 2.0) as f64,
-                pw as f64,
-                pd as f64,
-            );
-            lay.objects = vec![RoomObject { air_gap: Some(gap as f64), ..panel }];
-            let idx = object_item(&lay, 0);
-            let backing = |lay: &Layout| sph_core::mounting::backing_wall(room, &lay.objects[0]);
-            let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 2e-6 && (a.1 - b.1).abs() < 2e-6;
-            let dist = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
-            assert_eq!(backing(&lay), Some(wall));
-
-            // Pressed where it is drawn, the gap off the wall, and slid along the wall: it is
-            // drawn under the pointer, and stays mounted with its footprint on the wall.
-            for along in [2.0, 2.4, 1.1, 3.0] {
-                let at = drag_drawn_to(&mut lay, idx, centre(gap, along).0, centre(gap, along).1);
-                assert!(close(at, centre(gap, along)), "{wall:?} {along}: {at:?}");
-                assert_eq!(backing(&lay), Some(wall));
-                let foot = lay.objects[0].centre();
-                assert!(close((foot.0 as f32, foot.1 as f32), centre(0.0, along)), "{wall:?} {along}: {foot:?}");
-            }
-            // Pulled 5 cm further into the room it follows the pointer and stands free there.
-            let at = drag_drawn_to(&mut lay, idx, centre(gap + 0.05, 3.0).0, centre(gap + 0.05, 3.0).1);
-            assert!(close(at, centre(gap + 0.05, 3.0)), "{wall:?}: {at:?}");
-            assert_eq!(backing(&lay), None);
-            let foot = lay.objects[0].centre();
-            assert!(close((foot.0 as f32, foot.1 as f32), at), "{wall:?}: {foot:?}");
-
-            // Out into the room and back against the wall in small steps: it is drawn under the
-            // pointer all the way to where it is the gap off the wall, stays there while the
-            // pointer goes on to the wall, and never moves further than the pointer does.
-            let steps = (0.5 / step) as usize;
-            let offs = (0..=steps).map(|i| i as f32 * step);
-            let mut last = drag_drawn_to(&mut lay, idx, centre(0.0, 3.0).0, centre(0.0, 3.0).1);
-            assert!(close(last, centre(gap, 3.0)), "{wall:?}: {last:?}");
-            for off in offs.clone().chain(offs.rev()) {
-                let at = drag_drawn_to(&mut lay, idx, centre(off, 3.0).0, centre(off, 3.0).1);
-                assert!(close(at, centre(off.max(gap), 3.0)), "{wall:?} {off}: {at:?}");
-                assert!(dist(at, last) <= step + 2e-6, "{wall:?} {off}: from {last:?} to {at:?}");
-                last = at;
-            }
-            assert_eq!(backing(&lay), Some(wall));
-            let foot = lay.objects[0].centre();
-            assert!(close((foot.0 as f32, foot.1 as f32), centre(0.0, 3.0)), "{wall:?}: {foot:?}");
-        }
-        // The seat, a speaker, and a panel without a gap go where the pointer asks.
-        lay.objects[0].air_gap = None;
-        for idx in [0, 1, object_item(&lay, 0)] {
-            assert_eq!(drag_place_for_drawn(&lay, idx, 1.3, 0.07), (1.3, 0.07));
-        }
-        assert_eq!(drag_place_for_drawn(&lay, item_count(&lay), 1.3, 0.07), (1.3, 0.07));
-    };
-    {
-        let _units = test_units::metric();
-        run(0.10, 0.002);
-    }
-    // A gap of 3 inches, the pointer moving an eighth of an inch at a time.
-    let _units = test_units::imperial();
-    run(3.0 * IN, IN / 8.0);
-}
-
-#[test]
-fn files_saved_without_an_air_gap_load_and_save_unchanged() {
-    // What a version without the air gap wrote: no such text anywhere in it.
-    let saved = SavedPlanner { layout: treated_layout(), ..SavedPlanner::default() };
-    let old_json = serde_json::to_string_pretty(&saved).unwrap();
-    assert!(!old_json.contains("air_gap"), "{old_json}");
-    let mut back: SavedPlanner = serde_json::from_str(&old_json).unwrap();
-    back.sanitize();
-    assert!(back.layout.objects.iter().all(|o| o.air_gap.is_none()));
-    assert_eq!(back.layout.objects, saved.layout.objects);
-    // Once read, it is written back and read again without a change.
-    let json = serde_json::to_string_pretty(&back).unwrap();
-    assert!(!json.contains("air_gap"));
-    let mut again: SavedPlanner = serde_json::from_str(&json).unwrap();
-    again.sanitize();
-    assert_eq!(again, back);
-    assert_eq!(serde_json::to_string_pretty(&again).unwrap(), json);
-    let file = serde_json::to_string_pretty(&LayoutFile::new(back.layout.clone())).unwrap();
-    assert!(!file.contains("air_gap"));
-    assert_eq!(LayoutFile::parse(&file).unwrap(), back.layout);
-
-    // A gap is saved with its panel, in planner.json and in an exported room file.
-    let mut lay = treated_layout();
-    lay.objects[0].air_gap = Some(0.10);
-    let saved = SavedPlanner { layout: lay.clone(), ..SavedPlanner::default() };
-    let json = serde_json::to_string_pretty(&saved).unwrap();
-    assert!(json.contains("\"air_gap\": 0.1"), "{json}");
-    let mut back: SavedPlanner = serde_json::from_str(&json).unwrap();
-    back.sanitize();
-    assert_eq!(back.layout.objects, lay.objects);
-    assert_eq!(back.layout.objects[0].air_gap, Some(0.10));
-    assert_eq!(back.layout.objects[1].air_gap, None);
-    let json = serde_json::to_string_pretty(&back).unwrap();
-    let file = serde_json::to_string_pretty(&LayoutFile::new(lay.clone())).unwrap();
-    assert_eq!(LayoutFile::parse(&file).unwrap().objects[0].air_gap, Some(0.10));
-
-    // A gap out of its range in a file is brought into it on loading; none or less is no gap.
-    for (written, read) in
-        [("0.9", Some(sph_core::planner::AIR_GAP_MAX_M)), ("-0.2", None), ("0.0", None), ("null", None)]
-    {
-        let edited = json.replace("\"air_gap\": 0.1", &format!("\"air_gap\": {written}"));
-        let mut back: SavedPlanner = serde_json::from_str(&edited).unwrap();
-        back.sanitize();
-        assert_eq!(back.layout.objects[0].air_gap, read, "{written}");
-    }
-}
-
-#[test]
-fn saved_speakers_taken_away_by_a_layout_switch_load_cleaned() {
-    let lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Surround51)
-        .with_speaker_preset(LayoutPreset::Stereo);
-    assert_eq!(lay.set_aside.len(), 4);
-    let saved = SavedPlanner { layout: lay, ..SavedPlanner::default() };
-    let mut json: serde_json::Value = serde_json::to_value(&saved).unwrap();
-    // A hand-edited file: too many remembered speakers, one sub with a wild gain.
-    let list = json["layout"]["set_aside"].as_array_mut().unwrap();
-    let extra = list[0].clone();
-    list.extend(std::iter::repeat_n(extra, sph_core::planner::SET_ASIDE_MAX));
-    json["layout"]["set_aside"][1]["speaker"]["sub_tune"]["gain_db"] = serde_json::json!(500.0);
-    let mut back: SavedPlanner = serde_json::from_value(json).unwrap_or_else(|e| panic!("{e}"));
-    back.sanitize();
-    assert_eq!(back.layout.set_aside.len(), sph_core::planner::SET_ASIDE_MAX);
-    assert!(back.layout.set_aside.iter().all(|s| s.speaker.sub_tune.gain_db.abs() < 100.0));
-    // Switching back after loading still brings the centre, sub and surrounds back.
-    let five = back.layout.with_speaker_preset(LayoutPreset::Surround51);
-    assert_eq!(five.speakers.len(), 6);
-}
-
-#[test]
-fn a_layout_switch_keeps_the_same_items_selected() {
-    let mut stereo = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
-    stereo.objects = vec![RoomObject::new(ObjectKind::Sofa, 2.25, 4.5), RoomObject::new(ObjectKind::Rug, 2.25, 3.0)];
-    // Stereo: seat 0, L 1, R 2, sofa 3, rug 4. Select the sofa, the rug and R, the sofa last.
-    let mut sel = SelectionState::single(2);
-    sel.toggle_item(4);
-    sel.toggle_item(3);
-    sel.toggle_collapsed(4);
-
-    let five = stereo.with_speaker_preset(LayoutPreset::Surround51);
-    sel.remap(&item_map_after_speaker_switch(&stereo, &five));
-    let sofa = object_item(&five, 0);
-    let rug = object_item(&five, 1);
-    assert_eq!(five.objects[0].kind, ObjectKind::Sofa);
-    assert_eq!(sel.primary(), Some(sofa));
-    assert_eq!(five.speakers[sel.items()[0] - 1], stereo.speakers[1]);
-    assert_eq!(&sel.items()[1..], &[rug, sofa]);
-    assert!(sel.is_collapsed(rug));
-
-    // Back to stereo: the extra speakers go; a selected centre is dropped, the rest follow.
-    sel.toggle_item(3);
-    assert_eq!(five.speakers[2].role, sph_core::channels::Role::Center);
-    let back = five.with_speaker_preset(LayoutPreset::Stereo);
-    sel.remap(&item_map_after_speaker_switch(&five, &back));
-    assert_eq!(sel.items(), &[2, 4, 3]);
-    assert_eq!(sel.primary(), Some(3), "the centre was primary, so the last remaining item is");
-    assert!(sel.is_collapsed(4));
-}
-
-#[test]
-fn deleting_several_items_notes_how_many_and_that_ctrl_z_undoes_it() {
-    assert_eq!(selection_actions::multi_delete_note(0), None);
-    assert_eq!(selection_actions::multi_delete_note(1), None, "one item needs no note");
-    assert_eq!(selection_actions::multi_delete_note(2).as_deref(), Some("Deleted 2 items (Ctrl+Z to undo)."));
-    assert_eq!(selection_actions::multi_delete_note(27).as_deref(), Some("Deleted 27 items (Ctrl+Z to undo)."));
-}
-
-#[test]
-fn reset_asks_first_only_when_it_would_remove_or_reset_something() {
-    let fresh = Layout::default();
-    assert_eq!(confirm::reset_warning(&fresh, &fresh), None, "a default room resets at once");
-
-    // Other settings alone do not ask.
-    let mut tuned = fresh.clone();
-    tuned.crossover_hz = 100.0;
-    assert_eq!(confirm::reset_warning(&tuned, &fresh), None);
-
-    let mut furnished = fresh.clone();
-    for k in 0..27 {
-        furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 0.5 + 0.1 * k as f64));
-    }
-    assert_eq!(
-        confirm::reset_warning(&furnished, &fresh).as_deref(),
-        Some("This removes 27 objects (Ctrl+Z to undo).")
-    );
-
-    let mut one = fresh.clone();
-    one.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
-    one.room = RoomDims::new(5.0, 7.0, 2.6);
-    assert_eq!(
-        confirm::reset_warning(&one, &fresh).as_deref(),
-        Some("This removes 1 object and resets the room (Ctrl+Z to undo).")
-    );
-
-    let mut moved = fresh.clone();
-    moved.room = RoomDims::new(5.0, 7.0, 2.6);
-    moved.speakers[0].pos.x += 0.3;
-    moved.seat.y -= 0.4;
-    assert_eq!(
-        confirm::reset_warning(&moved, &fresh).as_deref(),
-        Some("This resets the room, the speakers and the seat (Ctrl+Z to undo).")
-    );
-
-    // Wall panels alone ask too, and are named with the objects.
-    let mut paneled = fresh.clone();
-    for k in 0..8 {
-        paneled.panels.push(sph_core::planner::Panel {
-            wall: Wall::Left,
-            at: 0.5 + 0.6 * k as f64,
-            width: 0.6,
-            coord: None,
-        });
-    }
-    assert_eq!(
-        confirm::reset_warning(&paneled, &fresh).as_deref(),
-        Some("This removes 8 wall panels (Ctrl+Z to undo).")
-    );
-    paneled.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
-    paneled.seat.y -= 0.4;
-    assert_eq!(
-        confirm::reset_warning(&paneled, &fresh).as_deref(),
-        Some("This removes 1 object and 8 wall panels, and resets the seat (Ctrl+Z to undo).")
-    );
-
-    // A changed floor covering alone asks too (Reset puts back the hard floor).
-    let mut carpeted = fresh.clone();
-    carpeted.set_floor_covering(sph_core::floor_covering::FloorCovering::Carpet);
-    assert_eq!(confirm::reset_warning(&carpeted, &fresh).as_deref(), Some("This resets the room (Ctrl+Z to undo)."));
-}
-
-#[test]
-fn import_asks_first_unless_the_room_is_the_default_one() {
-    let fresh = Layout::default();
-    let imported = Layout::preset(RoomDims::new(5.0, 7.0, 2.6), LayoutPreset::Stereo);
-    assert_eq!(confirm::import_warning(&fresh, &imported, "room.json"), None, "a default room is replaced at once");
-
-    let mut furnished = fresh.clone();
-    furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
-    furnished.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 2.0));
-    assert_eq!(
-        confirm::import_warning(&furnished, &imported, "room.json").as_deref(),
-        Some("Importing room.json replaces the current room, including its 2 objects (Ctrl+Z to undo).")
-    );
-    assert_eq!(confirm::import_warning(&furnished, &furnished, "room.json"), None, "nothing would change");
-
-    let mut moved = fresh.clone();
-    moved.seat.y -= 0.4;
-    assert_eq!(
-        confirm::import_warning(&moved, &imported, "room.json").as_deref(),
-        Some("Importing room.json replaces the current room, its speakers and its seat (Ctrl+Z to undo).")
-    );
-
-    let mut paneled = fresh.clone();
-    paneled.panels.push(sph_core::planner::Panel { wall: Wall::Back, at: 2.0, width: 0.6, coord: None });
-    assert_eq!(
-        confirm::import_warning(&paneled, &imported, "room.json").as_deref(),
-        Some("Importing room.json replaces the current room, including its 1 wall panel (Ctrl+Z to undo).")
-    );
-}
-
-/// An empty folder of its own under the system's temporary folder.
-fn fresh_temp_folder(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("sph-startup-test-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-#[test]
-fn startup_load_backs_up_a_good_room_file_and_opens_the_default_room_without_one() {
-    let dir = fresh_temp_folder("good");
-    let path = dir.join("planner.json");
-    let backup = dir.join("planner.backup.json");
-
-    // No file yet: the default room, no message and no backup.
-    let (s, note) = SavedPlanner::load_at_startup_from(&path);
-    assert!(s.layout.objects.is_empty() && s.show_intro);
-    assert!(note.is_none());
-    assert!(!backup.exists());
-
-    let mut layout = sample_layout();
-    layout.objects.push(RoomObject::new(ObjectKind::Panel5, 0.1, 1.0));
-    let saved = SavedPlanner { layout, map_freq: 52.0, show_intro: false, ..SavedPlanner::default() };
-    saved.save_to(&path).unwrap();
-    let (s, note) = SavedPlanner::load_at_startup_from(&path);
-    assert!(note.is_none());
-    assert_eq!(s.layout.objects.len(), 1);
-    assert!((s.map_freq - 52.0).abs() < 1e-9 && !s.show_intro);
-    assert_eq!(std::fs::read(&backup).unwrap(), std::fs::read(&path).unwrap(), "the backup is a copy of the file");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn startup_load_keeps_an_unreadable_room_file_and_the_backup_aside() {
-    let dir = fresh_temp_folder("unreadable");
-    let path = dir.join("planner.json");
-    let backup = dir.join("planner.backup.json");
-    let good = SavedPlanner { layout: sample_layout(), ..SavedPlanner::default() };
-    good.save_to(&backup).unwrap();
-    std::fs::write(&path, "{ \"layout\": [not json").unwrap();
-
-    let (s, note) = SavedPlanner::load_at_startup_from(&path);
-    let note = note.expect("a message about the unreadable file");
-    assert!(s.layout.objects.is_empty() && s.show_intro, "the default room opens");
-    let kept = dir.join("planner.unreadable.json");
-    let earlier = dir.join("planner.earlier.json");
-    assert_eq!(note.kept.as_deref(), Some(kept.as_path()));
-    assert_eq!(note.earlier.as_deref(), Some(earlier.as_path()));
-    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ \"layout\": [not json");
-    assert_eq!(std::fs::read(&earlier).unwrap(), std::fs::read(&backup).unwrap());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"layout\": [not json", "loading leaves the file as it is");
-    let text = note.message();
-    assert!(text.starts_with("The default room is open instead."));
-    assert!(!text.contains("could not be read"), "the title already says that");
-    assert!(text.contains(&kept.display().to_string()));
-    assert!(text.contains(&earlier.display().to_string()) && text.contains("Import"));
-
-    // A second unreadable start numbers the copies instead of overwriting the first ones.
-    std::fs::write(&path, [0xff_u8, 0xfe, 0x00]).unwrap();
-    let (_, note) = SavedPlanner::load_at_startup_from(&path);
-    let note = note.unwrap();
-    assert_eq!(note.kept.as_deref(), Some(dir.join("planner.unreadable-2.json").as_path()));
-    assert_eq!(note.earlier.as_deref(), Some(dir.join("planner.earlier-2.json").as_path()));
-    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ \"layout\": [not json", "the first copy is unchanged");
-    assert_eq!(std::fs::read(dir.join("planner.unreadable-2.json")).unwrap(), [0xff_u8, 0xfe, 0x00]);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_unreadable_room_message_says_when_the_file_could_not_be_kept() {
-    let note = storage::UnreadableRoom { kept: None, earlier: None };
-    let text = note.message();
-    assert!(text.contains("could not be copied aside"));
-    assert!(!text.contains("Import"));
+    // TV top & bottom elevation are configurable.
+    assert!(super::selection_actions::apply_height_for_item(&mut ctrl, tv_i, "165cm"));
+    assert!(super::selection_actions::apply_sill_for_item(&mut ctrl, tv_i, "80cm"));
+    let (z0, z1) = ctrl.layout.objects[5].tv_z(ctrl.layout.room);
+    assert!((z0 - 0.80).abs() < 1e-9 && (z1 - 1.65).abs() < 1e-9);
 }

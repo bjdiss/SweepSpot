@@ -128,6 +128,7 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                         CanvasState.ctx-x = root.floor-x + cp.x + self.mouse-x;
                         CanvasState.ctx-y = root.floor-y + cp.y + self.mouse-y;
                         CanvasState.ctx-open = true;
+                        CanvasState.dist-edit-open = false;
                         return;
                     }
                     if (pan == 2 && e.button == PointerEventButton.left) {
@@ -143,6 +144,7 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                         root.request-focus();
                         CanvasState.ctx-open = false;
+                        CanvasState.dist-edit-open = false;
                         if (root.ctrl-held) {
                             Planner.item-toggle-select(i);
                             return;

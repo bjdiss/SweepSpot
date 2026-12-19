@@ -3,11 +3,12 @@
 use super::*;
 
 /// Wire the `Planner` global to the planner state and push the initial layout.
-pub fn setup(ui: &AppWindow) -> PlannerHandle {
+pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLimits) -> PlannerHandle {
     let (mut saved, unreadable) = SavedPlanner::load_at_startup();
-    // Follow the app-wide user preference curve (from Settings, already loaded in app::setup).
+    // Follow the app-wide user preference curve and rating frequency limits (from Settings).
     let shelf = ui.get_bass_shelf_index().clamp(0, 10);
     saved.layout.bass_shelf_db = shelf as f64;
+    saved.layout.rating_limits = rating_limits.sanitized();
     let initial_analysis = analyze(&saved.layout);
     let initial_curve = curve_path(&initial_analysis.curve);
     let initial_locks = HashMap::new();
@@ -38,6 +39,8 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         map_freq: saved.map_freq,
         wave_playing: false,
         mirror_lock: saved.mirror_lock,
+        lr_distance_lock: saved.lr_distance_lock,
+        head_distance_lock: saved.head_distance_lock,
         show_reflections: saved.show_reflections,
         show_ceiling: saved.show_ceiling,
         show_intro: saved.show_intro,
@@ -58,7 +61,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         dragging: None,
         drag_start_layout: None,
         sub_drag_start_layout: None,
-        toe_drag_start_layout: None,
+        orient_drag_start_layout: None,
         resize_start_layout: None,
         undo: UndoStack::new(MAX_UNDO),
         heatmap_gen: 0,
@@ -66,6 +69,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         heatmap_cancel: Arc::new(AtomicBool::new(false)),
         heatmap_pending: None,
         heatmap_asked: None,
+        heatmap_for: None,
         cached_heatmap: None,
         cached_ramp: None,
         cached_wave: None,
@@ -81,6 +85,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         opt_cancel: Arc::new(AtomicBool::new(false)),
         modes_pending: false,
         modes_running: false,
+        sim_dirty_while_hidden: false,
         move_anim: None,
         move_timer: Timer::default(),
         wave_start: Instant::now(),
@@ -111,7 +116,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
         p.set_properties_show_all(false);
         p.set_heatmap(empty_image());
 
-        let (patch, mirror_lock, show_reflections, show_ceiling) = {
+        let (patch, mirror_lock, lr_lock, head_lock, show_reflections, show_ceiling) = {
             let mut c = ctrl.borrow_mut();
             let mut patch = prepare_full_patch(&mut c, true);
             patch.items_update = None; // already set above
@@ -126,9 +131,11 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
             patch.sync_map = Some((c.map_mode, c.map_freq as f32));
             patch.sync_wave = Some(false);
             patch.sync_intro = Some(c.show_intro);
-            (patch, c.mirror_lock, c.show_reflections, c.show_ceiling)
+            (patch, c.mirror_lock, c.lr_distance_lock, c.head_distance_lock, c.show_reflections, c.show_ceiling)
         };
         p.set_mirror_lock(mirror_lock);
+        p.set_lr_distance_lock(lr_lock);
+        p.set_head_distance_lock(head_lock);
         p.set_show_reflections(show_reflections);
         p.set_show_ceiling(show_ceiling);
         p.set_bass_shelf_index(shelf);
@@ -139,6 +146,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     spatial::connect(ui, &ctrl);
     plan_pan::connect(ui);
     selection_actions::connect_selection_callbacks(ui, &ctrl);
+    mount_controls::register_callbacks(&ui.global::<Planner>(), &ctrl);
     bay::connect_bay_callbacks(ui, &ctrl);
     item_ops::connect_item_ops_callbacks(ui, &ctrl);
     panel_types::connect_panel_type_callbacks(ui, &ctrl);
@@ -146,6 +154,8 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     group_tools::connect_group_callbacks(ui, &ctrl);
     confirm::connect_confirm_callbacks(ui, &ctrl);
     sub_controls::connect_sub_callbacks(ui, &ctrl);
+    distance_ops::connect_distance_callbacks(ui, &ctrl);
+    ux_helpers::connect_ux_callbacks(ui, &ctrl);
 
     if let Some(note) = unreadable {
         confirm::show_message(&ctrl, "The saved room could not be read", note.message());
@@ -187,7 +197,7 @@ pub(super) fn commit_edit(
         let opt_stopped = c.cancel_optimize();
         c.stop_move_animation();
         c.sub_drag_start_layout = None;
-        c.toe_drag_start_layout = None;
+        c.orient_drag_start_layout = None;
         let changed = apply_edit(&mut c, edit);
         if changed {
             c.run_analyze();
@@ -303,6 +313,9 @@ pub(super) fn object_size_text(kind: ObjectKind) -> String {
     } else if kind == ObjectKind::Window {
         let glass = kind.default_height() - sph_core::planner::WindowSpec::DEFAULT.sill;
         format!("{} wide × {} tall", units::len(w), units::len(glass))
+    } else if kind == ObjectKind::Tv {
+        let screen = kind.default_height() - sph_core::planner::TV_BOTTOM_M;
+        format!("{} wide × {} tall", units::len(w), units::len(screen))
     } else {
         format!("{} × {}", units::len(w), units::len(d))
     }
@@ -339,6 +352,46 @@ pub fn refresh_units(ui: &AppWindow) {
             patch.apply(&ui);
         }
         request_acoustics(&ctrl);
+    });
+}
+
+/// Pause Planner simulation animations & background map/acoustics workers when switching to
+/// another workspace (Measure, Bass Analysis, EQ), and resume them when returning to Planner.
+pub fn on_app_mode_changed(ui: &AppWindow, planner_active: bool) {
+    if !planner_active {
+        spatial::pause();
+    }
+    with_active(|ctrl| {
+        if !planner_active {
+            let mut c = ctrl.borrow_mut();
+            c.wave_timer.stop();
+            if c.heatmap_running || c.heatmap_pending.is_some() {
+                c.heatmap_cancel.store(true, Ordering::Relaxed);
+                c.heatmap_pending = None;
+                c.sim_dirty_while_hidden = true;
+            }
+            if c.ac_running || c.ac_pending.is_some() {
+                c.ac_cancel.store(true, Ordering::Relaxed);
+                c.ac_pending = None;
+                c.sim_dirty_while_hidden = true;
+            }
+            return;
+        }
+        let (need_refresh, resume_wave) = {
+            let mut c = ctrl.borrow_mut();
+            let dirty = std::mem::take(&mut c.sim_dirty_while_hidden);
+            let wave = c.wave_playing && c.map_mode == 2 && c.cached_wave.is_some() && !c.wave_timer.running();
+            (dirty, wave)
+        };
+        if need_refresh {
+            request_heatmap(&ctrl, false, true);
+        }
+        if resume_wave {
+            start_wave_timer(&ctrl);
+        }
+        if ui.global::<crate::RoomView>().get_mode() != 0 {
+            ui.window().request_redraw();
+        }
     });
 }
 
@@ -418,6 +471,87 @@ pub fn set_bass_shelf_db(ui: &AppWindow, shelf_db: i32) {
         }
         schedule_save(&ctrl);
     });
+}
+
+/// Sync the room planner's rating frequency limits when changed in Settings / Measure / Planner.
+pub fn set_rating_limits(ui: &AppWindow, limits: sph_core::freq_limits::RatingFreqLimits) {
+    let lim = limits.sanitized();
+    let p = ui.global::<Planner>();
+    p.set_rating_min_hz(lim.min_hz.map(sph_core::freq_limits::format_freq_input).unwrap_or_default().into());
+    p.set_rating_max_hz(lim.max_hz.map(sph_core::freq_limits::format_freq_input).unwrap_or_default().into());
+    with_active(|ctrl| {
+        let (ui, patch, need_hm) = {
+            let mut c = ctrl.borrow_mut();
+            if c.layout.rating_limits == lim {
+                return;
+            }
+            let opt_stopped = c.cancel_optimize();
+            let need_hm = c.map_mode == 0 || c.map_mode == 1;
+            if need_hm {
+                c.cached_heatmap = None;
+                c.heatmap_for = None;
+            }
+            c.layout.rating_limits = lim;
+            c.run_analyze();
+            let mut patch = UiPatch::empty();
+            patch.analysis = Some(prepare_analysis_patch(&c));
+            let (guides, markers) = prepare_guides_and_markers(&mut c);
+            patch.guides = Some(guides);
+            patch.markers = Some(markers);
+            if opt_stopped {
+                patch.optimizing = Some(false);
+            }
+            (c.ui.upgrade(), patch, need_hm)
+        };
+        if let Some(ui) = ui {
+            patch.apply(&ui);
+            if ui.global::<crate::RoomView>().get_mode() != 0 {
+                ui.window().request_redraw();
+            }
+        }
+        if need_hm {
+            request_heatmap(&ctrl, false, true);
+        }
+        schedule_save(&ctrl);
+    });
+}
+
+/// Surface a warning toast on the Room planner canvas (e.g. invalid rating-limit input).
+pub fn show_warning_toast(text: impl Into<String>) {
+    let msg = text.into();
+    with_active(|ctrl| {
+        item_ops::show_toast(&ctrl, 2, msg);
+    });
+}
+
+/// Surface a positive/info toast on the Room planner canvas (e.g. debug export saved).
+pub fn show_info_toast(text: impl Into<String>) {
+    let msg = text.into();
+    with_active(|ctrl| {
+        item_ops::show_toast(&ctrl, 1, msg);
+    });
+}
+
+/// Read-only snapshot of live Room Planner controller state for debug export.
+pub(crate) fn snapshot_data() -> Option<crate::debug_snapshot::PlannerLiveData> {
+    ACTIVE.with(|slot| {
+        let ctrl = slot.borrow().upgrade()?;
+        let c = ctrl.borrow();
+        Some(crate::debug_snapshot::PlannerLiveData {
+            saved_state: c.saved_state(),
+            analysis: c.analysis.clone(),
+            acoustics: c.acoustics.clone(),
+            ui_flags: crate::debug_snapshot::PlannerUiFlagsSnapshot {
+                bass_view_mode: c.bass_view_mode,
+                wave_playing: c.wave_playing,
+                acoustics_matches_layout: c.acoustics_for.as_ref() == Some(&c.layout),
+                acoustics_running: c.ac_running,
+                heatmap_running: c.heatmap_running,
+                optimizing: c.optimizing,
+                modes_pending: c.modes_pending,
+            },
+        })
+    })
 }
 
 /// Shift stored axis-lock indices when an item is inserted or removed at `at`.

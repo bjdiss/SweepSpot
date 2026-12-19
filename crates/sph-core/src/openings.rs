@@ -215,9 +215,10 @@ pub fn door_hinge(room: RoomDims, o: &RoomObject) -> (bool, bool) {
 /// Thickness of a door leaf, m.
 pub const LEAF_THICKNESS_M: f64 = 0.04;
 
-/// Top of a doorway over the clamped door `c`: [`DOOR_HEIGHT_M`], or just under a lower ceiling.
-fn door_top(room: RoomDims, c: &RoomObject) -> f64 {
-    DOOR_HEIGHT_M.min(room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d) - 0.02).max(0.1)
+/// Top of a doorway over the clamped door `c`: its configured height (default [`DOOR_HEIGHT_M`]),
+/// or just under a lower ceiling.
+pub fn door_top(room: RoomDims, c: &RoomObject) -> f64 {
+    c.height().min(room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d) - 0.02).max(0.1)
 }
 
 /// 3D box `(lo, hi)` of the leaf of an open single door on a wall: at 90° to the wall, at the
@@ -366,16 +367,6 @@ pub fn bay_glass_at(room: RoomDims, seg: WallSegment, p: [f64; 3]) -> Option<&'s
     let b = room.bay_for_point(p[0], p[1])?;
     let (z0, z1) = bay_glass_z(room, p[0], p[1])?;
     (p[2] >= z0 - 1e-6 && p[2] <= z1 + 1e-6).then(|| window_material(&b.glass))
-}
-
-/// Low-frequency absorption a room's bay glass adds at `f_hz` (mean across active bays),
-/// above the wall it replaces.
-pub fn bay_glass_lf_alpha(room: RoomDims, f_hz: f64) -> f64 {
-    let bays = room.bays();
-    if bays.is_empty() {
-        return 0.0;
-    }
-    bays.iter().map(|b| bay_lf_alpha(b, f_hz)).sum::<f64>() / bays.len() as f64
 }
 
 /// Low-frequency absorption of a specific [`crate::room::Bay`]'s glass at `f_hz` above wall alpha.

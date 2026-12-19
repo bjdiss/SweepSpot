@@ -30,17 +30,26 @@ pub(super) struct SpeakerMapSetup {
     pub(super) g_sub: [Complex64; FINE_POINTS],
     pub(super) g_sp: [Complex64; FINE_POINTS],
     pub(super) g_mir: [Complex64; FINE_POINTS],
-    pub(super) b_lo: f64,
+    pub(super) b_band: Option<(f64, f64)>,
     pub(super) fixed_bq_sum: f64,
     pub(super) total_non_sub: usize,
     pub(super) lr_idx: Option<(usize, usize)>,
     pub(super) obstacles: Vec<DirectObstacle>,
+    pub(super) refl: ReflectionCache,
     pub(super) target_db: [f64; OUT_POINTS],
     pub(super) room_walls: Vec<WallSegment>,
+    pub(super) tunes: Vec<SubTune>,
 }
 
 impl SpeakerMapSetup {
-    pub(super) fn new(layout: &Layout, room: RoomDims, index: usize, mirror: bool, grid: &BassGrid) -> Self {
+    pub(super) fn new(
+        layout: &Layout,
+        room: RoomDims,
+        index: usize,
+        mirror: bool,
+        kernel: &RoomKernel,
+        grid: &BassGrid,
+    ) -> Self {
         let kind = MapKind::Speaker { index, mirror };
         let sp = layout.speakers[index];
         let seat = room.clamp(layout.seat, 0.05);
@@ -59,42 +68,38 @@ impl SpeakerMapSetup {
         let sp_bass_z = sp.bass_z();
         let mir_bass_z = mir_sp.map_or(sp_bass_z, |m| m.bass_z());
 
+        let (eff_xo, tunes) = resolved_sub_state_with_kernel(room, layout, kernel, grid);
         let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
         let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
         let g_zero = [Complex64::new(0.0, 0.0); FINE_POINTS];
         for (fi, &f) in grid.fine.iter().enumerate() {
-            let (gm, gs) = planner_sub::source_factors_for_mode(
-                f,
-                n_mains,
-                n_subs,
-                layout.crossover_hz,
-                layout.crossover_mode,
-                0.0,
-            );
+            let (gm, gs) = planner_sub::source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, 0.0);
             g_main[fi] = gm;
             g_sub[fi] = gs;
         }
-        let sp_filter = |role: BassRole, speaker: &PlannedSpeaker| -> [Complex64; FINE_POINTS] {
+        let sp_filter = |role: BassRole, idx: usize| -> [Complex64; FINE_POINTS] {
             match role {
                 BassRole::Main => g_main,
                 BassRole::Sub => {
-                    let tune = active_map_sub_tune(layout, speaker);
+                    let tune = tunes[idx];
                     std::array::from_fn(|fi| g_sub[fi] * tune.factor(grid.fine[fi]))
                 }
                 BassRole::None => g_zero,
             }
         };
-        let g_sp = sp_filter(sp_bass, &sp);
-        let g_mir = mir_sp.map_or(g_zero, |m| sp_filter(mir_bass, &m));
+        let g_sp = sp_filter(sp_bass, index);
+        let g_mir = partner.map_or(g_zero, |p| sp_filter(mir_bass, p));
 
-        let b_lo = effective_boundary_lo_hz(layout, layout.crossover_hz);
+        let b_band = effective_boundary_band(layout, eff_xo);
         let mut fixed_bq_sum = 0.0;
         let mut total_non_sub = 0usize;
-        for (idx, s) in layout.speakers.iter().enumerate() {
-            if !s.role.is_sub() {
-                total_non_sub += 1;
-                if idx != index && Some(idx) != partner {
-                    fixed_bq_sum += speaker_boundary_q(room, s.pos, s.bass_z(), seat, b_lo);
+        if let Some((b_lo, b_hi)) = b_band {
+            for (idx, s) in layout.speakers.iter().enumerate() {
+                if !s.role.is_sub() {
+                    total_non_sub += 1;
+                    if idx != index && Some(idx) != partner {
+                        fixed_bq_sum += speaker_boundary_q(room, s.pos, s.bass_z(), seat, b_lo, b_hi);
+                    }
                 }
             }
         }
@@ -124,13 +129,15 @@ impl SpeakerMapSetup {
             g_sub,
             g_sp,
             g_mir,
-            b_lo,
+            b_band,
             fixed_bq_sum,
             total_non_sub,
             lr_idx: find_lr(&layout.speakers),
             obstacles: direct_obstacles(room, &layout.objects),
+            refl: ReflectionCache::new(room, layout),
             target_db: grid.target_curve(layout.bass_shelf_db),
             room_walls,
+            tunes,
         }
     }
 
@@ -245,21 +252,22 @@ impl SpeakerMapSetup {
         let image_01 =
             self.lr_idx.map(|(li, ri)| image_from_lr(room, self.seat, pos_of(li), pos_of(ri), &self.obstacles).0);
         let los_01 = direct_los_factor(room, self.seat, &layout.speakers, pos_of, &self.obstacles);
-        let boundary_01 = if self.total_non_sub > 0 {
+        let boundary_01 = if let (Some((b_lo, b_hi)), true) = (self.b_band, self.total_non_sub > 0) {
             let mut bsum = self.fixed_bq_sum;
             if !self.sp.role.is_sub() {
-                bsum += speaker_boundary_q(room, p_new, self.sp_bass_z, self.seat, self.b_lo);
+                bsum += speaker_boundary_q(room, p_new, self.sp_bass_z, self.seat, b_lo, b_hi);
             }
             if let (Some(m), Some(pm)) = (self.mir_sp, p_mir) {
                 if !m.role.is_sub() {
-                    bsum += speaker_boundary_q(room, pm, m.bass_z(), self.seat, self.b_lo);
+                    bsum += speaker_boundary_q(room, pm, m.bass_z(), self.seat, b_lo, b_hi);
                 }
             }
             Some(bsum / self.total_non_sub as f64)
         } else {
             None
         };
-        combine_overall(bass_01, consistency_01, image_01, boundary_01, los_01) / 100.0 * fits
+        let reflections_01 = self.refl.eval(layout, &self.obstacles, self.seat, pos_of);
+        combine_overall(bass_01, consistency_01, image_01, boundary_01, reflections_01, los_01) / 100.0 * fits
     }
 
     pub(super) fn finalize(
@@ -361,6 +369,7 @@ fn eval_general_class(
         grid,
         &setup.g_main,
         &setup.g_sub,
+        &setup.tunes,
     );
     let (b_sp_re, b_sp_im) =
         build_general_source_b(kernel, &rcv_shapes, setup.sp_bass_z, &setup.g_sp, use_f2d, n_basis);
@@ -487,7 +496,7 @@ pub(super) fn heatmap_speaker_general(
     ys: &[f64],
     cancel: &AtomicBool,
 ) -> Option<Heatmap> {
-    let setup = SpeakerMapSetup::new(layout, room, index, mirror, grid);
+    let setup = SpeakerMapSetup::new(layout, room, index, mirror, kernel, grid);
     let class = setup.classify_cells(layout, room, xs, ys, true);
     let room_walls = room.wall_segments();
     let mut values = vec![f64::NAN; xs.len() * ys.len()];

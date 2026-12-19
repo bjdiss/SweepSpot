@@ -1,0 +1,176 @@
+// PEQ point budget & strict Limit Points mode selector for the Equalisation left rail.
+
+import { EqStudio } from "eq_api.slint";
+import { Theme, Segmented, ProSlider, TipArea, InfoTip } from "widgets.slint";
+
+component PointStepBtn inherits Rectangle {
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 24px;
+    height: 22px;
+    border-radius: 5px;
+    background: !root.enabled
+        ? Theme.sunken
+        : ta.pressed
+            ? Theme.line-strong
+            : ta.has-hover
+                ? Theme.line
+                : Theme.card;
+    border-width: 1px;
+    border-color: Theme.line;
+    opacity: root.enabled ? 1.0 : 0.4;
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component EqPeqBudgetControl inherits VerticalLayout {
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 5px;
+        Text {
+            text: "PEQ point mode";
+            font-size: 11px;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            InfoTip {
+                text: "• Auto: standard Toole-safe PEQ budget (includes optional subsonic HPF).\n• Limit points: caps EQ to an exact maximum number of points (e.g. 4) and jointly optimizes all points for the best possible target fit.";
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: EqStudio.peq-limit-mode
+                ? (EqStudio.peq-point-limit + (EqStudio.peq-point-limit == 1 ? " pt limit" : " pts limit"))
+                : (EqStudio.max-filters + " max");
+            font-size: 10.5px;
+            font-weight: 700;
+            color: Theme.accent;
+            vertical-alignment: center;
+        }
+    }
+
+    Segmented {
+        small: true;
+        items: ["Auto", "Limit points"];
+        tips: [
+            "Standard automatic PEQ band budget (up to Max PEQ bands).",
+            "Strictly limit EQ to a chosen number of points (e.g. 4) and make the best possible fit with them."
+        ];
+        current: EqStudio.peq-limit-mode ? 1 : 0;
+        changed(i) => {
+            EqStudio.peq-limit-mode = (i == 1);
+            EqStudio.peq-limit-mode-changed(i == 1);
+        }
+    }
+
+    if !EqStudio.peq-limit-mode && EqStudio.mode-index == 0: Segmented {
+        small: true;
+        items: ["3 (Sub)", "5", "7", "10"];
+        tips: [
+            "3 PEQ bands — ideal for SVS Pro & compact subwoofer apps.",
+            "5 PEQ bands — clean room-mode correction.",
+            "7 PEQ bands — Arendal / WiiM / AVR PEQ.",
+            "10 PEQ bands — miniDSP / CamillaDSP / EqualizerAPO (customize up to 16 in Pro drawer)."
+        ];
+        current <=> EqStudio.peq-band-preset-index;
+        changed(i) => { EqStudio.peq-band-budget-changed(i); }
+    }
+
+    if EqStudio.peq-limit-mode: Rectangle {
+        border-radius: 8px;
+        background: Theme.accent-soft;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.35);
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Max EQ points";
+                    font-size: 11px;
+                    font-weight: 650;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                PointStepBtn {
+                    label: "−";
+                    tip: "Use 1 fewer EQ point";
+                    enabled: EqStudio.peq-point-limit > 1;
+                    clicked => {
+                        let next = Math.max(1, EqStudio.peq-point-limit - 1);
+                        EqStudio.peq-point-limit = next;
+                        EqStudio.peq-point-limit-changed(next);
+                    }
+                }
+                Text {
+                    width: 26px;
+                    text: EqStudio.peq-point-limit + "";
+                    font-size: 13px;
+                    font-weight: 800;
+                    color: Theme.accent;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                PointStepBtn {
+                    label: "+";
+                    tip: "Allow 1 more EQ point";
+                    enabled: EqStudio.peq-point-limit < 16;
+                    clicked => {
+                        let next = Math.min(16, EqStudio.peq-point-limit + 1);
+                        EqStudio.peq-point-limit = next;
+                        EqStudio.peq-point-limit-changed(next);
+                    }
+                }
+            }
+
+            ProSlider {
+                minimum: 1;
+                maximum: 16;
+                step: 1;
+                has-reset: true;
+                reset-value: 4;
+                value: EqStudio.peq-point-limit;
+                tip: "Exact maximum number of EQ points to optimize (1–16). Double-click to reset to 4.";
+                changed(v) => { EqStudio.peq-point-limit = Math.round(v); }
+                released(v) => {
+                    let n = Math.max(1, Math.min(16, Math.round(v)));
+                    EqStudio.peq-point-limit = n;
+                    EqStudio.peq-point-limit-changed(n);
+                }
+            }
+
+            Text {
+                text: "Jointly optimizes up to " + EqStudio.peq-point-limit
+                    + (EqStudio.peq-point-limit == 1 ? " point" : " points")
+                    + " for the best possible target fit.";
+                font-size: 10.5px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

@@ -5,6 +5,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Overline, GhostButton, TipArea, Segmented } from "widgets.slint";
 import { Planner, PlannerItem } from "planner_api.slint";
+import { PlannerGeometryCard } from "planner_geometry_card.slint";
 import { PlannerItemCard } from "planner_item_card.slint";
 import { GroupCard, GroupCardsToggle } from "planner_group_card.slint";
 
@@ -306,6 +307,8 @@ export component PlannerPropertiesPanel inherits Rectangle {
                     height: 1px;
                     background: Theme.line;
                 }
+
+                if Planner.has-any-speaker: PlannerGeometryCard { }
 
                 if Planner.selected-cards.length == 0 && Planner.group.count < 2: Rectangle {
                     height: empty-col.preferred-height;

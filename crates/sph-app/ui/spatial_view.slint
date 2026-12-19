@@ -1,11 +1,11 @@
-import { Slider } from "std-widgets.slint";
-import { Theme, Segmented, TipArea } from "widgets.slint";
+import { Theme, Segmented, TipArea, ProSlider } from "widgets.slint";
 import { Planner, RoomView } from "planner_api.slint";
 import { FloatingMapBar, FloatingLegend } from "planner_canvas.slint";
 import { CanvasFloat, CanvasQuickSelectionBar, CanvasToast, CanvasZoomBar } from "planner_canvas_hud.slint";
 
 component Map3DControlsBar inherits CanvasFloat {
     in property <length> max-w;
+    in-out property <bool> sliders-open: false;
     property <bool> is-waves: Planner.map-mode == 2;
     property <bool> slices-active: RoomView.map-3d-style == 1 || (!self.is-waves && RoomView.map-3d-style == 2);
     property <bool> has-custom-slice: RoomView.slice-z >= 0 || RoomView.slice-x >= 0;
@@ -20,7 +20,7 @@ component Map3DControlsBar inherits CanvasFloat {
 
         HorizontalLayout {
             alignment: center;
-            spacing: 8px;
+            spacing: 6px;
 
             if root.is-waves: Segmented {
                 small: true;
@@ -53,9 +53,35 @@ component Map3DControlsBar inherits CanvasFloat {
                 }
             }
 
+            if root.slices-active: Rectangle {
+                height: 24px;
+                width: sl-btn-txt.preferred-width + 14px;
+                border-radius: 6px;
+                background: root.sliders-open
+                    ? Theme.accent-soft
+                    : sl-btn-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                border-width: 1px;
+                border-color: root.sliders-open ? Theme.accent : Theme.line-strong;
+                sl-btn-txt := Text {
+                    text: "Z " + RoomView.slice-z-label
+                        + (RoomView.slice-x-enabled ? (" · X " + RoomView.slice-x-label) : "")
+                        + (root.sliders-open ? " ▴" : " ▾");
+                    font-size: 10.5px;
+                    font-weight: 650;
+                    color: root.sliders-open ? Theme.accent : Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                sl-btn-ta := TipArea {
+                    tip: root.sliders-open ? "Hide cutting-plane sliders" : "Adjust 3D cutting-plane heights & positions";
+                    mouse-cursor: pointer;
+                    clicked => { root.sliders-open = !root.sliders-open; }
+                }
+            }
+
             if root.slices-active: vtoggle := Rectangle {
                 height: 24px;
-                width: vt-text.preferred-width + 16px;
+                width: vt-text.preferred-width + 14px;
                 border-radius: 6px;
                 background: RoomView.slice-x-enabled
                     ? Theme.accent-soft
@@ -64,8 +90,8 @@ component Map3DControlsBar inherits CanvasFloat {
                 border-color: RoomView.slice-x-enabled ? Theme.accent : Theme.line-strong;
 
                 vt-text := Text {
-                    text: RoomView.slice-x-enabled ? "Vertical: On" : "Vertical: Off";
-                    font-size: 11px;
+                    text: RoomView.slice-x-enabled ? "Vert: On" : "Vert: Off";
+                    font-size: 10.5px;
                     font-weight: 600;
                     color: RoomView.slice-x-enabled ? Theme.accent : Theme.muted;
                     horizontal-alignment: center;
@@ -92,7 +118,7 @@ component Map3DControlsBar inherits CanvasFloat {
 
                 rb-text := Text {
                     text: "Auto";
-                    font-size: 11px;
+                    font-size: 10.5px;
                     font-weight: 600;
                     color: Theme.text;
                     horizontal-alignment: center;
@@ -107,7 +133,7 @@ component Map3DControlsBar inherits CanvasFloat {
             }
         }
 
-        if root.slices-active: HorizontalLayout {
+        if root.slices-active && root.sliders-open: HorizontalLayout {
             padding-left: 6px;
             padding-right: 6px;
             spacing: 8px;
@@ -121,7 +147,8 @@ component Map3DControlsBar inherits CanvasFloat {
                 vertical-alignment: center;
             }
 
-            Slider {
+            ProSlider {
+                controlled: true;
                 width: root.wrap-sliders ? 82px : 108px;
                 minimum: 0.05;
                 maximum: Math.max(0.10, RoomView.slice-z-max);
@@ -162,7 +189,8 @@ component Map3DControlsBar inherits CanvasFloat {
                 vertical-alignment: center;
             }
 
-            if RoomView.slice-x-enabled && !root.wrap-sliders: Slider {
+            if RoomView.slice-x-enabled && !root.wrap-sliders: ProSlider {
+                controlled: true;
                 width: 108px;
                 minimum: 0.05;
                 maximum: Math.max(0.10, RoomView.slice-x-max);
@@ -190,7 +218,7 @@ component Map3DControlsBar inherits CanvasFloat {
             }
         }
 
-        if root.slices-active && RoomView.slice-x-enabled && root.wrap-sliders: HorizontalLayout {
+        if root.slices-active && root.sliders-open && RoomView.slice-x-enabled && root.wrap-sliders: HorizontalLayout {
             padding-left: 6px;
             padding-right: 6px;
             spacing: 8px;
@@ -204,7 +232,8 @@ component Map3DControlsBar inherits CanvasFloat {
                 vertical-alignment: center;
             }
 
-            Slider {
+            ProSlider {
+                controlled: true;
                 width: 110px;
                 minimum: 0.05;
                 maximum: Math.max(0.10, RoomView.slice-x-max);
@@ -236,13 +265,16 @@ component Map3DControlsBar inherits CanvasFloat {
 
 export component SpatialCanvas inherits Rectangle {
     callback request-focus();
+    private property <bool> slice-sliders-open: false;
     property <bool> map: RoomView.layer == RoomView.map-layer;
     property <bool> show-3d-map-bar: RoomView.supported && RoomView.mode == 1 && self.map && Planner.map-mode != 4;
     property <bool> slices-active: RoomView.map-3d-style == 1 || (Planner.map-mode != 2 && RoomView.map-3d-style == 2);
-    property <length> map-bar-y: 54px;
-    property <length> map-bar-h: Planner.map-mode == 2 ? 78px : 41px;
+    property <length> map-bar-y: 52px;
+    property <length> map-bar-h: Planner.map-mode == 2 ? 76px : 39px;
     property <length> bar-3d-extra: self.show-3d-map-bar
-        ? (self.slices-active ? (self.width < 656px && RoomView.slice-x-enabled ? 104px : 74px) : 44px)
+        ? (self.slices-active && self.slice-sliders-open
+            ? (self.width < 656px && RoomView.slice-x-enabled ? 104px : 74px)
+            : 40px)
         : 0px;
     property <length> top: self.map ? (self.map-bar-y + self.map-bar-h + self.bar-3d-extra + 6px) : 52px;
     property <bool> has-ray: RoomView.layer != 0 && !root.map;
@@ -311,9 +343,8 @@ export component SpatialCanvas inherits Rectangle {
                 RoomView.pointer(1, self.mouse-x / 1px, self.mouse-y / 1px, 0);
             }
             double-clicked => {
-                if Planner.selected-count > 0 {
-                    Planner.inspector-open = true;
-                    Planner.inspector-tab = 1;
+                if Planner.selected-count > 0 && Planner.selected >= 0 {
+                    Planner.item-double-clicked(Planner.selected);
                 } else { RoomView.camera(0); }
             }
         }
@@ -356,6 +387,7 @@ export component SpatialCanvas inherits Rectangle {
     }
     if root.show-3d-map-bar: Map3DControlsBar {
         max-w: parent.width - 16px;
+        sliders-open <=> root.slice-sliders-open;
         y: root.map-bar-y + root.map-bar-h + 6px;
     }
     if root.map && Planner.map-mode != 4 && RoomView.coordinates == "": FloatingLegend {
@@ -364,14 +396,16 @@ export component SpatialCanvas inherits Rectangle {
             ? RoomView.side-caption
             : (RoomView.map-3d-caption != ""
                 ? RoomView.map-3d-caption
-                : (Planner.map-mode <= 1 ? "Relative estimate · P5–P95" : Planner.map-caption));
+                : (Planner.map-mode <= 1 ? "Relative map" : Planner.map-caption));
         tip-caption: RoomView.mode == 2
             ? RoomView.side-tip
             : (RoomView.map-3d-tip != ""
                 ? RoomView.map-3d-tip
-                : ((Planner.map-mode <= 1 ? "Relative map · 5th–95th percentiles.\n" : "") + Planner.map-caption));
-        lo-label: RoomView.mode == 2 ? RoomView.side-lo-label : Planner.map-lo-label;
-        hi-label: RoomView.mode == 2 ? RoomView.side-hi-label : Planner.map-hi-label;
+                : ((Planner.map-mode <= 1 ? "Relative map (5th–95th percentile range across the room).\n" : "") + Planner.map-caption));
+        lo-label: RoomView.mode == 2 ? RoomView.side-lo-label : (Planner.map-mode <= 1 ? "Worse" : Planner.map-lo-label);
+        hi-label: RoomView.mode == 2 ? RoomView.side-hi-label : (Planner.map-mode <= 1 ? "Better" : Planner.map-hi-label);
+        raw-lo-label: RoomView.mode == 2 ? RoomView.side-lo-label : Planner.map-lo-label;
+        raw-hi-label: RoomView.mode == 2 ? RoomView.side-hi-label : Planner.map-hi-label;
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - (root.stacked ? 52px : 12px);
     }

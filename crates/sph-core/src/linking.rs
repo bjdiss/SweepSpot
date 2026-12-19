@@ -115,10 +115,13 @@ pub fn link_with_min_hz(
     min_main_hz: f64,
 ) -> Link {
     let channels: Vec<usize> = new.speakers.iter().map(|s| s.channel).filter(|c| old.capture(*c).is_some()).collect();
+    let shared_sweep = crate::freq_limits::intersect_sweep_bands(old.sweep_band_hz, new.sweep_band_hz);
     let changes: Vec<SpeakerChange> = channels
         .iter()
         .filter_map(|&c| {
-            let (lo, hi) = if subs.contains(&c) { (25.0, 120.0) } else { (min_main_hz.clamp(50.0, 1_000.0), 10_000.0) };
+            let (base_lo, base_hi) =
+                if subs.contains(&c) { (25.0, 120.0) } else { (min_main_hz.clamp(50.0, 1_000.0), 10_000.0) };
+            let (lo, hi) = clamp_compare_band(base_lo, base_hi, shared_sweep);
             compare_channel_band(old, old_cal, new, new_cal, c, lo, hi)
         })
         .collect();
@@ -219,7 +222,8 @@ pub fn splice_anchored(
     let new_moved = anchored.capture(moved_channel).ok_or(SpliceError::IncompatibleBaseline)?;
 
     // Verify that neither the microphone, amplifier volume, nor the unmoved anchor speaker changed.
-    let check = compare_channel_band(prev, None, anchored, None, anchor_channel, 500.0, 8_000.0)
+    let (chk_lo, chk_hi) = clamp_compare_band(500.0, 8_000.0, prev.sweep_band_hz);
+    let check = compare_channel_band(prev, None, anchored, None, anchor_channel, chk_lo, chk_hi)
         .ok_or(SpliceError::IncompatibleBaseline)?;
     if check.response_rms_db > ANCHOR_CHIRP_MAX_RMS_DB || check.level_diff_db.abs() > ANCHOR_CHIRP_MAX_LEVEL_DB {
         return Err(SpliceError::AnchorChanged { rms_db: check.response_rms_db, level_diff_db: check.level_diff_db });
@@ -255,6 +259,7 @@ pub fn splice_anchored(
     out.latency_s = anchored.latency_s;
     out.repeatability_db = anchored.repeatability_db;
     out.input_peak_dbfs = anchored.input_peak_dbfs;
+    out.sweep_band_hz = crate::freq_limits::intersect_sweep_bands(prev.sweep_band_hz, anchored.sweep_band_hz);
 
     Ok(SplicedMeasurement {
         measurement: out,
@@ -263,6 +268,21 @@ pub fn splice_anchored(
         anchor_rms_db: check.response_rms_db,
         anchor_level_diff_db: check.level_diff_db,
     })
+}
+
+fn clamp_compare_band(lo: f64, hi: f64, sweep: Option<(f64, f64)>) -> (f64, f64) {
+    let Some((s_lo, s_hi)) = crate::freq_limits::sanitize_sweep_band(sweep) else {
+        return (lo, hi);
+    };
+    let c_lo = lo.max(s_lo * 1.15);
+    let c_hi = hi.min(s_hi * 0.9);
+    if c_hi >= c_lo * 1.25 {
+        (c_lo, c_hi)
+    } else if s_hi > s_lo {
+        (s_lo, s_hi)
+    } else {
+        (lo, hi)
+    }
 }
 
 #[cfg(test)]
@@ -303,6 +323,7 @@ mod tests {
             latency_s: 0.0,
             repeatability_db: None,
             input_peak_dbfs: -20.0,
+            sweep_band_hz: None,
         }
     }
 

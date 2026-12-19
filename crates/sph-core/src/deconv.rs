@@ -56,7 +56,9 @@ pub(crate) fn deconvolve_circular(recording: &[f64], stimulus: &[f64], fs: f64, 
     let df = fs / n as f64;
     for (k, (yk, xk)) in y.iter_mut().zip(x.iter()).enumerate() {
         let w = band_weight(k as f64 * df, band.0, band.1, nyquist);
-        let eps = max_p * (IN_BAND_REG * w + OUT_BAND_REG * (1.0 - w));
+        // Geometric interpolation between IN_BAND_REG and OUT_BAND_REG gives a smooth
+        // log-magnitude transition rather than a 10,000x linear cliff just past the band edge.
+        let eps = max_p * IN_BAND_REG.powf(w) * OUT_BAND_REG.powf(1.0 - w);
         *yk = *yk * xk.conj() / (xk.norm_sqr() + eps);
     }
     irfft(y, n)
@@ -93,5 +95,19 @@ mod tests {
         // Band-limited to ~10 Hz–20 kHz of a 24 kHz Nyquist, so the peak is ≈ 0.5 × 20/24.
         let expect = 0.5 * (sweep.f_end - sweep.f_start) / (fs / 2.0);
         assert!((vmax - expect).abs() < 0.03, "peak {vmax}, expected ≈ {expect}");
+    }
+
+    #[test]
+    fn regularization_transition_is_smooth_past_band_edge() {
+        let nyq = 24_000.0;
+        let w_edge = band_weight(20_000.0, 20.0, 20_000.0, nyq);
+        let w_near = band_weight(20_100.0, 20.0, 20_000.0, nyq);
+        let eps_edge = IN_BAND_REG.powf(w_edge) * OUT_BAND_REG.powf(1.0 - w_edge);
+        let eps_near = IN_BAND_REG.powf(w_near) * OUT_BAND_REG.powf(1.0 - w_near);
+        // Just 100 Hz past 20 kHz, regularization should still be close to IN_BAND_REG (not 1000x larger).
+        assert!(eps_near / eps_edge < 2.0, "regularization cliff: {eps_near} vs {eps_edge}");
+        let w_nyq = band_weight(nyq, 20.0, 20_000.0, nyq);
+        let eps_nyq = IN_BAND_REG.powf(w_nyq) * OUT_BAND_REG.powf(1.0 - w_nyq);
+        assert!((eps_nyq - OUT_BAND_REG).abs() < 1e-12);
     }
 }

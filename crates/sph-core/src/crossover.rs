@@ -353,17 +353,19 @@ fn power_avg(curves: &[&Vec<f64>]) -> Vec<f64> {
 }
 
 fn low_extension_hz(grid: &[f64], db: &[f64]) -> f64 {
+    let n = grid.len().min(db.len());
+    let (grid, db) = (&grid[..n], &db[..n]);
     let ref_vals: Vec<f64> =
         grid.iter().zip(db).filter(|(f, _)| (120.0..=300.0).contains(*f)).map(|(_, y)| *y).collect();
     let reference = if !ref_vals.is_empty() { median(ref_vals) } else { median(db.to_vec()) };
     let thr = reference - 6.0;
-    let mut running = Vec::with_capacity(db.len());
+    let mut running = Vec::with_capacity(n);
     let mut acc = 0.0;
     for (i, y) in db.iter().enumerate() {
         acc += y;
         running.push(acc / (i + 1) as f64);
     }
-    for i in (0..grid.len()).rev() {
+    for i in (0..n).rev() {
         if grid[i] > 250.0 {
             continue;
         }
@@ -375,13 +377,15 @@ fn low_extension_hz(grid: &[f64], db: &[f64]) -> f64 {
 }
 
 fn high_extension_hz(grid: &[f64], db: &[f64]) -> f64 {
+    let n = grid.len().min(db.len());
+    let (grid, db) = (&grid[..n], &db[..n]);
     let ref_vals: Vec<f64> = grid.iter().zip(db).filter(|(f, _)| (40.0..=80.0).contains(*f)).map(|(_, y)| *y).collect();
     if ref_vals.is_empty() {
         return 250.0;
     }
     let reference = median(ref_vals);
     let thr = reference - 6.0;
-    let end = grid.iter().rposition(|&f| f <= 250.0).map_or(grid.len(), |i| i + 1);
+    let end = grid.iter().rposition(|&f| f <= 250.0).map_or(n, |i| i + 1);
     if end == 0 {
         return 250.0;
     }

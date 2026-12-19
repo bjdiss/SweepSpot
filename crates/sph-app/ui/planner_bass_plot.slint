@@ -192,7 +192,7 @@ export component PlannerBassCard inherits Card {
                 }
             }
 
-            if Planner.bass-area-badge != "" || Planner.bass-view-mode >= 2: HorizontalLayout {
+            if Planner.bass-area-badge != "" || Planner.bass-view-mode >= 2 || Planner.rating-limit-label != "": HorizontalLayout {
                 spacing: 6px;
                 if Planner.bass-area-badge != "": Text {
                     text: Planner.bass-area-badge;
@@ -202,6 +202,33 @@ export component PlannerBassCard inherits Card {
                     horizontal-stretch: 1;
                     overflow: elide;
                     vertical-alignment: center;
+                }
+                if Planner.bass-area-badge == "": Rectangle { horizontal-stretch: 1; }
+                if Planner.rating-limit-label != "": Rectangle {
+                    height: 14px;
+                    width: rl-row.preferred-width;
+                    rl-row := HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                Rectangle { width: 4px; height: 1.5px; background: #f59e0b.with-alpha(0.8); }
+                                Rectangle { width: 4px; height: 1.5px; background: #f59e0b.with-alpha(0.8); }
+                            }
+                        }
+                        Text {
+                            text: "rating " + Planner.rating-limit-label;
+                            font-size: 9.5px;
+                            font-weight: 600;
+                            color: #f59e0b;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TipArea {
+                        tip: "Configured rating frequency limits (" + Planner.rating-limit-label + "); frequencies outside are excluded from scores.";
+                    }
                 }
                 if Planner.bass-view-mode >= 2: HorizontalLayout {
                     spacing: 4px;

@@ -1,0 +1,425 @@
+//! UI callback wiring for the Equalisation tab (`EqStudio` global).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use slint::ComponentHandle;
+
+use sph_core::eq::{EqFilter, EqResult, FilterKind};
+use sph_core::preference::TargetCurve;
+
+use crate::view;
+use crate::{AppWindow, EqStudio};
+
+use super::position_select::MeasuredSelectMode;
+use super::{export_ui, matching_peq_band_preset, matching_target_preset, EqController};
+
+pub(super) fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
+    connect_source_callbacks(ui, ctrl);
+    connect_engine_callbacks(ui, ctrl);
+    connect_filter_table_callbacks(ui, ctrl);
+    connect_export_callbacks(ui, ctrl);
+}
+
+fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
+    let s = ui.global::<EqStudio>();
+
+    macro_rules! on_eq {
+        ($cb:ident, |$ui:ident, $c:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
+            let weak = ui.as_weak();
+            let ctrl = ctrl.clone();
+            s.$cb(move |$($arg: $ty),*| {
+                let Some($ui) = weak.upgrade() else { return };
+                #[allow(unused_mut)]
+                let mut $c = ctrl.borrow_mut();
+                $body
+            });
+        }};
+    }
+
+    on_eq!(on_source_changed, |ui, c, mode: i32| {
+        c.source_mode = mode.clamp(0, 1);
+        c.cfg.art_excluded_channels.clear();
+        let shared = c.shared.clone();
+        let st = shared.lock().unwrap();
+        c.sync_positions_and_input(&ui, &st);
+        drop(st);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_measured_select_mode_changed, |ui, c, mode_idx: i32| {
+        c.measured_select_mode = MeasuredSelectMode::from_index(mode_idx);
+        c.cfg.art_excluded_channels.clear();
+        let shared = c.shared.clone();
+        let st = shared.lock().unwrap();
+        let prev_id = c.measured_pos_id;
+        c.sync_positions_and_input(&ui, &st);
+        let changed = c.measured_pos_id != prev_id || c.result.is_none();
+        drop(st);
+        if changed {
+            c.spawn_optimize(&ui);
+        }
+    });
+
+    on_eq!(on_measured_position_changed, |ui, c, idx: i32| {
+        c.cfg.art_excluded_channels.clear();
+        let shared = c.shared.clone();
+        let st = shared.lock().unwrap();
+        let ids = view::active_indices(&st);
+        if let Some(&pos_id) = ids.get(idx.max(0) as usize) {
+            c.measured_pos_id = Some(pos_id);
+            c.measured_select_mode = MeasuredSelectMode::Manual;
+        }
+        c.sync_positions_and_input(&ui, &st);
+        drop(st);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_step_measured_position, |ui, c, delta: i32| {
+        let shared = c.shared.clone();
+        let st = shared.lock().unwrap();
+        let ids = view::active_indices(&st);
+        if ids.len() < 2 {
+            return;
+        }
+        let cur_idx = c.measured_pos_id.and_then(|id| ids.iter().position(|&x| x == id)).unwrap_or(0) as i32;
+        let next_idx = (cur_idx + delta).rem_euclid(ids.len() as i32) as usize;
+        c.measured_pos_id = Some(ids[next_idx]);
+        c.measured_select_mode = MeasuredSelectMode::Manual;
+        c.cfg.art_excluded_channels.clear();
+        c.sync_positions_and_input(&ui, &st);
+        drop(st);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_open_source_tab, |ui, c| {
+        let target = if c.source_mode == 1 { 1 } else { 0 };
+        ui.set_app_mode(target);
+        ui.invoke_app_mode_changed(target);
+    });
+}
+
+fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
+    let s = ui.global::<EqStudio>();
+
+    macro_rules! on_eq {
+        ($cb:ident, |$ui:ident, $c:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
+            let weak = ui.as_weak();
+            let ctrl = ctrl.clone();
+            s.$cb(move |$($arg: $ty),*| {
+                let Some($ui) = weak.upgrade() else { return };
+                #[allow(unused_mut)]
+                let mut $c = ctrl.borrow_mut();
+                $body
+            });
+        }};
+    }
+
+    on_eq!(on_optimize_clicked, |ui, c| {
+        let shared = c.shared.clone();
+        let st = shared.lock().unwrap();
+        c.sync_positions_and_input(&ui, &st);
+        drop(st);
+        c.sync_cfg_from_ui(&ui);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_toggle_bypass, |ui, c, b: bool| {
+        c.bypass = b;
+        ui.global::<EqStudio>().set_bypass(b);
+        c.redraw(&ui);
+    });
+
+    on_eq!(on_reset_filters, |ui, c| {
+        c.bypass = false;
+        c.applied_filter_ids.clear();
+        c.highlighted_filter_id = -1;
+        let studio = ui.global::<EqStudio>();
+        studio.set_bypass(false);
+        studio.set_highlighted_filter_id(-1);
+        c.mutate_filters(&ui, |input, res| {
+            res.shared_filters.clear();
+            for ch in &mut res.channels {
+                ch.filters.clear();
+                if let Some(base) = input.channels.iter().find(|b| b.channel == ch.channel) {
+                    ch.delay_ms = base.base_delay_ms;
+                    ch.gain_db = base.base_gain_db;
+                    ch.invert = base.base_invert;
+                }
+            }
+            res.mimo_fir = None;
+        });
+    });
+
+    on_eq!(on_mode_changed, |ui, c, m: i32| {
+        let studio = ui.global::<EqStudio>();
+        studio.set_mode_index(m);
+        if m == 0 {
+            studio.set_right_rail_open(true);
+        }
+        c.sync_cfg_from_ui(&ui);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_scope_changed, |ui, c, sc: i32| {
+        ui.global::<EqStudio>().set_scope_index(sc);
+        c.sync_cfg_from_ui(&ui);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_aggression_changed, |ui, c, ag: i32| {
+        ui.global::<EqStudio>().set_aggression_index(ag);
+        c.sync_cfg_from_ui(&ui);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_peq_band_budget_changed, |ui, c, preset_idx: i32| {
+        let count = match preset_idx {
+            0 => 3,
+            1 => 5,
+            2 => 7,
+            _ => 10,
+        };
+        let studio = ui.global::<EqStudio>();
+        studio.set_max_filters(count);
+        studio.set_peq_band_preset_index(matching_peq_band_preset(count));
+        c.sync_cfg_from_ui(&ui);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_peq_limit_mode_changed, |ui, c, enabled: bool| {
+        let studio = ui.global::<EqStudio>();
+        studio.set_peq_limit_mode(enabled);
+        c.sync_cfg_from_ui(&ui);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_peq_point_limit_changed, |ui, c, count: i32| {
+        let clamped = count.clamp(1, 16);
+        let studio = ui.global::<EqStudio>();
+        studio.set_peq_point_limit(clamped);
+        studio.set_peq_limit_mode(true);
+        c.sync_cfg_from_ui(&ui);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_target_preset_changed, |ui, c, idx: i32| {
+        let (shelf, tilt) = match idx {
+            1 => (6.0, -0.8),
+            2 => (1.0, -0.4),
+            3 => (8.0, -1.0),
+            _ => (4.0, -0.8),
+        };
+        let st = ui.global::<EqStudio>();
+        st.set_bass_shelf_db(shelf);
+        st.set_tilt_db_oct(tilt);
+        c.cfg.target = TargetCurve {
+            bass_shelf_db: shelf as f64,
+            tilt_db_per_oct: tilt as f64,
+            ..TargetCurve::harman(shelf as f64)
+        };
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_bass_shelf_changed, |ui, c, v: f32| {
+        c.cfg.target.bass_shelf_db = v as f64;
+        let s = ui.global::<EqStudio>();
+        s.set_target_preset_index(matching_target_preset(v, s.get_tilt_db_oct()));
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_tilt_changed, |ui, c, v: f32| {
+        c.cfg.target.tilt_db_per_oct = v as f64;
+        let s = ui.global::<EqStudio>();
+        s.set_target_preset_index(matching_target_preset(s.get_bass_shelf_db(), v));
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_pro_setting_changed, |ui, c| {
+        let studio = ui.global::<EqStudio>();
+        studio.set_peq_band_preset_index(matching_peq_band_preset(studio.get_max_filters()));
+        c.sync_cfg_from_ui(&ui);
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_toggle_art_channel, |ui, c, ch: i32| {
+        let ch_u = ch.max(0) as usize;
+        if let Some(pos) = c.cfg.art_excluded_channels.iter().position(|&x| x == ch_u) {
+            c.cfg.art_excluded_channels.remove(pos);
+        } else {
+            c.cfg.art_excluded_channels.push(ch_u);
+        }
+        c.spawn_optimize(&ui);
+    });
+
+    on_eq!(on_display_changed, |ui, c| {
+        c.sync_display_from_ui(&ui);
+        c.redraw(&ui);
+    });
+}
+
+fn find_and_edit_filter(res: &mut EqResult, id: u32, mut f: impl FnMut(&mut EqFilter)) {
+    for flt in &mut res.shared_filters {
+        if flt.id == id {
+            f(flt);
+            return;
+        }
+    }
+    for ch in &mut res.channels {
+        for flt in &mut ch.filters {
+            if flt.id == id {
+                f(flt);
+                return;
+            }
+        }
+    }
+}
+
+fn connect_filter_table_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
+    let s = ui.global::<EqStudio>();
+
+    macro_rules! on_flt {
+        ($cb:ident, |$ui:ident, $c:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
+            let weak = ui.as_weak();
+            let ctrl = ctrl.clone();
+            s.$cb(move |$($arg: $ty),*| {
+                let Some($ui) = weak.upgrade() else { return };
+                #[allow(unused_mut)]
+                let mut $c = ctrl.borrow_mut();
+                $body
+            });
+        }};
+    }
+
+    on_flt!(on_toggle_filter, |ui, c, id: i32| {
+        c.mutate_filters(&ui, |_, res| find_and_edit_filter(res, id as u32, |f| f.enabled = !f.enabled));
+    });
+    on_flt!(on_toggle_filter_applied, |ui, c, id: i32| {
+        let uid = id as u32;
+        if !c.applied_filter_ids.remove(&uid) {
+            c.applied_filter_ids.insert(uid);
+        }
+        c.redraw(&ui);
+    });
+    on_flt!(on_clear_applied_filters, |ui, c| {
+        c.applied_filter_ids.clear();
+        c.redraw(&ui);
+    });
+    on_flt!(on_highlight_filter, |ui, c, id: i32| {
+        c.highlighted_filter_id = if c.highlighted_filter_id == id { -1 } else { id };
+        let studio = ui.global::<EqStudio>();
+        studio.set_highlighted_filter_id(c.highlighted_filter_id);
+        if c.highlighted_filter_id >= 0 {
+            studio.set_right_rail_open(true);
+        }
+    });
+    on_flt!(on_cycle_filter_kind, |ui, c, id: i32| {
+        c.mutate_filters(&ui, |_, res| {
+            find_and_edit_filter(res, id as u32, |f| f.kind = FilterKind::from_index((f.kind.index() + 1) % 8));
+        });
+    });
+    on_flt!(on_nudge_filter_freq, |ui, c, id: i32, mul: f32| {
+        c.mutate_filters(&ui, |_, res| {
+            find_and_edit_filter(res, id as u32, |f| {
+                let next = (f.freq_hz * mul as f64).clamp(15.0, 18_000.0);
+                f.freq_hz = if next < 100.0 { (next * 10.0).round() / 10.0 } else { next.round() };
+            });
+        });
+    });
+    on_flt!(on_nudge_filter_gain, |ui, c, id: i32, dg: f32| {
+        c.mutate_filters(&ui, |_, res| {
+            find_and_edit_filter(res, id as u32, |f| {
+                f.gain_db = ((f.gain_db + dg as f64) * 10.0).round().clamp(-180.0, 120.0) / 10.0
+            });
+        });
+    });
+    on_flt!(on_nudge_filter_q, |ui, c, id: i32, mul: f32| {
+        c.mutate_filters(&ui, |_, res| {
+            find_and_edit_filter(res, id as u32, |f| {
+                f.q = ((f.q * mul as f64).clamp(0.3, 18.0) * 100.0).round() / 100.0
+            });
+        });
+    });
+    on_flt!(on_delete_filter, |ui, c, id: i32| {
+        let uid = id as u32;
+        c.applied_filter_ids.remove(&uid);
+        if c.highlighted_filter_id == id {
+            c.highlighted_filter_id = -1;
+            ui.global::<EqStudio>().set_highlighted_filter_id(-1);
+        }
+        c.mutate_filters(&ui, |_, res| {
+            res.shared_filters.retain(|f| f.id != uid);
+            for ch in &mut res.channels {
+                ch.filters.retain(|f| f.id != uid);
+            }
+        });
+    });
+    on_flt!(on_add_filter, |ui, c| {
+        c.mutate_filters(&ui, |_, res| {
+            let max_id = res
+                .shared_filters
+                .iter()
+                .chain(res.channels.iter().flat_map(|ch| ch.filters.iter()))
+                .map(|f| f.id)
+                .max()
+                .unwrap_or(0);
+            res.shared_filters.push(EqFilter {
+                id: max_id.saturating_add(1),
+                channel: None,
+                kind: FilterKind::Peaking,
+                freq_hz: 80.0,
+                gain_db: -3.0,
+                q: 3.0,
+                enabled: true,
+            });
+        });
+    });
+}
+
+fn connect_export_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
+    let s = ui.global::<EqStudio>();
+
+    macro_rules! on_exp {
+        ($cb:ident, $fn_name:ident) => {{
+            let weak = ui.as_weak();
+            let ctrl = ctrl.clone();
+            s.$cb(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let res = ctrl.borrow().result.clone();
+                if let Some(res) = res {
+                    export_ui::$fn_name(&ui, res);
+                }
+            });
+        }};
+    }
+    on_exp!(on_export_camilla, export_camilla);
+    on_exp!(on_export_apo, export_apo);
+    on_exp!(on_export_minidsp, export_minidsp);
+    on_exp!(on_export_rew, export_rew);
+
+    let weak = ui.as_weak();
+    let ctrl_wav = ctrl.clone();
+    s.on_export_wav(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let (inp, res) = {
+            let c = ctrl_wav.borrow();
+            (c.input.as_deref().cloned(), c.result.clone())
+        };
+        if let (Some(inp), Some(res)) = (inp, res) {
+            export_ui::export_wav(&ui, inp, res);
+        }
+    });
+
+    let weak_copy = ui.as_weak();
+    let ctrl_copy = ctrl.clone();
+    s.on_copy_peq_summary(move || {
+        let Some(ui) = weak_copy.upgrade() else { return };
+        let (inp, res) = {
+            let c = ctrl_copy.borrow();
+            (c.input.as_deref().cloned(), c.result.clone())
+        };
+        if let (Some(inp), Some(res)) = (inp, res) {
+            export_ui::copy_peq_summary(&ui, &inp, &res);
+        }
+    });
+}

@@ -189,6 +189,8 @@ fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {
                 name
             } else if top {
                 format!("{name} top")
+            } else if layout.objects.get(index).is_some_and(|o| o.kind == ObjectKind::Tv) {
+                "TV screen".into()
             } else if let Some(wall) = surface_wall(layout, s) {
                 // A panel mounted on a wall is met on its front face: shown with the walls.
                 format!("{name} on the {}", wall.name())

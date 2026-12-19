@@ -68,14 +68,21 @@ fn target(c: &mut Controller, idx: usize, start: Point3, delta: Vec3) -> (f32, f
         if idx == 0 {
             c.layout.seat.z = z;
         } else {
-            c.layout.speakers[idx - 1].pos.z = z;
+            let set_sp_z = |sp: &mut sph_core::planner::PlannedSpeaker, nz: f64| {
+                let dz = nz - sp.pos.z;
+                sp.pos.z = nz;
+                if sp.is_tower() && sp.woofer_z.is_finite() && sp.woofer_z > 0.0 && dz.abs() > 1e-9 {
+                    sp.woofer_z = (sp.woofer_z + dz).clamp(0.05, sp.pos.z.max(0.05));
+                }
+            };
+            set_sp_z(&mut c.layout.speakers[idx - 1], z);
             if let Some(i) = partner {
                 if delta.z.abs() > 1e-6 {
-                    c.layout.speakers[i].pos.z = z;
+                    set_sp_z(&mut c.layout.speakers[i], z);
                 } else {
                     let mpos = c.layout.speakers[i].pos;
                     let mhigh = (c.layout.room.ceiling_height_at(mpos.x, mpos.y) - WALL_MARGIN_M).max(WALL_MARGIN_M);
-                    c.layout.speakers[i].pos.z = mpos.z.clamp(WALL_MARGIN_M, mhigh);
+                    set_sp_z(&mut c.layout.speakers[i], mpos.z.clamp(WALL_MARGIN_M, mhigh));
                 }
             }
         }
@@ -83,8 +90,8 @@ fn target(c: &mut Controller, idx: usize, start: Point3, delta: Vec3) -> (f32, f
     (x as f32, y as f32)
 }
 
-fn begin(ui: &AppWindow, state: &mut State, pos: Vec2, action: i32, c: &Rc<RefCell<Controller>>) {
-    let Some(mesh) = &state.mesh else { return };
+fn begin(ui: &AppWindow, state: &mut State, pos: Vec2, action: i32, c: &Rc<RefCell<Controller>>) -> bool {
+    let Some(mesh) = &state.mesh else { return false };
     let v = ui.global::<RoomView>();
     let p = ui.global::<Planner>();
     let hit = state
@@ -103,7 +110,7 @@ fn begin(ui: &AppWindow, state: &mut State, pos: Vec2, action: i32, c: &Rc<RefCe
         v.set_path_row(-1);
         if action == 2 {
             p.invoke_item_toggle_select(i as i32);
-            return;
+            return true;
         }
         p.invoke_item_pressed(i as i32);
         item = position(&c.borrow().layout, i).map(|p| (i, p));
@@ -116,19 +123,20 @@ fn begin(ui: &AppWindow, state: &mut State, pos: Vec2, action: i32, c: &Rc<RefCe
         item,
         moved: false,
     });
+    true
 }
 
-fn motion(ui: &AppWindow, state: &mut State, pos: Vec2, c: &Rc<RefCell<Controller>>) {
-    let Some(drag) = &mut state.drag else { return };
+fn motion(ui: &AppWindow, state: &mut State, pos: Vec2, c: &Rc<RefCell<Controller>>) -> bool {
+    let Some(drag) = &mut state.drag else { return false };
     let pixels = pos - drag.at;
     if !drag.moved && pixels.length() < 3. {
-        return;
+        return false;
     }
     drag.moved = true;
     let projection = drag.projection;
     if let Some((idx, start)) = drag.item {
         if idx >= item_count(&c.borrow().layout) {
-            return;
+            return false;
         }
         let delta = projection.delta(pixels, drag.action == 3);
         let (x, y) = target(&mut c.borrow_mut(), idx, start, delta);
@@ -145,10 +153,11 @@ fn motion(ui: &AppWindow, state: &mut State, pos: Vec2, c: &Rc<RefCell<Controlle
             camera.tilt = (drag.camera.tilt + pixels.y * 0.007).clamp(0.18, 1.42);
         }
     }
+    true
 }
 
-fn end(ui: &AppWindow, state: &mut State) {
-    let Some(drag) = state.drag.take() else { return };
+fn end(ui: &AppWindow, state: &mut State) -> bool {
+    let Some(drag) = state.drag.take() else { return false };
     let p = ui.global::<Planner>();
     let v = ui.global::<RoomView>();
     v.set_coordinates("".into());
@@ -158,6 +167,7 @@ fn end(ui: &AppWindow, state: &mut State) {
         v.set_path_row(-1);
         p.invoke_background_clicked();
     }
+    true
 }
 
 pub(super) fn connect(ui: &AppWindow, state: Rc<RefCell<State>>) {
@@ -168,12 +178,17 @@ pub(super) fn connect(ui: &AppWindow, state: Rc<RefCell<State>>) {
         let Some(ui) = weak.upgrade() else { return };
         let pos = vec2(x, y);
         let mut state = shared.borrow_mut();
-        with_active(|c| match kind {
-            0 => begin(&ui, &mut state, pos, action, &c),
-            1 => motion(&ui, &mut state, pos, &c),
-            _ => end(&ui, &mut state),
+        let mut changed = false;
+        with_active(|c| {
+            changed = match kind {
+                0 => begin(&ui, &mut state, pos, action, &c),
+                1 => motion(&ui, &mut state, pos, &c),
+                _ => end(&ui, &mut state),
+            };
         });
-        ui.window().request_redraw();
+        if changed {
+            ui.window().request_redraw();
+        }
     });
     let weak = ui.as_weak();
     let shared = state.clone();

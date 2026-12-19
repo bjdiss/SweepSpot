@@ -164,8 +164,14 @@ impl MeasurementPlan {
     /// Faster full-speaker plan: replaces the trailing 3 s reference repeat with a ~0.25 s HF
     /// timing chirp on the reference speaker. Keeps full-range captures for every speaker and
     /// sub-sample clock-drift correction while saving ~3.3 s per run.
+    ///
+    /// If the configured sweep band does not overlap the timing chirp's mid/high band well
+    /// (e.g. a narrow sub-only sweep ending below 1.5 kHz), this falls back automatically to a
+    /// matched trailing reference sweep so clock-drift estimation stays accurate.
     pub fn fast_tail(fs: u32, speakers: &[usize], settings: &PlanSettings) -> Result<Self, PlanError> {
-        Self::build(fs, speakers, settings, &[], true)
+        let probe = Sweep::synchronized(&settings.sweep, fs as f64);
+        let chirp_ok = probe.f_start <= 500.0 && probe.f_end >= 1_500.0;
+        Self::build(fs, speakers, settings, &[], chirp_ok)
     }
 
     /// Fast single-speaker move plan: plays a ~0.25 s HF timing & verification chirp on the

@@ -198,18 +198,23 @@ pub const WINDOWS: [[Material; 5]; 2] = [
         window_mat("Double-glazed window, heavy drapes closed", layered(GLASS_DOUBLE, DRAPES_HEAVY), 0.10),
     ],
 ];
-/// 5 cm mineral-wool / foam panels.
+/// 5 cm mineral-wool / foam wall panels (matches [`crate::treatment::PANEL_5_MAT`]).
 pub const PANELS: Material =
-    Material { name: "Absorbing panels", alpha: [0.20, 0.60, 0.95, 0.98, 0.95, 0.92], scattering: 0.10 };
+    Material { name: "Absorbing panels", alpha: crate::treatment::PANEL_5_MAT.alpha, scattering: 0.10 };
 /// Mattress and bedding.
 pub const BED: Material = Material { name: "Bed", alpha: [0.35, 0.50, 0.65, 0.70, 0.70, 0.70], scattering: 0.30 };
 /// An upholstered sofa or armchair.
 pub const SOFA: Material = Material { name: "Sofa", alpha: [0.30, 0.45, 0.60, 0.65, 0.65, 0.60], scattering: 0.30 };
 /// A wooden desk or table top.
 pub const DESK: Material = Material { name: "Desk", alpha: [0.15, 0.11, 0.10, 0.07, 0.06, 0.07], scattering: 0.10 };
-/// A cabinet, bookcase or TV stand: wood, with books and shelves that scatter.
+/// A cabinet, bookcase or wardrobe: wood, with books and shelves that scatter.
 pub const CABINET: Material =
     Material { name: "Cabinet", alpha: [0.18, 0.14, 0.10, 0.09, 0.09, 0.09], scattering: 0.40 };
+/// A low media unit / TV console: smooth wood or MDF cabinet, less irregular than a bookcase.
+pub const TV_CONSOLE: Material =
+    Material { name: "TV console", alpha: [0.16, 0.12, 0.09, 0.08, 0.08, 0.08], scattering: 0.25 };
+/// A flat-screen TV: large, hard glass/acrylic specular reflector (very low absorption & scattering).
+pub const TV: Material = Material { name: "TV", alpha: [0.06, 0.04, 0.03, 0.02, 0.02, 0.02], scattering: 0.05 };
 
 /// The material of a piece of furniture or acoustic treatment (`None`: e.g. a door's swing).
 pub fn object_material(kind: ObjectKind) -> Option<&'static Material> {
@@ -220,6 +225,8 @@ pub fn object_material(kind: ObjectKind) -> Option<&'static Material> {
         ObjectKind::Bed => Some(&BED),
         ObjectKind::Desk => Some(&DESK),
         ObjectKind::Cabinet => Some(&CABINET),
+        ObjectKind::TvConsole => Some(&TV_CONSOLE),
+        ObjectKind::Tv => Some(&TV),
         ObjectKind::Sofa => Some(&SOFA),
         ObjectKind::Rug => Some(&RUG),
         ObjectKind::Door | ObjectKind::Window => None,
@@ -344,6 +351,11 @@ fn furniture_absorption(o: &RoomObject, floor: FloorCovering) -> Option<Bands> {
     Some(std::array::from_fn(|b| match o.kind {
         ObjectKind::Rug => w * d * (mat.alpha[b] - floor_alpha[b]),
         ObjectKind::Desk => (2.0 * w * d + 2.0 * DESK_TOP_M * (w + d)) * mat.alpha[b],
+        ObjectKind::Tv => {
+            let lo = o.mount_z.filter(|v| v.is_finite()).unwrap_or(crate::planner::TV_BOTTOM_M);
+            let span = (h - lo).max(crate::planner::MIN_TV_HEIGHT_M);
+            (2.0 * w * d + 2.0 * span * (w + d)) * mat.alpha[b]
+        }
         _ => (w * d + 2.0 * h * (w + d)) * mat.alpha[b] - w * d * floor_alpha[b],
     }))
 }
@@ -513,6 +525,10 @@ pub(crate) fn obstacle_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], 
         return Some(crate::mounting::mounting(room, o).solid);
     }
     let o = o.clamped(room);
+    if o.kind == ObjectKind::Tv {
+        let (lo_z, hi_z) = o.tv_z(room);
+        return Some(([o.x, o.y, lo_z], [o.x + o.w, o.y + o.d, hi_z]));
+    }
     let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
     let h = o.height().min((max_h - 0.05).max(0.05));
     let lo_z = match o.kind {

@@ -40,35 +40,49 @@ pub(super) fn run_measure_worker(
         let options = RunOptions { meter: Some(job.meter.clone()), demo_realtime: false };
         let geometry_demo =
             sph_audio::is_demo_id(&job.output_id).then(|| sph_audio::demo::geometry_for(&job.output_id));
-        let result: Result<(Measurement, Vec<String>), (i32, String)> = sph_audio::play_and_record_with(
-            &job.input_id,
-            &job.output_id,
-            program,
-            &mut progress,
-            &job.cancel,
-            &options,
-        )
-        .map_err(|e| audio_error_text(&e))
-        .and_then(|cap| {
-            let _ = weak.upgrade_in_event_loop(|ui| set_status(&ui, INFO, "Analyzing…"));
-            let mut notes = Vec::new();
-            if cap.overflowed {
-                notes.push("Some audio was lost while recording (computer too busy).".to_string());
-            }
-            if cap.xruns > 0 {
-                notes.push(format!("{} audio dropout(s) occurred; consider measuring again.", cap.xruns));
-            }
-            let n = job.channel_count;
-            analyze(&cap.samples, cap.input_rate, &plan, &AnalysisSettings::default())
-                .map(|m| (m, notes))
-                .map_err(|e| (ERROR, analysis_error_text(&e, |c| sph_core::channels::channel_label(c, n))))
-        });
+        let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            sph_audio::play_and_record_with(
+                &job.input_id,
+                &job.output_id,
+                program,
+                &mut progress,
+                &job.cancel,
+                &options,
+            )
+            .map_err(|e| audio_error_text(&e))
+            .and_then(|cap| {
+                let _ = weak.upgrade_in_event_loop(|ui| set_status(&ui, INFO, "Analyzing…"));
+                let mut notes = Vec::new();
+                if cap.overflowed {
+                    notes.push("Some audio was lost while recording (computer too busy).".to_string());
+                }
+                if cap.xruns > 0 {
+                    notes.push(format!("{} audio dropout(s) occurred; consider measuring again.", cap.xruns));
+                }
+                let n = job.channel_count;
+                analyze(&cap.samples, cap.input_rate, &plan, &AnalysisSettings::default())
+                    .map(|m| (m, notes))
+                    .map_err(|e| (ERROR, analysis_error_text(&e, |c| sph_core::channels::channel_label(c, n))))
+            })
+        }));
+        let result: Result<(Measurement, Vec<String>), (i32, String)> = match run_result {
+            Ok(r) => r,
+            Err(_) => Err((ERROR, "Measurement worker encountered an internal error.".to_string())),
+        };
         if job.output_id == sph_audio::DEMO_STEREO_SUB_ID {
             sph_audio::demo::set_shared_sub_muted(false);
         }
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            finish_measure_on_ui(ui, shared, job, kind, template, run_mode, cal, opts, paused, geometry_demo, result);
+        let paused_cell = std::sync::Arc::new(std::sync::Mutex::new(paused));
+        let paused_ui = paused_cell.clone();
+        let posted = weak.upgrade_in_event_loop(move |ui| {
+            let p = paused_ui.lock().ok().and_then(|mut g| g.take());
+            finish_measure_on_ui(ui, shared, job, kind, template, run_mode, cal, opts, p, geometry_demo, result);
         });
+        if posted.is_err() {
+            if let Some(p) = paused_cell.lock().ok().and_then(|mut g| g.take()) {
+                let _ = p.resume();
+            }
+        }
     });
 }
 
@@ -287,9 +301,9 @@ fn handle_normal_measure(
             input_name: job.input_name.clone(),
             output_id: job.output_id.clone(),
             output_name: job.output_name.clone(),
-            level_dbfs: st.settings.level_dbfs,
+            level_dbfs: job.level_dbfs,
             calibration: cal.map(|c| (c.fingerprint(), c.summary())),
-            temperature_c: st.settings.temperature_c(),
+            temperature_c: job.temperature_c,
         },
         measurement,
     };
@@ -378,9 +392,9 @@ fn handle_separate_pass2(
                     input_name: job.input_name.clone(),
                     output_id: job.output_id.clone(),
                     output_name: job.output_name.clone(),
-                    level_dbfs: st.settings.level_dbfs,
+                    level_dbfs: job.level_dbfs,
                     calibration: cal.map(|c| (c.fingerprint(), c.summary())),
-                    temperature_c: st.settings.temperature_c(),
+                    temperature_c: job.temperature_c,
                 },
                 measurement: sep.measurement,
             };
@@ -461,9 +475,9 @@ fn handle_single_anchored(
                     input_name: job.input_name.clone(),
                     output_id: job.output_id.clone(),
                     output_name: job.output_name.clone(),
-                    level_dbfs: st.settings.level_dbfs,
+                    level_dbfs: job.level_dbfs,
                     calibration: cal.map(|c| (c.fingerprint(), c.summary())),
-                    temperature_c: st.settings.temperature_c(),
+                    temperature_c: job.temperature_c,
                 },
                 measurement: spliced.measurement,
             };

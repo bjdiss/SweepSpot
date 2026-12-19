@@ -86,6 +86,13 @@ pub fn arrange_grid(room: RoomDims, panels: &[RoomObject], opts: GridOptions) ->
     let (rows, columns) = grid_shape(panels.len(), opts.rows);
     let (step_x, step_y) = (w + gap, d + gap);
     let total_d = rows as f64 * d + (rows - 1) as f64 * gap;
+    let max_row_w = columns as f64 * w + (columns - 1) as f64 * gap;
+    if !(step_x.is_finite() && step_y.is_finite() && total_d.is_finite() && max_row_w.is_finite())
+        || max_row_w > room.width + FIT_TOL_M
+        || total_d > room.length + FIT_TOL_M
+    {
+        return Err(GridError::DoesNotFit);
+    }
     // Each panel's left-front corner, measured from the middle of the grid.
     let offsets: Vec<(f64, f64)> = (0..panels.len())
         .map(|i| {

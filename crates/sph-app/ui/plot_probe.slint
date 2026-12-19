@@ -33,6 +33,20 @@ export struct LegendItem {
     tip: string,
 }
 
+export struct PlotMarker {
+    id: int,
+    label: string,
+    log-f: float,
+    y-val: float,
+    base-y: float,
+    has-stem: bool,
+    // 0 neutral, 1 cut (accent/blue), 2 boost (amber), 3 shelf/HPF (violet)
+    kind: int,
+    enabled: bool,
+    applied: bool,
+    tip: string,
+}
+
 export global PlotSync {
     in-out property <int> active-channel: -1;
     in-out property <float> domain-min: 0.0;

@@ -1,7 +1,7 @@
 // Reusable left-rail controls for the Room planner: numeric dimension fields (with Escape revert),
 // preset chips, and the interactive "Aim at" mini room orientation picker.
 
-import { Theme, TipArea } from "widgets.slint";
+import { Theme, Tip, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 
 export component DimField inherits VerticalLayout {
@@ -12,11 +12,63 @@ export component DimField inherits VerticalLayout {
     in property <color> dot-color: transparent;
     out property <string> text <=> edit.text;
     out property <bool> editing <=> edit.has-focus;
-    out property <bool> hovered: lbl-tip.has-hover || box-tip.has-hover;
-    out property <bool> active: edit.has-focus || lbl-tip.has-hover || box-tip.has-hover;
+    out property <bool> hovered: lbl-tip.has-hover || box-tip.has-hover || root.scrubbing;
+    out property <bool> active: edit.has-focus || lbl-tip.has-hover || box-tip.has-hover || root.scrubbing;
     private property <bool> dirty;
+    private property <bool> invalid-flash;
+    private property <bool> scrubbing;
+    private property <length> scrub-origin-x;
+    private property <string> scrub-origin-val;
+    private property <int> scrub-last-steps;
+    private property <string> eff-unit: root.unit-override != "" ? root.unit-override : Planner.length-unit;
+    in property <bool> has-tab-next: false;
+    in property <bool> has-tab-prev: false;
+    in property <int> focus-request: 0;
     callback commit();
     callback active-changed(bool);
+    callback tab-next();
+    callback tab-prev();
+
+    public function focus-field() {
+        edit.focus();
+        edit.select-all();
+    }
+
+    changed focus-request => {
+        if (self.focus-request > 0) {
+            self.focus-field();
+        }
+    }
+
+    function step-by(delta: int, coarse: bool) {
+        let next = Planner.step-field(edit.text, root.eff-unit, delta, coarse);
+        if (next != "") {
+            root.dirty = false;
+            edit.text = next;
+            root.commit();
+            edit.text = root.value;
+        }
+    }
+
+    function submit-text() {
+        let submitted = edit.text;
+        let prev = root.value;
+        root.dirty = false;
+        root.commit();
+        if (submitted != "" && submitted != prev && root.value == prev
+            && Planner.step-field(submitted, root.eff-unit, 1, false) == "") {
+            root.invalid-flash = true;
+        }
+        edit.text = root.value;
+    }
+
+    err-timer := Timer {
+        interval: 650ms;
+        running: root.invalid-flash;
+        triggered => {
+            root.invalid-flash = false;
+        }
+    }
 
     changed active => { root.active-changed(self.active); }
 
@@ -48,10 +100,10 @@ export component DimField inherits VerticalLayout {
 
             Text {
                 text: root.label;
-                font-size: 9.5px;
+                font-size: 10px;
                 font-weight: 700;
                 letter-spacing: 0.4px;
-                color: edit.has-focus
+                color: (edit.has-focus || root.scrubbing || lbl-tip.has-hover)
                     ? (root.dot-color != transparent ? root.dot-color : Theme.accent)
                     : Theme.muted;
                 animate color { duration: 120ms; }
@@ -59,9 +111,30 @@ export component DimField inherits VerticalLayout {
         }
 
         lbl-tip := TipArea {
-            tip: root.tip;
-            enabled: root.tip != "";
-            mouse-cursor: help;
+            tip: (root.tip != "" ? root.tip + "\n" : "") + "Drag label left/right to scrub (Shift = 10×).";
+            mouse-cursor: ew-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    Tip.dismiss();
+                    root.scrubbing = true;
+                    root.scrub-origin-x = self.mouse-x;
+                    root.scrub-origin-val = root.value;
+                    root.scrub-last-steps = 0;
+                } else if (ev.kind == PointerEventKind.move && root.scrubbing) {
+                    let steps = Math.round((self.mouse-x - root.scrub-origin-x) / 10px);
+                    if (steps != root.scrub-last-steps) {
+                        root.scrub-last-steps = steps;
+                        let next = Planner.step-field(root.scrub-origin-val, root.eff-unit, steps, ev.modifiers.shift);
+                        if (next != "") {
+                            edit.text = next;
+                            root.commit();
+                            edit.text = root.value;
+                        }
+                    }
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    root.scrubbing = false;
+                }
+            }
         }
     }
 
@@ -69,59 +142,96 @@ export component DimField inherits VerticalLayout {
         height: 29px;
         border-radius: 7px;
         background: edit.has-focus ? Theme.card : Theme.sunken;
-        border-width: 1px;
-        border-color: edit.has-focus
+        border-width: root.invalid-flash ? 1.5px : 1px;
+        border-color: root.invalid-flash
+            ? Theme.red
+            : (edit.has-focus || root.scrubbing)
             ? (root.dot-color != transparent ? root.dot-color : Theme.accent)
             : box-tip.has-hover && root.dot-color != transparent ? root.dot-color.with-alpha(0.65) : Theme.line-strong;
         animate background, border-color { duration: 120ms; }
 
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 5px;
-            spacing: 2px;
-
-            FocusScope {
-                horizontal-stretch: 1;
-                min-width: 22px;
-                key-pressed(event) => {
-                    if (event.text == Key.Escape && edit.has-focus) {
-                        root.dirty = false;
-                        edit.text = root.value;
-                        edit.clear-focus();
-                        return accept;
-                    }
+        // Focused-only mouse wheel stepping wraps the input so scroll events bubble cleanly.
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: MouseCursor.text;
+            scroll-event(ev) => {
+                if (!edit.has-focus || ev.delta-y == 0px) {
                     return reject;
                 }
-
-                edit := TextInput {
-                    width: parent.width;
-                    height: parent.height;
-                    font-size: 11.5px;
-                    font-weight: 600;
-                    color: Theme.text;
-                    single-line: true;
-                    selection-background-color: Theme.accent.with-alpha(0.35);
-                    vertical-alignment: center;
-                    edited => { root.dirty = true; }
-                    accepted => {
-                        root.dirty = false;
-                        self.clear-focus();
-                        root.commit();
-                        edit.text = root.value;
-                    }
-                }
+                root.step-by(ev.delta-y > 0px ? 1 : -1, ev.modifiers.shift);
+                return accept;
             }
 
-            Text {
-                text: root.unit-override != "" ? root.unit-override : Planner.length-unit;
-                font-size: 10px;
-                color: Theme.faint;
-                vertical-alignment: center;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 5px;
+                spacing: 2px;
+
+                FocusScope {
+                    horizontal-stretch: 1;
+                    min-width: 22px;
+                    forward-focus: edit;
+                    capture-key-pressed(event) => {
+                        if (edit.has-focus && (event.text == Key.Tab || event.text == Key.Backtab)) {
+                            let backward = event.text == Key.Backtab || event.modifiers.shift;
+                            if (root.dirty) {
+                                root.submit-text();
+                            }
+                            if (backward && root.has-tab-prev) {
+                                root.tab-prev();
+                                return accept;
+                            } else if (!backward && root.has-tab-next) {
+                                root.tab-next();
+                                return accept;
+                            }
+                        }
+                        return reject;
+                    }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape && edit.has-focus) {
+                            root.dirty = false;
+                            edit.text = root.value;
+                            edit.clear-focus();
+                            return accept;
+                        } else if (edit.has-focus && event.text == Key.UpArrow) {
+                            root.step-by(1, event.modifiers.shift);
+                            return accept;
+                        } else if (edit.has-focus && event.text == Key.DownArrow) {
+                            root.step-by(-1, event.modifiers.shift);
+                            return accept;
+                        }
+                        return reject;
+                    }
+
+                    edit := TextInput {
+                        width: parent.width;
+                        height: parent.height;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        single-line: true;
+                        selection-background-color: Theme.accent.with-alpha(0.35);
+                        vertical-alignment: center;
+                        edited => { root.dirty = true; }
+                        accepted => {
+                            self.clear-focus();
+                            root.submit-text();
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.eff-unit;
+                    font-size: 10.5px;
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                }
             }
         }
 
         box-tip := TipArea {
-            tip: root.tip;
+            tip: (root.tip != "" ? root.tip + "\n" : "") + "Tip: ↑/↓ keys step (Shift = 10×), or drag label to scrub.";
             enabled: !edit.has-focus;
             mouse-cursor: MouseCursor.text;
             clicked => {
@@ -132,12 +242,14 @@ export component DimField inherits VerticalLayout {
     }
 
     changed editing => {
-        if (!self.editing) {
+        if (self.editing) {
+            edit.select-all();
+        } else {
             if (root.dirty) {
-                root.dirty = false;
-                root.commit();
+                root.submit-text();
+            } else {
+                edit.text = root.value;
             }
-            edit.text = root.value;
         }
     }
 }

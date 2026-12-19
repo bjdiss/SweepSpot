@@ -303,21 +303,41 @@ fn it_damps_the_modes_with_its_underside_where_it_hangs() {
     let (bare, with) = (damped(&[]), damped(&[p]));
     let m = mounting(room, &p);
     // Each mode's added damping: the area of the underside, the shifted curve, and the mode's
-    // shape at four points of the panel where it hangs.
+    // shape integrated with tensor-product midpoint quadrature where the panel hangs.
     let model = ModalModel::new(room, 300.0, 0.7, crate::SPEED_OF_SOUND);
     let area = 0.6 * 1.2;
     let (lo, hi) = m.panel;
-    let at = |i: usize, t: f64| lo[i] + t * (hi[i] - lo[i]);
-    let points = [(0.25, 0.25, 0.25), (0.75, 0.75, 0.25), (0.25, 0.75, 0.75), (0.75, 0.25, 0.75)]
-        .map(|(u, v, w)| Point3::new(at(0, u), at(1, v), at(2, w)));
+    let nodes = |extent: f64| -> &'static [f64] {
+        if extent < 0.25 {
+            &[0.5]
+        } else if extent < 1.5 {
+            &[1.0 / 6.0, 0.5, 5.0 / 6.0]
+        } else {
+            &[0.125, 0.375, 0.625, 0.875]
+        }
+    };
+    let (us, vs, ws) = (nodes(hi[0] - lo[0]), nodes(hi[1] - lo[1]), nodes(hi[2] - lo[2]));
+    let mut points = Vec::with_capacity(us.len() * vs.len() * ws.len());
+    for &u in us {
+        for &v in vs {
+            for &w in ws {
+                points.push(Point3::new(
+                    lo[0] + u * (hi[0] - lo[0]),
+                    lo[1] + v * (hi[1] - lo[1]),
+                    lo[2] + w * (hi[2] - lo[2]),
+                ));
+            }
+        }
+    }
+    let wt = 1.0 / points.len() as f64;
     let n = model.modes.len();
     let mut psi2 = vec![0.0; n];
     let mut shapes = vec![0.0; n];
     for q in points {
         model.shapes_into(&room.clamp(q, 0.01), &mut shapes);
-        psi2.iter_mut().zip(&shapes).for_each(|(acc, v)| *acc += 0.25 * v * v);
+        psi2.iter_mut().zip(&shapes).for_each(|(acc, v)| *acc += wt * v * v);
     }
-    let coeff = model.c / (8.0 * room.volume());
+    let coeff = model.c / (16.0 * room.volume());
     let mut checked = 0;
     for (i, mode) in model.modes.iter().enumerate() {
         let f = mode.omega / (2.0 * PI);

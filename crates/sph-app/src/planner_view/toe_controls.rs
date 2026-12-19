@@ -1,4 +1,5 @@
-//! Main-speaker toe-in/toe-out and subwoofer wall-alignment controls, formatting, and callbacks.
+//! Main-speaker toe-in/toe-out, vertical tilt (bookshelf vs tower), and subwoofer wall-alignment
+//! controls, formatting, and callbacks.
 
 use super::selection::prepare_cards_update;
 use super::{
@@ -7,7 +8,7 @@ use super::{
     MapKind, UiPatch,
 };
 use crate::Planner;
-use sph_core::planner::{Layout, Wall, TOE_MAX_DEG, TOE_MIN_DEG};
+use sph_core::planner::{Layout, PlannedSpeaker, Wall, TOE_MAX_DEG, TOE_MIN_DEG};
 use sph_core::room::ray_hit_walls_2d;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -77,6 +78,22 @@ pub(super) fn format_toe_label(deg: f64, auto: bool) -> String {
     }
 }
 
+pub(super) fn format_tilt_label(deg: f64, auto: bool) -> String {
+    let rounded = deg.round();
+    let base = if rounded.abs() < 0.5 {
+        "0° level".to_string()
+    } else if rounded > 0.0 {
+        format!("{rounded:.0}° up")
+    } else {
+        format!("{:.0}° down", -rounded)
+    };
+    if auto {
+        format!("{base} (auto)")
+    } else {
+        base
+    }
+}
+
 pub(super) fn format_sub_facing_label(wall: Wall, auto: bool) -> String {
     let name = match wall {
         Wall::Front => "Front wall",
@@ -112,6 +129,49 @@ pub(super) fn parse_toe_input(text: &str) -> Option<Option<f64>> {
     Some(Some(signed.clamp(TOE_MIN_DEG, TOE_MAX_DEG)))
 }
 
+pub(super) fn parse_tilt_input(text: &str, range: (f64, f64)) -> Option<Option<f64>> {
+    let s = text.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return None;
+    }
+    if matches!(s.as_str(), "auto" | "seat" | "ears" | "a") {
+        return Some(None);
+    }
+    if matches!(s.as_str(), "level" | "flat" | "upright" | "none") {
+        return Some(Some(0.0));
+    }
+    let is_down = s.contains("down") || s.contains("fwd") || s.contains("forward");
+    let cleaned = s
+        .replace('°', "")
+        .replace("deg", "")
+        .replace("forward", "")
+        .replace("fwd", "")
+        .replace("down", "")
+        .replace("back", "")
+        .replace("up", "")
+        .replace('−', "-");
+    let v: f64 = cleaned.trim().parse().ok()?;
+    if !v.is_finite() {
+        return None;
+    }
+    let signed = if is_down && v > 0.0 { -v } else { v };
+    Some(Some(signed.clamp(range.0, range.1)))
+}
+
+pub(super) fn apply_tilt_for_item(c: &mut Controller, idx: usize, tilt: Option<f64>) -> bool {
+    let Some(sp_idx) = idx.checked_sub(1).filter(|&i| i < c.layout.speakers.len()) else { return false };
+    if c.layout.speakers[sp_idx].role.is_sub() {
+        return false;
+    }
+    let before = c.layout.clone();
+    let partner = if c.mirror_lock { c.layout.mirror_of(sp_idx) } else { None };
+    for k in std::iter::once(sp_idx).chain(partner) {
+        let (lo, hi) = c.layout.speakers[k].tilt_range();
+        c.layout.speakers[k].tilt_deg = tilt.map(|v| v.clamp(lo, hi));
+    }
+    c.layout != before
+}
+
 pub(super) fn apply_toe_for_item(c: &mut Controller, idx: usize, toe: Option<f64>) -> bool {
     let Some(sp_idx) = idx.checked_sub(1).filter(|&i| i < c.layout.speakers.len()) else { return false };
     if c.layout.speakers[sp_idx].role.is_sub() {
@@ -137,17 +197,17 @@ pub(super) fn apply_sub_facing_auto_for_item(c: &mut Controller, idx: usize) -> 
     true
 }
 
-fn live_toe_at_item(ctrl: &Rc<RefCell<Controller>>, idx: usize, deg: f64) {
+fn live_orient_edit(ctrl: &Rc<RefCell<Controller>>, apply: impl FnOnce(&mut Controller) -> bool) {
     let (ui, patch) = {
         let mut c = ctrl.borrow_mut();
-        let prev_layout = if c.toe_drag_start_layout.is_none() { Some(c.layout.clone()) } else { None };
-        if !apply_toe_for_item(&mut c, idx, Some(deg)) {
+        let prev_layout = if c.orient_drag_start_layout.is_none() { Some(c.layout.clone()) } else { None };
+        if !apply(&mut c) {
             return;
         }
         let opt_stopped = c.cancel_optimize();
         c.stop_move_animation();
         if let Some(prev) = prev_layout {
-            c.toe_drag_start_layout = Some(prev);
+            c.orient_drag_start_layout = Some(prev);
         }
         c.run_analyze();
         let mut patch = UiPatch::empty();
@@ -174,14 +234,14 @@ fn live_toe_at_item(ctrl: &Rc<RefCell<Controller>>, idx: usize, deg: f64) {
     }
 }
 
-fn commit_toe_edit(ctrl: &Rc<RefCell<Controller>>, idx: usize, toe: Option<f64>) {
+fn commit_orient_edit(ctrl: &Rc<RefCell<Controller>>, apply: impl FnOnce(&mut Controller)) {
     let (ui, patch, changed, need_hm) = {
         let mut c = ctrl.borrow_mut();
         let opt_stopped = c.cancel_optimize();
         c.stop_move_animation();
-        let drag_prev = c.toe_drag_start_layout.take();
+        let drag_prev = c.orient_drag_start_layout.take();
         let prev = drag_prev.unwrap_or_else(|| c.layout.clone());
-        apply_toe_for_item(&mut c, idx, toe);
+        apply(&mut c);
         let changed = c.layout != prev;
         if !changed {
             let mut patch = UiPatch::empty();
@@ -213,6 +273,26 @@ fn commit_toe_edit(ctrl: &Rc<RefCell<Controller>>, idx: usize, toe: Option<f64>)
             request_acoustics(ctrl);
         }
     }
+}
+
+fn live_toe_at_item(ctrl: &Rc<RefCell<Controller>>, idx: usize, deg: f64) {
+    live_orient_edit(ctrl, move |c| apply_toe_for_item(c, idx, Some(deg)));
+}
+
+fn commit_toe_edit(ctrl: &Rc<RefCell<Controller>>, idx: usize, toe: Option<f64>) {
+    commit_orient_edit(ctrl, move |c| {
+        apply_toe_for_item(c, idx, toe);
+    });
+}
+
+fn live_tilt_at_item(ctrl: &Rc<RefCell<Controller>>, idx: usize, deg: f64) {
+    live_orient_edit(ctrl, move |c| apply_tilt_for_item(c, idx, Some(deg)));
+}
+
+fn commit_tilt_edit(ctrl: &Rc<RefCell<Controller>>, idx: usize, tilt: Option<f64>) {
+    commit_orient_edit(ctrl, move |c| {
+        apply_tilt_for_item(c, idx, tilt);
+    });
 }
 
 pub(super) fn register_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
@@ -251,6 +331,49 @@ pub(super) fn register_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
             let Ok(idx) = usize::try_from(index) else { return };
             match parse_toe_input(&text) {
                 Some(toe) => commit_toe_edit(&ctrl, idx, toe),
+                None => commit_edit(&ctrl, None, |_| false),
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_item_tilt_auto(move |index| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let Ok(idx) = usize::try_from(index) else { return };
+            commit_tilt_edit(&ctrl, idx, None);
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_item_tilt_live(move |index, deg| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let Ok(idx) = usize::try_from(index) else { return };
+            if deg.is_finite() {
+                live_tilt_at_item(&ctrl, idx, deg as f64);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_item_tilt_changed(move |index, deg| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let Ok(idx) = usize::try_from(index) else { return };
+            if deg.is_finite() {
+                commit_tilt_edit(&ctrl, idx, Some(deg as f64));
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_item_tilt_text_entered(move |index, text| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let Ok(idx) = usize::try_from(index) else { return };
+            let range = {
+                let c = ctrl.borrow();
+                idx.checked_sub(1).and_then(|i| c.layout.speakers.get(i)).map(PlannedSpeaker::tilt_range)
+            };
+            match range.and_then(|r| parse_tilt_input(&text, r)) {
+                Some(tilt) => commit_tilt_edit(&ctrl, idx, tilt),
                 None => commit_edit(&ctrl, None, |_| false),
             }
         });
@@ -331,5 +454,51 @@ mod tests {
         assert_eq!(parse_toe_input("-45"), Some(Some(TOE_MIN_DEG)));
         assert_eq!(parse_toe_input("90"), Some(Some(TOE_MAX_DEG)));
         assert_eq!(parse_toe_input("abc"), None);
+    }
+
+    #[test]
+    fn speaker_tilt_bookshelf_vs_tower_ui_contract_and_kind_switch() {
+        use sph_core::planner::{
+            SpeakerKind, BOOKSHELF_TILT_MAX_DEG, BOOKSHELF_TILT_MIN_DEG, TOWER_TILT_MAX_DEG, TOWER_TILT_MIN_DEG,
+        };
+        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
+        lay.speakers[0].pos.z = 0.70;
+        lay.speakers[1].pos.z = 0.70;
+        lay.seat.z = 1.20;
+
+        // Bookshelf card exposes ±20° range and auto-aims toward ears.
+        let a = analyze(&lay);
+        let book_card = build_selection_card(&lay, &a, Some(1));
+        assert!(book_card.tilt_auto);
+        assert_eq!(book_card.tilt_min, BOOKSHELF_TILT_MIN_DEG as f32);
+        assert_eq!(book_card.tilt_max, BOOKSHELF_TILT_MAX_DEG as f32);
+        assert!(book_card.tilt_label.contains("up (auto)"));
+        assert!(book_card.detail.contains("Tilt:"));
+
+        // Manual +18° on bookshelf works in full; switching to Tower clamps it to +10°.
+        lay.speakers[0].tilt_deg = Some(18.0);
+        let a = analyze(&lay);
+        let book_card = build_selection_card(&lay, &a, Some(1));
+        assert!(!book_card.tilt_auto && (book_card.tilt_deg - 18.0).abs() < 1e-3);
+        assert_eq!(book_card.tilt_label, "18° up");
+
+        lay.speakers[0].kind = SpeakerKind::Tower;
+        let a = analyze(&lay);
+        let tower_card = build_selection_card(&lay, &a, Some(1));
+        assert_eq!(tower_card.tilt_min, TOWER_TILT_MIN_DEG as f32);
+        assert_eq!(tower_card.tilt_max, TOWER_TILT_MAX_DEG as f32);
+        assert!((tower_card.tilt_deg - TOWER_TILT_MAX_DEG as f32).abs() < 1e-3);
+        assert_eq!(tower_card.tilt_label, "10° up");
+
+        // Parsing respects type-specific range.
+        let book_r = (BOOKSHELF_TILT_MIN_DEG, BOOKSHELF_TILT_MAX_DEG);
+        let tower_r = (TOWER_TILT_MIN_DEG, TOWER_TILT_MAX_DEG);
+        assert_eq!(parse_tilt_input("auto", book_r), Some(None));
+        assert_eq!(parse_tilt_input("level", book_r), Some(Some(0.0)));
+        assert_eq!(parse_tilt_input("16° up", book_r), Some(Some(16.0)));
+        assert_eq!(parse_tilt_input("16° up", tower_r), Some(Some(TOWER_TILT_MAX_DEG)));
+        assert_eq!(parse_tilt_input("12 down", book_r), Some(Some(-12.0)));
+        assert_eq!(parse_tilt_input("12 down", tower_r), Some(Some(TOWER_TILT_MIN_DEG)));
+        assert_eq!(parse_tilt_input("xyz", book_r), None);
     }
 }

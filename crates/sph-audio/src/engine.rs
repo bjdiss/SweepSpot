@@ -29,8 +29,8 @@ pub struct Capture {
     pub overflowed: bool,
 }
 
-/// Extra recording after playback finished (latency + room decay margin).
-const POST_ROLL_S: f64 = 1.5;
+/// Extra recording after playback finished (latency + room decay margin for high-latency BT/AVR/HDMI paths).
+const POST_ROLL_S: f64 = 2.5;
 const BUILD_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]

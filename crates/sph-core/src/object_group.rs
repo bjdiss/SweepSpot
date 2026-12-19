@@ -37,6 +37,8 @@ impl GroupName {
                 ObjectKind::Rug => "rugs",
                 ObjectKind::Sofa => "sofas",
                 ObjectKind::Soffit => "soffit traps",
+                ObjectKind::TvConsole => "TV consoles",
+                ObjectKind::Tv => "TVs",
                 ObjectKind::Window => "windows",
                 ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => "panels",
             },
@@ -156,6 +158,10 @@ pub fn shown_height(room: RoomDims, o: &RoomObject) -> f64 {
 pub fn shown_height_mounted(room: RoomDims, o: &RoomObject, m: Option<&Mounting>) -> f64 {
     if o.kind == ObjectKind::Window {
         crate::openings::window_z(room, o).1
+    } else if o.kind == ObjectKind::Door {
+        crate::openings::door_top(room, &o.clamped(room))
+    } else if o.kind == ObjectKind::Tv {
+        o.tv_z(room).1
     } else if o.is_wall_panel() {
         let (lo, hi) = m.map_or_else(|| mounting(room, o).panel_z(), Mounting::panel_z);
         hi - lo

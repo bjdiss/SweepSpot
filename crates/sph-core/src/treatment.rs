@@ -341,13 +341,23 @@ pub fn apply_modal_damping(model: &mut ModalModel, objects: &[RoomObject]) {
     apply_modal_damping_typed(model, objects, &[]);
 }
 
+fn axis_nodes(extent_m: f64) -> &'static [f64] {
+    if extent_m < 0.25 {
+        &[0.5]
+    } else if extent_m < 1.5 {
+        &[1.0 / 6.0, 0.5, 5.0 / 6.0]
+    } else {
+        &[0.125, 0.375, 0.625, 0.875]
+    }
+}
 /// Apply Morse & Ingard first-order modal perturbation damping from every active acoustic
 /// treatment component in `objects` directly onto `model`'s room modes.
 ///
 /// Each active treatment at position `p_t` with exposed area `S_t` adds
-/// `Δδ_m = (c / (8 V)) · S_t · α_t(f_m) · <ψ_m(p_t)²> / Λ_m`, so corner soffit traps sit in
-/// every mode's pressure antinode and strongly damp bass ringing, whereas thin 5 cm panels
-/// barely affect deep modes and act primarily in the upper bass / midrange.
+/// `Δδ_m = (c / (16 V)) · S_t · α_t(f_m) · <ψ_m(p_t)²> / Λ_m` (Morse & Ingard §9.5 with
+/// Sabine random-incidence admittance `α ≈ 8ξ`), so corner soffit traps sit in every mode's
+/// pressure antinode and strongly damp bass ringing, whereas thin 5 cm panels barely affect
+/// deep modes and act primarily in the upper bass / midrange.
 ///
 /// Doors and windows on a wall, and a bay's glass panes, count the same way, with their
 /// absorption above the wall they replace ([`crate::openings::opening_lf_alpha`]): little for a
@@ -363,9 +373,9 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
         Object(&'a RoomObject),
         Bay(crate::room::Bay),
     }
-    // An absorber: (exposed area, four sample points, the object or bay glass, its panel type,
-    // the air gap behind it).
-    type Entry<'a> = (f64, [Point3; 4], Absorber<'a>, Option<&'a PanelType>, f64);
+    // Every absorber as (exposed area, tensor-product quadrature points, the object or bay glass,
+    // its panel type, the air gap behind it).
+    type Entry<'a> = (f64, Vec<Point3>, Absorber<'a>, Option<&'a PanelType>, f64);
     let absorbers: Vec<Entry<'_>> = objects
         .iter()
         .filter(|o| !o.disabled)
@@ -378,10 +388,21 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
                 let b = crate::openings::opening_box(room, o)?;
                 (b, b, 0.0)
             };
-            // Four points spread across the box, to average ψ_m² accurately.
-            let at = |i: usize, t: f64| lo[i] + t * (hi[i] - lo[i]);
-            let samples = [(0.25, 0.25, 0.25), (0.75, 0.75, 0.25), (0.25, 0.75, 0.75), (0.75, 0.25, 0.75)]
-                .map(|(u, v, w)| Point3::new(at(0, u), at(1, v), at(2, w)));
+            // Tensor-product midpoint quadrature across the box: exact cosine-squared integration
+            // for low-order modes without nodal blind spots on tall wall panels or soffit traps.
+            let (us, vs, ws) = (axis_nodes(hi[0] - lo[0]), axis_nodes(hi[1] - lo[1]), axis_nodes(hi[2] - lo[2]));
+            let mut samples = Vec::with_capacity(us.len() * vs.len() * ws.len());
+            for &u in us {
+                for &v in vs {
+                    for &w in ws {
+                        samples.push(Point3::new(
+                            lo[0] + u * (hi[0] - lo[0]),
+                            lo[1] + v * (hi[1] - lo[1]),
+                            lo[2] + w * (hi[2] - lo[2]),
+                        ));
+                    }
+                }
+            }
             let area = if o.is_ceiling_panel() {
                 (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0)
             } else {
@@ -389,29 +410,27 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
             };
             Some((area, samples, Absorber::Object(o), panel_type_of(types, o), gap))
         })
-        // Every bay's glass panes, each sampled at four points 2 cm into the room.
+        // Every bay's glass panes, sampled across width and height 2 cm into the room.
         .chain(room.wall_segments().into_iter().filter(|s| s.bay).filter_map(|s| {
             let (mx, my) = (0.5 * (s.x0 + s.x1), 0.5 * (s.y0 + s.y1));
             let b = room.bay_for_point(mx, my)?;
             let (z0, z1) = crate::openings::bay_glass_z(room, mx, my)?;
-            let at = |t: f64, z: f64| {
-                let (x, y) = (s.x0 + t * (s.x1 - s.x0), s.y0 + t * (s.y1 - s.y0));
-                Point3::new(x + 0.02 * s.normal[0], y + 0.02 * s.normal[1], z0 + z * (z1 - z0))
-            };
-            Some((
-                s.len() * (z1 - z0),
-                [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)],
-                Absorber::Bay(b),
-                None,
-                0.0,
-            ))
+            let (ts, zs) = (axis_nodes(s.len()), axis_nodes(z1 - z0));
+            let mut samples = Vec::with_capacity(ts.len() * zs.len());
+            for &t in ts {
+                for &z in zs {
+                    let (x, y) = (s.x0 + t * (s.x1 - s.x0), s.y0 + t * (s.y1 - s.y0));
+                    samples.push(Point3::new(x + 0.02 * s.normal[0], y + 0.02 * s.normal[1], z0 + z * (z1 - z0)));
+                }
+            }
+            Some((s.len() * (z1 - z0), samples, Absorber::Bay(b), None, 0.0))
         }))
         .collect();
     if absorbers.is_empty() || model.modes.is_empty() {
         return;
     }
     let vol = room.volume().max(1.0);
-    let coeff = model.c / (8.0 * vol);
+    let coeff = model.c / (16.0 * vol);
     let n_modes = model.modes.len();
     let mut shapes = vec![0.0; n_modes];
     let mut delta_add = vec![0.0; n_modes];
@@ -427,11 +446,12 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
             _ => 1.0,
         };
         let mut psi2_avg = vec![0.0; n_modes];
+        let inv_n = 1.0 / samples.len().max(1) as f64;
         for sp in samples {
             let p = room.clamp(sp, 0.01);
             model.shapes_into(&p, &mut shapes);
             for (acc, &v) in psi2_avg.iter_mut().zip(&shapes) {
-                *acc += 0.25 * v * v;
+                *acc += inv_n * v * v;
             }
         }
         for (mi, m) in model.modes.iter().enumerate() {
@@ -558,13 +578,23 @@ pub fn wall_panel_treating(
         .or_else(|| covers_wall_reflection(room, objects, wall, coord, x, y, z))
 }
 
-/// The active wall panel `through` that takes a reflection off `wall` without a bounce off its
-/// face ([`crate::planner::Reflection::through`]), while it is still a panel mounted on `wall`:
-/// the one a click on the reflection's marker removes when [`wall_panel_treating`] finds none.
-pub fn wall_panel_through(room: RoomDims, objects: &[RoomObject], through: Option<usize>, wall: Wall) -> Option<usize> {
+/// The active wall panel `through` that takes a reflection off `wall` at `coord` without a bounce
+/// off its face ([`crate::planner::Reflection::through`]), while it is still a panel mounted on
+/// that stretch of wall: the one a click on the reflection's marker removes when
+/// [`wall_panel_treating`] finds none.
+pub fn wall_panel_through(
+    room: RoomDims,
+    objects: &[RoomObject],
+    through: Option<usize>,
+    wall: Wall,
+    coord: f64,
+) -> Option<usize> {
     through.filter(|&k| {
         objects.get(k).is_some_and(|o| {
-            !o.disabled && o.is_wall_panel() && crate::mounting::mounting(room, o).backing == Some(wall)
+            !o.disabled
+                && o.is_wall_panel()
+                && crate::mounting::backing_wall_coord(room, o)
+                    .is_some_and(|(on, at)| on == wall && (at - coord).abs() <= WALL_FLUSH_M)
         })
     })
 }
@@ -719,11 +749,12 @@ mod tests {
         }
         let a_p5 = analyze(&with_p5);
 
-        // Lowest mode T60 must drop substantially with 4 corner soffits, and far more than with 5 cm panels.
+        // Lowest mode T60 must drop meaningfully with 4 corner soffits (Morse & Ingard c/(16V)),
+        // and far more than with 5 cm panels.
         let t_base = a_base.modes[0].t60_s;
         let t_sof = a_sof.modes[0].t60_s;
         let t_p5 = a_p5.modes[0].t60_s;
-        assert!(t_sof < t_base * 0.80, "soffit T60 {t_sof:.3} vs base {t_base:.3}");
+        assert!(t_sof < t_base * 0.85, "soffit T60 {t_sof:.3} vs base {t_base:.3}");
         assert!(t_sof < t_p5 - 0.15, "soffit {t_sof:.3} vs 5 cm panel {t_p5:.3}");
 
         // Disabling all soffits restores the baseline modes and curve exactly.
@@ -733,6 +764,76 @@ mod tests {
         let a_off = analyze(&with_soffits);
         assert!((a_off.modes[0].t60_s - t_base).abs() < 1e-9);
         assert!((a_off.scores.rough_db - a_base.scores.rough_db).abs() < 1e-9);
+    }
+
+    #[test]
+    fn uniform_wall_coverage_matches_sabine_damping_and_axial_ratio() {
+        use crate::room::ModalModel;
+        let l = 2.4;
+        let room = RoomDims::new(l, l, l);
+        let mut model = ModalModel::new(room, 260.0, 100.0, crate::SPEED_OF_SOUND);
+        let base_deltas: Vec<f64> = model.modes.iter().map(|m| m.delta).collect();
+        // Cover all 4 vertical walls with full-width, full-height 5 cm panels (l = 2.4 m fits within
+        // OBJECT_HEIGHT_RANGE_M so panels span the full wall height without artificial side seams).
+        let t = 0.05;
+        let mut objs = Vec::new();
+        for &x in &[0.0, l - t] {
+            let mut o = RoomObject::new(ObjectKind::Panel5, 0.0, 0.0);
+            o.x = x;
+            o.y = 0.0;
+            o.w = t;
+            o.d = l;
+            o.h = l;
+            objs.push(o);
+        }
+        for &y in &[0.0, l - t] {
+            let mut o = RoomObject::new(ObjectKind::Panel5, 0.0, 0.0);
+            o.x = 0.0;
+            o.y = y;
+            o.w = l;
+            o.d = t;
+            o.h = l;
+            objs.push(o);
+        }
+        apply_modal_damping(&mut model, &objs);
+        let s_walls: f64 = objs
+            .iter()
+            .map(|o| {
+                let (lo, hi) = treatment_box(room, o);
+                exposed_and_covered_areas(room, lo, hi).0
+            })
+            .sum();
+        let vol = l * l * l;
+        let sample_panel = &objs[0];
+        let mut checked_oblique = 0;
+        let mut checked_axial = 0;
+        for (m, base_d) in model.modes.iter().zip(base_deltas) {
+            let [nx, ny, nz_i] = m.n;
+            let f_m = m.omega / (2.0 * PI);
+            let alpha = lf_alpha(sample_panel, f_m);
+            if alpha <= 0.05 {
+                continue;
+            }
+            let d_add = m.delta - base_d;
+            let exact_oblique = model.c * s_walls * alpha / (8.0 * vol);
+            let order = nx.min(1) + ny.min(1) + nz_i.min(1);
+            if order == 3 && nx <= 2 && ny <= 2 && nz_i <= 2 {
+                // Oblique mode: <ψ²>/Λ = 2 on all 4 vertical walls -> Δδ = c S_walls α / (8 V).
+                let ratio = d_add / exact_oblique;
+                assert!(
+                    (ratio - 1.0).abs() < 0.15,
+                    "oblique ({nx},{ny},{nz_i}) f={f_m:.1} d_add={d_add:.3} exact={exact_oblique:.3} s_walls={s_walls:.3} alpha={alpha:.3} ratio={ratio:.3} (expected ~1.0, not 2.0)"
+                );
+                checked_oblique += 1;
+            } else if order == 1 && nz_i == 0 && (nx == 1 || ny == 1) {
+                // Horizontal axial mode (1,0,0) or (0,1,0): 2 end walls (<ψ²>/Λ = 2) + 2 side walls (= 1)
+                // -> average factor = 1.5 vs 2.0 for oblique -> Δδ = 0.75 * exact_oblique.
+                let ratio = d_add / (0.75 * exact_oblique);
+                assert!((ratio - 1.0).abs() < 0.15, "axial ({nx},{ny},{nz_i}) ratio={ratio:.3} (expected ~1.0)");
+                checked_axial += 1;
+            }
+        }
+        assert!(checked_oblique > 0 && checked_axial > 0);
     }
 
     #[test]

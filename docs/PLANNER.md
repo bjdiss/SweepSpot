@@ -122,13 +122,20 @@ blocking direct line of sight collapses the stereo image and penalises the overa
 ## Early reflections
 
 Each side-wall reflection is listed with its delay and its level relative to the direct sound.
-The level is the loudest of the 1, 2 and 4 kHz octaves, including the speaker's directivity
+The marker level is the loudest of the 1, 2 and 4 kHz octaves, including the speaker's directivity
 toward the reflection point (speakers aimed at the seat), the longer path and the wall's or
 panel's absorption. **ITU-R BS.1116 / EBU Tech 3276** ask critical listening rooms for
 reflections within 15 ms to be at least 10 dB below the direct sound (1–8 kHz). Most untreated
 living rooms miss that by a few dB, and that is not necessarily bad: Toole's listening tests
-found many listeners prefer lateral reflections for spaciousness. The planner reports the
-criterion and leaves the panel to the user.
+found many listeners prefer lateral reflections for spaciousness.
+
+To keep the Room Planner score consistent with Measure, the planner also scores first-order
+broadband (1–4 kHz power-averaged) reflections within 15 ms off all visible room walls (including
+behind the seat), the floor (accounting for rugs), and the ceiling using the same domestic
+`EarlyReflections::quality` metric (15 % weight in the overall score, alongside 40 % bass, 10 %
+seat-to-seat consistency, 20 % stereo image, and 15 % wall/floor boundary interference). Moving
+speakers and seat away from nearby boundaries, covering the floor bounce with a rug, or placing
+wall absorption panels directly raises the score.
 
 ## Room proportions
 

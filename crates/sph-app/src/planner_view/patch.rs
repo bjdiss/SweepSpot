@@ -42,6 +42,7 @@ pub(super) struct UiPatch {
     pub(super) selected: Option<i32>,
     pub(super) selection_card: Option<SelectionCard>,
     pub(super) cards_update: Option<(selection::CardsHead, selection::CardsUpdate)>,
+    pub(super) stereo_geometry: Option<distance_ops::StereoGeometryPatch>,
     pub(super) guides: Option<Vec<PlannerGuide>>,
     pub(super) markers: Option<Vec<PlannerMarker>>,
     pub(super) panels: Option<Vec<PlannerPanel>>,
@@ -105,6 +106,7 @@ impl UiPatch {
             selected: None,
             selection_card: None,
             cards_update: None,
+            stereo_geometry: None,
             guides: None,
             markers: None,
             panels: None,
@@ -193,6 +195,9 @@ impl UiPatch {
         }
         if let Some((head, upd)) = self.cards_update {
             selection::apply_cards_update(&p, head, upd);
+        }
+        if let Some(sg) = self.stereo_geometry {
+            distance_ops::apply_stereo_geometry(&p, sg);
         }
         if let Some(panels) = self.panels {
             sync_model(p.get_panels(), |m| p.set_panels(m), panels);

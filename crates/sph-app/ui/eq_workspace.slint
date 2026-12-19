@@ -1,0 +1,323 @@
+// Middle Zone Equalisation visualiser: active source strip, KPI impact ribbon,
+// synchronized Before/After ResponsePlot with numbered PEQ markers, bottom diagnostic plots
+// (Fazenda Modal Decay, Group Delay, Seat Spread), and DSP file export bar.
+
+import { ResponsePlot } from "plot.slint";
+import { EqStudio } from "eq_api.slint";
+import { EqSourceBar } from "eq_source_bar.slint";
+import { BassTogglePill } from "bass_component_card.slint";
+import { Theme, Card, Overline, Badge, Segmented, GhostButton, PrimaryButton, TipArea } from "widgets.slint";
+
+component KpiCard inherits Card {
+    in property <string> label;
+    in property <string> value;
+    in property <string> delta;
+    // 0 neutral, 1 better (green), 2 warn (amber), 3 bad (red)
+    in property <int> kind: 0;
+    in property <string> tip;
+
+    horizontal-stretch: 1;
+    height: 54px;
+    border-radius: 9px;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 2px;
+        alignment: center;
+
+        HorizontalLayout {
+            spacing: 5px;
+            Text {
+                text: root.label;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: Theme.muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.delta != "": Badge {
+                text: root.delta;
+                tint: root.kind == 1 ? Theme.green : root.kind == 2 ? Theme.amber : root.kind == 3 ? Theme.red : Theme.muted;
+            }
+        }
+        Text {
+            text: root.value;
+            font-size: 13.5px;
+            font-weight: 750;
+            color: Theme.text;
+            overflow: elide;
+        }
+    }
+
+    if root.tip != "": TipArea {
+        tip: root.tip;
+    }
+}
+
+export component EqWorkspace inherits Rectangle {
+    horizontal-stretch: 1;
+    min-width: 380px;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        // ---- Empty state ----
+        if !EqStudio.has-data: Card {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                padding: 32px;
+                Text {
+                    text: "No room or measurement ready to equalise";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Switch to Room planner to test SOTA EQ, Multi-Sub MSO, and MIMO Active Room Treatment right now, or run a measurement in Measure.";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Use Room planner simulation";
+                        tint: Theme.accent;
+                        clicked => { EqStudio.source-changed(0); }
+                    }
+                }
+            }
+        }
+
+        // ---- Active Source Status Strip (read-only identity + A/B bypass) ----
+        if EqStudio.has-data: EqSourceBar {}
+
+        // ---- Top KPI Impact Ribbon ----
+        if EqStudio.has-data: HorizontalLayout {
+            spacing: 7px;
+            KpiCard {
+                label: "SMOOTHNESS";
+                value: EqStudio.kpi-smooth-val;
+                delta: EqStudio.kpi-smooth-delta;
+                kind: EqStudio.kpi-smooth-kind;
+                tip: "RMS deviation from your preference target curve in the active correction band (Before → After). Lower is smoother.";
+            }
+            KpiCard {
+                label: "SEAT SPREAD (MSV)";
+                value: EqStudio.kpi-msv-val;
+                delta: EqStudio.kpi-msv-delta;
+                kind: EqStudio.kpi-msv-kind;
+                tip: "Mean seat-to-seat standard deviation across the listening area (Welti MSV). Multi-Sub MSO and MIMO ART minimize this.";
+            }
+            KpiCard {
+                label: "MODAL DECAY";
+                value: EqStudio.kpi-decay-val;
+                delta: EqStudio.kpi-decay-delta;
+                kind: EqStudio.kpi-decay-kind;
+                tip: "Worst bass ringing relative to Fazenda et al. (2015, JASA) frequency-dependent audibility threshold. <= 1.0× is below musical audibility.";
+            }
+            KpiCard {
+                label: "HEADROOM";
+                value: EqStudio.kpi-headroom-val;
+                delta: EqStudio.kpi-headroom-sub;
+                kind: 0;
+                tip: "Required digital preamp attenuation to guarantee zero clipping, plus active filter/FIR count.";
+            }
+        }
+
+        // ---- Plot toolbar ----
+        if EqStudio.has-data: HorizontalLayout {
+            spacing: 7px;
+            height: 26px;
+
+            Segmented {
+                small: true;
+                horizontal-stretch: 0;
+                items: ["20–250 Hz", "20–500 Hz", "Full 20k"];
+                tips: [
+                    "Zoom into modal bass (20–250 Hz).",
+                    "Bass + lower midrange transition (20–500 Hz).",
+                    "Full audible spectrum (20 Hz – 20 kHz)."
+                ];
+                current <=> EqStudio.range-index;
+                changed => { EqStudio.display-changed(); }
+            }
+
+            BassTogglePill {
+                text: "Before";
+                checked <=> EqStudio.show-before;
+                tip: "Show original uncorrected response for direct visual comparison.";
+                toggled => { EqStudio.display-changed(); }
+            }
+            BassTogglePill {
+                text: "Target";
+                checked <=> EqStudio.show-target;
+                tip: "Overlay your Harman/custom preference target curve and tolerance band.";
+                toggled => { EqStudio.display-changed(); }
+            }
+            BassTogglePill {
+                text: "EQ curve";
+                checked <=> EqStudio.show-filter-curve;
+                tip: "Overlay the net correction filter transfer curve (Δ dB) and numbered PEQ band stems.";
+                toggled => { EqStudio.display-changed(); }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            if EqStudio.status-text != "": Text {
+                text: EqStudio.status-text;
+                font-size: 11px;
+                font-weight: 600;
+                color: EqStudio.status-kind == 1 ? Theme.green : EqStudio.status-kind == 2 ? Theme.amber : EqStudio.status-kind == 3 ? Theme.red : Theme.muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // ---- Primary Before/After ResponsePlot ----
+        if EqStudio.has-data: ResponsePlot {
+            vertical-stretch: 56;
+            min-height: 190px;
+            sync-group: true;
+            sync-channel: 2;
+            sync-id: 1;
+            curves: EqStudio.main-curves;
+            markers: EqStudio.main-markers;
+            highlighted-marker-id <=> EqStudio.highlighted-filter-id;
+            grid-commands: EqStudio.main-grid;
+            x-ticks: EqStudio.main-x-ticks;
+            y-ticks: EqStudio.main-y-ticks;
+            legend: EqStudio.main-legend;
+            log-f-min: EqStudio.main-log-f-min;
+            log-f-max: EqStudio.main-log-f-max;
+            y-top: EqStudio.main-y-top;
+            y-bottom: EqStudio.main-y-bottom;
+            y-unit: EqStudio.main-y-unit;
+            caption: EqStudio.main-caption;
+            show-heatmap: false;
+            marker-clicked(id) => { EqStudio.highlight-filter(id); }
+        }
+
+        // ---- Bottom Diagnostic Plot Tabs ----
+        if EqStudio.has-data: HorizontalLayout {
+            spacing: 8px;
+            height: 26px;
+
+            Segmented {
+                small: true;
+                horizontal-stretch: 0;
+                items: ["Modal Decay (Fazenda)", "Group Delay", "Seat Spread"];
+                tips: [
+                    "Before vs After bass ringing (T20 ms) plotted against Fazenda et al. (2015, JASA) audibility thresholds.",
+                    "Before vs After Total & Excess Group Delay (ms) with Blauert & Laws audibility guide.",
+                    "Individual seat curves across your listening area — verify multi-seat uniformity."
+                ];
+                current <=> EqStudio.bottom-tab;
+                changed => { EqStudio.display-changed(); }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        // ---- Secondary Diagnostic ResponsePlot ----
+        if EqStudio.has-data: ResponsePlot {
+            vertical-stretch: 44;
+            min-height: 155px;
+            sync-group: true;
+            sync-channel: 2;
+            sync-id: 2;
+            curves: EqStudio.sub-curves;
+            grid-commands: EqStudio.sub-grid;
+            x-ticks: EqStudio.sub-x-ticks;
+            y-ticks: EqStudio.sub-y-ticks;
+            legend: EqStudio.sub-legend;
+            log-f-min: EqStudio.sub-log-f-min;
+            log-f-max: EqStudio.sub-log-f-max;
+            y-top: EqStudio.sub-y-top;
+            y-bottom: EqStudio.sub-y-bottom;
+            y-unit: EqStudio.sub-y-unit;
+            caption: EqStudio.sub-caption;
+            show-heatmap: false;
+        }
+
+        // ---- Bottom Pro Export Bar ----
+        if EqStudio.has-data: Card {
+            height: 38px;
+            border-radius: 9px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: start;
+
+                Overline {
+                    text: "EXPORT";
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 2px; }
+                VerticalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        text: "CamillaDSP (.yml)";
+                        btn-height: 25px;
+                        tip: "Export ready-to-run CamillaDSP v2/v3 YAML config (plus companion FIR .wav files in ART / Mixed-Phase modes).";
+                        clicked => { EqStudio.export-camilla(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        text: "EqualizerAPO (.txt)";
+                        subtle: true;
+                        btn-height: 25px;
+                        tip: "Export EqualizerAPO config.txt (Preamp, Channel delays, PEQ filters, or Convolution WAV).";
+                        clicked => { EqStudio.export-apo(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        text: "miniDSP (.txt)";
+                        subtle: true;
+                        btn-height: 25px;
+                        tip: "Export miniDSP 2x4 HD / Flex / HTx Advanced Biquads with exact inverted a1/a2 sign convention.";
+                        clicked => { EqStudio.export-minidsp(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        text: "REW PEQ (.txt)";
+                        subtle: true;
+                        btn-height: 25px;
+                        tip: "Export generic REW / AutoEQ parametric filter table.";
+                        clicked => { EqStudio.export-rew(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        text: EqStudio.has-fir ? "FIR (.wav)" : "Impulse (.wav)";
+                        subtle: true;
+                        btn-height: 25px;
+                        tip: EqStudio.has-fir
+                            ? "Export 32-bit IEEE float multi-channel FIR convolution WAV for Roon, HQPlayer, JRiver, or PipeWire."
+                            : "Export 32-bit IEEE float system impulse response WAV.";
+                        clicked => { EqStudio.export-wav(); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}

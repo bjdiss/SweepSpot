@@ -78,6 +78,7 @@ impl Layout {
             sub_use_delay: true,
             eq: EqPlan::None,
             bass_shelf_db: DEFAULT_BASS_SHELF_DB,
+            rating_limits: RatingFreqLimits::default(),
             rt60_s: 0.4,
             objects: Vec::new(),
             panels: Vec::new(),
@@ -478,7 +479,7 @@ impl Layout {
         }
         let (w, d) = kind.default_size();
         let f = self.facing();
-        if kind == ObjectKind::Sofa && f.0.abs() > f.1.abs() + 0.2 {
+        if matches!(kind, ObjectKind::Sofa | ObjectKind::TvConsole | ObjectKind::Tv) && f.0.abs() > f.1.abs() + 0.2 {
             (d, w)
         } else {
             (w, d)
@@ -518,6 +519,19 @@ impl Layout {
             (cx, cy, w, d)
         };
         let mut o = RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d);
+        let f = self.facing();
+        match kind {
+            ObjectKind::Sofa => o.facing = RoomObject::facing_for_dir(f.0, f.1),
+            ObjectKind::TvConsole => o.facing = RoomObject::facing_for_dir(-f.0, -f.1),
+            ObjectKind::Tv => {
+                if let Some(tc) = self.objects.iter().rev().find(|x| !x.disabled && x.kind == ObjectKind::TvConsole) {
+                    o = RoomObject::tv_above_console(tc);
+                } else {
+                    o.facing = RoomObject::facing_for_dir(-f.0, -f.1);
+                }
+            }
+            _ => {}
+        }
         // A new window: also the top, sill, glazing and drapes of the last one added.
         if let Some(last) = self.last_window().filter(|_| kind == ObjectKind::Window) {
             o.h = last.h;
@@ -533,7 +547,7 @@ impl Layout {
     /// as the window, or they are all taken, in a left, right or front wall, turned to lie along
     /// it. When no wall is as long as the window, it is narrowed to the longest one. Never in a
     /// bay's panes, which have glass of their own, nor across a bay's opening.
-    fn window_spot(&self) -> (f64, f64, f64, f64) {
+    pub(super) fn window_spot(&self) -> (f64, f64, f64, f64) {
         let room = self.room;
         let (w, d) = self.object_size(ObjectKind::Window);
         // Back-facing walls first, then left, right and front; of each, the outermost first.
@@ -590,92 +604,12 @@ impl Layout {
         }
     }
 
-    /// Where a new `kind` object of its typical size fits: against a wall or in a corner, clear of
-    /// the seat, the speakers and the other objects if possible (doors go in a corner of the back
-    /// wall, rugs under the seat area, windows where [`Self::window_spot`] says). Returns its
-    /// centre.
-    pub fn spot_for_object(&self, kind: ObjectKind) -> (f64, f64) {
-        let room = self.room;
-        if kind == ObjectKind::Window {
-            let (cx, cy, ..) = self.window_spot();
-            return (cx, cy);
-        }
-        let (w, d) = self.object_size(kind);
-        let (w, d) = (w.min(room.width), d.min(room.length));
-        if kind == ObjectKind::Sofa {
-            // Under the seat, its back a little behind the listener's head.
-            let f = self.facing();
-            let (cx, cy) = (self.seat.x - f.0 * 0.15, self.seat.y - f.1 * 0.15);
-            return RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d).clamped(room).centre();
-        }
-        if kind == ObjectKind::Rug {
-            // In front of the seat, between it and the speakers.
-            let f = self.facing();
-            let (cx, cy) = (self.seat.x + f.0 * 0.9, self.seat.y + f.1 * 0.9);
-            let c = RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d).clamped(room).centre();
-            return c;
-        }
-        let (hw, hd) = (0.5 * w, 0.5 * d);
-        let mut spots = vec![
-            (hw, room.length - hd),
-            (room.width - hw, room.length - hd),
-            (0.5 * room.width, room.length - hd),
-            (hw, 0.5 * room.length),
-            (room.width - hw, 0.5 * room.length),
-            (hw, hd),
-            (room.width - hw, hd),
-        ];
-        if kind == ObjectKind::Door {
-            spots.truncate(2);
-            spots.extend([(hw, hd), (room.width - hw, hd)]);
-            // Not where a window is, if another corner is clear of them: a doorway cannot be
-            // where the glass is.
-            let on_a_window = |&(cx, cy): &(f64, f64)| {
-                self.objects.iter().filter(|o| o.kind == ObjectKind::Window && !o.disabled).any(|o| {
-                    let (ox, oy) = o.centre();
-                    (cx - ox).abs() < 0.5 * (w + o.w) && (cy - oy).abs() < 0.5 * (d + o.d)
-                })
-            };
-            if !spots.iter().all(on_a_window) {
-                spots.retain(|p| !on_a_window(p));
-            }
-        } else {
-            // Then anywhere along the side and back walls.
-            for k in 1..8 {
-                let t = k as f64 / 8.0;
-                let y = hd + t * (room.length - d);
-                let x = hw + t * (room.width - w);
-                spots.extend([(hw, y), (room.width - hw, y), (x, room.length - hd)]);
-            }
-        }
-        let (seats, n_seats) = layout_points(room, self);
-        // The floor each blocking object takes up, worked out once for all the spots.
-        let taken: Vec<RoomObject> =
-            self.objects.iter().filter(|o| o.blocks_speakers()).map(|o| crate::mounting::occupied(room, o)).collect();
-        let clearance = |cx: f64, cy: f64| -> f64 {
-            let o = RoomObject::sized(kind, cx - hw, cy - hd, w, d);
-            let mut m = seats[..n_seats].iter().fold(f64::INFINITY, |m, p| m.min(o.gap(p.x, p.y) - 0.4));
-            for sp in &self.speakers {
-                m = m.min(o.gap(sp.pos.x, sp.pos.y) - 0.3);
-            }
-            for other in &taken {
-                let (ox, oy) = other.centre();
-                let sep_x = (cx - ox).abs() - 0.5 * (w + other.w);
-                let sep_y = (cy - oy).abs() - 0.5 * (d + other.d);
-                m = m.min(sep_x.max(sep_y));
-            }
-            m
-        };
-        spots.iter().copied().find(|&(x, y)| clearance(x, y) >= 0.0).unwrap_or_else(|| {
-            spots.iter().copied().max_by(|a, b| clearance(a.0, a.1).total_cmp(&clearance(b.0, b.1))).unwrap()
-        })
-    }
-
     /// Put what no map of `kind` reads back to its default ([`heatmap`], [`side_heatmap_at`],
-    /// [`wave_volume`]): for every map but [`MapKind::Clarity`] the floor covering (the bass model
-    /// does not use it). Two layouts that are equal after this have the same map.
+    /// [`wave_volume`]): frequency and standing-wave maps do not read the floor covering; clarity,
+    /// seat, and speaker maps do (via early-reflection scoring). Two layouts that are equal after
+    /// this have the same map.
     pub fn keep_map_inputs(&mut self, kind: MapKind) {
-        if kind != MapKind::Clarity {
+        if matches!(kind, MapKind::Frequency { .. }) {
             self.floor_covering = crate::floor_covering::FloorCovering::Hard;
         }
     }
@@ -686,7 +620,7 @@ impl Layout {
         if self == other {
             return true;
         }
-        let covering = kind != MapKind::Clarity && self.floor_covering != other.floor_covering;
+        let covering = matches!(kind, MapKind::Frequency { .. }) && self.floor_covering != other.floor_covering;
         if !covering {
             return false;
         }

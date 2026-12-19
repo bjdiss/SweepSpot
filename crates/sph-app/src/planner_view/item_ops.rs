@@ -216,7 +216,10 @@ pub(super) fn duplicate_items(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize
             copy.sub_tune = sp.sub_tune;
             copy.disabled = sp.disabled;
             copy.toe_deg = sp.toe_deg;
+            copy.tilt_deg = sp.tilt_deg;
             copy.sub_facing = sp.sub_facing;
+            copy.stand_disabled = sp.stand_disabled;
+            copy.stand_height_m = sp.stand_height_m;
             let new_item = 1 + c.layout.speakers.len();
             c.layout.speakers.push(copy);
             shift_axis_locks_inserted(&mut c.axis_locks, new_item);
@@ -293,7 +296,7 @@ pub(super) fn toggle_reflection_panel_in_layout(
         return PanelToggle::RemovedLegacy;
     }
     let treating = wall_panel_treating(room, &layout.objects, panel, wall, wall_coord, x, y, z)
-        .or_else(|| wall_panel_through(room, &layout.objects, through, wall));
+        .or_else(|| wall_panel_through(room, &layout.objects, through, wall, wall_coord));
     if let Some(obj_k) = treating {
         let name = layout.objects[obj_k].display_name();
         layout.objects.remove(obj_k);
@@ -443,10 +446,11 @@ pub(super) fn apply_floor_covering(c: &mut Controller, index: i32) -> bool {
 pub(super) fn reset_room(ctrl: &Rc<RefCell<Controller>>) {
     let mut did_reset = false;
     commit_edit(ctrl, None, |c| {
-        // The panel types are kept: they are typed in by hand and no part of the room. The floor
-        // covering is part of the room and goes back to the hard floor.
+        // The panel types and rating limits are kept: they are user settings, not part of the room.
+        // The floor covering is part of the room and goes back to the hard floor.
         let fresh = Layout {
             bass_shelf_db: c.layout.bass_shelf_db,
+            rating_limits: c.layout.rating_limits,
             panel_types: c.layout.panel_types.clone(),
             ..Layout::default()
         };

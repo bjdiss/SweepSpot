@@ -396,3 +396,16 @@ fn ceiling_panel_timings() {
         println!("{n:>6}  {analyze_ms:>7.2}  {sim_ms:>8.1}  {scene_ms:>16.3}  {grid_ms:>4.3}");
     }
 }
+
+#[test]
+fn huge_finite_spacing_returns_does_not_fit_instead_of_nan() {
+    let room = RoomDims::new(4.5, 6.0, 2.6);
+    let panels = vec![
+        RoomObject::ceiling_panel(ObjectKind::Panel10, 1.0, 2.0, true),
+        RoomObject::ceiling_panel(ObjectKind::Panel10, 2.0, 2.0, true),
+    ];
+    for spacing in [10.0, 1e100, 1e308] {
+        let err = arrange_grid(room, &panels, opts(1, spacing, true, (2.25, 3.0))).unwrap_err();
+        assert_eq!(err, GridError::DoesNotFit, "spacing {spacing:e}");
+    }
+}

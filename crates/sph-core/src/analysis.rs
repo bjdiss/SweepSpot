@@ -26,7 +26,7 @@ use crate::plan::{EventKind, MeasurementPlan};
 use crate::resample::resample;
 use crate::response::{log_grid, window_ir, Spectrum};
 use crate::timing::{abs_argmax, refine_first_arrival, refine_peak, PeakEstimate};
-use crate::window::{fade_out, tukey};
+use crate::window::{fade_in, fade_out, tukey};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +50,9 @@ impl Default for AnalysisSettings {
     fn default() -> Self {
         Self {
             ir_pre_s: 0.030,
-            ir_post_s: 0.500,
+            // 750 ms post-window puts the 30% fade-out at 525 ms, keeping the entire 400 ms
+            // bass ringing window + 30 Hz Gaussian wavelet tail inside the un-faded flat region.
+            ir_post_s: 0.750,
             search_before_s: 0.045,
             search_after_s: 0.060,
             max_drift_ppm: 1000.0,
@@ -129,9 +131,13 @@ pub struct Measurement {
     pub clock_drift_ppm: f64,
     /// Playback→capture latency including the acoustic path to the reference speaker.
     pub latency_s: f64,
-    /// RMS dB difference between the two reference sweeps (100 Hz–10 kHz, 1/6 octave).
+    /// RMS dB difference between the two reference sweeps (in-band, 1/6 octave).
     pub repeatability_db: Option<f64>,
     pub input_peak_dbfs: f64,
+    /// Actual swept frequency span `(f_start, f_end)` in Hz (`None` for legacy sessions saved
+    /// before sweep limits were recorded, which always used 10 Hz–20 kHz).
+    #[serde(default)]
+    pub sweep_band_hz: Option<(f64, f64)>,
 }
 
 impl Measurement {
@@ -226,9 +232,7 @@ pub fn analyze(
     let hw = (0.02 * fs) as usize;
     let first_chirp = plan.events[0].kind.is_chirp();
     let last_chirp = last.kind.is_chirp();
-    // Shared inner band well inside both the full sweep (10–20k Hz) and the timing chirp
-    // (300–12k Hz) so mixed sweep/chirp arrival comparisons see identical spectral weighting.
-    let shared_band = chirp_band.map(|(lo, hi)| ((lo * 2.0).max(600.0), (hi * 0.8).min(10_000.0)));
+    let shared_band = shared_timing_band(band, chirp_band);
     let (a0, a1) = match (first_chirp, last_chirp, hc1.as_deref(), shared_band) {
         (true, true, Some(hc), _) => {
             (refine_peak(hc, coarse[0], hw, 8).position, refine_peak(hc, coarse[n_ev - 1], hw, 8).position)
@@ -265,9 +269,10 @@ pub fn analyze(
         return Err(AnalysisError::ClockMismatch(drift_ppm));
     }
 
-    // Pass 2: drift-corrected.
+    // Pass 2: drift-corrected. Pass 1 already resampled by `nominal`, so it can be reused
+    // whenever `rho ≈ 1.0` (zero measured drift) regardless of `nominal`.
     let total_ratio = nominal * rho;
-    let (h2_full, h2_len, hc2) = if (total_ratio - 1.0).abs() < 1e-10 {
+    let (h2_full, h2_len, hc2) = if (rho - 1.0).abs() < 1e-10 {
         (h1_full, h1_len, hc1)
     } else {
         drop(h1_full);
@@ -352,20 +357,8 @@ pub fn analyze(
         speakers.push(cap);
     }
     let last_cap = capture(n_ev - 1);
-    let (reference_last, repeatability_db) = if last_chirp {
-        let grid = log_grid(500.0, 8_000.0, 48);
-        let a = Spectrum::from_ir(&speakers[0].ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
-        let b = Spectrum::from_ir(&last_cap.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
-        let mean_diff = a.iter().zip(&b).map(|(x, y)| x - y).sum::<f64>() / grid.len() as f64;
-        let ms = a.iter().zip(&b).map(|(x, y)| (x - y - mean_diff).powi(2)).sum::<f64>() / grid.len() as f64;
-        (None, Some(ms.sqrt()))
-    } else {
-        let grid = log_grid(100.0, 10_000.0, 60);
-        let a = Spectrum::from_ir(&speakers[0].ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
-        let b = Spectrum::from_ir(&last_cap.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
-        let ms = a.iter().zip(&b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / grid.len() as f64;
-        (Some(last_cap), Some(ms.sqrt()))
-    };
+    let (reference_last, repeatability_db) =
+        compute_repeatability(&speakers[0], last_cap, fs, band, chirp_band, last_chirp);
     let probes: Vec<ProbeCapture> = plan
         .events
         .iter()
@@ -390,7 +383,62 @@ pub fn analyze(
         latency_s: offset / fs,
         repeatability_db,
         input_peak_dbfs: lin_to_db(input_peak),
+        sweep_band_hz: Some(band),
     })
+}
+
+/// Shared inner passband inside both the measurement sweep and the timing chirp so mixed
+/// sweep/chirp arrival comparisons see identical spectral weighting.
+fn shared_timing_band(sweep_band: (f64, f64), chirp_band: Option<(f64, f64)>) -> Option<(f64, f64)> {
+    let (c_lo, c_hi) = chirp_band?;
+    let lo = (c_lo * 2.0).max(600.0).max(sweep_band.0 * 1.25);
+    let hi = (c_hi * 0.8).min(10_000.0).min(sweep_band.1 * 0.85);
+    if hi >= lo * 1.25 {
+        return Some((lo, hi));
+    }
+    let lo = c_lo.max(sweep_band.0);
+    let hi = c_hi.min(sweep_band.1);
+    (hi >= lo * 1.2).then_some((lo, hi))
+}
+
+/// Compare the first and last reference captures strictly within their overlapping swept band.
+fn compute_repeatability(
+    first: &SpeakerCapture,
+    last: SpeakerCapture,
+    fs: f64,
+    sweep_band: (f64, f64),
+    chirp_band: Option<(f64, f64)>,
+    last_chirp: bool,
+) -> (Option<SpeakerCapture>, Option<f64>) {
+    if last_chirp {
+        let (c_lo, c_hi) = chirp_band.unwrap_or((300.0, 12_000.0));
+        let lo = 500.0_f64.max(sweep_band.0 * 1.15).max(c_lo * 1.15);
+        let hi = 8_000.0_f64.min(sweep_band.1 * 0.9).min(c_hi * 0.9);
+        if hi < lo * 1.15 {
+            return (None, None);
+        }
+        let grid = log_grid(lo, hi, 48);
+        let a = Spectrum::from_ir(&first.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
+        let b = Spectrum::from_ir(&last.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
+        let mean_diff = a.iter().zip(&b).map(|(x, y)| x - y).sum::<f64>() / grid.len() as f64;
+        let ms = a.iter().zip(&b).map(|(x, y)| (x - y - mean_diff).powi(2)).sum::<f64>() / grid.len() as f64;
+        (None, Some(ms.sqrt()))
+    } else {
+        let mut lo = 100.0_f64.max(sweep_band.0 * 1.15);
+        let mut hi = 10_000.0_f64.min(sweep_band.1 * 0.9);
+        if hi < lo * 1.15 {
+            lo = sweep_band.0;
+            hi = sweep_band.1;
+        }
+        if hi <= lo {
+            return (Some(last), None);
+        }
+        let grid = log_grid(lo, hi, 60);
+        let a = Spectrum::from_ir(&first.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
+        let b = Spectrum::from_ir(&last.ir, fs, 32_768).smoothed_db(&grid, 6.0, None);
+        let ms = a.iter().zip(&b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / grid.len() as f64;
+        (Some(last), Some(ms.sqrt()))
+    }
 }
 
 /// Fundamentals at which distortion is reported, Hz.
@@ -426,14 +474,16 @@ fn harmonic_distortion(h_full: &[f64], rec_len: usize, arrival: f64, plan: &Meas
             }
             (0..win).map(|j| h_full[(start + j as isize).rem_euclid(n as isize) as usize]).collect()
         };
+        fade_in(&mut seg, pre / 2);
         let fade = len / 2;
         fade_out(&mut seg, fade);
         Some(Spectrum::from_ir(&seg, fs, 8_192))
     };
     let Some(fund) = cut(arrival) else { return Vec::new() };
     let harmonics: Vec<Option<Spectrum>> = (2..=MAX_K).map(|k| cut(arrival - rate * (k as f64).ln() * fs)).collect();
-    // Noise reference: the same window well before the highest harmonic.
-    let noise = cut(arrival - rate * ((MAX_K + 2) as f64).ln() * fs);
+    // Noise reference: placed well before harmonics 2..=10 (avoiding integer orders like k=7
+    // where strong odd-order speaker distortion lands) while remaining within full sweep overlap.
+    let noise = cut(arrival - rate * 12.5_f64.ln() * fs).or_else(|| cut(arrival - rate * 8.5_f64.ln() * fs));
     let band = |s: &Spectrum, f: f64| -> f64 {
         let g = [f];
         10f64.powf(s.smoothed_db(&g, 3.0, None)[0] / 10.0)

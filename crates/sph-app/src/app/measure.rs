@@ -6,7 +6,7 @@ use slint::{ComponentHandle, Weak};
 use sph_audio::AudioError;
 use sph_core::analysis::AnalysisError;
 use sph_core::channels::Role;
-use sph_core::plan::{MeasurementPlan, PlanSettings};
+use sph_core::plan::MeasurementPlan;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -18,6 +18,8 @@ pub(super) struct Job {
     pub(super) sample_rate: u32,
     pub(super) channel_count: usize,
     pub(super) speakers: Vec<usize>,
+    pub(super) level_dbfs: f64,
+    pub(super) temperature_c: Option<f64>,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) meter: Arc<InputMeter>,
     /// Pause other players first (and keep them paused).
@@ -56,6 +58,8 @@ pub(super) fn prepare_job(ui: &AppWindow, st: &mut State) -> Option<Job> {
         sample_rate: format.sample_rate,
         channel_count: format.channels as usize,
         speakers,
+        level_dbfs: st.settings.level_dbfs,
+        temperature_c: st.settings.temperature_c(),
         cancel: Arc::new(AtomicBool::new(false)),
         meter: st.meter.clone(),
         pause_media: st.settings.pause_media && st.paused.is_none() && !output.is_demo(),
@@ -218,7 +222,7 @@ fn prepare_pending_pass2(ui: &AppWindow, st: &mut State) -> Option<PreparedMeasu
     if st.is_demo_stereo_sub() {
         sph_audio::demo::set_shared_sub_muted(false);
     }
-    let settings = PlanSettings { level_dbfs: st.settings.level_dbfs, ..Default::default() };
+    let settings = st.settings.plan_settings();
     match MeasurementPlan::new(job.sample_rate, &job.speakers, &settings) {
         Ok(plan) => Some(PreparedMeasure {
             job,
@@ -333,7 +337,7 @@ fn prepare_standard_measure(ui: &AppWindow, st: &mut State, repeat: bool, force_
             Kind::Point { point, .. } => sph_audio::demo::set_mic_offset(point.dx_m, point.dy_m),
         }
     }
-    let settings = PlanSettings { level_dbfs: st.settings.level_dbfs, ..Default::default() };
+    let settings = st.settings.plan_settings();
     let (run_mode, plan_res) = if let Some((moved_ch, anchor_ch, baseline)) = single_anchor {
         if st.is_demo_stereo_sub() {
             sph_audio::demo::set_shared_sub_muted(false);
