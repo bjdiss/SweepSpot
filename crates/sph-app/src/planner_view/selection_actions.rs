@@ -3,14 +3,15 @@
 #[cfg(test)]
 pub(super) use super::item_edits::parse_item_height;
 pub(super) use super::item_edits::{
-    apply_center_for_item, apply_height_for_item, apply_kind_for_item, apply_pin_for_item, apply_position_for_item,
-    apply_rotate_for_item, apply_sill_for_item, apply_woofer_for_item, toggle_disable_selected,
+    apply_center_for_item, apply_double_click_toggle, apply_height_for_item, apply_kind_for_item, apply_pin_for_item,
+    apply_position_for_item, apply_rotate_for_item, apply_sill_for_item, apply_woofer_for_item,
+    toggle_disable_selected,
 };
 use super::selection::prepare_cards_update;
 use super::{
-    apply_item_move, build_selection_card_with_locks, commit_edit, item_count, item_locks, object_index,
-    orientation_of, prepare_full_patch, prepare_guides_and_markers, prepare_items_update, request_heatmap,
-    schedule_save, shift_axis_locks_removed, sub_controls, toe_controls, Controller, UiPatch,
+    apply_item_move_with_locks, build_selection_card_with_locks, commit_edit, distance_locks, item_count, item_locks,
+    object_index, orientation_of, prepare_full_patch, prepare_guides_and_markers, prepare_items_update,
+    request_heatmap, schedule_save, shift_axis_locks_removed, sub_controls, toe_controls, Controller, UiPatch,
 };
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
@@ -65,20 +66,12 @@ pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
     }
     let before = c.layout.clone();
     let mirror = c.mirror_lock;
+    let locks = c.distance_locks();
     let selected: Vec<usize> = c.selection.items().to_vec();
-    let mut moved_speakers = HashSet::new();
+    let mut moved_items = HashSet::new();
     for idx in selected {
-        if idx > 0 && object_index(&c.layout, idx).is_none() {
-            let sp_idx = idx - 1;
-            if moved_speakers.contains(&sp_idx) {
-                continue;
-            }
-            moved_speakers.insert(sp_idx);
-            if mirror {
-                if let Some(p) = c.layout.mirror_of(sp_idx) {
-                    moved_speakers.insert(p);
-                }
-            }
+        if moved_items.contains(&idx) {
+            continue;
         }
         let (lx, ly) = item_locks(&c.axis_locks, idx);
         let step_x = if lx { 0.0 } else { dx };
@@ -96,7 +89,10 @@ pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
                 None => continue,
             }
         };
-        apply_item_move(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, mirror);
+        for m in distance_locks::coupled_move_items(&c.layout, idx, mirror, locks) {
+            moved_items.insert(m);
+        }
+        apply_item_move_with_locks(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, mirror, locks);
     }
     c.layout != before
 }
@@ -162,7 +158,13 @@ fn edit_object(c: &mut Controller, idx: usize, kind: ObjectKind, f: impl FnOnce(
 
 pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
+    connect_selection_state_callbacks(&p, ctrl);
+    connect_item_property_callbacks(&p, ctrl);
+    connect_sub_item_callbacks(&p, ctrl);
+    connect_double_click_callback(&p, ctrl);
+}
 
+fn connect_selection_state_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
     {
         let weak = Rc::downgrade(ctrl);
         p.on_item_toggle_select(move |index| {
@@ -266,6 +268,9 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             });
         });
     }
+}
+
+fn connect_item_property_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
     {
         let weak = Rc::downgrade(ctrl);
         p.on_item_remove(move |index| {
@@ -396,6 +401,9 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             });
         });
     }
+}
+
+fn connect_sub_item_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
     {
         let ctrl = ctrl.clone();
         p.on_item_sub_delay_live(move |index, v| {
@@ -471,4 +479,32 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
             }
         });
     }
+}
+
+fn connect_double_click_callback(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
+    let weak = Rc::downgrade(ctrl);
+    p.on_item_double_clicked(move |index| {
+        let (Some(ctrl), Ok(idx)) = (weak.upgrade(), usize::try_from(index)) else { return };
+        let is_toggle = {
+            let c = ctrl.borrow();
+            object_index(&c.layout, idx).is_some_and(|k| {
+                let o = c.layout.objects[k];
+                o.kind == ObjectKind::Door || (o.kind == ObjectKind::Window && o.window.drapes != Drapes::None)
+            })
+        };
+        if is_toggle {
+            commit_edit(&ctrl, None, |c| apply_double_click_toggle(c, idx).unwrap_or(false));
+        } else {
+            refresh_selection_only(&ctrl, true, move |c| {
+                if idx < item_count(&c.layout) {
+                    c.selection.focus_item(idx);
+                }
+            });
+            if let Some(ui) = ctrl.borrow().ui.upgrade() {
+                let p = ui.global::<Planner>();
+                p.set_inspector_open(true);
+                p.set_inspector_tab(1);
+            }
+        }
+    });
 }

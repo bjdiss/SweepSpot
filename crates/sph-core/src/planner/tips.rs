@@ -73,7 +73,7 @@ fn tip_seat_position(layout: &Layout, room: RoomDims, scores: &Scores, items: &m
     }
 
     let axis_aligned = axis.0.abs() > 0.9 || axis.1.abs() > 0.9;
-    if axis_aligned && scores.bass < 75.0 {
+    if axis_aligned && scores.bass_band.is_some() && scores.bass < 75.0 {
         let (_, _, front_gap) = ray_to_wall(room, seat, axis);
         let span = front_gap + back_gap;
         let frac = front_gap / span.max(1e-6);
@@ -205,6 +205,9 @@ fn tip_stereo_geometry(
 }
 
 fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Boundary], items: &mut Vec<(f64, Tip)>) {
+    let Some((b_lo, b_hi)) = effective_boundary_band(layout, eff_xo) else {
+        return;
+    };
     if let Some(worst) = boundaries.iter().filter(|b| b.dip_db <= -4.0).min_by(|a, b| a.dip_db.total_cmp(&b.dip_db)) {
         let sp = &layout.speakers[worst.speaker];
         let pair = find_lr(&layout.speakers).filter(|&(li, ri)| {
@@ -237,10 +240,12 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
         } else {
             "their reflections cancel"
         };
-        let b_lo = effective_boundary_lo_hz(layout, eff_xo);
-        let (near, far) =
-            better_end_distances_from(worst.side.1, worst.floor_m, sp.depth(), room.length.max(room.width), b_lo);
-        let now = boundary_power_from(worst.side.1, worst.end.1, worst.floor_m, b_lo).quality;
+        let end_depth = match worst.end.0 {
+            Wall::Left | Wall::Right => room.width,
+            Wall::Front | Wall::Back => room.length,
+        };
+        let (near, far) = better_end_distances_in_band(worst.side.1, worst.floor_m, sp.depth(), end_depth, b_lo, b_hi);
+        let now = boundary_power_in_band(worst.side.1, worst.end.1, worst.floor_m, b_lo, b_hi).quality;
         let mut options: Vec<String> = [near, far]
             .into_iter()
             .flatten()
@@ -274,7 +279,7 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
             32.0,
             Tip::new(
                 TipKind::Good,
-                "No deep boundary dip between 40 and 300 Hz.",
+                format!("No deep boundary dip between {b_lo:.0} and {b_hi:.0} Hz."),
                 "The main speakers' distances to the walls and the floor differ enough that their reflections don't \
                  cancel together (Allison effect).",
             ),
@@ -283,7 +288,7 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
 
     if let Some(worst) = boundaries
         .iter()
-        .filter(|b| (80.0..=250.0).contains(&b.floor_hz))
+        .filter(|b| (80.0_f64.max(b_lo * 0.85)..=250.0_f64.min(b_hi * 1.15)).contains(&b.floor_hz))
         .min_by(|a, b| (a.floor_hz / 140.0).ln().abs().total_cmp(&(b.floor_hz / 140.0).ln().abs()))
     {
         let sp = &layout.speakers[worst.speaker];
@@ -312,12 +317,13 @@ fn tip_bass_curve_and_consistency(
     target_curve: &[(f64, f64)],
     items: &mut Vec<(f64, Tip)>,
 ) {
-    let lo_hz =
-        if layout.speakers.iter().any(PlannedSpeaker::is_active_sub) { SCORE_LO_HZ } else { BOOKSHELF_SCORE_LO_HZ };
+    let Some((lo_hz, hi_hz)) = scores.bass_band else {
+        return;
+    };
     let in_band: Vec<(f64, f64)> = curve
         .iter()
         .zip(target_curve)
-        .filter(|(&(f, _), _)| (lo_hz..=SCORE_HI_HZ).contains(&f))
+        .filter(|(&(f, _), _)| (lo_hz..=hi_hz).contains(&f))
         .map(|(&(f, db), &(_, t_db))| (f, db - t_db))
         .collect();
     let dip_thr = if layout.eq == EqPlan::Full { -12.0 } else { -9.0 };
@@ -472,7 +478,7 @@ fn tip_reflections_and_room(
         ));
     }
 
-    if scores.bass >= 80.0 {
+    if scores.bass_band.is_some() && scores.bass >= 80.0 {
         let shelf = layout.bass_shelf_db.clamp(0.0, 10.0);
         items.push((
             38.0,

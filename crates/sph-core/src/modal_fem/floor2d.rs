@@ -136,7 +136,6 @@ fn build_1d_grid(span: f64, critical: &[f64], h_target: f64) -> Vec<f64> {
             // Mild sinusoidal/power grading near interior corner endpoints for sharper r^(2/3) accuracy.
             let mut weights = Vec::with_capacity(n);
             for k in 0..n {
-                let t = (k as f64 + 0.5) / n as f64;
                 let mut w = 1.0;
                 if refine_a && k == 0 {
                     w *= 0.72;
@@ -144,7 +143,6 @@ fn build_1d_grid(span: f64, critical: &[f64], h_target: f64) -> Vec<f64> {
                 if refine_b && k + 1 == n {
                     w *= 0.72;
                 }
-                let _ = t;
                 weights.push(w);
             }
             let sum: f64 = weights.iter().sum();
@@ -296,7 +294,6 @@ impl FloorModes2D {
 
     pub(crate) fn solve(room: RoomDims, f_max: f64, c: f64) -> Self {
         let r = room.normalized();
-        let area = r.floor_area().max(1e-6);
         let perim: f64 = r.wall_segments().iter().map(|s| s.len()).sum();
         let k_max = 2.0 * PI * f_max.max(1.0) / c.max(1.0);
         let k_max_sq = k_max * k_max * (1.0 + 1e-4);
@@ -361,8 +358,11 @@ impl FloorModes2D {
             }
         }
 
-        let raw_modes = lanczos_shift_invert(&k_band, &m_band, k_max_sq, area, perim);
-        let sqrt_area = area.sqrt();
+        // Normalize modes by the actual assembled mesh area so `1/A_mesh ∫ φ² dA == 1` even when
+        // staircase cells approximate an angled bay polygon.
+        let mesh_area = cells.iter().map(|c| (c.x1 - c.x0) * (c.y1 - c.y0)).sum::<f64>().max(1e-6);
+        let raw_modes = lanczos_shift_invert(&k_band, &m_band, k_max_sq, mesh_area, perim);
+        let sqrt_area = mesh_area.sqrt();
 
         let mut modes = Vec::with_capacity(raw_modes.len());
         for (k2, v) in raw_modes {

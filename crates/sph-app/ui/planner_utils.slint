@@ -54,10 +54,26 @@ export component PlannerToggle inherits Rectangle {
     background: root.checked
         ? Theme.accent-fill
         : touch.has-hover ? Theme.line-strong : Theme.sunken;
-    border-width: 1px;
-    border-color: root.checked ? Theme.accent-fill : Theme.line-strong;
+    border-width: fs.has-focus ? 1.5px : 1px;
+    border-color: fs.has-focus ? Theme.accent : (root.checked ? Theme.accent-fill : Theme.line-strong);
     opacity: root.enabled ? 1 : 0.45;
     animate background, border-color { duration: 140ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                if root.self-toggle {
+                    root.checked = !root.checked;
+                }
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     Rectangle {
         x: root.checked ? parent.width - self.width - 2.5px : 2.5px;

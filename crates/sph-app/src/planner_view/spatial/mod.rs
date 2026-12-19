@@ -26,6 +26,60 @@ fn with_state(f: impl FnOnce(&Rc<RefCell<State>>)) {
     }
 }
 
+/// Pure check for whether `Planner.heatmap` is displayed in the current 2D/3D/Side view state.
+pub(super) fn uses_planner_heatmap_for_state(
+    view_mode: i32,
+    layer: i32,
+    map_layer: i32,
+    map_3d_style: i32,
+    raw_slice_z: f64,
+    layout: &Layout,
+    kind: MapKind,
+) -> bool {
+    match view_mode {
+        0 => true,
+        1 if layer == map_layer => match map_3d_style {
+            0 => true,
+            1 => {
+                if raw_slice_z < 0.0 {
+                    return true;
+                }
+                let z_max = (layout.room.max_height() - 0.05).max(0.10);
+                let eff_z = raw_slice_z.clamp(0.05, z_max);
+                (eff_z - horiz_map::default_slice_z(layout, kind)).abs() < 0.008
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// True when `Planner.heatmap` is displayed on screen (2D Plan view, 3D Floor map, or 3D Slices
+/// whose horizontal plane matches the default planner slice height).
+pub(super) fn uses_planner_heatmap(ui: &AppWindow, layout: &Layout, kind: MapKind) -> bool {
+    let v = ui.global::<RoomView>();
+    uses_planner_heatmap_for_state(
+        v.get_mode(),
+        v.get_layer(),
+        v.get_map_layer(),
+        v.get_map_3d_style(),
+        v.get_slice_z() as f64,
+        layout,
+        kind,
+    )
+}
+
+/// Immediately pause all 3D/side spatial map & standing-wave timers/workers when leaving Planner.
+pub(super) fn pause() {
+    with_state(|state_rc| {
+        if let Ok(mut s) = state_rc.try_borrow_mut() {
+            s.side_map.deactivate();
+            s.horiz_map.deactivate();
+            s.wave_vol.deactivate();
+        }
+    });
+}
+
 #[derive(Default)]
 struct State {
     cameras: [Camera; 2],
@@ -415,7 +469,13 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
         if !v.get_supported() {
             v.set_supported(true);
         }
-        if ui.get_app_mode() != 0 || v.get_mode() == 0 || v.get_scene_width() < 1. || v.get_scene_height() < 1. {
+        sync_wave_timer(&ui, &ctrl);
+        if ui.get_app_mode() != 0
+            || ui.window().is_minimized()
+            || v.get_mode() == 0
+            || v.get_scene_width() < 1.
+            || v.get_scene_height() < 1.
+        {
             if let Ok(mut s) = state.try_borrow_mut() {
                 s.side_map.deactivate();
                 s.horiz_map.deactivate();

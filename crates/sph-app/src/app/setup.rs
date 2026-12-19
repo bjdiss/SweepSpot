@@ -5,18 +5,92 @@ use crate::view;
 use crate::{AppWindow, Tip};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use sph_audio::{media, InputMeter};
+use std::cell::RefCell;
+use std::rc::{Rc, Weak as RcWeak};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+thread_local! {
+    static METER_TIMER: RefCell<RcWeak<slint::Timer>> = const { RefCell::new(RcWeak::new()) };
+}
+
+pub(super) fn needs_meter_timer(app_mode: i32, noise_playing: bool, has_countdown: bool) -> bool {
+    app_mode == 1 || noise_playing || has_countdown
+}
+
+/// Start the 30 Hz input-meter/countdown timer only when Measure mode (or an active
+/// level-check/countdown) needs it; stop it otherwise so Room Planner idles cleanly.
+pub(super) fn sync_meter_timer(ui: &AppWindow, shared: &Shared) {
+    let needed = shared
+        .try_lock()
+        .is_ok_and(|st| needs_meter_timer(ui.get_app_mode(), st.noise_playing, st.countdown.is_some()));
+    METER_TIMER.with(|slot| {
+        let Some(timer) = slot.borrow().upgrade() else { return };
+        if !needed {
+            timer.stop();
+            return;
+        }
+        if timer.running() {
+            return;
+        }
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        let timer_weak = Rc::downgrade(&timer);
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let launch = if let Ok(mut st) = shared.try_lock() {
+                if !needs_meter_timer(ui.get_app_mode(), st.noise_playing, st.countdown.is_some()) {
+                    if let Some(t) = timer_weak.upgrade() {
+                        t.stop();
+                    }
+                    return;
+                }
+                if !ui.window().is_minimized() || st.noise_playing {
+                    meter_tick(&ui, &mut st);
+                }
+                tick_countdown(&ui, &mut st)
+            } else {
+                None
+            };
+            if let Some((repeat, force_full)) = launch {
+                launch_measure(&ui, &shared, repeat, force_full);
+            }
+        });
+    });
+}
+
 pub struct App {
     _shared: Shared,
-    _meter_timer: slint::Timer,
+    _meter_timer: Rc<slint::Timer>,
     _autosave_timer: slint::Timer,
 }
 
 impl App {
     pub fn shared(&self) -> Shared {
         self._shared.clone()
+    }
+
+    pub fn rating_limits(&self) -> sph_core::freq_limits::RatingFreqLimits {
+        self._shared.lock().unwrap().settings.rating_limits()
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let (monitor, paused) = if let Ok(mut st) = self._shared.lock() {
+            st.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            if st.autosave_due.take().is_some() && !st.positions.is_empty() {
+                autosave(&st);
+            }
+            (st.monitor.take(), st.paused.take())
+        } else {
+            (None, None)
+        };
+        drop(monitor);
+        if let Some(p) = paused {
+            let _ = p.resume();
+        }
+        crate::settings::flush_saves();
     }
 }
 
@@ -100,7 +174,7 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         sph_core::units::set_imperial(s.imperial);
         ui.set_imperial(s.imperial);
         ui.global::<crate::Planner>().set_imperial(s.imperial);
-        ui.set_app_mode(s.app_mode.clamp(0, 2));
+        ui.set_app_mode(s.app_mode.clamp(0, 3));
         ui.set_graph_tab(s.graph_tab.clamp(0, 3));
         ui.set_target_mode(s.target_mode.clamp(0, 2));
         let shelf = s.bass_shelf_db.clamp(0, 10);
@@ -110,6 +184,7 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         ui.set_tf_gd_line(s.tf_gd_line);
         ui.set_meter_weighting(s.meter_weighting.clamp(0, 2));
         ui.set_eq_plan_index(s.eq_plan.clamp(0, 2));
+        freq_limits::sync_ui(ui, &st);
         crate::measure_sub::sync_setup_props(ui, &st);
         ui.set_include_image(s.include_image);
         ui.set_mic_points_index(s.mic_points_index.clamp(0, 2));
@@ -132,23 +207,9 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
     connect(ui, &shared);
     crate::measure_sub::wire_callbacks(ui, &shared);
 
-    let meter_timer = slint::Timer::default();
-    {
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        meter_timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let launch = if let Ok(mut st) = shared.try_lock() {
-                meter_tick(&ui, &mut st);
-                tick_countdown(&ui, &mut st)
-            } else {
-                None
-            };
-            if let Some((repeat, force_full)) = launch {
-                launch_measure(&ui, &shared, repeat, force_full);
-            }
-        });
-    }
+    let meter_timer = Rc::new(slint::Timer::default());
+    METER_TIMER.with(|slot| *slot.borrow_mut() = Rc::downgrade(&meter_timer));
+    sync_meter_timer(ui, &shared);
     let autosave_timer = slint::Timer::default();
     {
         let shared = shared.clone();

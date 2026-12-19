@@ -1,7 +1,7 @@
 // Keyboard shortcuts cheat-sheet overlay (toggled via `?` or TitleBar Shortcuts button).
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Card, Overline, GhostButton } from "widgets.slint";
+import { Theme, Card, Overline, Badge, GhostButton } from "widgets.slint";
 
 struct ShortcutEntry {
     keys: string,
@@ -29,10 +29,23 @@ component KeyCap inherits Rectangle {
 
 component ShortcutGroup inherits VerticalLayout {
     in property <string> title;
+    in property <bool> active: false;
     in property <[ShortcutEntry]> items;
     spacing: 6px;
 
-    Overline { text: root.title; }
+    HorizontalLayout {
+        spacing: 6px;
+        Overline {
+            text: root.title;
+            color: root.active ? Theme.accent : Theme.muted;
+            vertical-alignment: center;
+        }
+        if root.active: VerticalLayout {
+            alignment: center;
+            Badge { text: "ACTIVE"; tint: Theme.accent; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
 
     for it in root.items: HorizontalLayout {
         spacing: 10px;
@@ -121,7 +134,8 @@ export component ShortcutsOverlay inherits Rectangle {
                             ShortcutGroup {
                                 title: "GLOBAL";
                                 items: [
-                                    { keys: "Ctrl + 1 / 2 / 3", desc: "Switch Planner / Measure / Bass" },
+                                    { keys: "Ctrl + 1 / 2 / 3 / 4", desc: "Switch Planner / Measure / Bass / EQ" },
+                                    { keys: "Ctrl + Shift + D", desc: "Export anonymized debug snapshot (JSON)" },
                                     { keys: "?", desc: "Toggle this shortcuts guide" },
                                     { keys: "Esc", desc: "Close overlay / clear selection" },
                                 ];
@@ -129,6 +143,7 @@ export component ShortcutsOverlay inherits Rectangle {
 
                             ShortcutGroup {
                                 title: "ROOM PLANNER";
+                                active: root.app-mode == 0;
                                 items: [
                                     { keys: "Ctrl + Z / Y", desc: "Undo / Redo layout edit" },
                                     { keys: "Ctrl + D", desc: "Duplicate selected item(s)" },
@@ -136,11 +151,30 @@ export component ShortcutsOverlay inherits Rectangle {
                                     { keys: "Shift + Drag", desc: "Constrain move to horizontal/vertical" },
                                     { keys: "Alt + Drag", desc: "Bypass room-centre snap" },
                                     { keys: "X / Y", desc: "Lock axis (or override while dragging)" },
+                                    { keys: "G", desc: "Lock / unlock stereo group to drag together" },
                                     { keys: "R / D / Del", desc: "Rotate 90° / Disable / Remove" },
                                     { keys: "Ctrl + Click / Drag", desc: "Multi-select / Marquee select" },
                                     { keys: "Scroll / Mid-drag", desc: "Zoom canvas / Pan (0 to fit)" },
                                     { keys: "[ / ]", desc: "Toggle left rail / right inspector" },
                                     { keys: "Right-click item", desc: "Quick item actions menu" },
+                                ];
+                            }
+
+                            ShortcutGroup {
+                                title: "BASS GRAPHS";
+                                active: root.app-mode == 2;
+                                items: [
+                                    { keys: "[", desc: "Toggle left controls rail" },
+                                    { keys: "Click card", desc: "Expand inline speaker / sub tuning" },
+                                ];
+                            }
+
+                            ShortcutGroup {
+                                title: "EQUALISATION (EQ)";
+                                active: root.app-mode == 3;
+                                items: [
+                                    { keys: "Space", desc: "Instant A/B Bypass (Before vs After EQ)" },
+                                    { keys: "[", desc: "Toggle left controls rail" },
                                 ];
                             }
                         }
@@ -156,6 +190,7 @@ export component ShortcutsOverlay inherits Rectangle {
 
                             ShortcutGroup {
                                 title: "MEASURE MODE";
+                                active: root.app-mode == 1;
                                 items: [
                                     { keys: "Space", desc: "Measure position / Stop / Cancel" },
                                     { keys: "T", desc: "Toggle test noise (level check)" },
@@ -164,7 +199,19 @@ export component ShortcutsOverlay inherits Rectangle {
                                     { keys: "↑ / ↓ (or J / K)", desc: "Browse measured positions" },
                                     { keys: "C / D", desc: "Compare A vs B / Cycle diff view" },
                                     { keys: "H", desc: "Hide selected position to Stash" },
+                                    { keys: "[", desc: "Toggle Setup rail width" },
                                     { keys: "Ctrl + O / S / N", desc: "Open / Save / New session" },
+                                ];
+                            }
+
+                            ShortcutGroup {
+                                title: "NUMERIC FIELDS & SLIDERS";
+                                items: [
+                                    { keys: "↑ / ↓ (Shift = 10×)", desc: "Step focused numeric field" },
+                                    { keys: "Drag field label", desc: "Scrub room/item value live (Shift = 10×)" },
+                                    { keys: "Scroll (focused)", desc: "Step numeric value safely" },
+                                    { keys: "Double-click slider", desc: "Reset slider to neutral default" },
+                                    { keys: "Shift + Drag slider", desc: "5× fine-precision slider control" },
                                 ];
                             }
 

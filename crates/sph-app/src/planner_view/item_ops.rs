@@ -178,7 +178,10 @@ pub(super) fn duplicate_items(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize
             copy.sub_tune = sp.sub_tune;
             copy.disabled = sp.disabled;
             copy.toe_deg = sp.toe_deg;
+            copy.tilt_deg = sp.tilt_deg;
             copy.sub_facing = sp.sub_facing;
+            copy.stand_disabled = sp.stand_disabled;
+            copy.stand_height_m = sp.stand_height_m;
             let new_item = 1 + c.layout.speakers.len();
             c.layout.speakers.push(copy);
             shift_axis_locks_inserted(&mut c.axis_locks, new_item);
@@ -327,7 +330,11 @@ pub(super) fn cancel_auto_place(ctrl: &Rc<RefCell<Controller>>) {
 pub(super) fn reset_room(ctrl: &Rc<RefCell<Controller>>) {
     let mut did_reset = false;
     commit_edit(ctrl, None, |c| {
-        let fresh = Layout { bass_shelf_db: c.layout.bass_shelf_db, ..Layout::default() };
+        let fresh = Layout {
+            bass_shelf_db: c.layout.bass_shelf_db,
+            rating_limits: c.layout.rating_limits,
+            ..Layout::default()
+        };
         if c.layout == fresh {
             return false;
         }

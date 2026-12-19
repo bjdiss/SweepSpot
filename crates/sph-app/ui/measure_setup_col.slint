@@ -3,6 +3,7 @@
 import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Card, Overline, Badge, Segmented, GhostButton, PrimaryButton, LevelMeter, ElideText, InfoTip, TipArea } from "widgets.slint";
 import { SubCrossoverControl } from "sub_controls.slint";
+import { SubStepBtn } from "sub_crossover.slint";
 import { MeasureUi } from "measure_api.slint";
 import { OptionRow, CheckToggle } from "measure_widgets.slint";
 import { SetupAudioSection } from "measure_setup_audio.slint";
@@ -12,14 +13,98 @@ export component SetupColumn inherits Rectangle {
     in property <bool> compact: false;
     callback request-focus();
 
-    
     background: Theme.panel;
-    Rectangle {
-        x: parent.width - 1px;
-        width: 1px;
-        background: Theme.line;
+    clip: true;
+
+    // ---- Collapsed slim left strip (reclaims ~280px for Results & Plots; Hotkey: [) ----
+    if !MeasureUi.setup-rail-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: expand-ta.has-hover ? Theme.card-hover : Theme.panel;
+        animate background { duration: 110ms; }
+
+        VerticalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            alignment: start;
+
+            HorizontalLayout {
+                alignment: center;
+                Path {
+                    width: 12px;
+                    height: 12px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: expand-ta.has-hover ? Theme.accent : Theme.muted;
+                    stroke-width: 1.8px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: Icons.chevron-right;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 9px;
+                    height: 9px;
+                    border-radius: 4.5px;
+                    background: MeasureUi.meter-clip ? Theme.red : MeasureUi.mic-ok ? Theme.green : Theme.amber;
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 7px;
+                    background: qm-ta.has-hover ? Theme.accent-fill.brighter(0.08) : Theme.accent-fill;
+                    opacity: (!MeasureUi.busy || MeasureUi.measuring || MeasureUi.countdown-remaining > 0) && !MeasureUi.noise-playing ? 1.0 : 0.45;
+                    Path {
+                        width: 10px;
+                        height: 10px;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        fill: white;
+                        commands: (MeasureUi.measuring || MeasureUi.countdown-remaining > 0)
+                            ? "M 1.5 1.5 L 8.5 1.5 L 8.5 8.5 L 1.5 8.5 Z"
+                            : "M 2 1 L 9 5 L 2 9 Z";
+                    }
+                    qm-ta := TipArea {
+                        tip: (MeasureUi.measuring || MeasureUi.countdown-remaining > 0)
+                            ? "Cancel measurement (Space / Esc)"
+                            : (MeasureUi.measure-title + " (Space)");
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.request-focus();
+                            if (MeasureUi.measuring || MeasureUi.countdown-remaining > 0) {
+                                MeasureUi.cancel();
+                            } else if (!MeasureUi.busy && !MeasureUi.noise-playing) {
+                                MeasureUi.measure();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        expand-ta := TipArea {
+            y: 0px;
+            height: Math.max(40px, parent.height - 44px);
+            tip: "Expand Setup rail (Hotkey: [)";
+            mouse-cursor: pointer;
+            clicked => {
+                MeasureUi.setup-rail-open = true;
+                root.request-focus();
+            }
+        }
     }
-    VerticalLayout {
+
+    if MeasureUi.setup-rail-open: VerticalLayout {
     setup-scroll := ScrollView {
         vertical-stretch: 1;
         content-width: self.visible-width;
@@ -30,7 +115,7 @@ export component SetupColumn inherits Rectangle {
             spacing: 12px;
 
             HorizontalLayout {
-                spacing: 6px;
+                spacing: 5px;
                 Overline {
                     text: "SETUP";
                     vertical-alignment: center;
@@ -42,13 +127,41 @@ export component SetupColumn inherits Rectangle {
                     clicked => { MeasureUi.refresh-devices(); }
                 }
                 if MeasureUi.mic-ok || MeasureUi.positions.length > 0 || MeasureUi.setup-collapsed: GhostButton {
-                    text: MeasureUi.setup-collapsed ? "Edit setup" : "Hide";
+                    text: MeasureUi.setup-collapsed ? "Edit" : "Compact";
                     tint: MeasureUi.setup-collapsed ? Theme.accent : Theme.muted;
                     enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
                     clicked => {
                         MeasureUi.setup-collapsed = !MeasureUi.setup-collapsed;
                         MeasureUi.setup-collapsed-toggled(MeasureUi.setup-collapsed);
                         root.request-focus();
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 5px;
+                        background: fold-ta.has-hover ? Theme.line : transparent;
+                        Path {
+                            width: 11px;
+                            height: 11px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: fold-ta.has-hover ? Theme.text : Theme.muted;
+                            stroke-width: 1.8px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            commands: Icons.chevron-left;
+                        }
+                        fold-ta := TipArea {
+                            tip: "Collapse Setup rail to widen Results & Plots (Hotkey: [)";
+                            mouse-cursor: pointer;
+                            clicked => {
+                                MeasureUi.setup-rail-open = false;
+                                root.request-focus();
+                            }
+                        }
                     }
                 }
             }
@@ -105,6 +218,14 @@ export component SetupColumn inherits Rectangle {
                             current <=> MeasureUi.eq-plan-index;
                             changed => { MeasureUi.analysis-changed(); }
                         }
+                    }
+                    if MeasureUi.freq-limits-badge != "": HorizontalLayout {
+                        spacing: 6px;
+                        Badge {
+                            text: MeasureUi.freq-limits-badge;
+                            tint: Theme.accent;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
                     }
                     if MeasureUi.has-discrete-sub && MeasureUi.xover-has-rec && !MeasureUi.xover-is-active && !MeasureUi.xover-current-is-good: HorizontalLayout {
                         spacing: 6px;
@@ -177,13 +298,168 @@ export component SetupColumn inherits Rectangle {
                         }
                     }
                     OptionRow {
-                        label: "Target curve";
-                        tip: "Harman-style in-room preference curve applied globally to every position's Bass level and Tonal balance score (+4 dB is typical).";
-                        ComboBox {
-                            width: 146px;
-                            model: ["Bass +0 dB", "Bass +1 dB", "Bass +2 dB", "Bass +3 dB", "Bass +4 dB", "Bass +5 dB", "Bass +6 dB", "Bass +7 dB", "Bass +8 dB", "Bass +9 dB", "Bass +10 dB"];
-                            current-index <=> MeasureUi.bass-shelf-index;
-                            selected => { MeasureUi.view-changed(); }
+                        label: "Preference curve";
+                        tip: "Harman-style in-room preference curve applied globally to every position's Bass level and Tonal balance score (+4 dB is typical, synced with Room Planner).";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            width: 158px;
+                            SubStepBtn {
+                                text: "−";
+                                enabled: !MeasureUi.busy && MeasureUi.bass-shelf-index > 0;
+                                tip: "Decrease bass shelf by 1 dB";
+                                clicked => {
+                                    if (MeasureUi.bass-shelf-index > 0) {
+                                        MeasureUi.bass-shelf-index -= 1;
+                                        MeasureUi.view-changed();
+                                        root.request-focus();
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                border-radius: 6px;
+                                background: Theme.sunken;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                Text {
+                                    text: "Bass +" + MeasureUi.bass-shelf-index + " dB";
+                                    font-size: 11px;
+                                    font-weight: 650;
+                                    color: Theme.text;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            SubStepBtn {
+                                text: "+";
+                                enabled: !MeasureUi.busy && MeasureUi.bass-shelf-index < 10;
+                                tip: "Increase bass shelf by 1 dB";
+                                clicked => {
+                                    if (MeasureUi.bass-shelf-index < 10) {
+                                        MeasureUi.bass-shelf-index += 1;
+                                        MeasureUi.view-changed();
+                                        root.request-focus();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    OptionRow {
+                        label: "Rating range";
+                        tip: "Frequency limits used when scoring positions, bass smoothness, ringing, tonal balance and hints. Leave blank for Auto (starts just above each speaker's −6 dB extension, up to 12 kHz). Example: set 50 Hz low limit for small speakers so a dip at 32 Hz does not affect the score.";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            LineEdit {
+                                width: 58px;
+                                text <=> MeasureUi.rating-min-hz;
+                                placeholder-text: "Auto";
+                                enabled: !MeasureUi.busy;
+                                accepted(t) => {
+                                    MeasureUi.rating-min-accepted(t);
+                                    root.request-focus();
+                                }
+                                changed has-focus => {
+                                    if (!self.has-focus) {
+                                        MeasureUi.rating-min-accepted(self.text);
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "–";
+                                font-size: 12px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            LineEdit {
+                                width: 58px;
+                                text <=> MeasureUi.rating-max-hz;
+                                placeholder-text: "Auto";
+                                enabled: !MeasureUi.busy;
+                                accepted(t) => {
+                                    MeasureUi.rating-max-accepted(t);
+                                    root.request-focus();
+                                }
+                                changed has-focus => {
+                                    if (!self.has-focus) {
+                                        MeasureUi.rating-max-accepted(self.text);
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "Hz";
+                                font-size: 11.5px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    OptionRow {
+                        label: "Sweep range";
+                        tip: "Frequency span of the measurement sine sweep (default 10 Hz – 20 kHz, applies to new measurements). Raise the low limit (e.g. 40–50 Hz) to protect small speakers from deep sub-bass excursion.";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            LineEdit {
+                                width: 58px;
+                                text <=> MeasureUi.sweep-min-hz;
+                                placeholder-text: "10";
+                                enabled: !MeasureUi.busy;
+                                accepted(t) => {
+                                    MeasureUi.sweep-min-accepted(t);
+                                    root.request-focus();
+                                }
+                                changed has-focus => {
+                                    if (!self.has-focus) {
+                                        MeasureUi.sweep-min-accepted(self.text);
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "–";
+                                font-size: 12px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            LineEdit {
+                                width: 58px;
+                                text <=> MeasureUi.sweep-max-hz;
+                                placeholder-text: "20k";
+                                enabled: !MeasureUi.busy;
+                                accepted(t) => {
+                                    MeasureUi.sweep-max-accepted(t);
+                                    root.request-focus();
+                                }
+                                changed has-focus => {
+                                    if (!self.has-focus) {
+                                        MeasureUi.sweep-max-accepted(self.text);
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "Hz";
+                                font-size: 11.5px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    if MeasureUi.freq-limits-badge != "": HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Badge {
+                                text: MeasureUi.freq-limits-badge;
+                                tint: Theme.accent;
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        GhostButton {
+                            text: "Reset";
+                            enabled: !MeasureUi.busy;
+                            clicked => {
+                                MeasureUi.reset-freq-limits();
+                                root.request-focus();
+                            }
                         }
                     }
                     if MeasureUi.has-discrete-sub: SubCrossoverControl {
@@ -228,7 +504,7 @@ export component SetupColumn inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             InfoTip {
-                                text: "A subwoofer's best spot depends on its settings: the same place can cancel at the crossover with one delay and add up with another. With this on, every position is judged with the delay (±12 ms), polarity and level that make the subwoofer and the mains add up most smoothly across the listening area, and the results tell you those settings. Turn it off to judge the settings as they are.";
+                                text: "A subwoofer's best spot depends on its settings: the same place can cancel at the crossover with one delay and add up with another. With this on, every position is judged with the delay (±15 ms), polarity and level that make the subwoofer and the mains add up most smoothly across the listening area, and the results tell you those settings. Turn it off to judge the settings as they are.";
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
@@ -288,7 +564,10 @@ export component SetupColumn inherits Rectangle {
                                 model: ["20 cm", "30 cm", "45 cm"];
                                 current-index <=> MeasureUi.mic-spacing-index;
                                 enabled: !MeasureUi.busy;
-                                selected => { MeasureUi.analysis-changed(); }
+                                selected => {
+                                    MeasureUi.analysis-changed();
+                                    root.request-focus();
+                                }
                             }
                         }
                         OptionRow {

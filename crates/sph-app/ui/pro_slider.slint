@@ -1,0 +1,206 @@
+// Pro-audio precision slider: accent-filled track, optional bipolar 0-detent tick,
+// double-click reset to default, Shift-drag fine precision, and keyboard arrow stepping.
+
+import { Theme, Tip } from "theme.slint";
+
+export component ProSlider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in-out property <float> value: 0;
+    in property <bool> controlled: false;
+    in property <bool> enabled: true;
+    in property <bool> bipolar: false;
+    in property <bool> has-reset: false;
+    in property <float> reset-value: 0;
+    in property <string> tip;
+    callback changed(float);
+    callback released(float);
+
+    private property <float> span: Math.max(0.0001, root.maximum - root.minimum);
+    private property <bool> dragging: false;
+    private property <float> drag-val: 0;
+    private property <float> eff-val: root.dragging ? root.drag-val : root.value;
+    private property <float> clamped: Math.max(root.minimum, Math.min(root.maximum, self.eff-val));
+    private property <float> frac: (self.clamped - root.minimum) / self.span;
+    private property <bool> show-zero: root.bipolar && root.minimum < 0 && root.maximum > 0;
+    private property <float> zero-frac: self.show-zero ? (0 - root.minimum) / self.span : 0;
+    private property <bool> fine-mode: false;
+    private property <length> drag-anchor-x: 0px;
+    private property <float> drag-anchor-val: 0;
+
+    pure function quantize(v: float) -> float {
+        return Math.max(
+            root.minimum,
+            Math.min(
+                root.maximum,
+                root.step > 0 ? (Math.round(v / root.step) * root.step) : v
+            )
+        );
+    }
+
+    function apply-val(v: float, commit: bool) {
+        let q = root.quantize(v);
+        let prev = root.eff-val;
+        let diff = Math.abs(q - prev) > 0.00001;
+        root.drag-val = q;
+        if (!root.controlled) {
+            root.value = q;
+        }
+        if (diff) {
+            root.changed(q);
+        }
+        if (commit) {
+            root.released(q);
+        }
+    }
+
+    height: 22px;
+    opacity: root.enabled ? 1.0 : 0.44;
+    background: transparent;
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (!root.enabled) {
+                return reject;
+            }
+            let mult = ev.modifiers.shift ? 5.0 : 1.0;
+            let inc = (root.step > 0 ? root.step : root.span / 100.0) * mult;
+            if (ev.text == Key.LeftArrow || ev.text == Key.DownArrow) {
+                root.apply-val(root.value - inc, true);
+                return accept;
+            } else if (ev.text == Key.RightArrow || ev.text == Key.UpArrow) {
+                root.apply-val(root.value + inc, true);
+                return accept;
+            } else if (root.has-reset && (ev.text == Key.Backspace || ev.text == Key.Delete)) {
+                root.apply-val(root.reset-value, true);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // Track geometry (6px inset on left/right so thumb stays cleanly inside bounds).
+    track := Rectangle {
+        x: 7px;
+        y: (parent.height - self.height) / 2;
+        width: Math.max(8px, parent.width - 14px);
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.line-strong;
+
+        // Active fill (from zero for bipolar, from left for unipolar).
+        Rectangle {
+            property <float> f0: root.show-zero ? Math.min(root.zero-frac, root.frac) : 0;
+            property <float> f1: root.show-zero ? Math.max(root.zero-frac, root.frac) : root.frac;
+            x: self.f0 * parent.width;
+            width: Math.max(0px, (self.f1 - self.f0) * parent.width);
+            height: parent.height;
+            border-radius: 2px;
+            background: root.enabled ? Theme.accent : Theme.faint;
+        }
+    }
+
+    // Center 0-detent tick mark for bipolar sliders.
+    if root.show-zero: Rectangle {
+        x: track.x + root.zero-frac * track.width - 0.75px;
+        y: track.y - 3px;
+        width: 1.5px;
+        height: 10px;
+        border-radius: 0.75px;
+        background: Math.abs(root.clamped) < (root.step > 0 ? root.step * 0.5 : 0.01)
+            ? Theme.accent
+            : Theme.muted.with-alpha(0.65);
+    }
+
+    // Thumb handle.
+    thumb := Rectangle {
+        property <length> d: (root.dragging || ta.has-hover) && root.enabled ? 14px : 12px;
+        x: track.x + root.frac * track.width - self.d / 2;
+        y: (parent.height - self.d) / 2;
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        background: Theme.card;
+        border-width: (fs.has-focus || root.dragging) ? 2.2px : 1.8px;
+        border-color: root.enabled
+            ? (root.dragging || fs.has-focus || ta.has-hover ? Theme.accent : Theme.muted)
+            : Theme.faint;
+        drop-shadow-blur: (root.dragging || ta.has-hover) && root.enabled ? 6px : 2px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: Theme.dark ? #00000055 : #0f172a28;
+        animate width, height, border-color { duration: 90ms; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? (root.dragging ? grabbing : pointer) : default;
+
+        changed has-hover => {
+            if (self.has-hover && !root.dragging && root.tip != "") {
+                Tip.text = root.tip;
+                Tip.x = root.absolute-position.x;
+                Tip.y = root.absolute-position.y;
+                Tip.w = root.width;
+                Tip.h = root.height;
+                Tip.shown = true;
+            } else if (!self.has-hover && Tip.text == root.tip) {
+                Tip.shown = false;
+                Tip.ready = false;
+            }
+        }
+
+        double-clicked => {
+            if (root.enabled && root.has-reset) {
+                root.dragging = false;
+                root.apply-val(root.reset-value, true);
+            }
+        }
+
+        pointer-event(ev) => {
+            if (!root.enabled) {
+                return;
+            }
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                Tip.dismiss();
+                root.dragging = true;
+                root.fine-mode = ev.modifiers.shift;
+                root.drag-anchor-x = self.mouse-x;
+                let u = Math.max(0, Math.min(1, (self.mouse-x - track.x) / Math.max(1px, track.width)));
+                let target = root.minimum + u * root.span;
+                // In Shift-fine mode, anchor from current value instead of jumping.
+                if (ev.modifiers.shift) {
+                    root.drag-val = root.value;
+                    root.drag-anchor-val = root.value;
+                } else {
+                    root.drag-val = root.quantize(target);
+                    root.drag-anchor-val = root.drag-val;
+                    root.apply-val(target, false);
+                }
+            } else if (ev.kind == PointerEventKind.move && root.dragging) {
+                if (ev.modifiers.shift != root.fine-mode) {
+                    root.fine-mode = ev.modifiers.shift;
+                    root.drag-anchor-x = self.mouse-x;
+                    root.drag-anchor-val = root.eff-val;
+                }
+                if (root.fine-mode) {
+                    let dx = (self.mouse-x - root.drag-anchor-x) / Math.max(1px, track.width);
+                    root.apply-val(root.drag-anchor-val + dx * root.span * 0.20, false);
+                } else {
+                    let u = Math.max(0, Math.min(1, (self.mouse-x - track.x) / Math.max(1px, track.width)));
+                    root.apply-val(root.minimum + u * root.span, false);
+                }
+            } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                if (root.dragging) {
+                    let final-v = root.drag-val;
+                    root.dragging = false;
+                    root.fine-mode = false;
+                    root.released(final-v);
+                }
+            }
+        }
+    }
+}

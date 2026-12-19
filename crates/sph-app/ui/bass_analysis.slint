@@ -16,6 +16,19 @@ export component BassAnalysis inherits Rectangle {
     private property <length> rail-width: 332px;
     private property <length> eff-rail-w: Math.max(268px, Math.min(440px, root.compact ? Math.min(root.rail-width, 304px) : root.rail-width));
 
+    init => { bass-focus.focus(); }
+
+    bass-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (!ev.modifiers.control && !ev.modifiers.alt && ev.text == "[") {
+                root.rail-open = !root.rail-open;
+                return accept;
+            }
+            return reject;
+        }
+
     HorizontalLayout {
         // ===================== Left controls & speakers rail =====================
         Rectangle {
@@ -62,7 +75,7 @@ export component BassAnalysis inherits Rectangle {
                     }
                 }
                 expand-ta := TipArea {
-                    tip: "Expand Bass controls rail";
+                    tip: "Expand Bass controls rail (Hotkey: [)";
                     mouse-cursor: pointer;
                     clicked => { root.rail-open = true; }
                 }
@@ -115,7 +128,7 @@ export component BassAnalysis inherits Rectangle {
                                     commands: Icons.chevron-left;
                                 }
                                 fold-ta := TipArea {
-                                    tip: "Collapse controls rail to widen plots";
+                                    tip: "Collapse controls rail to widen plots (Hotkey: [)";
                                     mouse-cursor: pointer;
                                     clicked => { root.rail-open = false; }
                                 }
@@ -570,5 +583,6 @@ export component BassAnalysis inherits Rectangle {
 
 
         BassAnalysisWorkspace {}
+    }
     }
 }

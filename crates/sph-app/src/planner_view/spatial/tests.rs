@@ -95,7 +95,9 @@ fn item_z_span(layout: &Layout, side: bool, item: usize) -> (f32, f32) {
 fn vertical_moves_keep_speaker_and_sofa_sizes_fixed_in_side_view() {
     let room = RoomDims::new(4.5, 6., 2.6);
     let mut layout = Layout::preset(room, LayoutPreset::StereoSub);
+    layout.speakers[0].tilt_deg = Some(0.0);
     layout.speakers[1].kind = sph_core::planner::SpeakerKind::Tower;
+    layout.speakers[1].tilt_deg = Some(0.0);
 
     let (stand_lo0, stand_hi0) = item_z_span(&layout, true, 1);
     let (tower_lo0, tower_hi0) = item_z_span(&layout, true, 2);
@@ -264,6 +266,43 @@ fn wgpu_pipelines_and_shaders_compile_for_slices_and_3d_waves() {
         },
     );
     assert!(img2.size().width > 0 && img2.size().height > 0);
+}
+
+#[test]
+fn stand_disabled_hides_floor_stand_and_desktop_stand_and_lifted_tower_start_at_surface() {
+    let room = RoomDims::new(4.5, 6.0, 2.6);
+    let mut layout = Layout::preset(room, LayoutPreset::Stereo);
+    layout.speakers[0].tilt_deg = Some(0.0);
+    layout.speakers[1].tilt_deg = Some(0.0);
+
+    // 1. Default floor stand-mount in 3D view reaches down to z = 0.0.
+    let (lo_auto, hi_auto) = item_z_span(&layout, false, 1);
+    assert!(lo_auto <= 0.005, "auto floor stand should touch floor: lo={lo_auto}");
+    assert!((hi_auto - 1.135).abs() < 0.01, "cabinet top should be ~1.135: hi={hi_auto}");
+
+    // 2. Disabling stand and sitting on a 75 cm desk: no geometry below 0.75 m.
+    layout.speakers[0].lift_to(0.75, room.height);
+    assert!(layout.speakers[0].stand_disabled);
+    let (lo_nostand, hi_nostand) = item_z_span(&layout, false, 1);
+    assert!((lo_nostand - 0.75).abs() < 0.01, "stand-disabled speaker should start at 0.75 m: lo={lo_nostand}");
+    assert!((hi_nostand - (0.75 + 0.395)).abs() < 0.01, "hi={hi_nostand}");
+
+    // 3. Adding a 15 cm desktop stand on the 75 cm desk: base starts at 0.75 m (NOT 0.0), top at 1.295 m.
+    layout.speakers[0].set_stand_height(0.15, room.height);
+    let (lo_desk_stand, hi_desk_stand) = item_z_span(&layout, false, 1);
+    assert!(
+        (lo_desk_stand - 0.75).abs() < 0.01,
+        "desktop stand base must rest on 0.75 m desk, not floor: lo={lo_desk_stand}"
+    );
+    assert!((hi_desk_stand - (0.75 + 0.15 + 0.395)).abs() < 0.01, "hi={hi_desk_stand}");
+
+    // 4. Lifted & raked tower on a 75 cm table: cabinet and spikes stay >= 0.75 m (never pierce to floor).
+    layout.speakers[1].kind = sph_core::planner::SpeakerKind::Tower;
+    layout.speakers[1].lift_to(0.75, room.height);
+    layout.speakers[1].tilt_deg = Some(6.0);
+    let (lo_tower, hi_tower) = item_z_span(&layout, false, 2);
+    assert!(lo_tower >= 0.745, "lifted raked tower + spikes must rest on 0.75 m table, not floor: lo={lo_tower}");
+    assert!(hi_tower > 1.85 && hi_tower < 1.95, "lifted tower top should be ~1.89 m: hi={hi_tower}");
 }
 
 #[test]
@@ -440,6 +479,136 @@ fn spatial_3d_sub_is_wall_aligned_and_mains_follow_toe() {
     assert!(span_30 > span_0 + 0.08, "30° toe should widen X footprint: span_0={span_0}, span_30={span_30}");
 }
 
+#[test]
+fn spatial_3d_bookshelf_and_tower_tilt_geometry_and_floor_clearance() {
+    use sph_core::planner::SpeakerKind;
+    let room = RoomDims::new(4.5, 6.0, 2.6);
+    let mut layout = Layout::preset(room, LayoutPreset::StereoSub);
+    layout.speakers[0].toe_deg = Some(0.0);
+
+    let cabinet_bounds = |lay: &Layout, item_id: usize| {
+        let mut m = Mesh::new(room, projection(room, false));
+        interior::populate(&mut m, lay, &[]);
+        let (mut min_y, mut max_y, mut min_z, mut max_z) =
+            (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+        for (tri, id) in m.vertices.as_chunks::<3>().0.iter().zip(m.item_ids()) {
+            if *id == Some(item_id) && tri[0][8] == mesh::MAT_CABINET {
+                for v in tri {
+                    min_y = min_y.min(v[1]);
+                    max_y = max_y.max(v[1]);
+                    min_z = min_z.min(v[2]);
+                    max_z = max_z.max(v[2]);
+                }
+            }
+        }
+        (max_y - min_y, min_z, max_z)
+    };
+
+    // Bookshelf: 0° level vs +20° tilt expands Y footprint and stays above floor.
+    let mut b0 = layout.clone();
+    b0.speakers[0].tilt_deg = Some(0.0);
+    let (yspan_0, min_z_0, _) = cabinet_bounds(&b0, 1);
+
+    let mut b20 = layout.clone();
+    b20.speakers[0].tilt_deg = Some(20.0);
+    let (yspan_20, min_z_20, _) = cabinet_bounds(&b20, 1);
+    assert!(
+        yspan_20 > yspan_0 + 0.08,
+        "20° bookshelf tilt should widen Y projection: yspan_0={yspan_0}, yspan_20={yspan_20}"
+    );
+    assert!(min_z_0 > 0.5 && min_z_20 > 0.5, "bookshelf on stand should stay above floor");
+
+    // Tower: +20° request clamps to +10°, tilts cleanly, and never sinks below floor z = 0.
+    let mut t0 = layout.clone();
+    t0.speakers[0].kind = SpeakerKind::Tower;
+    t0.speakers[0].tilt_deg = Some(0.0);
+    let (tyspan_0, tmin_z_0, _) = cabinet_bounds(&t0, 1);
+
+    let mut t10 = t0.clone();
+    t10.speakers[0].tilt_deg = Some(20.0);
+    let (tyspan_10, tmin_z_10, _) = cabinet_bounds(&t10, 1);
+    assert!(
+        tyspan_10 > tyspan_0 + 0.10,
+        "10° tower rake should widen Y projection: tyspan_0={tyspan_0}, tyspan_10={tyspan_10}"
+    );
+    assert!(
+        tmin_z_0 >= -1e-5 && tmin_z_10 >= -1e-5,
+        "tower must never clip below floor: z0={tmin_z_0}, z10={tmin_z_10}"
+    );
+}
+
+#[test]
+fn bed_180_rotates_headboard_and_pillows_and_door_has_no_floor_square() {
+    use sph_core::planner::{ObjectKind, RoomObject};
+    let room = RoomDims::new(4.5, 6.0, 2.6);
+    let mut lay0 = Layout::preset(room, LayoutPreset::Stereo);
+    lay0.objects.clear();
+    let bed0 = RoomObject::sized(ObjectKind::Bed, 1.4, 2.0, 1.6, 2.0);
+    lay0.objects.push(bed0);
+    let bed_item = 1 + lay0.speakers.len();
+
+    let headboard_mean_y = |lay: &Layout| {
+        let mut m = Mesh::new(lay.room, projection(lay.room, false));
+        interior::populate(&mut m, lay, &[]);
+        // Headboard rises above bed.height() (0.55 m): z > 0.65 m belongs exclusively to the headboard.
+        let mut sum = 0.0f32;
+        let mut count = 0usize;
+        for (tri, id) in m.vertices.as_chunks::<3>().0.iter().zip(m.item_ids()) {
+            if *id == Some(bed_item) && tri.iter().any(|v| v[2] > 0.65) {
+                for v in tri {
+                    sum += v[1];
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 0, "expected headboard vertices above 0.65 m");
+        sum / count as f32
+    };
+
+    let y_front = headboard_mean_y(&lay0);
+    let mut lay180 = lay0.clone();
+    lay180.objects[0].facing = 2;
+    let y_back = headboard_mean_y(&lay180);
+    assert!(y_front < 2.3, "0° bed headboard should sit near front edge y=2.0: {y_front}");
+    assert!(y_back > 3.7, "180° bed headboard should flip to back edge y=4.0: {y_back}");
+
+    // Door with custom 2.3 m height: no solid wooden floor slab spanning the swing square, and slab reaches 2.3 m.
+    let mut lay_door = Layout::preset(room, LayoutPreset::Stereo);
+    lay_door.objects.clear();
+    let mut door = RoomObject::sized(ObjectKind::Door, 0.0, 0.0, 0.9, 0.9);
+    door.h = 2.3;
+    lay_door.objects.push(door);
+    let door_item = 1 + lay_door.speakers.len();
+    let mut md = Mesh::new(room, projection(room, false));
+    interior::populate(&mut md, &lay_door, &[]);
+    let mut max_z = 0.0f32;
+    for (tri, id) in md.vertices.as_chunks::<3>().0.iter().zip(md.item_ids()) {
+        if *id == Some(door_item) {
+            for v in tri {
+                max_z = max_z.max(v[2]);
+            }
+            // Closed door wooden slab lies flush along front wall (y <= 0.08); no wooden mat out at y > 0.25.
+            if tri[0][8] == mesh::MAT_WOOD {
+                assert!(
+                    tri.iter().all(|v| v[1] < 0.20),
+                    "closed door should not draw a wooden floor square into the swing area: {tri:?}"
+                );
+            }
+        }
+    }
+    assert!(max_z >= 2.29, "door slab should reach configured 2.3 m height: max_z={max_z}");
+
+    // TV & TV console render at expected heights (TV elevated, console on floor).
+    let mut lay_tv = Layout::preset(room, LayoutPreset::Stereo);
+    lay_tv.objects.clear();
+    lay_tv.objects.push(RoomObject::sized(ObjectKind::TvConsole, 1.4, 0.0, 1.6, 0.45));
+    lay_tv.objects.push(RoomObject::sized(ObjectKind::Tv, 1.5, 0.0, 1.45, 0.08));
+    let (c_lo, c_hi) = item_z_span(&lay_tv, false, 1 + lay_tv.speakers.len());
+    let (t_lo, t_hi) = item_z_span(&lay_tv, false, 2 + lay_tv.speakers.len());
+    assert!(c_lo <= 0.01 && (c_hi - 0.50).abs() < 0.02, "console z={c_lo}..{c_hi}");
+    assert!((t_lo - 0.65).abs() < 0.02 && (t_hi - 1.47).abs() < 0.02, "tv z={t_lo}..{t_hi}");
+}
+
 fn pollster_block<F: std::future::Future>(fut: F) -> F::Output {
     use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
     fn clone(_: *const ()) -> RawWaker {
@@ -456,4 +625,26 @@ fn pollster_block<F: std::future::Future>(fut: F) -> F::Output {
         }
         std::thread::yield_now();
     }
+}
+
+#[test]
+fn planner_heatmap_timer_only_runs_when_visible() {
+    let layout = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    let kind = MapKind::Frequency { hz: 60.0 };
+    let map_layer = 4;
+
+    // 2D Plan view displays Planner.heatmap.
+    assert!(uses_planner_heatmap_for_state(0, 0, map_layer, 0, -1.0, &layout, kind));
+    // 3D view on non-Map layers (Room/Ceiling/Floor/Wall) does not display any heatmap.
+    assert!(!uses_planner_heatmap_for_state(1, 0, map_layer, 0, -1.0, &layout, kind));
+    assert!(!uses_planner_heatmap_for_state(1, 1, map_layer, 0, -1.0, &layout, kind));
+    // 3D Floor projection displays Planner.heatmap.
+    assert!(uses_planner_heatmap_for_state(1, map_layer, map_layer, 0, -1.0, &layout, kind));
+    // 3D Slices uses Planner.heatmap when Z is auto or matches default seat Z, not at custom Z.
+    assert!(uses_planner_heatmap_for_state(1, map_layer, map_layer, 1, -1.0, &layout, kind));
+    assert!(uses_planner_heatmap_for_state(1, map_layer, map_layer, 1, layout.seat.z, &layout, kind));
+    assert!(!uses_planner_heatmap_for_state(1, map_layer, map_layer, 1, 2.1, &layout, kind));
+    // 3D Volumetric Waves and Side view have their own renderers and do not use Planner.heatmap.
+    assert!(!uses_planner_heatmap_for_state(1, map_layer, map_layer, 2, -1.0, &layout, kind));
+    assert!(!uses_planner_heatmap_for_state(2, map_layer, map_layer, 0, -1.0, &layout, kind));
 }

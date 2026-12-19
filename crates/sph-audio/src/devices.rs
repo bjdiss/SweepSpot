@@ -90,8 +90,12 @@ pub fn list_devices(input: bool) -> Vec<DeviceInfo> {
             if input && id.ends_with(".monitor") {
                 continue;
             }
-            let cfg = if input { d.default_input_config() } else { d.default_output_config() };
-            let Ok(cfg) = cfg else { continue };
+            let cfg = if input {
+                d.default_input_config().ok()
+            } else {
+                choose_output_config(&d).ok().or_else(|| d.default_output_config().ok())
+            };
+            let Some(cfg) = cfg else { continue };
             let name = d.description().map(|x| x.name().to_string()).unwrap_or_else(|_| id.clone());
             out.push(DeviceInfo {
                 is_default: default_id.as_deref() == Some(id.as_str()),

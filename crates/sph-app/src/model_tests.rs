@@ -285,3 +285,47 @@ fn multi_point_position_keeps_full_area_assessment_when_ranked_on_seat() {
     let full = e2.full_assessment.as_ref().expect("full multi-point assessment preserved");
     assert_eq!(full.points, vec![0, 1]);
 }
+
+#[test]
+fn changing_rating_freq_limits_re_evaluates_positions_and_opens_legacy_sessions() {
+    use sph_core::freq_limits::RatingFreqLimits;
+
+    let roles = [Role::Left, Role::Right];
+    let room = SimRoom::with_roles(&roles, 131);
+    let mut td = take(&room, &roles, TakeKind::New, None, None);
+    // Simulate a legacy session file saved without `sweep_band_hz`.
+    td.measurement.sweep_band_hz = None;
+    let file = SessionFile::new(
+        vec![PositionData { name: "Position 1".into(), takes: vec![td], ..Default::default() }],
+        2,
+        None,
+        None,
+    );
+    let raw = serde_json::to_string(&file).unwrap().replace(r#","sweep_band_hz":null"#, "");
+    let parsed = parse(raw.as_bytes()).expect("legacy session without sweep_band_hz must parse");
+    assert_eq!(parsed.positions[0].takes[0].measurement.sweep_band_hz, None);
+
+    let o_auto = opts();
+    let mut positions: Vec<Position> =
+        parsed.positions.into_iter().filter_map(|d| Position::from_data(d, None, &o_auto)).collect();
+    evaluate(&mut positions, None, &o_auto, 1);
+    let band_auto = positions[0].eval.as_ref().unwrap().assessment.system.as_ref().unwrap().band;
+    assert!(band_auto.0 < 50.0, "expected auto band < 50 Hz, got {band_auto:?}");
+
+    // Switching rating limits to 50 Hz+ updates both per-speaker reports and position assessment.
+    let lim = RatingFreqLimits::new(Some(50.0), None);
+    let o_50 = Options {
+        report: ReportOptions { freq_limits: lim, ..o_auto.report.clone() },
+        assess: AssessOptions { freq_limits: lim, ..o_auto.assess.clone() },
+    };
+    for p in &mut positions {
+        for t in &mut p.takes {
+            t.rebuild(None, &o_50);
+        }
+        p.invalidate_caches();
+    }
+    evaluate(&mut positions, None, &o_50, 2);
+    let band_50 = positions[0].eval.as_ref().unwrap().assessment.system.as_ref().unwrap().band;
+    assert_eq!(band_50.0, 50.0);
+    assert_eq!(positions[0].report().speakers[0].bass_band, Some((50.0, 300.0)));
+}

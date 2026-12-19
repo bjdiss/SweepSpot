@@ -91,6 +91,31 @@ pub(super) fn wall_reach(room: RoomDims, ix: f64, iy: f64) -> [f64; 4] {
     ]
 }
 
+pub(super) fn plain_guide(
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    label: SharedString,
+    kind: i32,
+    color: Color,
+) -> PlannerGuide {
+    PlannerGuide {
+        x1: x1 as f32,
+        y1: y1 as f32,
+        x2: x2 as f32,
+        y2: y2 as f32,
+        label,
+        kind,
+        color,
+        edit_kind: 0,
+        edit_value: SharedString::default(),
+        edit_item: -1,
+        locked: false,
+    }
+}
+
+#[cfg(test)]
 pub(super) fn build_guides_and_markers(
     layout: &Layout,
     analysis: &Analysis,
@@ -98,13 +123,101 @@ pub(super) fn build_guides_and_markers(
     show_reflections: bool,
     active_map: Option<&Heatmap>,
 ) -> (Vec<PlannerGuide>, Vec<PlannerMarker>, Vec<MarkerAction>) {
+    build_guides_and_markers_with_locks(
+        layout,
+        analysis,
+        selected,
+        show_reflections,
+        active_map,
+        DistanceLocks::default(),
+    )
+}
+
+pub(super) fn build_guides_and_markers_with_locks(
+    layout: &Layout,
+    analysis: &Analysis,
+    selected: Option<usize>,
+    show_reflections: bool,
+    active_map: Option<&Heatmap>,
+    locks: DistanceLocks,
+) -> (Vec<PlannerGuide>, Vec<PlannerMarker>, Vec<MarkerAction>) {
     let mut guides = Vec::new();
     let mut markers = Vec::new();
     let mut actions = Vec::new();
 
+    add_stereo_triangle_guides(layout, analysis, locks, &mut guides);
     add_stereo_and_reflection_guides(layout, analysis, show_reflections, &mut guides, &mut markers, &mut actions);
     add_selected_and_map_guides(layout, selected, active_map, &mut guides, &mut markers, &mut actions);
     (guides, markers, actions)
+}
+
+fn add_stereo_triangle_guides(
+    layout: &Layout,
+    analysis: &Analysis,
+    locks: DistanceLocks,
+    guides: &mut Vec<PlannerGuide>,
+) {
+    let lr_pair = layout
+        .speakers
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.role == Role::Left)
+        .zip(layout.speakers.iter().enumerate().find(|(_, s)| s.role == Role::Right));
+    let Some(((li, l), (ri, r))) = lr_pair else { return };
+    let good = analysis.scores.image.is_some_and(|v| v >= 80.0);
+    let col = if good { color_rgb(QUALITY_HI) } else { color_rgb(QUALITY_MID) };
+    let red = color_rgb(QUALITY_LO);
+    let l_blocked = analysis.occluded.iter().any(|o| o.speaker == li);
+    let r_blocked = analysis.occluded.iter().any(|o| o.speaker == ri);
+    let angle_deg = analysis.stereo_angle_deg.unwrap_or_else(|| {
+        let a = (l.pos.x - layout.seat.x).atan2(layout.seat.y - l.pos.y);
+        let b = (r.pos.x - layout.seat.x).atan2(layout.seat.y - r.pos.y);
+        (b - a).abs().to_degrees()
+    });
+    let lr_m = l.pos.dist(&r.pos);
+    let l_m = l.pos.dist(&layout.seat);
+    let r_m = r.pos.dist(&layout.seat);
+    guides.push(PlannerGuide {
+        x1: l.pos.x as f32,
+        y1: l.pos.y as f32,
+        x2: r.pos.x as f32,
+        y2: r.pos.y as f32,
+        label: format!("{} · {angle_deg:.0}°", units::len(lr_m)).into(),
+        kind: 1,
+        color: col,
+        edit_kind: 1,
+        edit_value: units::field(lr_m).into(),
+        edit_item: -1,
+        locked: locks.lr,
+    });
+    let l_dist = units::len(l_m);
+    guides.push(PlannerGuide {
+        x1: l.pos.x as f32,
+        y1: l.pos.y as f32,
+        x2: layout.seat.x as f32,
+        y2: layout.seat.y as f32,
+        label: if l_blocked { format!("{l_dist} · blocked").into() } else { l_dist.into() },
+        kind: 1,
+        color: if l_blocked { red } else { col },
+        edit_kind: 2,
+        edit_value: units::field(l_m).into(),
+        edit_item: (1 + li) as i32,
+        locked: locks.head,
+    });
+    let r_dist = units::len(r_m);
+    guides.push(PlannerGuide {
+        x1: r.pos.x as f32,
+        y1: r.pos.y as f32,
+        x2: layout.seat.x as f32,
+        y2: layout.seat.y as f32,
+        label: if r_blocked { format!("{r_dist} · blocked").into() } else { r_dist.into() },
+        kind: 1,
+        color: if r_blocked { red } else { col },
+        edit_kind: 3,
+        edit_value: units::field(r_m).into(),
+        edit_item: (1 + ri) as i32,
+        locked: locks.head,
+    });
 }
 
 fn add_stereo_and_reflection_guides(
@@ -115,55 +228,12 @@ fn add_stereo_and_reflection_guides(
     markers: &mut Vec<PlannerMarker>,
     actions: &mut Vec<MarkerAction>,
 ) {
-    // 1. Stereo triangle (guide kind 1): L–R angle, L–seat and R–seat distances.
     let lr_pair = layout
         .speakers
         .iter()
         .enumerate()
         .find(|(_, s)| s.role == Role::Left)
         .zip(layout.speakers.iter().enumerate().find(|(_, s)| s.role == Role::Right));
-    if let Some(((li, l), (ri, r))) = lr_pair {
-        let good = analysis.scores.image.is_some_and(|v| v >= 80.0);
-        let col = if good { color_rgb(QUALITY_HI) } else { color_rgb(QUALITY_MID) };
-        let red = color_rgb(QUALITY_LO);
-        let l_blocked = analysis.occluded.iter().any(|o| o.speaker == li);
-        let r_blocked = analysis.occluded.iter().any(|o| o.speaker == ri);
-        let angle_deg = analysis.stereo_angle_deg.unwrap_or_else(|| {
-            let a = (l.pos.x - layout.seat.x).atan2(layout.seat.y - l.pos.y);
-            let b = (r.pos.x - layout.seat.x).atan2(layout.seat.y - r.pos.y);
-            (b - a).abs().to_degrees()
-        });
-        guides.push(PlannerGuide {
-            x1: l.pos.x as f32,
-            y1: l.pos.y as f32,
-            x2: r.pos.x as f32,
-            y2: r.pos.y as f32,
-            label: format!("{angle_deg:.0}°").into(),
-            kind: 1,
-            color: col,
-        });
-        let l_dist = units::len(l.pos.dist(&layout.seat));
-        guides.push(PlannerGuide {
-            x1: l.pos.x as f32,
-            y1: l.pos.y as f32,
-            x2: layout.seat.x as f32,
-            y2: layout.seat.y as f32,
-            label: if l_blocked { format!("{l_dist} · blocked").into() } else { l_dist.into() },
-            kind: 1,
-            color: if l_blocked { red } else { col },
-        });
-        let r_dist = units::len(r.pos.dist(&layout.seat));
-        guides.push(PlannerGuide {
-            x1: r.pos.x as f32,
-            y1: r.pos.y as f32,
-            x2: layout.seat.x as f32,
-            y2: layout.seat.y as f32,
-            label: if r_blocked { format!("{r_dist} · blocked").into() } else { r_dist.into() },
-            kind: 1,
-            color: if r_blocked { red } else { col },
-        });
-    }
-
     // 1b. Non-L/R main speakers blocked by a room wall (L/U cutout or notch).
     for occ in &analysis.occluded {
         if occ.by_object.is_some() {
@@ -173,15 +243,15 @@ fn add_stereo_and_reflection_guides(
             continue;
         }
         let Some(sp) = layout.speakers.get(occ.speaker) else { continue };
-        guides.push(PlannerGuide {
-            x1: sp.pos.x as f32,
-            y1: sp.pos.y as f32,
-            x2: layout.seat.x as f32,
-            y2: layout.seat.y as f32,
-            label: format!("{} blocked by a wall", sp.role.short()).into(),
-            kind: 2,
-            color: color_rgb(QUALITY_LO),
-        });
+        guides.push(plain_guide(
+            sp.pos.x,
+            sp.pos.y,
+            layout.seat.x,
+            layout.seat.y,
+            format!("{} blocked by a wall", sp.role.short()).into(),
+            2,
+            color_rgb(QUALITY_LO),
+        ));
     }
 
     // 2. First-reflection paths (guide kind 2) and wall points (marker kind 0).
@@ -198,24 +268,8 @@ fn add_stereo_and_reflection_guides(
             } else {
                 format!("{} wall", wall_name(refl.wall))
             };
-            guides.push(PlannerGuide {
-                x1: sp.pos.x as f32,
-                y1: sp.pos.y as f32,
-                x2: refl.x as f32,
-                y2: refl.y as f32,
-                label: SharedString::default(),
-                kind: 2,
-                color: col,
-            });
-            guides.push(PlannerGuide {
-                x1: refl.x as f32,
-                y1: refl.y as f32,
-                x2: layout.seat.x as f32,
-                y2: layout.seat.y as f32,
-                label: SharedString::default(),
-                kind: 2,
-                color: col,
-            });
+            guides.push(plain_guide(sp.pos.x, sp.pos.y, refl.x, refl.y, SharedString::default(), 2, col));
+            guides.push(plain_guide(refl.x, refl.y, layout.seat.x, layout.seat.y, SharedString::default(), 2, col));
             markers.push(PlannerMarker {
                 x: refl.x as f32,
                 y: refl.y as f32,
@@ -286,47 +340,15 @@ fn add_selected_and_map_guides(
             let [dl, dr, df, db] = wall_reach(layout.room, ix, iy);
             // Nearest side wall (outer or inner).
             if dl <= dr {
-                guides.push(PlannerGuide {
-                    x1: (ix - dl) as f32,
-                    y1: iy as f32,
-                    x2: ix as f32,
-                    y2: iy as f32,
-                    label: units::len(dl).into(),
-                    kind: 0,
-                    color: wall_col,
-                });
+                guides.push(plain_guide(ix - dl, iy, ix, iy, units::len(dl).into(), 0, wall_col));
             } else {
-                guides.push(PlannerGuide {
-                    x1: ix as f32,
-                    y1: iy as f32,
-                    x2: (ix + dr) as f32,
-                    y2: iy as f32,
-                    label: units::len(dr).into(),
-                    kind: 0,
-                    color: wall_col,
-                });
+                guides.push(plain_guide(ix, iy, ix + dr, iy, units::len(dr).into(), 0, wall_col));
             }
             // Front wall (or inner wall ahead).
-            guides.push(PlannerGuide {
-                x1: ix as f32,
-                y1: (iy - df) as f32,
-                x2: ix as f32,
-                y2: iy as f32,
-                label: units::len(df).into(),
-                kind: 0,
-                color: wall_col,
-            });
+            guides.push(plain_guide(ix, iy - df, ix, iy, units::len(df).into(), 0, wall_col));
             // Seat: also back wall (or inner wall behind).
             if idx == 0 {
-                guides.push(PlannerGuide {
-                    x1: ix as f32,
-                    y1: iy as f32,
-                    x2: ix as f32,
-                    y2: (iy + db) as f32,
-                    label: units::len(db).into(),
-                    kind: 0,
-                    color: wall_col,
-                });
+                guides.push(plain_guide(ix, iy, ix, iy + db, units::len(db).into(), 0, wall_col));
             }
         }
     }
@@ -346,15 +368,7 @@ fn add_selected_and_map_guides(
             let allowed = |x: f64, y: f64| mask.as_ref().is_none_or(|m| m.margin(x, y) >= 0.0);
             if let Some((sx, sy, pts)) = find_near_suggestion(hm, layout.room, ix, iy, allowed) {
                 let green = color_rgb(QUALITY_HI);
-                guides.push(PlannerGuide {
-                    x1: ix as f32,
-                    y1: iy as f32,
-                    x2: sx as f32,
-                    y2: sy as f32,
-                    label: SharedString::default(),
-                    kind: 3,
-                    color: green,
-                });
+                guides.push(plain_guide(ix, iy, sx, sy, SharedString::default(), 3, green));
                 markers.push(PlannerMarker {
                     x: sx as f32,
                     y: sy as f32,

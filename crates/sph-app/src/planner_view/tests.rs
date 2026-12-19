@@ -419,16 +419,17 @@ fn undo_redo_stack_cap_and_branching() {
 fn parse_dims_keeps_untouched_fields_exact_and_layout_files_round_trip() {
     let cur = RoomDims::new(4.4987, 6.0, 2.6);
     units::set_imperial(false);
-    assert_eq!(parse_room_dims("4.50", " 6.5 m ", "2,6", cur), Some(RoomDims::new(4.4987, 6.5, 2.6)));
+    assert_eq!(parse_room_dims("450", " 6.5 m ", "260", cur), Some(RoomDims::new(4.4987, 6.5, 2.6)));
+    assert_eq!(parse_room_dims("2.3m", "600", "2.6m", cur), Some(RoomDims::new(2.3, 6.0, 2.6)));
     // Ceiling toggle + sloped/gable edits keep room valid and normalize.
-    let sloped = apply_ceiling_edit(cur, 1, SlopeWall::Back.index() as i32, "3.4").unwrap();
+    let sloped = apply_ceiling_edit(cur, 1, SlopeWall::Back.index() as i32, "340").unwrap();
     assert!(!sloped.is_flat() && room_summary(sloped).contains("sloped"));
-    let gable = apply_ceiling_edit(sloped, 2, RidgeAxis::FrontToBack.index() as i32, "3.6").unwrap();
+    let gable = apply_ceiling_edit(sloped, 2, RidgeAxis::FrontToBack.index() as i32, "3.6m").unwrap();
     assert!(matches!(gable.ceiling, Ceiling::Gable { .. }) && room_summary(gable).contains("gable"));
     let flat = apply_ceiling_edit(gable, 0, 0, "").unwrap();
     assert!(flat.is_flat());
-    assert_eq!(parse_room_dims("0.5", "6.0", "2.6", cur), None);
-    assert_eq!(parse_room_dims("abc", "6.0", "2.6", cur), None);
+    assert_eq!(parse_room_dims("50", "600", "260", cur), None);
+    assert_eq!(parse_room_dims("abc", "600", "260", cur), None);
 
     // A layout survives export → import, pins and cabinet sizes included.
     let mut l = sample_layout();
@@ -451,6 +452,8 @@ fn saved_planner_json_round_trip() {
         map_mode: 2,
         map_freq: 63.5,
         mirror_lock: false,
+        lr_distance_lock: true,
+        head_distance_lock: true,
         show_reflections: true,
         show_ceiling: true,
         area_index: 2,
@@ -601,11 +604,13 @@ fn verdict_scores_and_selection_card() {
     let a = analyze(&l);
     l.area = 0;
     let rows_single = build_scores(&l, &a);
-    assert_eq!(rows_single.len(), 3);
+    assert_eq!(rows_single.len(), 4);
+    assert_eq!(rows_single[3].label.as_str(), "Early reflections");
     l.area = 1;
     let rows_multi = build_scores(&l, &a);
-    assert_eq!(rows_multi.len(), 4);
+    assert_eq!(rows_multi.len(), 5);
     assert_eq!(rows_multi[1].label.as_str(), "Seat-to-seat");
+    assert_eq!(rows_multi[4].label.as_str(), "Early reflections");
 
     units::set_imperial(false);
     let card = build_selection_card(&l, &a, Some(0));
@@ -635,6 +640,8 @@ fn atomic_save_to_disk_round_trip() {
         map_mode: 1,
         map_freq: 52.0,
         mirror_lock: true,
+        lr_distance_lock: false,
+        head_distance_lock: true,
         show_reflections: false,
         show_ceiling: false,
         area_index: 1,
@@ -728,7 +735,7 @@ fn l_u_shapes_and_attic_ui_helpers_and_persistence() {
     let base = RoomDims::new(5.0, 6.0, 2.6);
 
     // Switch Rect -> L-Shape -> U-Shape -> Rect while keeping ceiling intact.
-    let attic = apply_ceiling_edit(base, 3, 0, "2.8").unwrap();
+    let attic = apply_ceiling_edit(base, 3, 0, "280").unwrap();
     assert!(matches!(attic.ceiling, Ceiling::DoubleGable { .. }));
     assert!(room_summary(attic).contains("attic"));
     let acontours = build_ceiling_contours(attic);
@@ -800,7 +807,10 @@ fn occluded_speaker_shows_blocked_score_detail_and_red_guide() {
 #[test]
 fn ux_expressions_disabled_furniture_locks_and_target_band() {
     units::set_imperial(false);
-    assert!((parse_len("1.2/2", 1.0, 0.0, 4.5).unwrap() - 0.6).abs() < 1e-12);
+    assert!((parse_len("120/2", 1.0, 0.0, 4.5).unwrap() - 0.6).abs() < 1e-12);
+    assert!((parse_len("1.2m/2", 1.0, 0.0, 4.5).unwrap() - 0.6).abs() < 1e-12);
+    assert!((parse_len("2.3m", 1.0, 0.0, 4.5).unwrap() - 2.3).abs() < 1e-12);
+    assert_eq!(units::field(parse_len("2.3m", 1.0, 0.0, 4.5).unwrap()), "230");
     assert!((parse_len("90", 1.0, 0.0, 4.5).unwrap() - 0.9).abs() < 1e-12);
     assert!((parse_len("90cm", 1.0, 0.0, 4.5).unwrap() - 0.9).abs() < 1e-12);
     assert!((parse_len("36in", 1.0, 0.0, 4.5).unwrap() - 36.0 * 0.0254).abs() < 1e-9);
@@ -920,7 +930,43 @@ fn sub_card_clearance_sloped_boundary_label_lr_center_and_frequency_seat_depende
     assert!(!heatmap_depends_on_item(freq, 0, &lr_lay));
 }
 
+#[test]
+fn build_scores_and_storage_respect_rating_limits() {
+    use sph_core::freq_limits::RatingFreqLimits;
+
+    let mut lay = sample_layout();
+    lay.area = 1;
+    lay.rating_limits = RatingFreqLimits::new(Some(60.0), Some(150.0));
+    let a_in = analyze(&lay);
+    let rows_in = build_scores(&lay, &a_in);
+    let bass = rows_in.iter().find(|r| r.label == "Bass at seat").unwrap();
+    assert!(bass.available);
+    assert!(bass.tip.contains("60 Hz–150 Hz"), "expected resolved band in tip: {}", bass.tip);
+
+    // Excluding bass & boundary (300 Hz+) marks them unavailable while keeping Stereo image active.
+    lay.rating_limits = RatingFreqLimits::new(Some(300.0), None);
+    let a_out = analyze(&lay);
+    let rows_out = build_scores(&lay, &a_out);
+    for name in ["Bass at seat", "Seat-to-seat", "Wall & floor bounce"] {
+        let row = rows_out.iter().find(|r| r.label == name).unwrap();
+        assert!(!row.available, "{name} should be unavailable at 300 Hz+");
+        assert_eq!(row.detail.as_str(), "Outside rating range", "{name} detail mismatch");
+    }
+    let img = rows_out.iter().find(|r| r.label == "Stereo image").unwrap();
+    assert!(img.available);
+
+    // SavedPlanner::sanitize clamps invalid/inverted rating limits safely.
+    let mut saved = SavedPlanner { layout: lay, ..SavedPlanner::default() };
+    saved.layout.rating_limits = RatingFreqLimits { min_hz: Some(500.0), max_hz: Some(100.0) };
+    saved.sanitize();
+    assert!(saved.layout.rating_limits.validate().is_ok());
+}
+
 /// A controller with no window, for testing the non-UI state transitions.
+pub(super) fn test_controller_pub(layout: Layout) -> Controller {
+    test_controller(layout)
+}
+
 fn test_controller(layout: Layout) -> Controller {
     let analysis = analyze(&layout);
     Controller {
@@ -933,6 +979,8 @@ fn test_controller(layout: Layout) -> Controller {
         map_freq: 50.0,
         wave_playing: false,
         mirror_lock: false,
+        lr_distance_lock: false,
+        head_distance_lock: false,
         show_reflections: false,
         show_ceiling: false,
         show_intro: false,
@@ -951,13 +999,14 @@ fn test_controller(layout: Layout) -> Controller {
         dragging: None,
         drag_start_layout: None,
         sub_drag_start_layout: None,
-        toe_drag_start_layout: None,
+        orient_drag_start_layout: None,
         resize_start_layout: None,
         undo: UndoStack::new(MAX_UNDO),
         heatmap_gen: 0,
         heatmap_running: false,
         heatmap_cancel: Arc::new(AtomicBool::new(false)),
         heatmap_pending: None,
+        heatmap_for: None,
         cached_heatmap: None,
         cached_ramp: None,
         cached_wave: None,
@@ -973,6 +1022,7 @@ fn test_controller(layout: Layout) -> Controller {
         opt_cancel: Arc::new(AtomicBool::new(false)),
         modes_pending: false,
         modes_running: false,
+        sim_dirty_while_hidden: false,
         move_anim: None,
         move_timer: Timer::default(),
         wave_start: Instant::now(),
@@ -1027,4 +1077,134 @@ fn run_analyze_leaves_solving_a_new_room_shape_to_a_worker_thread() {
     c.ensure_analysis();
     assert!(!c.modes_pending);
     assert_eq!(c.analysis, analyze(&c.layout));
+}
+
+#[test]
+fn apply_tilt_mirrors_and_clamps_on_bookshelf_to_tower_switch() {
+    use sph_core::planner::{BOOKSHELF_TILT_MAX_DEG, TOWER_TILT_MAX_DEG, TOWER_TILT_MIN_DEG};
+    let mut c = test_controller(sample_layout());
+    c.mirror_lock = true;
+
+    // Bookshelf mirror lock sets both L and R to +18°.
+    assert!(toe_controls::apply_tilt_for_item(&mut c, 1, Some(18.0)));
+    assert_eq!(c.layout.speakers[0].tilt_deg, Some(18.0));
+    assert_eq!(c.layout.speakers[1].tilt_deg, Some(18.0));
+
+    // Switching L to Tower mirrors R to Tower and clamps both to +10°.
+    assert!(selection_actions::apply_kind_for_item(&mut c, 1, true));
+    assert_eq!(c.layout.speakers[0].tilt_deg, Some(TOWER_TILT_MAX_DEG));
+    assert_eq!(c.layout.speakers[1].tilt_deg, Some(TOWER_TILT_MAX_DEG));
+
+    // Mixed pair (mirror off to switch only R back to bookshelf, then mirror on): each clamps to its own limit.
+    c.mirror_lock = false;
+    assert!(selection_actions::apply_kind_for_item(&mut c, 2, false));
+    c.mirror_lock = true;
+    assert!(toe_controls::apply_tilt_for_item(&mut c, 2, Some(-20.0)));
+    assert_eq!(c.layout.speakers[1].tilt_deg, Some(-BOOKSHELF_TILT_MAX_DEG));
+    assert_eq!(c.layout.speakers[0].tilt_deg, Some(TOWER_TILT_MIN_DEG));
+
+    // Subwoofers reject tilt edits.
+    assert!(!toe_controls::apply_tilt_for_item(&mut c, 3, Some(5.0)));
+}
+
+#[test]
+fn metric_ui_uses_whole_cm_everywhere_and_accepts_explicit_meters() {
+    units::set_imperial(false);
+    assert_eq!(units::field_unit(), "cm");
+
+    // Room summary, ceiling contours, and object sizes are whole cm with no `.0` or ` m`.
+    let flat = RoomDims::new(4.5, 6.0, 2.6);
+    assert_eq!(room_summary(flat), "450 cm × 600 cm × 260 cm");
+
+    let sloped = RoomDims::slanted(4.5, 6.0, 1.4, 3.4, SlopeWall::Back);
+    let contours = build_ceiling_contours(sloped);
+    assert!(!contours.is_empty());
+    for c in &contours {
+        let lbl = c.label.as_str();
+        if !lbl.is_empty() {
+            assert!(lbl.contains("cm"), "expected cm contour label, got {lbl:?}");
+            assert!(!lbl.contains('.'), "contour label must not contain decimal point: {lbl:?}");
+            assert!(!lbl.contains(" m"), "contour label must not use metres: {lbl:?}");
+        }
+    }
+
+    for kind in ObjectKind::ALL {
+        let sz = object_size_text(kind);
+        assert!(sz.contains("cm"), "object_size_text({kind:?}) = {sz:?}");
+        assert!(!sz.contains('.'), "object_size_text({kind:?}) must not contain decimal point: {sz:?}");
+        assert!(!sz.contains(" m"), "object_size_text({kind:?}) must not use metres: {sz:?}");
+    }
+
+    // Typing `2.3m` into room dims and item position fields converts to 2.30 m and formats as "230".
+    let resized = parse_room_dims("2.3m", "600", "2.6 m", flat).unwrap();
+    assert!((resized.width - 2.3).abs() < 1e-12);
+    assert_eq!(units::field(resized.width), "230");
+    assert_eq!(room_summary(resized), "230 cm × 600 cm × 260 cm");
+
+    let mut ctrl = test_controller(sample_layout());
+    assert!(super::selection_actions::apply_position_for_item(&mut ctrl, 0, "2.3m", "350", "1.1m", ""));
+    assert!((ctrl.layout.seat.x - 2.3).abs() < 1e-12);
+    assert!((ctrl.layout.seat.y - 3.5).abs() < 1e-12);
+    assert!((ctrl.layout.seat.z - 1.1).abs() < 1e-12);
+    let seat_card = build_selection_card(&ctrl.layout, &analyze(&ctrl.layout), Some(0));
+    assert_eq!(seat_card.x, "230");
+    assert_eq!(seat_card.y, "350");
+    assert_eq!(seat_card.z, "110");
+    assert!(!seat_card.detail.contains(" m"), "{}", seat_card.detail);
+    assert!(!seat_card.detail.contains(".0"), "{}", seat_card.detail);
+}
+
+#[test]
+fn bed_rotation_cycles_4_way_facing_door_height_and_double_click_toggles_work() {
+    use sph_core::planner::{Drapes, ObjectKind, RoomObject, WindowSpec};
+
+    let mut lay = sample_layout();
+    lay.objects.clear();
+    let bed = RoomObject::sized(ObjectKind::Bed, 1.0, 1.0, 1.6, 2.0);
+    let door = RoomObject::sized(ObjectKind::Door, 0.0, 0.0, 0.9, 0.9);
+    let mut win_bare = RoomObject::sized(ObjectKind::Window, 1.5, 0.0, 1.2, 0.1);
+    win_bare.window = WindowSpec { drapes: Drapes::None, drapes_closed: false, ..WindowSpec::DEFAULT };
+    let mut win_draped = RoomObject::sized(ObjectKind::Window, 3.0, 0.0, 1.2, 0.1);
+    win_draped.window = WindowSpec { drapes: Drapes::Heavy, drapes_closed: false, ..WindowSpec::DEFAULT };
+    let tv_console = lay.new_object(ObjectKind::TvConsole);
+    lay.objects.extend([bed, door, win_bare, win_draped, tv_console]);
+    let tv = lay.new_object(ObjectKind::Tv);
+    lay.objects.push(tv);
+
+    let mut ctrl = test_controller(lay);
+    let base = 1 + ctrl.layout.speakers.len();
+    let (bed_i, door_i, bare_i, draped_i, tv_i) = (base, base + 1, base + 2, base + 3, base + 5);
+
+    // Bed rotates through all 4 facings 0 -> 1 -> 2 -> 3 -> 0 while swapping w/d.
+    for expected in [1u8, 2, 3, 0] {
+        assert!(super::selection_actions::apply_rotate_for_item(&mut ctrl, bed_i));
+        assert_eq!(ctrl.layout.objects[0].facing_steps(), expected);
+    }
+    assert!((ctrl.layout.objects[0].w - 1.6).abs() < 1e-9);
+    assert!((ctrl.layout.objects[0].d - 2.0).abs() < 1e-9);
+
+    // Door has configurable height (default 2.0 m, editable to 2.3 m).
+    assert!((shown_height(ctrl.layout.room, &ctrl.layout.objects[1]) - 2.0).abs() < 1e-9);
+    assert!(super::selection_actions::apply_height_for_item(&mut ctrl, door_i, "230cm"));
+    assert!((ctrl.layout.objects[1].height() - 2.3).abs() < 1e-9);
+    assert!((shown_height(ctrl.layout.room, &ctrl.layout.objects[1]) - 2.3).abs() < 1e-9);
+
+    // Double-click toggles: Door opens/closes, draped Window closes/opens drapes, bare Window & Bed fall back to inspector.
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, door_i), Some(true));
+    assert!(ctrl.layout.objects[1].open);
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, door_i), Some(true));
+    assert!(!ctrl.layout.objects[1].open);
+
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, bare_i), None);
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, draped_i), Some(true));
+    assert!(ctrl.layout.objects[3].window.drapes_closed);
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, draped_i), Some(true));
+    assert!(!ctrl.layout.objects[3].window.drapes_closed);
+    assert_eq!(super::selection_actions::apply_double_click_toggle(&mut ctrl, bed_i), None);
+
+    // TV top & bottom elevation are configurable.
+    assert!(super::selection_actions::apply_height_for_item(&mut ctrl, tv_i, "165cm"));
+    assert!(super::selection_actions::apply_sill_for_item(&mut ctrl, tv_i, "80cm"));
+    let (z0, z1) = ctrl.layout.objects[5].tv_z(ctrl.layout.room);
+    assert!((z0 - 0.80).abs() < 1e-9 && (z1 - 1.65).abs() < 1e-9);
 }

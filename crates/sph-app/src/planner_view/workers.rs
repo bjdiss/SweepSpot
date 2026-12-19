@@ -42,20 +42,54 @@ pub(super) fn schedule_ghost_clear(ctrl: &Rc<RefCell<Controller>>, delay_ms: u64
     });
 }
 
+fn needs_2d_wave_timer(ui: &AppWindow, c: &Controller) -> bool {
+    ui.get_app_mode() == 0
+        && !ui.window().is_minimized()
+        && c.wave_playing
+        && c.map_mode == 2
+        && c.cached_wave.is_some()
+        && c.current_map_kind().is_some_and(|k| spatial::uses_planner_heatmap(ui, &c.layout, k))
+}
+
+/// Keep `Controller.wave_timer` running only while `Planner.heatmap` is visibly animated.
+pub(super) fn sync_wave_timer(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
+    let action = {
+        let Ok(c) = ctrl.try_borrow() else { return };
+        let needed = needs_2d_wave_timer(ui, &c);
+        let running = c.wave_timer.running();
+        if needed && !running {
+            1
+        } else if !needed && running {
+            c.wave_timer.stop();
+            0
+        } else {
+            0
+        }
+    };
+    if action == 1 {
+        start_wave_timer(ctrl);
+    }
+}
+
 pub(super) fn start_wave_timer(ctrl: &Rc<RefCell<Controller>>) {
     let weak = Rc::downgrade(ctrl);
     let mut c = ctrl.borrow_mut();
+    if !c.ui.upgrade().is_some_and(|u| needs_2d_wave_timer(&u, &c)) {
+        c.wave_timer.stop();
+        return;
+    }
     c.wave_start = Instant::now();
     c.wave_timer.start(TimerMode::Repeated, Duration::from_millis(WAVE_FRAME_MS), move || {
         let Some(ctrl) = weak.upgrade() else { return };
         let (ui, field, elapsed) = {
             let c = ctrl.borrow();
-            if !c.wave_playing || c.map_mode != 2 {
+            let ui = c.ui.upgrade();
+            if !ui.as_ref().is_some_and(|u| needs_2d_wave_timer(u, &c)) {
                 c.wave_timer.stop();
                 return;
             }
             let Some(field) = c.cached_wave.clone() else { return };
-            (c.ui.upgrade(), field, c.wave_start.elapsed().as_secs_f64())
+            (ui, field, c.wave_start.elapsed().as_secs_f64())
         };
         if let Some(ui) = ui {
             let buf = render_wave_frame(&field, elapsed, ui.get_is_dark());
@@ -75,12 +109,17 @@ pub(super) fn start_wave_timer(ctrl: &Rc<RefCell<Controller>>) {
 pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, force_cancel: bool) {
     let (ui_weak, dark, launch, patch) = {
         let mut c = ctrl.borrow_mut();
+        if c.ui.upgrade().is_some_and(|u| u.get_app_mode() != 0) {
+            c.sim_dirty_while_hidden = true;
+            return;
+        }
         match c.current_map_kind() {
             None => {
                 // Map is Off (or Speaker map with no speakers).
                 c.heatmap_cancel.store(true, Ordering::Relaxed);
                 c.heatmap_gen = c.heatmap_gen.wrapping_add(1);
                 c.heatmap_pending = None;
+                c.heatmap_for = None;
                 c.cached_heatmap = None;
                 c.cached_ramp = None;
                 c.cached_wave = None;
@@ -99,7 +138,16 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
                 let req = HeatmapJobRequest { layout: c.layout.clone(), kind, cells_per_m, is_coarse };
                 let dark = c.ui.upgrade().is_some_and(|u| u.get_is_dark());
 
-                if c.heatmap_running {
+                if c.cached_heatmap.is_some() && c.heatmap_for.as_ref() == Some(&req) {
+                    if c.heatmap_running {
+                        c.heatmap_cancel.store(true, Ordering::Relaxed);
+                        c.heatmap_gen = c.heatmap_gen.wrapping_add(1);
+                    }
+                    c.heatmap_pending = None;
+                    let mut patch = UiPatch::empty();
+                    patch.heatmap_busy = Some(false);
+                    (c.ui.clone(), dark, None, Some(patch))
+                } else if c.heatmap_running {
                     if force_cancel {
                         c.heatmap_cancel.store(true, Ordering::Relaxed);
                         c.heatmap_gen = c.heatmap_gen.wrapping_add(1);
@@ -147,7 +195,11 @@ pub(super) fn spawn_heatmap_thread(
     std::thread::spawn(move || {
         sph_core::threads::lower_current_thread_priority();
         let t0 = Instant::now();
-        let res = heatmap(&req.layout, req.kind, req.cells_per_m, &cancel);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            heatmap(&req.layout, req.kind, req.cells_per_m, &cancel)
+        }))
+        .ok()
+        .flatten();
         let elapsed = t0.elapsed();
         let rendered = res.map(|hm| {
             let img = render_heatmap(&hm, dark);
@@ -155,7 +207,7 @@ pub(super) fn spawn_heatmap_thread(
         });
         let _ = ui_weak.upgrade_in_event_loop(move |ui| {
             with_active(|ctrl| {
-                on_heatmap_finished(&ui, &ctrl, generation, req.is_coarse, elapsed, rendered);
+                on_heatmap_finished(&ui, &ctrl, generation, req, dark, elapsed, rendered);
             });
         });
     });
@@ -165,10 +217,12 @@ pub(super) fn on_heatmap_finished(
     ui: &AppWindow,
     ctrl: &Rc<RefCell<Controller>>,
     generation: u64,
-    was_coarse: bool,
+    req: HeatmapJobRequest,
+    job_dark: bool,
     elapsed: Duration,
     result: Option<(Heatmap, RenderedHeatmap)>,
 ) {
+    let was_coarse = req.is_coarse;
     let dark = ui.get_is_dark();
     let (patch, next_launch, start_wave) = {
         let mut c = ctrl.borrow_mut();
@@ -183,10 +237,12 @@ pub(super) fn on_heatmap_finished(
         // Publish only if this job's generation is still current (never show stale maps).
         if generation == c.heatmap_gen {
             if let Some((hm, rendered)) = result {
+                let rendered = if dark != job_dark { render_heatmap(&hm, dark) } else { rendered };
                 let is_freq = matches!(hm.kind, MapKind::Frequency { .. });
                 c.cached_ramp = Some(rendered.ramp);
                 c.cached_wave = rendered.wave.clone();
                 c.cached_is_coarse = was_coarse;
+                c.heatmap_for = Some(req);
                 c.cached_heatmap = Some(hm);
 
                 if is_freq && c.wave_playing && c.map_mode == 2 {
@@ -229,7 +285,7 @@ pub(super) fn on_heatmap_finished(
     if ui.global::<crate::RoomView>().get_mode() != 0 {
         ui.window().request_redraw();
     }
-    if start_wave {
+    if start_wave && ui.get_app_mode() == 0 {
         let should_start = {
             let c = ctrl.borrow();
             c.wave_playing && c.map_mode == 2 && !c.wave_timer.running()
@@ -239,7 +295,13 @@ pub(super) fn on_heatmap_finished(
         }
     }
     if let Some((req, next_gen, cancel)) = next_launch {
-        spawn_heatmap_thread(ui.as_weak(), req, next_gen, cancel, dark);
+        if ui.get_app_mode() == 0 {
+            spawn_heatmap_thread(ui.as_weak(), req, next_gen, cancel, dark);
+        } else {
+            let mut c = ctrl.borrow_mut();
+            c.heatmap_running = false;
+            c.sim_dirty_while_hidden = true;
+        }
     }
 }
 
@@ -248,6 +310,10 @@ pub(super) fn on_heatmap_finished(
 pub(super) fn request_acoustics(ctrl: &Rc<RefCell<Controller>>) {
     let (ui_weak, launch, busy) = {
         let mut c = ctrl.borrow_mut();
+        if c.ui.upgrade().is_some_and(|u| u.get_app_mode() != 0) {
+            c.sim_dirty_while_hidden = true;
+            return;
+        }
         if c.acoustics_for.as_ref() == Some(&c.layout) {
             if c.ac_running {
                 c.ac_cancel.store(true, Ordering::Relaxed);
@@ -321,7 +387,13 @@ pub(super) fn on_acoustics_finished(
         ui.window().request_redraw();
     }
     if let Some((layout, cancel)) = next {
-        spawn_acoustics_thread(ui.as_weak(), layout, cancel);
+        if ui.get_app_mode() == 0 {
+            spawn_acoustics_thread(ui.as_weak(), layout, cancel);
+        } else {
+            let mut c = ctrl.borrow_mut();
+            c.ac_running = false;
+            c.sim_dirty_while_hidden = true;
+        }
     }
 }
 
@@ -541,8 +613,10 @@ pub(super) fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) 
         c.banner_tip = None;
         c.axis_locks.clear();
         c.sub_drag_start_layout = None;
-        c.toe_drag_start_layout = None;
+        c.orient_drag_start_layout = None;
+        let rating_limits = c.layout.rating_limits;
         c.layout = next;
+        c.layout.rating_limits = rating_limits;
         c.sync_active_walls();
         let n = item_count(&c.layout);
         c.selection.clamp_to_count(n);

@@ -111,10 +111,8 @@ fn format_contour_height(h_m: f64, imperial: bool) -> String {
         } else {
             format!("{ft}′ {inch}″")
         }
-    } else if (h_m * 10.0 - (h_m * 10.0).round()).abs() < 0.05 {
-        format!("{h_m:.1} m")
     } else {
-        format!("{h_m:.2} m")
+        format!("{} cm", (h_m * 100.0).round() as i64)
     }
 }
 

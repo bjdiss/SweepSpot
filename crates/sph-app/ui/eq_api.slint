@@ -1,0 +1,213 @@
+// Equalisation (EQ) tab contract between the 3-zone Slint UI:
+// - Left zone: `eq_panel.slint` (source/position selector, DSP engine, target & pro settings)
+// - Middle zone: `eq_workspace.slint` + `eq_source_bar.slint` (active status strip + plots + export)
+// - Right zone: `eq_right_rail.slint` (dedicated readable & directly controllable PEQ points)
+// and Rust (`src/eq_view/`).
+
+import { Curve, AxisTick, LegendItem, PlotMarker } from "plot.slint";
+
+export struct EqFilterRow {
+    id: int,
+    band-num: int,
+    channel-index: int,
+    scope-label: string,
+    kind-index: int,
+    kind-code: string,
+    kind-name: string,
+    freq-hz: float,
+    freq-text: string,
+    gain-db: float,
+    gain-text: string,
+    // -1.0..+1.0 normalized gain (±12 dB) for visual cut/boost bars
+    gain-norm: float,
+    q: float,
+    q-text: string,
+    // 0.08..1.0 normalized Q sharpness (low = wide bell, high = surgical spike)
+    q-norm: float,
+    enabled: bool,
+    // Local visual checklist mark: user has dialed this band into their phone/subwoofer app
+    applied: bool,
+    uses-gain: bool,
+    uses-q: bool,
+}
+
+export struct EqChannelSummary {
+    channel: int,
+    label: string,
+    is-sub: bool,
+    delay-text: string,
+    gain-text: string,
+    invert: bool,
+    filter-count: int,
+    art-active: bool,
+    art-band: string,
+    art-peak-db: string,
+    art-share-pct: float,
+}
+
+export global EqStudio {
+    // ---- Source & Active Position Sync ----
+    // 0 = Room planner (predicted), 1 = Measured (real microphone position)
+    in-out property <int> source-mode: 0;
+    in property <bool> has-measured: false;
+    in property <bool> has-data: false;
+    in property <bool> source-is-measured: false;
+    in property <string> source-label: "";
+    in property <string> source-title: "";
+    in property <string> source-badge: "";
+    in property <string> source-meta: "";
+    in property <[string]> measured-positions: [];
+    in-out property <int> measured-position-index: 0;
+    in property <int> measured-count: 0;
+    in property <bool> has-best-rank: false;
+    // 0 = Selected (Measure), 1 = Best ranked, 2 = Latest recorded, 3 = Manual pick
+    in-out property <int> measured-select-mode: 0;
+    in property <bool> busy: false;
+    in-out property <bool> bypass: false;
+    in property <string> status-text: "";
+    // 0 info, 1 ok (green), 2 warn (amber), 3 err (red)
+    in property <int> status-kind: 0;
+
+    // ---- 3-Zone Rail Visibility ----
+    in-out property <bool> right-rail-open: true;
+
+    // ---- SOTA Engine & Simple Controls ----
+    // 0 Auto PEQ, 1 Multi-Sub MSO, 2 MIMO ART, 3 Mixed-Phase
+    in-out property <int> mode-index: 0;
+    in property <string> mode-description: "";
+    // 0 Bass Only (< f_S), 1 Bass + Broad Tilt, 2 Full Range
+    in-out property <int> scope-index: 0;
+    // 0 Cut-Only, 1 Balanced (+3 dB), 2 Full (+6 dB)
+    in-out property <int> aggression-index: 1;
+    // 0 Harman +4 dB, 1 Harman +6 dB, 2 Studio Flat, 3 Warm +8 dB
+    in-out property <int> target-preset-index: 0;
+    in-out property <float> bass-shelf-db: 4.0;
+    in-out property <float> tilt-db-oct: -0.8;
+    // Quick hardware PEQ band budget: 0 = 3 (Sub), 1 = 5, 2 = 7, 3 = 10, -1 = custom
+    in-out property <int> peq-band-preset-index: 3;
+    // Strict limited-point PEQ mode: when true, optimize at most `peq-point-limit` points for best fit
+    in-out property <bool> peq-limit-mode: false;
+    in-out property <int> peq-point-limit: 4;
+    in property <string> schroeder-label: "220 Hz";
+    in-out property <bool> auto-schroeder: true;
+    in-out property <int> schroeder-hz: 220;
+
+    // ---- Pro Controls ----
+    in-out property <bool> pro-expanded: false;
+    // 0 Off, 1 6 cyc, 2 10 cyc, 3 15 cyc
+    in-out property <int> fdw-index: 2;
+    // 0 1/12 oct, 1 1/6 oct, 2 1/3 oct
+    in-out property <int> smoothing-index: 1;
+    // 0 Center, 1 Power Avg, 2 CAPZ Guard
+    in-out property <int> spatial-index: 2;
+    // 0 Off, 1 15 Hz, 2 20 Hz, 3 25 Hz, 4 30 Hz
+    in-out property <int> hpf-index: 2;
+    in-out property <int> max-filters: 10;
+    in-out property <float> max-q: 8.0;
+    // MIMO ART / FIR
+    // 0 100 Hz, 1 150 Hz, 2 200 Hz
+    in-out property <int> art-ceiling-index: 1;
+    // 0 Safe, 1 Balanced, 2 Aggressive Decay
+    in-out property <int> art-strength-index: 1;
+    in-out property <float> art-headroom-db: 3.0;
+    // 0 2048, 1 4096, 2 8192
+    in-out property <int> fir-taps-index: 1;
+
+    // ---- KPI Impact Ribbon ----
+    in property <string> kpi-smooth-val: "—";
+    in property <string> kpi-smooth-delta: "";
+    in property <int> kpi-smooth-kind: 0;
+    in property <string> kpi-msv-val: "—";
+    in property <string> kpi-msv-delta: "";
+    in property <int> kpi-msv-kind: 0;
+    in property <string> kpi-decay-val: "—";
+    in property <string> kpi-decay-delta: "";
+    in property <int> kpi-decay-kind: 0;
+    in property <string> kpi-headroom-val: "—";
+    in property <string> kpi-headroom-sub: "";
+    in property <[string]> notes: [];
+
+    // ---- Display Controls ----
+    // 0 = 20–250 Hz, 1 = 20–500 Hz, 2 = 20–20 kHz
+    in-out property <int> range-index: 0;
+    // 0 Modal Decay (Fazenda), 1 Group Delay, 2 Seat Spread (MSV)
+    in-out property <int> bottom-tab: 0;
+    in-out property <bool> show-target: true;
+    in-out property <bool> show-filter-curve: true;
+    in-out property <bool> show-before: true;
+    in property <bool> has-fir: false;
+    in property <bool> has-multi-seat: false;
+
+    // ---- Primary Plot (Before / After / Target / Filter + Numbered Band Markers) ----
+    in property <[Curve]> main-curves: [];
+    in property <[PlotMarker]> main-markers: [];
+    in-out property <int> highlighted-filter-id: -1;
+    in property <string> main-grid: "";
+    in property <[AxisTick]> main-x-ticks: [];
+    in property <[AxisTick]> main-y-ticks: [];
+    in property <[LegendItem]> main-legend: [];
+    in property <float> main-log-f-min: 1.30103;
+    in property <float> main-log-f-max: 2.39794;
+    in property <float> main-y-top: 15;
+    in property <float> main-y-bottom: -25;
+    in property <string> main-y-unit: "dB";
+    in property <string> main-caption: "";
+
+    // ---- Secondary Plot (Fazenda Decay / Group Delay / Seat Spread) ----
+    in property <[Curve]> sub-curves: [];
+    in property <string> sub-grid: "";
+    in property <[AxisTick]> sub-x-ticks: [];
+    in property <[AxisTick]> sub-y-ticks: [];
+    in property <[LegendItem]> sub-legend: [];
+    in property <float> sub-log-f-min: 1.30103;
+    in property <float> sub-log-f-max: 2.39794;
+    in property <float> sub-y-top: 300;
+    in property <float> sub-y-bottom: 0;
+    in property <string> sub-y-unit: "ms";
+    in property <string> sub-caption: "";
+
+    // ---- Right Zone PEQ Points & Channel Telemetry ----
+    in property <[EqFilterRow]> filters: [];
+    in property <[EqChannelSummary]> channels: [];
+    in property <int> enabled-filter-count: 0;
+    in property <int> applied-filter-count: 0;
+    in property <string> preamp-label: "Preamp 0.0 dB";
+
+    // ---- Callbacks ----
+    callback source-changed(int);
+    callback measured-select-mode-changed(int);
+    callback measured-position-changed(int);
+    callback step-measured-position(int);
+    callback open-source-tab();
+    callback optimize-clicked();
+    callback toggle-bypass(bool);
+    callback reset-filters();
+    callback mode-changed(int);
+    callback scope-changed(int);
+    callback aggression-changed(int);
+    callback peq-band-budget-changed(int);
+    callback peq-limit-mode-changed(bool);
+    callback peq-point-limit-changed(int);
+    callback target-preset-changed(int);
+    callback bass-shelf-changed(float);
+    callback tilt-changed(float);
+    callback pro-setting-changed();
+    callback toggle-art-channel(int);
+    callback display-changed();
+    callback toggle-filter(int);
+    callback toggle-filter-applied(int);
+    callback clear-applied-filters();
+    callback highlight-filter(int);
+    callback cycle-filter-kind(int);
+    callback nudge-filter-freq(int, float);
+    callback nudge-filter-gain(int, float);
+    callback nudge-filter-q(int, float);
+    callback delete-filter(int);
+    callback add-filter();
+    callback copy-peq-summary();
+    callback export-camilla();
+    callback export-apo();
+    callback export-minidsp();
+    callback export-rew();
+    callback export-wav();
+}

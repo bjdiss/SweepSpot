@@ -29,6 +29,8 @@ pub struct PausedPlayer {
 #[must_use = "resume() the players afterwards"]
 pub struct PausedMedia {
     pub players: Vec<PausedPlayer>,
+    #[cfg(windows)]
+    sessions: Vec<(PausedPlayer, platform::WinSession)>,
 }
 
 impl PausedMedia {
@@ -45,6 +47,12 @@ impl PausedMedia {
         if self.players.is_empty() {
             return Vec::new();
         }
+        #[cfg(windows)]
+        {
+            if !self.sessions.is_empty() {
+                return platform::resume_sessions(&self.sessions);
+            }
+        }
         platform::resume(&self.players)
     }
 
@@ -55,17 +63,33 @@ impl PausedMedia {
                 self.players.push(p);
             }
         }
+        #[cfg(windows)]
+        {
+            self.sessions.extend(other.sessions);
+        }
     }
 }
 
 /// Pause every player that is currently playing. Waits a moment for their fade-out when
 /// something was paused, so the room is quiet when this returns.
 pub fn pause_others() -> PausedMedia {
-    let players = platform::pause_playing();
-    if !players.is_empty() {
-        std::thread::sleep(std::time::Duration::from_millis(450));
+    #[cfg(windows)]
+    {
+        let sessions = platform::pause_playing_sessions();
+        if !sessions.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(450));
+        }
+        let players = sessions.iter().map(|(p, _)| p.clone()).collect();
+        PausedMedia { players, sessions }
     }
-    PausedMedia { players }
+    #[cfg(not(windows))]
+    {
+        let players = platform::pause_playing();
+        if !players.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(450));
+        }
+        PausedMedia { players }
+    }
 }
 
 /// Whether this platform build can control other players.
@@ -116,6 +140,8 @@ mod platform {
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     };
 
+    pub type WinSession = Session;
+
     fn sessions() -> windows::core::Result<Vec<Session>> {
         // windows-rs initialises the multithreaded apartment on demand for activation.
         let manager = Manager::RequestAsync()?.join()?;
@@ -127,7 +153,9 @@ mod platform {
         s.GetPlaybackInfo().ok()?.PlaybackStatus().ok()
     }
 
-    pub fn pause_playing() -> Vec<PausedPlayer> {
+    /// Pause every playing SMTC session and retain the exact `Session` handle so multi-tab
+    /// browsers (which share one `SourceAppUserModelId`) resume the exact tab we paused.
+    pub fn pause_playing_sessions() -> Vec<(PausedPlayer, Session)> {
         let Ok(list) = sessions() else { return Vec::new() };
         let mut out = Vec::new();
         for s in list {
@@ -137,7 +165,17 @@ mod platform {
             let Ok(id) = s.SourceAppUserModelId().map(|h| h.to_string()) else { continue };
             let paused = s.TryPauseAsync().and_then(|op| op.join()).unwrap_or(false);
             if paused {
-                out.push(PausedPlayer { name: friendly_name(&id), id });
+                out.push((PausedPlayer { name: friendly_name(&id), id }, s));
+            }
+        }
+        out
+    }
+
+    pub fn resume_sessions(paused: &[(PausedPlayer, Session)]) -> Vec<String> {
+        let mut out = Vec::new();
+        for (p, s) in paused {
+            if status(s) == Some(Status::Paused) && s.TryPlayAsync().and_then(|op| op.join()).unwrap_or(false) {
+                out.push(p.name.clone());
             }
         }
         out
@@ -147,10 +185,12 @@ mod platform {
         let Ok(list) = sessions() else { return Vec::new() };
         let mut out = Vec::new();
         for p in players {
-            let found =
-                list.iter().find(|s| s.SourceAppUserModelId().map(|h| h.to_string()).ok().as_deref() == Some(&p.id));
+            let found = list.iter().find(|s| {
+                s.SourceAppUserModelId().map(|h| h.to_string()).ok().as_deref() == Some(&p.id)
+                    && status(s) == Some(Status::Paused)
+            });
             if let Some(s) = found {
-                if status(s) == Some(Status::Paused) && s.TryPlayAsync().and_then(|op| op.join()).unwrap_or(false) {
+                if s.TryPlayAsync().and_then(|op| op.join()).unwrap_or(false) {
                     out.push(p.name.clone());
                 }
             }
@@ -290,8 +330,8 @@ mod tests {
     #[test]
     fn absorb_keeps_one_entry_per_player() {
         let p = |id: &str| PausedPlayer { id: id.into(), name: id.into() };
-        let mut a = PausedMedia { players: vec![p("a")] };
-        a.absorb(PausedMedia { players: vec![p("a"), p("b")] });
+        let mut a = PausedMedia { players: vec![p("a")], ..Default::default() };
+        a.absorb(PausedMedia { players: vec![p("a"), p("b")], ..Default::default() });
         assert_eq!(a.names(), vec!["a", "b"]);
         // Nothing paused: resume is a no-op.
         assert!(PausedMedia::default().resume().is_empty());

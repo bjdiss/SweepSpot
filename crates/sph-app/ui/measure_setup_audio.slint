@@ -1,7 +1,7 @@
 // Setup column audio cards: Microphone & SPL meter, Speakers, and Level check.
 
-import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
-import { Theme, Icons, Card, Overline, Badge, Segmented, HintLine, LevelMeter, SpeakerToggle, StepHeader, GhostButton, IconButton, InfoTip, TipArea, ElideText } from "widgets.slint";
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, Segmented, HintLine, LevelMeter, SpeakerToggle, StepHeader, GhostButton, IconButton, InfoTip, TipArea, ElideText, ProSlider } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 import { MeasureUi } from "measure_api.slint";
 import { SecondaryButton, OptionRow } from "measure_widgets.slint";
@@ -26,7 +26,10 @@ export component SetupAudioSection inherits VerticalLayout {
                 model: MeasureUi.input-devices;
                 current-index <=> MeasureUi.input-index;
                 enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
-                selected => { MeasureUi.input-selected(self.current-index); }
+                selected => {
+                    MeasureUi.input-selected(self.current-index);
+                    root.request-focus();
+                }
             }
             HorizontalLayout {
                 spacing: 8px;
@@ -271,7 +274,10 @@ export component SetupAudioSection inherits VerticalLayout {
                 model: MeasureUi.output-devices;
                 current-index <=> MeasureUi.output-index;
                 enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
-                selected => { MeasureUi.output-selected(self.current-index); }
+                selected => {
+                    MeasureUi.output-selected(self.current-index);
+                    root.request-focus();
+                }
             }
             if MeasureUi.simple-stereo && !MeasureUi.show-channel-details: HorizontalLayout {
                 spacing: 8px;
@@ -318,7 +324,10 @@ export component SetupAudioSection inherits VerticalLayout {
                         model: MeasureUi.role-names;
                         current-index: sp.role-index;
                         enabled: !MeasureUi.busy;
-                        selected => { MeasureUi.role-changed(i, self.current-index); }
+                        selected => {
+                            MeasureUi.role-changed(i, self.current-index);
+                            root.request-focus();
+                        }
                     }
                     Rectangle {
                         width: 44px;
@@ -338,7 +347,10 @@ export component SetupAudioSection inherits VerticalLayout {
                         model: ["None", "Combined (1 pass)", "Separate (2 passes)"];
                         current-index <=> MeasureUi.stereo-sub-index;
                         enabled: !MeasureUi.busy;
-                        selected => { MeasureUi.stereo-sub-changed(self.current-index); }
+                        selected => {
+                            MeasureUi.stereo-sub-changed(self.current-index);
+                            root.request-focus();
+                        }
                     }
                 }
                 HorizontalLayout {
@@ -359,7 +371,7 @@ export component SetupAudioSection inherits VerticalLayout {
                     LineEdit {
                         width: 82px;
                         text <=> MeasureUi.ref-distance;
-                        placeholder-text: Planner.imperial ? "e.g. 8' 0\"" : "e.g. 2.45";
+                        placeholder-text: Planner.imperial ? "e.g. 8' 0\"" : "e.g. 245";
                         enabled: !MeasureUi.busy;
                         edited(t) => { MeasureUi.ref-distance-edited(t); }
                         accepted(t) => {
@@ -455,11 +467,14 @@ export component SetupAudioSection inherits VerticalLayout {
                             text: "Digital level of the sweeps and the test noise. Leave it at about −15 dBFS and set the loudness with your amplifier's volume knob instead. Lower it only if your speakers or amplifier distort.";
                         }
                     }
-                    Slider {
+                    ProSlider {
                         horizontal-stretch: 1;
                         minimum: -40;
                         maximum: -3;
                         step: 1;
+                        has-reset: true;
+                        reset-value: -15;
+                        tip: "Drag to adjust test signal level (Shift = fine · Double-click = −15 dBFS)";
                         value <=> MeasureUi.level-db;
                         enabled: !MeasureUi.busy;
                         released(v) => { MeasureUi.level-changed(v); }

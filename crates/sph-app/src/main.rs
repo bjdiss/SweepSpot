@@ -6,6 +6,8 @@ slint::include_modules!();
 mod app;
 mod bass_view;
 mod build_info;
+mod debug_snapshot;
+mod eq_view;
 mod file_dialog;
 mod measure_sub;
 mod model;
@@ -17,6 +19,9 @@ mod storage;
 mod view;
 
 fn main() -> Result<(), slint::PlatformError> {
+    if let Some(code) = debug_snapshot::maybe_run_cli() {
+        std::process::exit(code);
+    }
     // `--demo`: start with the simulated devices and run two measurements automatically.
     // `--demo=N` runs N measurements instead (0 = just select the demo devices).
     let demo_runs = std::env::args().find_map(|a| match a.as_str() {
@@ -31,9 +36,22 @@ fn main() -> Result<(), slint::PlatformError> {
     center_on_screen(&ui);
     setup_window_chrome(&ui);
     let _app = app::setup(&ui, demo_runs);
-    let _planner = planner_view::setup(&ui);
+    let _planner = planner_view::setup(&ui, _app.rating_limits());
     let _bass = bass_view::setup(&ui, _app.shared());
+    let _eq = eq_view::setup(&ui, _app.shared());
+    if ui.get_app_mode() == 3 {
+        eq_view::on_tab_entered(&ui, 0);
+    }
     build_info::setup(&ui);
+    {
+        let weak = ui.as_weak();
+        let shared = _app.shared();
+        ui.on_export_debug_snapshot(move || {
+            if let Some(ui) = weak.upgrade() {
+                debug_snapshot::export_live_dialog(&ui, &shared);
+            }
+        });
+    }
     #[cfg(windows)]
     let _icons = window_icons::apply_when_shown(&ui);
     let res = ui.run();
@@ -106,9 +124,10 @@ mod window_icons {
         unsafe {
             let module = GetModuleHandleW(std::ptr::null());
             let dpi = GetDpiForWindow(hwnd).max(96);
+            const LR_SHARED: u32 = 0x8000;
             for (which, cx, cy) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
                 let (w, h) = (GetSystemMetricsForDpi(cx, dpi), GetSystemMetricsForDpi(cy, dpi));
-                let icon = LoadImageW(module, ICON_ID as *const u16, IMAGE_ICON, w, h, LR_DEFAULTCOLOR);
+                let icon = LoadImageW(module, ICON_ID as *const u16, IMAGE_ICON, w, h, LR_DEFAULTCOLOR | LR_SHARED);
                 if icon != 0 {
                     SendMessageW(hwnd, WM_SETICON, which, icon);
                 }

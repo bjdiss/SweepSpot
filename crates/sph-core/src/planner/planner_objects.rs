@@ -27,10 +27,14 @@ pub enum ObjectKind {
     Panel15,
     /// A window in a wall: glass, maybe with drapes ([`WindowSpec`], [`crate::openings`]).
     Window,
+    /// A low media unit / TV console under or near the screen; speakers can sit on top.
+    TvConsole,
+    /// A flat-screen TV: thin, elevated hard reflective screen (glass/acrylic) at ear/tweeter height.
+    Tv,
 }
 
 impl ObjectKind {
-    pub const ALL: [ObjectKind; 11] = [
+    pub const ALL: [ObjectKind; 13] = [
         ObjectKind::Bed,
         ObjectKind::Desk,
         ObjectKind::Cabinet,
@@ -42,6 +46,8 @@ impl ObjectKind {
         ObjectKind::Panel10,
         ObjectKind::Panel15,
         ObjectKind::Window,
+        ObjectKind::TvConsole,
+        ObjectKind::Tv,
     ];
 
     /// Display name in the current [length units](crate::units): "5 cm panel" or "2″ panel".
@@ -58,6 +64,8 @@ impl ObjectKind {
             (ObjectKind::Cabinet, _) => "Cabinet",
             (ObjectKind::Door, _) => "Door",
             (ObjectKind::Window, _) => "Window",
+            (ObjectKind::TvConsole, _) => "TV console",
+            (ObjectKind::Tv, _) => "TV",
             (ObjectKind::Rug, _) => "Rug",
             (ObjectKind::Sofa, _) => "Sofa",
             (ObjectKind::Soffit, _) => "Soffit trap",
@@ -129,28 +137,32 @@ impl ObjectKind {
             ObjectKind::Panel10 => (0.60, 0.10),
             ObjectKind::Panel15 => (0.60, 0.15),
             ObjectKind::Window => (1.2, 0.10),
+            ObjectKind::TvConsole => (1.60, 0.45),
+            ObjectKind::Tv => (1.45, 0.08),
         }
     }
 
-    /// Typical height (its top above the floor), m; 0 for a door (only its swing is drawn). For
-    /// a window, the top of the glass.
+    /// Typical height (its top above the floor), m. For a window, the top of the glass; for a TV,
+    /// the top of the screen; for a door, the top of the doorway ([`crate::openings::DOOR_HEIGHT_M`]).
     pub const fn default_height(self) -> f64 {
         match self {
             ObjectKind::Bed => 0.55,
             ObjectKind::Desk => 0.75,
             ObjectKind::Cabinet => 0.9,
-            ObjectKind::Door => 0.0,
+            ObjectKind::Door => crate::openings::DOOR_HEIGHT_M,
             ObjectKind::Rug => 0.01,
             ObjectKind::Sofa => 0.85,
             ObjectKind::Soffit => 2.40,
             ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => 1.20,
             ObjectKind::Window => 2.10,
+            ObjectKind::TvConsole => 0.50,
+            ObjectKind::Tv => 1.47,
         }
     }
 
-    /// Whether its height can be set (furniture and treatment: not a door's swing or a rug).
+    /// Whether its height can be set (everything except a flat rug).
     pub const fn has_height(self) -> bool {
-        !matches!(self, ObjectKind::Door | ObjectKind::Rug)
+        !matches!(self, ObjectKind::Rug)
     }
 
     /// Whether speakers must stay off it (everything but a rug or a window: a speaker can stand
@@ -163,6 +175,12 @@ impl ObjectKind {
     /// wall).
     pub const fn blocks_seat(self) -> bool {
         !matches!(self, ObjectKind::Rug | ObjectKind::Sofa | ObjectKind::Window)
+    }
+
+    /// Whether a speaker may rest on top of this object (a desk, table, sideboard, TV console, or
+    /// cabinet) when its assembly bottom (`support_z`) sits at or above the object's top surface.
+    pub const fn supports_speaker(self) -> bool {
+        matches!(self, ObjectKind::Desk | ObjectKind::Cabinet | ObjectKind::TvConsole)
     }
 }
 
@@ -205,6 +223,14 @@ pub struct RoomObject {
     /// A window's glazing and drapes. Ignored for every other kind.
     #[serde(default)]
     pub window: WindowSpec,
+    /// Orientation in 90° clockwise steps in top view (`0` = facing +Y / back wall, `1` = facing
+    /// −X / left wall, `2` = facing −Y / front wall, `3` = facing +X / right wall).
+    #[serde(default)]
+    pub facing: u8,
+    /// Bottom elevation above the floor for elevated objects such as a [`ObjectKind::Tv`], m.
+    /// `None` uses the kind's default ([`TV_BOTTOM_M`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount_z: Option<f64>,
 }
 
 /// What hangs over a window.
@@ -255,6 +281,10 @@ impl Default for WindowSpec {
 
 /// Lowest and highest height an object can be given, m.
 pub const OBJECT_HEIGHT_RANGE_M: (f64, f64) = (0.1, 2.6);
+/// Default bottom edge height of a [`ObjectKind::Tv`] above the floor, m (clears a 0.50 m TV console).
+pub const TV_BOTTOM_M: f64 = 0.65;
+/// Minimum vertical screen height of a [`ObjectKind::Tv`], m.
+pub const MIN_TV_HEIGHT_M: f64 = 0.20;
 
 impl RoomObject {
     /// A `kind` of its typical size with its centre at `(cx, cy)`.
@@ -279,7 +309,54 @@ impl RoomObject {
             double_door: false,
             hinge_flip: false,
             window: WindowSpec::DEFAULT,
+            facing: 0,
+            mount_z: None,
         }
+    }
+
+    /// Orientation in 90° clockwise steps (`0..=3`).
+    pub const fn facing_steps(&self) -> u8 {
+        self.facing & 3
+    }
+
+    /// Nearest cardinal `facing` step (`0` = +Y, `1` = −X, `2` = −Y, `3` = +X) for a floor-plane vector.
+    pub fn facing_for_dir(dx: f64, dy: f64) -> u8 {
+        if dx.abs() > dy.abs() {
+            if dx < 0.0 {
+                1
+            } else {
+                3
+            }
+        } else if dy < 0.0 {
+            2
+        } else {
+            0
+        }
+    }
+
+    /// Build a [`ObjectKind::Tv`] aligned along the rear edge of an existing TV console `tc`.
+    pub fn tv_above_console(tc: &Self) -> Self {
+        let facing = tc.facing_steps();
+        let (bw, bd) = ObjectKind::Tv.default_size();
+        let (w, d) = if facing % 2 == 1 { (bd, bw) } else { (bw, bd) };
+        let (tcx, tcy) = tc.centre();
+        let (x, y) = match facing {
+            1 => (tc.x + tc.w - w, tcy - 0.5 * d),
+            2 => (tcx - 0.5 * w, tc.y + tc.d - d),
+            3 => (tc.x, tcy - 0.5 * d),
+            _ => (tcx - 0.5 * w, tc.y),
+        };
+        Self { facing, ..Self::sized(ObjectKind::Tv, x, y, w, d) }
+    }
+
+    /// Vertical `[bottom, top]` bounds of a [`ObjectKind::Tv`] in `room`, m.
+    pub fn tv_z(&self, room: RoomDims) -> (f64, f64) {
+        let c = self.clamped(room);
+        let ceil = (room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d) - 0.02).max(MIN_TV_HEIGHT_M + 0.05);
+        let top = c.height().min(ceil).max(MIN_TV_HEIGHT_M);
+        let raw_lo = self.mount_z.filter(|v| v.is_finite()).unwrap_or(TV_BOTTOM_M);
+        let lo = raw_lo.clamp(0.0, (top - MIN_TV_HEIGHT_M).max(0.0));
+        (lo, top)
     }
 
     /// Whether this object is active (not disabled).
@@ -290,6 +367,22 @@ impl RoomObject {
     /// Whether this object currently blocks speakers (active and its kind blocks).
     pub const fn blocks_speakers(&self) -> bool {
         !self.disabled && self.kind.blocks()
+    }
+
+    /// Whether this object blocks a speaker whose assembly bottom rests at `support_z` above the
+    /// floor.
+    ///
+    /// A speaker resting on or above the top of a [`ObjectKind::Desk`] or [`ObjectKind::Cabinet`]
+    /// (e.g. a desktop speaker with its stand disabled / on a short desktop riser, or a tower
+    /// lifted onto a table/cabinet) is not blocked by that surface.
+    pub fn blocks_speaker_at(&self, support_z: f64) -> bool {
+        if !self.blocks_speakers() {
+            return false;
+        }
+        if self.kind.supports_speaker() && support_z >= self.height() - super::SUPPORT_SURFACE_TOL_M {
+            return false;
+        }
+        true
     }
 
     /// Whether this object currently blocks the listening seat (active and its kind blocks the seat).
@@ -394,15 +487,7 @@ impl RoomObject {
             }
         } else {
             let cm = (thick * 100.0).round().max(1.0) as i64;
-            if cm < 100 {
-                format!("{cm} cm")
-            } else if cm % 100 == 0 {
-                format!("{} m", cm / 100)
-            } else if cm % 10 == 0 {
-                format!("{:.1} m", cm as f64 / 100.0)
-            } else {
-                format!("{:.2} m", cm as f64 / 100.0)
-            }
+            format!("{cm} cm")
         }
     }
 
@@ -548,10 +633,10 @@ mod tests {
         assert_eq!(p.display_name_in(true), "18″ panel");
         assert_eq!(p.panel_thickness_preset(), None);
 
-        // Over 1 m switches cleanly to metres / feet.
+        // Over 100 cm stays in whole centimetres in metric, switches to feet in imperial.
         p.d = 1.20;
-        assert_eq!(p.display_name_in(false), "1.2 m panel");
-        assert_eq!(p.short_label_in(false), "1.2 m");
+        assert_eq!(p.display_name_in(false), "120 cm panel");
+        assert_eq!(p.short_label_in(false), "120 cm");
         assert_eq!(p.display_name_in(true), "3′ 11″ panel");
         assert_eq!(ObjectKind::wall_panel_for_thickness(0.05), ObjectKind::Panel5);
         assert_eq!(ObjectKind::wall_panel_for_thickness(0.10), ObjectKind::Panel10);

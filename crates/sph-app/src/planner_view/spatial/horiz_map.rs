@@ -224,6 +224,7 @@ impl HorizMap {
                 let v = ui.global::<RoomView>();
                 let p = ui.global::<Planner>();
                 let active = ui.get_app_mode() == 0
+                    && !ui.window().is_minimized()
                     && v.get_mode() == 1
                     && v.get_layer() == v.get_map_layer()
                     && v.get_map_3d_style() == 1
@@ -257,8 +258,11 @@ fn on_finished(
     let dark = ui.get_is_dark();
     let v = ui.global::<RoomView>();
     let p = ui.global::<Planner>();
-    let active =
-        ui.get_app_mode() == 0 && v.get_mode() == 1 && v.get_layer() == v.get_map_layer() && v.get_map_3d_style() == 1;
+    let active = ui.get_app_mode() == 0
+        && !ui.window().is_minimized()
+        && v.get_mode() == 1
+        && v.get_layer() == v.get_map_layer()
+        && v.get_map_3d_style() == 1;
     let wave_playing = active && p.get_wave_playing() && p.get_map_mode() == 2;
     let mut state = state_rc.borrow_mut();
     let hm_state = &mut state.horiz_map;

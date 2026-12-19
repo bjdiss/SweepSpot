@@ -42,9 +42,9 @@ pub(super) fn dir_mean() -> Bands {
 }
 
 /// Least-squares slope of `ys` against `xs`.
-fn slope(xs: &[f64], ys: &[f64]) -> Option<f64> {
+fn slope_min(xs: &[f64], ys: &[f64], min_pts: usize) -> Option<f64> {
     let n = xs.len() as f64;
-    if xs.len() < 4 {
+    if xs.len() < min_pts {
         return None;
     }
     let (mx, my) = (xs.iter().sum::<f64>() / n, ys.iter().sum::<f64>() / n);
@@ -55,12 +55,15 @@ fn slope(xs: &[f64], ys: &[f64]) -> Option<f64> {
 
 /// Decay time from the Schroeder curve `sch_db` (0 dB at index 0, 1 ms bins), fitted between
 /// `top` and `bottom` dB and extrapolated to −60 dB, s.
-fn decay_time(sch_db: &[f64], top: f64, bottom: f64) -> Option<f64> {
+fn decay_time_min(sch_db: &[f64], top: f64, bottom: f64, min_pts: usize) -> Option<f64> {
     let start = sch_db.iter().position(|&v| v <= top)?;
     let end = sch_db.iter().position(|&v| v <= bottom)?;
+    if end <= start {
+        return None;
+    }
     let (xs, ys): (Vec<f64>, Vec<f64>) =
         (start..=end).map(|i| (i as f64 * BIN_S, sch_db[i])).filter(|(_, y)| y.is_finite()).unzip();
-    let s = slope(&xs, &ys)?;
+    let s = slope_min(&xs, &ys, min_pts)?;
     (s < -1e-6).then(|| -60.0 / s)
 }
 
@@ -360,18 +363,23 @@ fn simulate_speaker(
     let wall_blocked = wall_detour.is_some();
     // Physical arrival distance (around an inner corner when wall-blocked, never through the wall).
     let d_arr = d + wall_detour.unwrap_or(0.0);
-    let (shadow_db, blocked_by) = scene.shadow(s, seat);
-    let clear_below_m = blocked_by
-        .iter()
-        .map(|&k| {
-            let ob = scene.obstacle(k).copied();
-            ob.and_then(|ob| {
-                clip_2d(s, seat, ob.lo, ob.hi).map(|(u0, u1)| lerp3(s, seat, u0)[2].min(lerp3(s, seat, u1)[2]))
-            })
-            .unwrap_or(0.0)
-                - 0.05
-        })
-        .collect();
+    let (shadow_db, blocked_obs) = scene.shadow(s, seat);
+    let mut blocked_by: Vec<usize> = Vec::with_capacity(blocked_obs.len());
+    let mut clear_below_m: Vec<f64> = Vec::with_capacity(blocked_obs.len());
+    for &obs_idx in &blocked_obs {
+        if let Some(ob) = scene.obstacle_at(obs_idx) {
+            let clr = clip_2d(s, seat, ob.lo, ob.hi)
+                .map(|(u0, u1)| lerp3(s, seat, u0)[2].min(lerp3(s, seat, u1)[2]))
+                .unwrap_or(0.0)
+                - 0.05;
+            if let Some(pos) = blocked_by.iter().position(|&k| k == ob.object) {
+                clear_below_m[pos] = clear_below_m[pos].min(clr);
+            } else {
+                blocked_by.push(ob.object);
+                clear_below_m.push(clr);
+            }
+        }
+    }
     let g = dir_power(direct_theta);
     let mut direct = [0.0; NB];
     for b in 0..NB {
@@ -404,8 +412,10 @@ fn simulate_speaker(
             sch[i] = acc;
         }
         let sch_db: Vec<f64> = sch.iter().map(|v| db(v / sch[0].max(1e-30))).collect();
-        rt60[b] = decay_time(&sch_db, -5.0, -25.0).unwrap_or(fallback_rt[b]).clamp(0.05, 10.0);
-        edt[b] = decay_time(&sch_db, -0.01, -10.0).unwrap_or(rt60[b]).clamp(0.01, 10.0);
+        rt60[b] = decay_time_min(&sch_db, -5.0, -25.0, 4).unwrap_or(fallback_rt[b]).clamp(0.05, 10.0);
+        // ISO 3382-1 EDT: linear regression from 0 dB to -10 dB (including bin 0 so strong direct
+        // sound shortens EDT instead of being skipped or falling back to full RT60).
+        edt[b] = decay_time_min(&sch_db, 0.0, -10.0, 2).unwrap_or(rt60[b]).clamp(0.01, 10.0);
     }
     let mids = [2usize, 3, 4];
     let ref_e: f64 = mids.iter().map(|&b| direct[b]).sum();

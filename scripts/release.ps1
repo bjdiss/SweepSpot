@@ -472,6 +472,9 @@ foreach ($line in @(Get-Output git @('diff', '--cached', '--unified=0', '--no-co
     }
 }
 foreach ($name in $staged) {
+    if ($name -match '^(CLAUDE\.md|AGENTS\.md|\.claude/|\.swarm/)' -or $name -match '/(CLAUDE\.md|AGENTS\.md)$') {
+        $found += "    $name is a local-only agent/tooling file and must not be published"
+    }
     foreach ($needle in $personal.Keys) {
         if ($name.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $found += "    the name $name contains $($personal[$needle])" }
     }

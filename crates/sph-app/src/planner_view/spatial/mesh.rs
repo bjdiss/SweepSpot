@@ -101,23 +101,34 @@ pub struct Block {
     pub base: Vec3,
     pub width: Vec3,
     pub depth: Vec3,
-    pub height: f32,
+    pub up: Vec3,
 }
 
 impl Block {
     pub fn aligned(lo: Vec3, hi: Vec3) -> Self {
         let d = hi - lo;
-        Self { base: lo, width: Vec3::X * d.x, depth: Vec3::Y * d.y, height: d.z }
+        Self { base: lo, width: Vec3::X * d.x, depth: Vec3::Y * d.y, up: Vec3::Z * d.z }
     }
 
     pub fn oriented(center: Vec3, forward: Vec3, size: Vec3) -> Self {
         let width = vec3(forward.y, -forward.x, 0.) * size.x;
         let depth = forward * size.y;
-        Self { base: center - (width + depth) * 0.5, width, depth, height: size.z }
+        Self { base: center - (width + depth) * 0.5, width, depth, up: Vec3::Z * size.z }
+    }
+
+    pub fn tilted(base_center: Vec3, forward_xy: Vec3, tilt_rad: f32, size: Vec3) -> Self {
+        let f = forward_xy.with_z(0.).normalize_or(Vec3::Y);
+        let side = vec3(f.y, -f.x, 0.);
+        let (st, ct) = tilt_rad.sin_cos();
+        let fwd = f * ct + Vec3::Z * st;
+        let up_dir = -f * st + Vec3::Z * ct;
+        let width = side * size.x;
+        let depth = fwd * size.y;
+        Self { base: base_center - (width + depth) * 0.5, width, depth, up: up_dir * size.z }
     }
 
     pub fn at(self, x: f32, y: f32, z: f32) -> Vec3 {
-        self.base + self.width * x + self.depth * y + Vec3::Z * self.height * z
+        self.base + self.width * x + self.depth * y + self.up * z
     }
 
     pub fn section(self, x: [f32; 2], y: [f32; 2], z: [f32; 2]) -> Self {
@@ -125,7 +136,7 @@ impl Block {
             base: self.at(x[0], y[0], z[0]),
             width: self.width * (x[1] - x[0]),
             depth: self.depth * (y[1] - y[0]),
-            height: self.height * (z[1] - z[0]),
+            up: self.up * (z[1] - z[0]),
         }
     }
 
@@ -207,21 +218,31 @@ impl Mesh {
     pub fn block_mat(&mut self, b: Block, color: Vec3, kind: f32) {
         let bottom = b.corners(0.);
         let top = b.corners(1.);
-        self.face(top, color * 1.08, kind);
+        let up_n = b.up.normalize_or_zero();
+        if up_n.dot(self.projection.toward) >= -1e-4 {
+            self.face(top, color * 1.08, kind);
+        }
+        if (-up_n).dot(self.projection.toward) > 1e-4 {
+            self.face([bottom[0], bottom[3], bottom[2], bottom[1]], color * 0.72, kind);
+        }
         for i in 0..4 {
             let j = (i + 1) % 4;
-            let normal = (bottom[j] - bottom[i]).cross(Vec3::Z).normalize_or_zero();
+            let normal = (bottom[j] - bottom[i]).cross(b.up).normalize_or_zero();
             if normal.dot(self.projection.toward) > 0. {
-                let light = 0.82 + normal.dot(vec3(-0.15, 0.07, 0.));
+                let light = 0.82 + normal.dot(vec3(-0.15, 0.07, 0.12));
                 self.face([bottom[i], bottom[j], top[j], top[i]], color * light, kind);
             }
         }
     }
 
     pub fn shadow(&mut self, b: Block) {
+        self.shadow_at(b, 0.0);
+    }
+
+    pub fn shadow_at(&mut self, b: Block, surface_z: f32) {
         let mut corners = b.section([-0.14, 1.14], [-0.14, 1.14], [0., 0.]).corners(0.);
         for p in &mut corners {
-            p.z = 0.004;
+            p.z = surface_z + 0.004;
         }
         if corners.iter().all(|p| self.room.contains_xy(p.x as f64, p.y as f64)) {
             self.face(corners, rgb(0x142232), MAT_SHADOW);

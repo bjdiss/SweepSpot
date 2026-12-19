@@ -42,8 +42,8 @@ pub use bay::{
     MIN_BAY_DEPTH_M, MIN_BAY_FRONT_M, MIN_BAY_OPENING_M,
 };
 pub use fit::{
-    bass_map, describe_move, fit, speed_of_sound, BassMap, Geometry, MapRequest, PredictMember, RoomFit, Suggestion,
-    FIT_BAND, NEAR_M,
+    bass_map, describe_move, fit, fit_in_band, speed_of_sound, BassMap, Geometry, MapRequest, PredictMember, RoomFit,
+    Suggestion, FIT_BAND, NEAR_M,
 };
 pub use modal::{mode_damping_factor, ModalModel, BOUNDARY_ABSORPTION_SHARE};
 pub use shape::{ray_hit_walls_2d, FloorBlockers, RoomShape, WallSegment};

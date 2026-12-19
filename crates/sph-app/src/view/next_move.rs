@@ -7,6 +7,7 @@ use crate::{AppWindow, HintItem};
 use sph_core::ranking::Verdict;
 use sph_core::score::EqPlan;
 use sph_core::stereo_sub::StereoSubKind;
+use sph_core::units;
 
 #[derive(Clone, Debug, Default)]
 pub struct NextMove {
@@ -17,6 +18,30 @@ pub struct NextMove {
     pub action_label: String,
     /// 0 none, 1 repeat, 2 verify-area, 3 finish-stereo-tune, 4 open-room-tab, 5 rank-finalists, 6 open-planner.
     pub action: i32,
+}
+
+fn room_suggestion_move(st: &State, sel: usize, takes_len: usize, graph_tab: i32) -> Option<NextMove> {
+    let key_now = (sel, takes_len, st.room.map_index, st.version, st.room.gen);
+    let pred = st.room.cache.as_ref().filter(|_| st.room.cache_key == Some(key_now))?;
+    let (Some(map), Some(res)) = (&pred.map, pred.fit_residual_db) else { return None };
+    if res >= 4.5 {
+        return None;
+    }
+    let s = map.suggestion?;
+    let targets = map_targets(st);
+    let idx = if targets.is_empty() { 0 } else { st.room.map_index.clamp(0, targets.len() as i32 - 1) as usize };
+    let lbl = targets.get(idx).map(|(_, _, l)| l.clone()).unwrap_or_else(|| "speakers".to_string());
+    let (action_label, action) = if graph_tab != 3 { ("View Room Map".to_string(), 4) } else { (String::new(), 0) };
+    Some(NextMove {
+        title: format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m)),
+        detail: format!(
+            "Room model predicts bass smoothness ±{:.1} dB → ±{:.1} dB (fit ±{res:.1} dB). Measure to confirm.",
+            map.current_db, s.predicted_db
+        ),
+        kind: 0,
+        action_label,
+        action,
+    })
 }
 
 /// Compute the highest-value next action for the selected position.
@@ -44,7 +69,11 @@ pub fn compute_next_move(st: &State, sel: usize, graph_tab: i32) -> NextMove {
         let moved_name = st.role(moved_ch).name();
         let anchor_name = st.role(anchor_ch).name();
         return NextMove {
-            title: format!("Tuning {moved_name} — move it 15–30 cm and press Space"),
+            title: format!(
+                "Tuning {moved_name} — move it {}–{} and press Space",
+                units::short(0.15),
+                units::short(0.30)
+            ),
             detail: format!(
                 "Fast chirp-anchored sweep (~6 s) keeps {anchor_name} fixed and ranks on {moved_name} without penalising L/R symmetry. When you find its sweet spot, finish with a full stereo sweep."
             ),
@@ -71,30 +100,8 @@ pub fn compute_next_move(st: &State, sel: usize, graph_tab: i32) -> NextMove {
     }
 
     // 4. Concrete modal room-model suggestion when room geometry is entered and fit is reliable.
-    let key_now = (sel, pos.takes.len(), st.room.map_index, st.version);
-    if let Some(pred) = st.room.cache.as_ref().filter(|_| st.room.cache_key == Some(key_now)) {
-        if let (Some(map), Some(res)) = (&pred.map, pred.fit_residual_db) {
-            if res < 4.5 {
-                if let Some(s) = map.suggestion {
-                    let lbl = map_targets(st)
-                        .get(st.room.map_index.max(0) as usize)
-                        .map(|(_, _, l)| l.clone())
-                        .unwrap_or_else(|| "speakers".to_string());
-                    let (action_label, action) =
-                        if graph_tab != 3 { ("View Room Map".to_string(), 4) } else { (String::new(), 0) };
-                    return NextMove {
-                        title: format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m)),
-                        detail: format!(
-                            "Room model predicts bass smoothness ±{:.1} dB → ±{:.1} dB (fit ±{res:.1} dB). Measure to confirm.",
-                            map.current_db, s.predicted_db
-                        ),
-                        kind: 0,
-                        action_label,
-                        action,
-                    };
-                }
-            }
-        }
+    if let Some(nm) = room_suggestion_move(st, sel, pos.takes.len(), graph_tab) {
+        return nm;
     }
 
     // 5. Close tie among finalists (≥ 3 positions): repeat the leader to separate noise.
@@ -189,8 +196,11 @@ pub fn compute_next_move(st: &State, sel: usize, graph_tab: i32) -> NextMove {
         if let Some(pk) = worst_peak {
             return NextMove {
                 title: format!("Step off the +{:.0} dB bass peak at {:.0} Hz", pk.level_db, pk.freq_hz),
-                detail: "Room standing-wave resonance. Move the speakers or listening seat 20–30 cm forward or back to reduce boom."
-                    .to_string(),
+                detail: format!(
+                    "Room standing-wave resonance. Move the speakers or listening seat {}–{} forward or back to reduce boom.",
+                    units::short(0.20),
+                    units::short(0.30)
+                ),
                 kind: 0,
                 action_label: String::new(),
                 action: 0,
@@ -202,7 +212,7 @@ pub fn compute_next_move(st: &State, sel: usize, graph_tab: i32) -> NextMove {
         let (action_label, action) =
             if !room_entered { ("Draw room for bass map".to_string(), 6) } else { (String::new(), 0) };
         return NextMove {
-            title: "Move your speakers 20–30 cm and press Space".to_string(),
+            title: format!("Move your speakers {}–{} and press Space", units::short(0.20), units::short(0.30)),
             detail: "Try pulling both speakers out from the front wall (or widening/toeing in), then measure Position 2 to compare."
                 .to_string(),
             kind: 0,
@@ -278,7 +288,11 @@ pub(super) fn verdict_text(st: &State, sel: usize) -> String {
             );
             if r.suggest_repeat {
                 if n <= 2 {
-                    s.push_str(" Try a bigger move (20–30 cm), or Repeat once picking a winner.");
+                    s.push_str(&format!(
+                        " Try a bigger move ({}–{}), or Repeat once picking a winner.",
+                        units::short(0.20),
+                        units::short(0.30)
+                    ));
                 } else {
                     s.push_str(" Repeat it to separate them.");
                 }

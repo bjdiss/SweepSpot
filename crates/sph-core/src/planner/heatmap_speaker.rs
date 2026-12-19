@@ -503,6 +503,7 @@ fn eval_separable_class(
         grid,
         &setup.g_main,
         &setup.g_sub,
+        &setup.tunes,
     );
     let (b_sp_re, b_sp_im) = build_separable_source_b(kernel, &rcv_shapes, setup.sp_bass_z, &setup.g_sp);
     let b_mir = (setup.mir_sp.is_some() && !setup.same_mir)
@@ -557,7 +558,7 @@ pub(super) fn heatmap_speaker(
         return Some(Heatmap { kind, nx, ny, values: vec![f64::NAN; nx * ny], phase: None, best: None, current: None });
     }
 
-    let grid = BassGrid::new();
+    let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
     if cancel.load(Ordering::Relaxed) {
         return None;
@@ -566,7 +567,7 @@ pub(super) fn heatmap_speaker(
         return heatmap_speaker_general(layout, room, index, mirror, &kernel, &grid, xs, ys, cancel);
     }
 
-    let setup = SpeakerMapSetup::new(layout, room, index, mirror, &grid);
+    let setup = SpeakerMapSetup::new(layout, room, index, mirror, &kernel, &grid);
     let class = setup.classify_cells(layout, room, xs, ys, false);
     let cols = build_separable_col_tables(&setup, room, &kernel, xs);
     let mut values = vec![f64::NAN; nx * ny];

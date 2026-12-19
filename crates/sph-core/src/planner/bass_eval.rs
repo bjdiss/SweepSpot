@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::channels::Role;
+use crate::freq_limits::{RatingFreqLimits, RATING_MIN_RATIO};
 use crate::preference::TargetCurve;
 use crate::room::{Ceiling, ModalModel, Point3, RoomDims};
 use crate::score::{bass_target_roughness, ramp, EqPlan};
@@ -126,16 +127,33 @@ pub(super) fn source_factors_at(
 ) -> (Complex64, Complex64) {
     planner_sub::source_factors_for_mode(f, n_mains, n_subs, crossover_hz, CrossoverFilterMode::Lr24Both, align_dt)
 }
+/// Resolve the planner's bass scoring frequency band `(lo_hz, hi_hz)` for `limits` and `has_sub`.
+///
+/// Returns `None` when the configured rating limits exclude the planner's bass scoring range.
+pub fn resolve_planner_bass_band(limits: RatingFreqLimits, has_sub: bool) -> Option<(f64, f64)> {
+    let auto_lo = if has_sub { SCORE_LO_HZ } else { BOOKSHELF_SCORE_LO_HZ };
+    limits.resolve_bass_band(auto_lo, SCORE_HI_HZ, None)
+}
+
 pub(super) struct BassGrid {
     pub(super) fine: [f64; FINE_POINTS],
     pub(super) out: [f64; OUT_POINTS],
-    pub(super) score_range: Range<usize>,
-    pub(super) bookshelf_score_range: Range<usize>,
+    pub(super) limits: RatingFreqLimits,
+    pub(super) bass_band: Option<(f64, f64)>,
+    pub(super) bookshelf_bass_band: Option<(f64, f64)>,
+    pub(super) score_range: Option<Range<usize>>,
+    pub(super) bookshelf_score_range: Option<Range<usize>>,
     pub(super) norm_range: Range<usize>,
 }
 
 impl BassGrid {
+    #[cfg(test)]
     pub(super) fn new() -> Self {
+        Self::for_limits(RatingFreqLimits::default())
+    }
+
+    pub(super) fn for_limits(limits: RatingFreqLimits) -> Self {
+        let limits = limits.sanitized();
         let ratio = (CURVE_HI_HZ / CURVE_LO_HZ).powf(1.0 / (OUT_POINTS - 1) as f64);
         let mut fine = [0.0; FINE_POINTS];
         for (k, f) in fine.iter_mut().enumerate() {
@@ -146,18 +164,38 @@ impl BassGrid {
         out[0] = CURVE_LO_HZ;
         out[OUT_POINTS - 1] = CURVE_HI_HZ;
 
-        let range_for = |lo: f64, hi: f64| -> Range<usize> {
-            let start = out.iter().position(|&f| f >= lo).unwrap_or(0);
-            let end = out.iter().rposition(|&f| f <= hi).map_or(OUT_POINTS, |i| i + 1);
-            start..end.max(start)
+        let range_for = |lo: f64, hi: f64| -> Option<Range<usize>> {
+            let start = out.iter().position(|&f| f >= lo)?;
+            let end = out.iter().rposition(|&f| f <= hi).map(|i| i + 1)?;
+            (end >= start + 3).then_some(start..end)
         };
-
+        let bass_band = resolve_planner_bass_band(limits, true);
+        let bookshelf_bass_band = resolve_planner_bass_band(limits, false);
         Self {
             fine,
             out,
-            score_range: range_for(SCORE_LO_HZ, SCORE_HI_HZ),
-            bookshelf_score_range: range_for(BOOKSHELF_SCORE_LO_HZ, SCORE_HI_HZ),
-            norm_range: range_for(NORM_LO_HZ, NORM_HI_HZ),
+            limits,
+            bass_band,
+            bookshelf_bass_band,
+            score_range: bass_band.and_then(|(lo, hi)| range_for(lo, hi)),
+            bookshelf_score_range: bookshelf_bass_band.and_then(|(lo, hi)| range_for(lo, hi)),
+            norm_range: range_for(NORM_LO_HZ, NORM_HI_HZ).unwrap_or(0..OUT_POINTS),
+        }
+    }
+
+    pub(super) fn score_range(&self, has_sub: bool) -> Option<Range<usize>> {
+        if has_sub {
+            self.score_range.clone()
+        } else {
+            self.bookshelf_score_range.clone()
+        }
+    }
+
+    pub(super) fn bass_band(&self, has_sub: bool) -> Option<(f64, f64)> {
+        if has_sub {
+            self.bass_band
+        } else {
+            self.bookshelf_bass_band
         }
     }
 
@@ -420,25 +458,32 @@ pub(super) fn score_from_powers(
     target_db: &[f64; OUT_POINTS],
     has_sub: bool,
     grid: &BassGrid,
-) -> (f64, f64, Option<f64>, [f64; OUT_POINTS]) {
+) -> (Option<f64>, f64, Option<f64>, [f64; OUT_POINTS]) {
     let area_db = smooth_sixth_oct(area_power);
-    let sr = if has_sub { grid.score_range.clone() } else { grid.bookshelf_score_range.clone() };
+    let Some(sr) = grid.score_range(has_sub) else {
+        return (None, 0.0, None, area_db);
+    };
     let rough_db = bass_target_roughness(&area_db[sr.clone()], &target_db[sr.clone()], eq);
     let bass_01 = target_roughness_quality(rough_db);
 
     let consistency_01 = crate::seat_weights::weighted_spread_db(point_curves, seat_weights, sr)
         .map(|spread_db| ramp(spread_db, 1.5, 6.0));
 
-    (bass_01, rough_db, consistency_01, area_db)
+    (Some(bass_01), rough_db, consistency_01, area_db)
 }
 
-/// Lower frequency of main-speaker boundary-interference evaluation, respecting `crossover_mode`.
-pub(super) fn effective_boundary_lo_hz(layout: &Layout, eff_xo: f64) -> f64 {
-    if layout.crossover_mode == CrossoverFilterMode::MainsFullRange {
+/// Effective `(lo_hz, hi_hz)` main-speaker boundary-interference band respecting `crossover_mode`
+/// and `layout.rating_limits`, or `None` if boundary frequencies lie outside `rating_limits`.
+pub(super) fn effective_boundary_band(layout: &Layout, eff_xo: f64) -> Option<(f64, f64)> {
+    let base_lo = if layout.crossover_mode == CrossoverFilterMode::MainsFullRange {
         BOUNDARY_LO_HZ
     } else {
         boundary_lo_hz_for(&layout.speakers, eff_xo)
-    }
+    };
+    let lim = layout.rating_limits.sanitized();
+    let lo = lim.min_hz.map_or(base_lo, |m| base_lo.max(m));
+    let hi = lim.max_hz.map_or(BOUNDARY_HI_HZ, |m| BOUNDARY_HI_HZ.min(m));
+    (hi >= lo * RATING_MIN_RATIO).then_some((lo, hi))
 }
 
 /// Manual `SubTune` for `sp` when `auto_align_subs` is off (default otherwise), respecting `use_delay`.
@@ -453,9 +498,14 @@ pub(super) fn active_map_sub_tune(layout: &Layout, sp: &PlannedSpeaker) -> SubTu
     t
 }
 
-/// Effective crossover frequency and per-speaker `SubTune` for a fixed layout (resolving
-/// auto-alignment and auto-crossover when enabled).
-pub(super) fn resolved_sub_state(room: RoomDims, layout: &Layout) -> (f64, Vec<SubTune>) {
+/// Effective crossover frequency and per-speaker `SubTune` for a fixed layout using an
+/// already-built `RoomKernel` and `BassGrid` (resolving auto-alignment and auto-crossover when enabled).
+pub(super) fn resolved_sub_state_with_kernel(
+    room: RoomDims,
+    layout: &Layout,
+    kernel: &RoomKernel,
+    grid: &BassGrid,
+) -> (f64, Vec<SubTune>) {
     let fixed_fc = safe_xover(layout.crossover_hz);
     let mut tunes = vec![SubTune::default(); layout.speakers.len()];
     if !layout.speakers.iter().any(PlannedSpeaker::is_active_sub) {
@@ -469,12 +519,10 @@ pub(super) fn resolved_sub_state(room: RoomDims, layout: &Layout) -> (f64, Vec<S
         }
         return (fixed_fc, tunes);
     }
-    let grid = BassGrid::new();
-    let kernel = RoomKernel::for_layout(room, layout, &grid);
     let (pts_arr, n_pts) = layout_points(room, layout);
     let target_db = grid.target_curve(layout.bass_shelf_db);
     let res =
-        planner_sub::eval_bass_for_layout(&kernel, layout, &pts_arr[..n_pts], &target_db, &grid, SubEvalMode::FullAuto);
+        planner_sub::eval_bass_for_layout(kernel, layout, &pts_arr[..n_pts], &target_db, grid, SubEvalMode::FullAuto);
     for a in &res.alignments {
         if let Some(slot) = tunes.get_mut(a.speaker_index) {
             *slot = a.tune();
@@ -484,6 +532,25 @@ pub(super) fn resolved_sub_state(room: RoomDims, layout: &Layout) -> (f64, Vec<S
         }
     }
     (res.effective_crossover_hz, tunes)
+}
+
+/// Effective crossover frequency and per-speaker `SubTune` for a fixed layout (resolving
+/// auto-alignment and auto-crossover when enabled).
+pub(super) fn resolved_sub_state(room: RoomDims, layout: &Layout) -> (f64, Vec<SubTune>) {
+    if !layout.speakers.iter().any(PlannedSpeaker::is_active_sub) || (!layout.auto_align_subs && !layout.auto_crossover)
+    {
+        let fixed_fc = safe_xover(layout.crossover_hz);
+        let mut tunes = vec![SubTune::default(); layout.speakers.len()];
+        for (i, sp) in layout.speakers.iter().enumerate() {
+            if sp.is_active_sub() {
+                tunes[i] = active_map_sub_tune(layout, sp);
+            }
+        }
+        return (fixed_fc, tunes);
+    }
+    let grid = BassGrid::for_limits(layout.rating_limits);
+    let kernel = RoomKernel::for_layout(room, layout, &grid);
+    resolved_sub_state_with_kernel(room, layout, &kernel, &grid)
 }
 
 /// Per-mode complex modal source excitation at standing-wave frequency `freq` (Hz), including
@@ -549,6 +616,7 @@ pub(super) fn compute_fixed_pressures_for_layout(
     grid: &BassGrid,
     g_main: &[Complex64; FINE_POINTS],
     g_sub: &[Complex64; FINE_POINTS],
+    tunes: &[SubTune],
 ) -> FixedPressures {
     let n_modes = kernel.model.modes.len();
     let mut main_re = [[0.0; FINE_POINTS]; 5];
@@ -579,7 +647,7 @@ pub(super) fn compute_fixed_pressures_for_layout(
             BassRole::Sub => {
                 let pos = speaker_bass_pos_in(room, room_walls, axis, s);
                 let gap = sub_driver_wall_gap_in(room, room_walls, axis, s).1;
-                let tune = active_map_sub_tune(layout, s);
+                let tune = tunes.get(idx).copied().unwrap_or_default();
                 let mut sub_shp = vec![0.0; n_modes];
                 kernel.shapes_into(pos, &mut sub_shp, &mut tx, &mut ty, &mut tz);
                 let filt = std::array::from_fn(|fi| {

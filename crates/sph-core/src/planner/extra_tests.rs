@@ -195,8 +195,20 @@ fn auto_place_keeps_the_seat_and_speakers_off_furniture() {
     let map = heatmap(&lay, MapKind::Seat, 6.0, &cancel).unwrap();
     let (bx, by) = map.best.unwrap();
     assert!(lay.objects[0].gap(bx, by) >= OBJECT_SEAT_GAP_M - 1e-6);
-    // Objects don't change the sound.
-    assert_eq!(analyze(&lay).scores, analyze(&free).scores);
+    // Furniture does not change the bass, stereo-image, or boundary models (rugs/furniture only affect early reflections).
+    let s_lay = analyze(&lay).scores;
+    let s_free = analyze(&free).scores;
+    assert_eq!(s_lay.bass, s_free.bass);
+    assert_eq!(s_lay.rough_db, s_free.rough_db);
+    assert_eq!(s_lay.consistency, s_free.consistency);
+    assert_eq!(s_lay.image, s_free.image);
+    assert_eq!(s_lay.boundary, s_free.boundary);
+    assert!(
+        s_lay.reflections.unwrap() > s_free.reflections.unwrap(),
+        "rug/furniture shielding should improve early-reflection score: lay={:?} free={:?}",
+        s_lay.reflections,
+        s_free.reflections
+    );
 }
 
 #[test]
@@ -221,7 +233,18 @@ fn panels_treat_reflections_and_rugs_floor_reflections() {
     assert!(treated.reflections.iter().all(|r| r.level_db <= EARLY_REFLECTION_DB), "{:?}", treated.reflections);
     assert!(!treated.tips.iter().any(|t| t.text.contains("reflects the")));
     assert!(treated.tips.iter().any(|t| t.text.contains("≥ 10 dB below the direct sound")));
-    assert_eq!(treated.scores, a.scores, "panels don't change the bass score");
+    assert_eq!(treated.scores.bass, a.scores.bass, "panels don't change the bass score");
+    assert_eq!(treated.scores.rough_db, a.scores.rough_db);
+    assert_eq!(treated.scores.consistency, a.scores.consistency);
+    assert_eq!(treated.scores.image, a.scores.image);
+    assert_eq!(treated.scores.boundary, a.scores.boundary);
+    assert!(
+        treated.scores.reflections.unwrap() > a.scores.reflections.unwrap(),
+        "treating side-wall reflections must improve the early-reflection score: before={:?} after={:?}",
+        a.scores.reflections,
+        treated.scores.reflections
+    );
+    assert!(treated.scores.overall > a.scores.overall, "treating early reflections must improve overall score");
 
     // Floor reflections sit between each speaker and the seat, nearer the lower end.
     let mut lay = Layout::preset(living_room(), LayoutPreset::Stereo);

@@ -9,6 +9,7 @@
 import { Theme } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 import { CanvasLayersBar, CanvasZoomBar, CanvasQuickSelectionBar, CanvasContextMenu, CanvasToast } from "planner_canvas_hud.slint";
+import { CanvasDistancePopover } from "planner_canvas_dist_popover.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 import { FloatingMapBar, FloatingLegend, IntroCoach } from "planner_canvas_bars.slint";
 import { PlannerCanvasCeilingLayer } from "planner_canvas_ceiling.slint";
@@ -30,6 +31,7 @@ export component PlannerCanvas inherits Rectangle {
     in-out property <int> drag-axis-override: 0;
     out property <bool> is-dragging: CanvasState.drag-pressed;
     out property <bool> context-menu-open: CanvasState.ctx-open;
+    out property <bool> distance-editor-open: CanvasState.dist-edit-open;
 
     private property <float> zoom: 1.0;
     private property <length> pan-x: 0px;
@@ -50,6 +52,10 @@ export component PlannerCanvas inherits Rectangle {
         CanvasState.ctx-open = false;
     }
 
+    public function close-distance-editor() {
+        CanvasState.dist-edit-open = false;
+    }
+
     function zoom-by(factor: float) {
         let next = Math.max(0.5, Math.min(3.0, root.zoom * factor));
         root.zoom = Math.abs(next - 1.0) < 0.04 ? 1.0 : next;
@@ -67,10 +73,10 @@ export component PlannerCanvas inherits Rectangle {
     property <float> rl: Math.max(0.5, Planner.room-l);
     property <length> wall-t: 9px;
     property <length> pad-top: map-bar.y + map-bar.height + self.wall-t + 41px;
-    property <bool> split-layers: root.width < 500px;
-    property <bool> raised-legend: root.width < 830px;
+    property <bool> split-layers: root.width < 660px;
+    property <bool> raised-legend: root.width < 1040px;
     property <length> pad-bottom: self.split-layers || (self.raised-legend && Planner.map-mode != 4) ? 102px : 68px;
-    property <length> pad-left: 52px;
+    property <length> pad-left: 58px;
     property <length> pad-right: 40px;
 
     property <length> avail-w: Math.max(120px, root.width - root.pad-left - root.pad-right);
@@ -82,18 +88,18 @@ export component PlannerCanvas inherits Rectangle {
     property <length> floor-x: root.pad-left + (root.avail-w - root.floor-w) / 2 + root.pan-x;
     property <length> floor-y: root.pad-top + (root.avail-h - root.floor-h) / 2 + root.pan-y;
 
-    // Ruler and grid unit: 1 m, or 1 ft in imperial.
+    // Ruler and grid unit: 100 cm (1 m), or 1 ft in imperial.
     property <float> unit-m: Planner.imperial ? 0.3048 : 1.0;
-    property <string> unit-suffix: Planner.imperial ? "′" : "m";
+    property <string> unit-suffix: Planner.imperial ? "′" : " cm";
     // Whole ruler units between the room's outer edge and the main room's left / front wall (a
     // left or front bay): the rulers count from the main room's walls.
     property <int> ruler-x-lead: Math.floor(Planner.main-x0 / root.unit-m + 0.0001);
     property <int> ruler-y-lead: Math.floor(Planner.main-y0 / root.unit-m + 0.0001);
     // Whether the rulers show the main room's exact width / length at its right / back wall (it
     // is not on a whole unit, and far enough past the last one for both texts).
-    property <bool> ruler-x-exact: ((Planner.main-x1 - Planner.main-x0) / root.unit-m - Math.floor((Planner.main-x1 - Planner.main-x0) / root.unit-m)) * root.unit-m * root.ppm > 30px;
+    property <bool> ruler-x-exact: ((Planner.main-x1 - Planner.main-x0) / root.unit-m - Math.floor((Planner.main-x1 - Planner.main-x0) / root.unit-m)) * root.unit-m * root.ppm > (Planner.imperial ? 30px : 44px);
     property <bool> ruler-y-exact: ((Planner.main-y1 - Planner.main-y0) / root.unit-m - Math.floor((Planner.main-y1 - Planner.main-y0) / root.unit-m)) * root.unit-m * root.ppm > 16px;
-    // Gridline spacing, m: 0.5 m, or 1 ft in imperial. The gridlines count from the main room's
+    // Gridline spacing, m: 50 cm (0.5 m), or 1 ft in imperial. The gridlines count from the main room's
     // walls, as the rulers do, so a left or front bay starts them this many lines in.
     property <float> grid-m: Planner.imperial ? 0.3048 : 0.5;
     property <int> grid-x-lead: Math.floor(Planner.main-x0 / root.grid-m + 0.0001);
@@ -101,7 +107,7 @@ export component PlannerCanvas inherits Rectangle {
     // Smart ruler tick interval (in units): wider when zoomed far out.
     property <int> ruler-step: Planner.imperial
         ? (root.ppm * 0.3048 < 13px ? 5 : root.ppm * 0.3048 < 26px ? 2 : 1)
-        : (root.ppm < 34px ? 2 : 1);
+        : (root.ppm < 24px ? 5 : root.ppm < 48px ? 2 : 1);
 
 
 
@@ -134,6 +140,7 @@ export component PlannerCanvas inherits Rectangle {
         clicked => {
             root.request-focus();
             CanvasState.ctx-open = false;
+            CanvasState.dist-edit-open = false;
             Planner.background-clicked();
         }
     }
@@ -231,6 +238,7 @@ export component PlannerCanvas inherits Rectangle {
                 } else if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                     root.request-focus();
                     CanvasState.ctx-open = false;
+                    CanvasState.dist-edit-open = false;
                     CanvasState.marquee-active = true;
                     CanvasState.marquee-moved = false;
                     CanvasState.marquee-x0 = self.mouse-x;
@@ -347,7 +355,19 @@ export component PlannerCanvas inherits Rectangle {
             width: parent.width;
             height: parent.height;
             ppm: root.ppm;
+            floor-x: root.floor-x;
+            floor-y: root.floor-y;
             request-focus => { root.request-focus(); }
+            open-distance-editor(kind, item, ax, ay, val) => {
+                CanvasState.ctx-open = false;
+                CanvasState.dist-edit-kind = kind;
+                CanvasState.dist-edit-item = item;
+                CanvasState.dist-edit-x = ax;
+                CanvasState.dist-edit-y = ay;
+                CanvasState.dist-edit-value = val;
+                CanvasState.dist-edit-open = true;
+                dist-pop.open-and-focus(val);
+            }
         }
 
         PlannerCanvasItemsLayer {
@@ -401,7 +421,9 @@ export component PlannerCanvas inherits Rectangle {
 
     if Planner.map-mode != 4
         && (Planner.map-caption != "" || Planner.map-lo-label != "" || Planner.map-hi-label != ""): FloatingLegend {
-        max-w: root.split-layers ? root.width - 154px : root.raised-legend ? root.width - 24px : root.width - 504px;
+        max-w: root.split-layers
+            ? Math.max(120px, root.width - 276px)
+            : root.raised-legend ? root.width - 24px : Math.max(220px, root.width - 740px);
         x: root.split-layers ? 12px : (root.width - self.width) / 2;
         y: root.height - self.height - (root.raised-legend ? 52px : 12px);
     }
@@ -426,19 +448,27 @@ export component PlannerCanvas inherits Rectangle {
         dismissed => { Planner.dismiss-toast(); }
     }
 
-    // ---- Bottom-right Zoom & View Layers HUD ----
-    if root.split-layers: CanvasLayersBar {
-        x: root.width - self.width - 12px;
-        y: root.height - self.height - 52px;
+    // ---- Bottom-right Zoom & Editing Constraints HUD (visually distinct pills) ----
+    CanvasLayersBar {
+        x: root.split-layers ? (root.width - self.width - 12px) : (zoom-bar.x - self.width - 8px);
+        y: root.height - self.height - (root.split-layers ? 52px : 12px);
     }
-    CanvasZoomBar {
-        show-layers: !root.split-layers;
+    zoom-bar := CanvasZoomBar {
+        show-layers: false;
         x: root.width - self.width - 12px;
         y: root.height - self.height - 12px;
         zoom: root.zoom;
         zoom-in => { root.zoom-by(1.18); }
         zoom-out => { root.zoom-by(0.84); }
         reset-view => { root.reset-view(); }
+    }
+
+    // ---- Inline Stereo Distance Editor Popover ----
+    dist-pop := CanvasDistancePopover {
+        visible: CanvasState.dist-edit-open;
+        canvas-w: root.width;
+        canvas-h: root.height;
+        closed => { root.request-focus(); }
     }
 
     // ---- Right-click Item Context Menu ----

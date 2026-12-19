@@ -1,15 +1,16 @@
-//! Length units for display and input: metric (metres / centimetres) or imperial (feet and
-//! inches). Everything is stored and computed in metres; this only changes how lengths are
-//! written and read, so switching back and forth never loses or rounds a stored value.
+//! Length units for display and input: metric (whole centimetres) or imperial (feet and inches).
+//! Everything is stored and computed in metres; this only changes how lengths are written and
+//! read, so switching back and forth never loses or rounds a stored value.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const M_PER_IN: f64 = 0.0254;
 const IN_PER_FT: f64 = 12.0;
+const M_PER_CM: f64 = 0.01;
 
 static IMPERIAL: AtomicBool = AtomicBool::new(false);
 
-/// Use feet and inches (`true`) or metres (`false`) for every length the app writes.
+/// Use feet and inches (`true`) or centimetres (`false`) for every length the app writes.
 pub fn set_imperial(on: bool) {
     IMPERIAL.store(on, Ordering::Relaxed);
 }
@@ -18,7 +19,17 @@ pub fn imperial() -> bool {
     IMPERIAL.load(Ordering::Relaxed)
 }
 
-/// A length for labels and text: "2.35 m" or "7′ 9″".
+/// Round metres to the nearest whole centimetre without producing `-0`.
+fn cm_round(m: f64) -> i64 {
+    let cm = (m * 100.0).round() as i64;
+    if cm == 0 {
+        0
+    } else {
+        cm
+    }
+}
+
+/// A length for labels and text: "235 cm" or "7′ 9″".
 pub fn len(m: f64) -> String {
     len_in(m, imperial())
 }
@@ -27,7 +38,7 @@ fn len_in(m: f64, imperial: bool) -> String {
     if imperial {
         ft_in(m)
     } else {
-        format!("{m:.2} m")
+        format!("{} cm", cm_round(m))
     }
 }
 
@@ -45,7 +56,7 @@ fn short_in(m: f64, imperial: bool) -> String {
             format!("{inches:.0}″")
         }
     } else {
-        format!("{:.0} cm", m * 100.0)
+        format!("{} cm", cm_round(m))
     }
 }
 
@@ -62,9 +73,9 @@ pub fn ft_in(m: f64) -> String {
     }
 }
 
-/// A length for an edit field (no unit word in metric, it sits next to the field): "2.35" or
+/// A length for an edit field (no unit word in metric, it sits next to the field): "235" or
 /// "7′ 8.5″" (half-inch steps, so typing back what is shown changes the value by < 7 mm). A
-/// negative length starts with "-" in both units ("-0.30", "-1′ 0″").
+/// negative length starts with "-" in both units ("-30", "-1′ 0″").
 pub fn field(m: f64) -> String {
     field_in(m, imperial())
 }
@@ -81,16 +92,20 @@ fn field_in(m: f64, imperial: bool) -> String {
             format!("{sign}{ft}′ {rem:.1}″")
         }
     } else {
-        format!("{m:.2}")
+        format!("{}", cm_round(m))
     }
 }
 
-/// Unit word shown next to an edit field: "m" or "ft".
+/// Unit word shown next to an edit field: "cm" or "ft".
 pub fn field_unit() -> &'static str {
-    if imperial() {
+    field_unit_in(imperial())
+}
+
+fn field_unit_in(imperial: bool) -> &'static str {
+    if imperial {
         "ft"
     } else {
-        "m"
+        "cm"
     }
 }
 
@@ -243,7 +258,7 @@ impl<'a> Parser<'a> {
         if self.imperial {
             IN_PER_FT * M_PER_IN
         } else {
-            1.0
+            M_PER_CM
         }
     }
 
@@ -399,7 +414,7 @@ fn parse_in(text: &str, imperial: bool) -> Option<f64> {
     } else if imperial {
         val.value * IN_PER_FT * M_PER_IN
     } else {
-        val.value
+        val.value * M_PER_CM
     };
     m.is_finite().then_some(m)
 }
@@ -420,9 +435,9 @@ fn parse_field_in(text: &str, current: f64, imperial: bool) -> Option<f64> {
 }
 
 /// Parse a typed length field within `[min_m, max_m]` (metres), supporting arithmetic expressions,
-/// explicit units, and smart unit fallback when the user omits the smaller unit:
-/// - In metric: a bare value `v > max_m` (with `v >= 10`) that fits when interpreted as
-///   centimetres (`v * 0.01`) is converted automatically (e.g. `90` → `0.90 m`, `450` → `4.50 m`).
+/// explicit units (e.g. `2.3m`, `230cm`, `2300mm`, `7' 6"`), and smart inch fallback in imperial:
+/// - In metric: bare numbers are centimetres (`230` → `2.30 m`). Explicit `m` (`2.3m` → `2.30 m`)
+///   or other units work regardless of current mode.
 /// - In imperial: a bare value `v` whose feet value exceeds `max_m` (with `v >= 6`) that fits
 ///   when interpreted as inches (`v * 0.0254`) is converted automatically (e.g. `36` → `3′ 0″`).
 pub fn parse_field_range(text: &str, current: f64, min_m: f64, max_m: f64) -> Option<f64> {
@@ -438,22 +453,15 @@ fn parse_field_range_in(text: &str, current: f64, min_m: f64, max_m: f64, imperi
     if val.is_length {
         return in_range(val.value).then_some(val.value);
     }
-    let primary_m = if imperial { val.value * IN_PER_FT * M_PER_IN } else { val.value };
+    let primary_m = if imperial { val.value * IN_PER_FT * M_PER_IN } else { val.value * M_PER_CM };
     if in_range(primary_m) {
         return Some(primary_m);
     }
-    // Smart fallback: user typed cm in a metric field or inches in an imperial field without writing the unit.
-    if imperial {
-        if primary_m > max_m && val.value >= 6.0 {
-            let as_in = val.value * M_PER_IN;
-            if in_range(as_in) {
-                return Some(as_in);
-            }
-        }
-    } else if primary_m > max_m && val.value >= 10.0 {
-        let as_cm = val.value * 0.01;
-        if in_range(as_cm) {
-            return Some(as_cm);
+    // Smart fallback: user typed inches in an imperial field without writing the unit.
+    if imperial && primary_m > max_m && val.value >= 6.0 {
+        let as_in = val.value * M_PER_IN;
+        if in_range(as_in) {
+            return Some(as_in);
         }
     }
     None
@@ -466,15 +474,78 @@ mod tests {
     #[test]
     fn formats_and_parses_metric() {
         let m = false;
-        assert_eq!(len_in(2.345, m), "2.35 m");
+        assert_eq!(field_unit_in(false), "cm");
+        assert_eq!(field_unit_in(true), "ft");
+        assert_eq!(len_in(2.345, m), "235 cm");
+        assert_eq!(len_in(2.34, m), "234 cm");
+        assert_eq!(len_in(4.5, m), "450 cm");
+        assert_eq!(len_in(1.125, m), "113 cm");
         assert_eq!(short_in(0.123, m), "12 cm");
-        assert_eq!(field_in(4.5, m), "4.50");
-        assert_eq!(parse_in("4.5", m), Some(4.5));
-        assert_eq!(parse_in("4,5 m", m), Some(4.5));
+        assert_eq!(field_in(4.5, m), "450");
+        assert_eq!(field_in(2.34, m), "234");
+        assert_eq!(field_in(2.3, m), "230");
+        // No trailing .0 and no -0 / -0 cm.
+        for v in [0.0, -0.0, -0.001, -0.0049, 0.005, 1.0, 1.125, 2.3, 2.3000001, 2.34, 4.5, 10.0, 15.0, -0.3, -2.3] {
+            let l = len_in(v, m);
+            let s = short_in(v, m);
+            let f = field_in(v, m);
+            assert!(!l.contains('.'), "len({v}) = {l}");
+            assert!(!s.contains('.'), "short({v}) = {s}");
+            assert!(!f.contains('.'), "field({v}) = {f}");
+            assert!(l.ends_with(" cm"), "len({v}) = {l}");
+            assert!(s.ends_with(" cm"), "short({v}) = {s}");
+        }
+        assert_eq!(len_in(-0.001, m), "0 cm");
+        assert_eq!(len_in(-0.0049, m), "0 cm");
+        assert_eq!(len_in(0.005, m), "1 cm");
+        assert_eq!(short_in(-0.001, m), "0 cm");
+        assert_eq!(field_in(-0.001, m), "0");
+        assert_eq!(field_in(-0.30, m), "-30");
+        assert_eq!(len_in(-0.30, m), "-30 cm");
+        // Bare numbers parse as cm.
+        assert!((parse_in("450", m).unwrap() - 4.5).abs() < 1e-12);
+        assert!((parse_in("234", m).unwrap() - 2.34).abs() < 1e-12);
+        assert!((parse_in("-30", m).unwrap() + 0.30).abs() < 1e-12);
+        assert!((parse_in("0", m).unwrap()).abs() < 1e-12);
+        // Explicit m / cm / mm / imperial units convert to exact metres and format as whole cm.
+        for s in [
+            "2.3m",
+            "2.3 m",
+            " 2.3m ",
+            "+2.3m",
+            "2,3m",
+            "2,3 m",
+            "2.3M",
+            "2.3 meter",
+            "2.3 meters",
+            "2.3 metre",
+            "2.3 metres",
+            "230cm",
+            "230 cm",
+            "2300mm",
+            "2300 mm",
+            "2m 30",
+            "2m 30cm",
+            "2 m 30 cm",
+        ] {
+            let parsed = parse_in(s, m).unwrap_or_else(|| panic!("failed to parse {s}"));
+            assert!((parsed - 2.3).abs() < 1e-12, "{s} -> {parsed}");
+            assert_eq!(field_in(parsed, m), "230", "{s}");
+            assert_eq!(len_in(parsed, m), "230 cm", "{s}");
+        }
+        assert!((parse_in("2m", m).unwrap() - 2.0).abs() < 1e-12);
+        assert!((parse_in(".85m", m).unwrap() - 0.85).abs() < 1e-12);
+        assert!((parse_in("2m 305mm", m).unwrap() - 2.305).abs() < 1e-12);
+        assert_eq!(len_in(parse_in("2m 305mm", m).unwrap(), m), "231 cm");
+        assert!((parse_in("4,5 m", m).unwrap() - 4.5).abs() < 1e-12);
         assert!((parse_in("235 cm", m).unwrap() - 2.35).abs() < 1e-12);
         assert!((parse_in("8 ft", m).unwrap() - 2.4384).abs() < 1e-9);
         assert_eq!(parse_in("abc", m), None);
-        assert_eq!(parse_field_in("4.50", 4.4987, m), Some(4.4987));
+        // Untouched field returns the exact stored value without rounding drift.
+        assert_eq!(parse_field_in("450", 4.4987, m), Some(4.4987));
+        // Typing 2.3m into a field that currently holds something else parses as 2.30 m -> "230".
+        assert!((parse_field_in("2.3m", 4.5, m).unwrap() - 2.3).abs() < 1e-12);
+        assert_eq!(parse_field_in("2.3m", 2.3, m), Some(2.3));
     }
 
     #[test]
@@ -516,15 +587,36 @@ mod tests {
         assert_eq!(eval_number("1 / 0"), None);
         assert_eq!(eval_number("90cm"), None);
 
-        // Length expressions in metric
-        assert!((parse_in("1.2/2", m).unwrap() - 0.6).abs() < 1e-12);
+        // Length expressions in metric (default unit is cm)
+        assert!((parse_in("120/2", m).unwrap() - 0.6).abs() < 1e-12);
+        assert!((parse_in("1.2m / 2", m).unwrap() - 0.6).abs() < 1e-12);
+        assert!((parse_in("2.3m / 2", m).unwrap() - 1.15).abs() < 1e-12);
+        assert!((parse_in("2.3m * 2", m).unwrap() - 4.6).abs() < 1e-12);
         assert!((parse_in("90cm", m).unwrap() - 0.9).abs() < 1e-12);
         assert!((parse_in("90cm / 2", m).unwrap() - 0.45).abs() < 1e-12);
-        assert!((parse_in("4.5 - 90cm", m).unwrap() - 3.6).abs() < 1e-12);
+        assert!((parse_in("450 - 90cm", m).unwrap() - 3.6).abs() < 1e-12);
+        assert!((parse_in("450 - 0.9m", m).unwrap() - 3.6).abs() < 1e-12);
+        assert!((parse_in("2.3m - 10", m).unwrap() - 2.2).abs() < 1e-12);
+        assert!((parse_in("2.3m + 10", m).unwrap() - 2.4).abs() < 1e-12);
+        assert!((parse_in("10 + 2.3m", m).unwrap() - 2.4).abs() < 1e-12);
+        assert!((parse_in("230 + 1m", m).unwrap() - 3.3).abs() < 1e-12);
+        assert!((parse_in("2 * 2.3m", m).unwrap() - 4.6).abs() < 1e-12);
+        assert!((parse_in("(2.3m + 70) / 2", m).unwrap() - 1.5).abs() < 1e-12);
+        assert!((parse_in("2.3m × 2", m).unwrap() - 4.6).abs() < 1e-12);
+        assert!((parse_in("2.3m ÷ 2", m).unwrap() - 1.15).abs() < 1e-12);
+        assert!((parse_in("2.3m − 10", m).unwrap() - 2.2).abs() < 1e-12);
         assert!((parse_in("2m + 35cm", m).unwrap() - 2.35).abs() < 1e-12);
         assert!((parse_in("1m 20cm", m).unwrap() - 1.2).abs() < 1e-12);
+        assert!((parse_in("(450 - 90) / 2", m).unwrap() - 1.8).abs() < 1e-12);
         assert!((parse_in("36in", m).unwrap() - 36.0 * M_PER_IN).abs() < 1e-9);
         assert!((parse_in("36in / 2", m).unwrap() - 18.0 * M_PER_IN).abs() < 1e-9);
+        assert!((parse_in("-2.3m", m).unwrap() + 2.3).abs() < 1e-12);
+        // Decimal cm inputs parse cleanly and format as whole cm (no .0)
+        assert!((parse_in("234.0", m).unwrap() - 2.34).abs() < 1e-12);
+        assert_eq!(field_in(parse_in("234.0", m).unwrap(), m), "234");
+        assert!((parse_in("234.4", m).unwrap() - 2.344).abs() < 1e-12);
+        assert_eq!(field_in(parse_in("234.4", m).unwrap(), m), "234");
+        assert_eq!(field_in(parse_in("234.6", m).unwrap(), m), "235");
 
         // Length expressions in imperial
         assert!((parse_in("7' 8\" / 2", i).unwrap() - 46.0 * M_PER_IN).abs() < 1e-9);
@@ -534,19 +626,41 @@ mod tests {
     }
 
     #[test]
-    fn smart_cm_and_inch_fallback_in_range() {
+    fn field_range_cm_explicit_meters_and_imperial_fallback() {
         let m = false;
         let i = true;
-        // Metric: typing "90" in a 0..4.5 m field -> 0.90 m (90 cm)
+        // Metric (cm): bare numbers are always cm within [min_m, max_m]
         assert!((parse_field_range_in("90", 1.0, 0.0, 4.5, m).unwrap() - 0.9).abs() < 1e-12);
-        // Metric: typing "180 / 2" -> 90 -> 0.90 m
         assert!((parse_field_range_in("180 / 2", 1.0, 0.0, 4.5, m).unwrap() - 0.9).abs() < 1e-12);
-        // Metric: typing "450" in room width (1.5..15.0 m) -> 4.50 m
         assert!((parse_field_range_in("450", 4.0, 1.5, 15.0, m).unwrap() - 4.5).abs() < 1e-12);
-        // Metric: typing "5" slightly past a 4.5 m wall does NOT silently become 5 cm
-        assert_eq!(parse_field_range_in("5", 1.0, 0.0, 4.5, m), None);
-        // Explicit "90m" is NOT silently converted to cm
+        // Small bare cm values stay cm (never silently multiplied by 100 into metres)
+        assert!((parse_field_range_in("5", 1.0, 0.0, 4.5, m).unwrap() - 0.05).abs() < 1e-12);
+        assert!((parse_field_range_in("15", 1.0, 0.0, 4.5, m).unwrap() - 0.15).abs() < 1e-12);
+        // Out-of-range bare cm values are rejected (both below min_m and above max_m)
+        assert_eq!(parse_field_range_in("5", 4.0, 1.5, 15.0, m), None);
+        assert_eq!(parse_field_range_in("4.5", 4.0, 1.5, 15.0, m), None);
+        assert_eq!(parse_field_range_in("500", 1.0, 0.0, 4.5, m), None);
+        assert_eq!(parse_field_range_in("1600", 4.0, 1.5, 15.0, m), None);
+        // Explicit metres work in cm boxes (e.g. 2.3m -> 2.30 m -> "230")
+        let two_three = parse_field_range_in("2.3m", 4.0, 1.5, 15.0, m).unwrap();
+        assert!((two_three - 2.3).abs() < 1e-12);
+        assert_eq!(field_in(two_three, m), "230");
+        assert_eq!(len_in(two_three, m), "230 cm");
+        assert!((parse_field_range_in("2,3 m", 4.0, 1.5, 15.0, m).unwrap() - 2.3).abs() < 1e-12);
+        assert!((parse_field_range_in("2.3m + 15", 4.0, 1.5, 15.0, m).unwrap() - 2.45).abs() < 1e-12);
+        // Explicit "90m" out of range is rejected
         assert_eq!(parse_field_range_in("90m", 1.0, 0.0, 4.5, m), None);
+        assert_eq!(parse_field_range_in("0.5m", 4.0, 1.5, 15.0, m), None);
+        // Untouched field round-trips even with sub-cm stored value
+        assert_eq!(parse_field_range_in("235", 2.346, 0.0, 4.5, m), Some(2.346));
+        // Negative values in signed fields (e.g. bay/notch offset)
+        assert!((parse_field_range_in("-30", 0.0, -2.0, 2.0, m).unwrap() + 0.3).abs() < 1e-12);
+        assert!((parse_field_range_in("-1.2m", 0.0, -2.0, 2.0, m).unwrap() + 1.2).abs() < 1e-12);
+        assert_eq!(parse_field_range_in("-250", 0.0, -2.0, 2.0, m), None);
+        // Invalid inputs
+        for bad in ["", "   ", ".", "m", "cm", "2..3m", "abc", "2.3km", "10 / 0", "2m * 3m", "5 / 2m"] {
+            assert_eq!(parse_field_range_in(bad, 2.0, 0.0, 10.0, m), None, "expected None for {bad:?}");
+        }
 
         // Imperial: typing "36" in a 0..2.6 m (8.5 ft) height field -> 36 in = 0.9144 m
         assert!((parse_field_range_in("36", 1.0, 0.0, 2.6, i).unwrap() - 36.0 * M_PER_IN).abs() < 1e-9);

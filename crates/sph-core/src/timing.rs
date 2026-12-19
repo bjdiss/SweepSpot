@@ -55,10 +55,11 @@ pub struct PeakEstimate {
     pub amplitude: f64,
 }
 
-/// Vertex offset (in samples, within ±0.5) of the parabola through three equally spaced points.
+/// Vertex offset (in samples, within ±0.5) of the concave-down parabola through three equally
+/// spaced points around a local maximum. Returns 0.0 if the curvature is not concave down.
 pub fn parabolic_offset(a: f64, b: f64, c: f64) -> f64 {
     let d = a - 2.0 * b + c;
-    if d.abs() < 1e-300 {
+    if d >= -1e-300 {
         0.0
     } else {
         (0.5 * (a - c) / d).clamp(-0.5, 0.5)

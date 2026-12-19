@@ -1,6 +1,5 @@
 // Overview cards for Measure Results: Hero score ring, What to try next, Change hints, and Best picks.
 
-import { ComboBox } from "std-widgets.slint";
 import { Theme, Icons, Card, Overline, Badge, Crown, Delta, ScoreRing, HintLine, GhostButton, PrimaryButton, ElideText, InfoTip, TipArea } from "widgets.slint";
 import { MeasureUi } from "measure_api.slint";
 import { NoteField } from "measure_widgets.slint";
@@ -84,29 +83,6 @@ export component ResultsOverviewSection inherits VerticalLayout {
                     placeholder: "Describe this placement, e.g. \"both 30 cm further from the front wall, toe-in 10°\"";
                     edited(t) => { MeasureUi.note-edited(t); }
                     blurred => { root.request-focus(); }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Preference curve";
-                        font-size: 12px;
-                        font-weight: 600;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        InfoTip {
-                            text: "The in-room response the score aims for: a Harman-style target, gently falling toward the treble, with a bass shelf. The Bass level and Tonal balance parts measure how close each position gets to it; changing it re-scores every position.\n\nBass shelf: +4 dB is typical; +6 to +8 dB for more bass.";
-                        }
-                    }
-                    ComboBox {
-                        width: 150px;
-                        model: ["Bass shelf +0 dB", "Bass shelf +1 dB", "Bass shelf +2 dB", "Bass shelf +3 dB", "Bass shelf +4 dB", "Bass shelf +5 dB", "Bass shelf +6 dB", "Bass shelf +7 dB", "Bass shelf +8 dB", "Bass shelf +9 dB", "Bass shelf +10 dB"];
-                        current-index <=> MeasureUi.bass-shelf-index;
-                        selected => { MeasureUi.view-changed(); }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
                 }
             }
             if root.wide: Rectangle {

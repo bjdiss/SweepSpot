@@ -1,19 +1,146 @@
 // Listening area, seat weights, and target curve section for the Room planner rail.
 
-import { Theme, Segmented, InfoTip, TipArea } from "widgets.slint";
+import { Theme, Segmented, GhostButton, InfoTip, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 import { CollapsibleHeader } from "planner_utils.slint";
 import { SeatWeightsCard } from "planner_seat_weights.slint";
 
+component RatingFreqField inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder: "Auto";
+    in property <string> tip;
+    in property <bool> has-tab-next: false;
+    in property <bool> has-tab-prev: false;
+    in property <int> focus-request: 0;
+    private property <bool> dirty;
+    callback commit(string);
+    callback tab-next();
+    callback tab-prev();
+
+    changed focus-request => {
+        if (self.focus-request > 0) {
+            edit.focus();
+            edit.select-all();
+        }
+    }
+
+    horizontal-stretch: 1;
+    min-width: 48px;
+    height: 26px;
+    border-radius: 6px;
+    background: edit.has-focus ? Theme.card : Theme.sunken;
+    border-width: 1px;
+    border-color: edit.has-focus ? Theme.accent : Theme.line-strong;
+    animate background, border-color { duration: 110ms; }
+
+    changed value => {
+        if (!edit.has-focus) {
+            edit.text = root.value;
+            root.dirty = false;
+        }
+    }
+    init => { edit.text = root.value; }
+
+    if edit.text == "" && !edit.has-focus: Text {
+        text: root.placeholder;
+        font-size: 11px;
+        color: Theme.faint;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    FocusScope {
+        width: parent.width;
+        height: parent.height;
+        forward-focus: edit;
+        capture-key-pressed(ev) => {
+            if (edit.has-focus && (ev.text == Key.Tab || ev.text == Key.Backtab)) {
+                let backward = ev.text == Key.Backtab || ev.modifiers.shift;
+                if (root.dirty) {
+                    root.dirty = false;
+                    root.commit(edit.text);
+                    edit.text = root.value;
+                }
+                if (backward && root.has-tab-prev) {
+                    root.tab-prev();
+                    return accept;
+                } else if (!backward && root.has-tab-next) {
+                    root.tab-next();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape && edit.has-focus) {
+                root.dirty = false;
+                edit.text = root.value;
+                edit.clear-focus();
+                return accept;
+            } else if (edit.has-focus && (ev.text == Key.UpArrow || ev.text == Key.DownArrow)) {
+                let next = Planner.step-field(edit.text, "Hz", ev.text == Key.UpArrow ? 1 : -1, ev.modifiers.shift);
+                if (next != "") {
+                    root.dirty = false;
+                    edit.text = next;
+                    root.commit(next);
+                    edit.text = root.value;
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        edit := TextInput {
+            x: 5px;
+            width: Math.max(8px, parent.width - 10px);
+            height: parent.height;
+            font-size: 11px;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.accent.with-alpha(0.35);
+            edited => { root.dirty = true; }
+            accepted => {
+                root.dirty = false;
+                self.clear-focus();
+                root.commit(self.text);
+                edit.text = root.value;
+            }
+            changed has-focus => {
+                if (!self.has-focus && root.dirty) {
+                    root.dirty = false;
+                    root.commit(self.text);
+                    edit.text = root.value;
+                }
+            }
+        }
+    }
+
+    TipArea {
+        tip: root.tip;
+        enabled: !edit.has-focus;
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            edit.focus();
+            edit.select-all();
+        }
+    }
+}
+
 export component PlannerListeningSection inherits VerticalLayout {
     in-out property <bool> collapsed: true;
+    private property <int> req-min-hz: 0;
+    private property <int> req-max-hz: 0;
     spacing: 10px;
 
     CollapsibleHeader {
         title: "SEATS & TARGET";
         badge: root.collapsed
             ? ((Planner.area-index == 0 ? "1 seat" : Planner.area-index == 1 ? "3 seats" : "5 seats")
-                + " · +" + Planner.bass-shelf-index + " dB")
+                + " · +" + Planner.bass-shelf-index + " dB"
+                + (Planner.rating-limit-label != "" ? (" · " + Planner.rating-limit-label) : ""))
             : "";
         collapsed <=> root.collapsed;
     }
@@ -176,6 +303,54 @@ export component PlannerListeningSection inherits VerticalLayout {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Rating range"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip { text: "Frequency limits used when scoring bass, seat consistency, wall & floor bounce, and hints (synced with Measure). Leave blank for Auto (30–200 Hz with sub, 50–200 Hz without)."; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if Planner.rating-limit-label != "": GhostButton {
+                    text: "Reset";
+                    clicked => { Planner.rating-limits-reset(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                RatingFreqField {
+                    value: Planner.rating-min-hz;
+                    tip: "Lower frequency limit in Hz (e.g. 50, 60 Hz) or blank for Auto.";
+                    focus-request: root.req-min-hz;
+                    has-tab-next: true;
+                    tab-next => { root.req-max-hz += 1; }
+                    commit(t) => { Planner.rating-min-accepted(t); }
+                }
+                Text {
+                    text: "–";
+                    font-size: 12px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                RatingFreqField {
+                    value: Planner.rating-max-hz;
+                    tip: "Upper frequency limit in Hz (e.g. 150, 10k) or blank for Auto.";
+                    focus-request: root.req-max-hz;
+                    has-tab-prev: true;
+                    tab-prev => { root.req-min-hz += 1; }
+                    commit(t) => { Planner.rating-max-accepted(t); }
+                }
+                Text {
+                    text: "Hz";
+                    font-size: 11px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
                 }
             }
         }

@@ -3,6 +3,7 @@
 mod bass_impact;
 mod bass_overlay;
 mod delta;
+mod eq_plots;
 mod measure;
 mod probe;
 mod room;
@@ -12,7 +13,10 @@ mod tests;
 pub use bass_impact::{build_bass_impact, build_bass_phase, ImpactPlotMode};
 pub use bass_overlay::{build_bass_overlay, BassOverlayOptions};
 pub use delta::{build_response_delta, build_system_delta};
-pub use measure::{build_response, build_system, build_time_frequency, target_offset, TF_RANGE_DB};
+pub use eq_plots::{build_eq_decay_plot, build_eq_gd_plot, build_eq_main_plot, build_eq_seats_plot, EqMainPlotOpts};
+pub use measure::{
+    add_rating_limit_markers, build_response, build_system, build_time_frequency, target_offset, TF_RANGE_DB,
+};
 pub use probe::{sample_delta, sample_log_grid, sample_log_pairs, sample_log_phase, setup as setup_probe};
 pub use room::{room_image, RoomMarker};
 

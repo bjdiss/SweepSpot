@@ -23,10 +23,11 @@ mod system;
 use crate::analysis::Measurement;
 use crate::calibration::Calibration;
 use crate::channels::Role;
+use crate::freq_limits::{format_freq_hz, RatingFreqLimits};
 use crate::groupdelay::Ringing;
 use crate::insights::MeasurementReport;
 use crate::preference::TargetCurve;
-use crate::score::{angle_quality, ramp, ringing_quality, roughness_quality, EqPlan};
+use crate::score::{angle_quality, ramp, roughness_quality, EqPlan};
 use crate::sub_config::{CrossoverFilterMode, SubTune};
 use crate::sum::{Alignment, SubSetting};
 use std::collections::BTreeMap;
@@ -98,6 +99,8 @@ pub struct AssessOptions {
     pub include_image: bool,
     /// Smoothing of the displayed system curve (1/N octave).
     pub display_smoothing: f64,
+    /// Optional frequency limits applied to bass scoring, ringing, level, and subwoofer alignment.
+    pub freq_limits: RatingFreqLimits,
 }
 
 impl Default for AssessOptions {
@@ -115,6 +118,7 @@ impl Default for AssessOptions {
             stereo_angle_deg: None,
             include_image: true,
             display_smoothing: 12.0,
+            freq_limits: RatingFreqLimits::default(),
         }
     }
 }
@@ -296,14 +300,30 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
         system::system_view(takes, &mains, &subs, &eff_opts)
     });
 
-    // Main-speaker metrics, averaged over every take and main speaker.
+    // Main-speaker metrics, grouped per measurement point so repeat takes at one point do not
+    // outweigh other points. Stereo symmetry is evaluated at the center listening seat (`point == 0`)
+    // because off-center multi-point mic positions have intentional L/R path-length asymmetry.
     let mains = || takes.iter().flat_map(|t| t.report.speakers.iter().filter(|s| !s.is_sub));
-    let refl = mean(mains().filter_map(|s| s.early.map(|e| e.quality())));
+    let mut by_point: BTreeMap<usize, Vec<&TakeInput>> = BTreeMap::new();
+    for t in takes {
+        by_point.entry(t.point).or_default().push(t);
+    }
+    let point_mean = |f: fn(&crate::insights::SpeakerReport) -> Option<f64>| {
+        mean(by_point.values().filter_map(|pts| {
+            mean(pts.iter().flat_map(|t| t.report.speakers.iter().filter(|s| !s.is_sub)).filter_map(f))
+        }))
+    };
+    let refl = point_mean(|s| s.early.map(|e| e.quality()));
     let strongest = mains().filter_map(|s| s.early.map(|e| e.strongest_db)).fold(f64::NEG_INFINITY, f64::max);
-    let tonal = mean(mains().filter_map(|s| s.tonal.map(|t| t.quality())));
-    let tonal_rms = mean(mains().filter_map(|s| s.tonal.map(|t| t.target_rms_db)));
-    let tilt = mean(mains().filter_map(|s| s.tonal.map(|t| t.tilt_vs_target_db_oct)));
-    let sym = mean(takes.iter().flat_map(|t| t.report.pairs.iter().map(|p| p.symmetry)));
+    let tonal = point_mean(|s| s.tonal.map(|t| t.quality()));
+    let tonal_rms = point_mean(|s| s.tonal.map(|t| t.target_rms_db));
+    let tilt = point_mean(|s| s.tonal.map(|t| t.tilt_vs_target_db_oct));
+    let center_takes: &[&TakeInput] = by_point.get(&0).map(Vec::as_slice).unwrap_or(&[]);
+    let sym = if center_takes.is_empty() {
+        mean(takes.iter().flat_map(|t| t.report.pairs.iter().map(|p| p.symmetry)))
+    } else {
+        mean(center_takes.iter().flat_map(|t| t.report.pairs.iter().map(|p| p.symmetry)))
+    };
     let image = if opts.include_image {
         match (sym, opts.stereo_angle_deg) {
             (Some(s), Some(a)) => Some(0.75 * s + 0.25 * angle_quality(a)),
@@ -314,7 +334,10 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
         None
     };
     let pair_detail = {
-        let fp = takes.first().and_then(|t| t.report.front_pair());
+        let fp = center_takes
+            .first()
+            .and_then(|t| t.report.front_pair())
+            .or_else(|| takes.first().and_then(|t| t.report.front_pair()));
         let mut d = match fp {
             Some(p) => format!(
                 "Δ {:.1} cm · Δ {:.1} dB · response Δ {:.1} dB",
@@ -352,15 +375,17 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
             components.push(Component { kind: ComponentKind::BassSmoothness, value: Some(q), detail });
             components.push(Component {
                 kind: ComponentKind::BassDecay,
-                value: sv.ringing.map(|r| ringing_quality(r.decay_ms)),
+                value: sv.ringing.map(|r| crate::score::ringing_quality_at(r.freq_hz, r.decay_ms)),
                 detail: sv.ringing.map_or_else(
                     || "not available".to_string(),
                     |r| {
+                        let ratio = crate::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms);
                         format!(
-                            "{:.0} Hz rings {}{:.0} ms (together)",
+                            "{:.0} Hz rings {}{:.0} ms ({:.1}× Fazenda threshold)",
                             r.freq_hz,
                             if r.open { "> " } else { "" },
-                            r.decay_ms
+                            r.decay_ms,
+                            ratio
                         )
                     },
                 ),
@@ -369,22 +394,31 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
                 kind: ComponentKind::BassLevel,
                 value: sv.level_vs_target_db.map(|d| ramp(d.abs(), 1.0, 6.0)),
                 detail: sv.level_vs_target_db.map_or_else(
-                    || "needs a main speaker".to_string(),
+                    || "outside rating band".to_string(),
                     |d| format!("{d:+.1} dB vs your shelf (+{:.0} dB)", opts.target.bass_shelf_db),
                 ),
             });
         }
         None => {
+            let has_members = takes.first().is_some_and(|t0| {
+                let (m, s) = bass_members(t0.report);
+                !m.is_empty() || !s.is_empty()
+            });
+            let msg = if has_members && !opts.freq_limits.is_auto() { "outside rating band" } else { "not available" };
             for kind in [ComponentKind::BassSmoothness, ComponentKind::BassDecay, ComponentKind::BassLevel] {
-                components.push(Component { kind, value: None, detail: "not available".to_string() });
+                components.push(Component { kind, value: None, detail: msg.to_string() });
             }
         }
     }
+    let has_mains = mains().next().is_some();
+    let tonal_band = mains().find_map(|s| s.tonal_band);
     components.push(Component {
         kind: ComponentKind::Reflections,
         value: refl,
         detail: if strongest.is_finite() {
             format!("strongest {strongest:.0} dB re direct sound")
+        } else if has_mains && !opts.freq_limits.is_auto() {
+            "outside rating band".to_string()
         } else {
             "needs a main speaker".to_string()
         },
@@ -393,7 +427,16 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
         kind: ComponentKind::Tonal,
         value: tonal,
         detail: match (tonal_rms, tilt) {
-            (Some(r), Some(t)) => format!("{r:.1} dB from target above 300 Hz · tilt {t:+.1} dB/oct"),
+            (Some(r), Some(t)) => {
+                let range_str = match tonal_band {
+                    Some((lo, hi)) if (lo - 300.0).abs() > 0.5 || (hi - 12_000.0).abs() > 0.5 => {
+                        format!("{}–{}", format_freq_hz(lo), format_freq_hz(hi))
+                    }
+                    _ => "above 300 Hz".to_string(),
+                };
+                format!("{r:.1} dB from target {range_str} · tilt {t:+.1} dB/oct")
+            }
+            _ if has_mains && !opts.freq_limits.is_auto() => "outside rating band".to_string(),
             _ => "needs a main speaker".to_string(),
         },
     });
@@ -417,17 +460,4 @@ pub fn within_run_scale(report: &MeasurementReport) -> f64 {
     let n_total = report.speakers.len().max(1);
     let n_subs = report.speakers.iter().filter(|s| s.is_sub).count();
     ((n_total + n_subs) as f64).sqrt()
-}
-
-/// Score noise from the reference speaker's two sweeps in each run: the same assessment with
-/// every take's reference replaced by its last sweep. Returns the estimated standard deviation of
-/// the full-take assessment score, scaled by [`within_run_scale`] to account for unvaried channels.
-pub fn within_run_sigma(takes: &[TakeInput], alternates: &[TakeInput], opts: &AssessOptions) -> Option<f64> {
-    if takes.is_empty() || takes.len() != alternates.len() {
-        return None;
-    }
-    let a = assess(takes, opts).score;
-    let b = assess(alternates, opts).score;
-    let scale = within_run_scale(takes[0].report);
-    Some((a - b).abs() / std::f64::consts::SQRT_2 * scale)
 }

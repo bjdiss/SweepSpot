@@ -5,11 +5,29 @@
 use slint::{Color, Image, Rgba8Pixel, SharedPixelBuffer};
 use sph_core::planner::{Heatmap, MapKind};
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Quality colour ramp stops: red → amber → green.
 pub const QUALITY_LO: (u8, u8, u8) = (239, 68, 68); // #ef4444
 pub const QUALITY_MID: (u8, u8, u8) = (245, 158, 11); // #f59e0b
 pub const QUALITY_HI: (u8, u8, u8) = (34, 197, 94); // #22c55e
+
+/// Colorblind-safe perceptual quality ramp stops (Viridis-inspired: deep indigo → teal → warm gold).
+pub const CVD_LO: (u8, u8, u8) = (88, 44, 131); // #582c83
+pub const CVD_MID: (u8, u8, u8) = (20, 158, 148); // #149e94
+pub const CVD_HI: (u8, u8, u8) = (234, 194, 24); // #eac218
+
+/// Whether quality heatmaps render using the CVD-safe perceptual palette.
+pub static CVD_PALETTE: AtomicBool = AtomicBool::new(false);
+
+/// Active `(lo, mid, hi)` stops for quality heatmaps and their legend bar.
+pub fn active_quality_stops() -> ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)) {
+    if CVD_PALETTE.load(Ordering::Relaxed) {
+        (CVD_LO, CVD_MID, CVD_HI)
+    } else {
+        (QUALITY_LO, QUALITY_MID, QUALITY_HI)
+    }
+}
 
 /// Frequency diverging colour stops: blue (quiet) → transparent (0 dB) → red (loud).
 pub const FREQ_LO: (u8, u8, u8) = (59, 130, 246); // #3b82f6
@@ -114,9 +132,18 @@ pub fn percentile_range(values: &[f64]) -> Option<(f64, f64)> {
 
 /// Smooth red → amber → green colour ramp for quality `t` in `0..=1`.
 pub fn quality_color(t: f64) -> (u8, u8, u8) {
+    lerp_quality_ramp(t, QUALITY_LO, QUALITY_MID, QUALITY_HI)
+}
+
+/// Active quality colour ramp (classic red→amber→green or CVD-safe indigo→teal→gold).
+pub fn active_quality_color(t: f64) -> (u8, u8, u8) {
+    let (lo, mid, hi) = active_quality_stops();
+    lerp_quality_ramp(t, lo, mid, hi)
+}
+
+fn lerp_quality_ramp(t: f64, lo: (u8, u8, u8), mid: (u8, u8, u8), hi: (u8, u8, u8)) -> (u8, u8, u8) {
     let t = t.clamp(0.0, 1.0);
-    let (a, b, u) =
-        if t <= 0.5 { (QUALITY_LO, QUALITY_MID, t * 2.0) } else { (QUALITY_MID, QUALITY_HI, (t - 0.5) * 2.0) };
+    let (a, b, u) = if t <= 0.5 { (lo, mid, t * 2.0) } else { (mid, hi, (t - 0.5) * 2.0) };
     let lerp = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * u).round().clamp(0.0, 255.0) as u8;
     (lerp(a.0, b.0), lerp(a.1, b.1), lerp(a.2, b.2))
 }
@@ -373,7 +400,7 @@ fn render_quality_map(hm: &Heatmap, dark: bool) -> RenderedHeatmap {
             }
             let t = grid_t[idx];
             let (mut r, mut g, mut b) = {
-                let (cr, cg, cb) = quality_color(t as f64);
+                let (cr, cg, cb) = active_quality_color(t as f64);
                 (cr as f64, cg as f64, cb as f64)
             };
             let mut alpha = alpha_base;

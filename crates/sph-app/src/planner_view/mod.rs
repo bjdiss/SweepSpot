@@ -6,9 +6,12 @@
 mod bass_panel;
 mod bay;
 mod ceiling;
+mod distance_locks;
+mod distance_ops;
 mod drag;
 mod item_edits;
 mod item_ops;
+mod mount_controls;
 mod render;
 mod selection;
 mod selection_actions;
@@ -28,13 +31,19 @@ mod patch;
 mod prepare;
 mod setup;
 mod shape;
+mod ux_helpers;
 mod workers;
 
 #[cfg(test)]
+mod distance_tests;
+#[cfg(test)]
 mod tests;
 
-pub(crate) use setup::room_summary;
-pub use setup::{current_layout, has_user_layout, refresh_theme, refresh_units, set_bass_shelf_db, setup};
+pub use setup::{
+    current_layout, has_user_layout, on_app_mode_changed, refresh_theme, refresh_units, set_bass_shelf_db,
+    set_rating_limits, setup, show_info_toast, show_warning_toast,
+};
+pub(crate) use setup::{room_summary, snapshot_data};
 pub use storage::SavedPlanner;
 pub use sub_controls::{
     finish_set_sub_tune, live_set_sub_tune, set_sub_auto_align, set_sub_auto_crossover, set_sub_crossover_hz,
@@ -50,6 +59,7 @@ use ceiling::{
 use connect::connect_callbacks;
 use connect_maps::connect_maps_and_actions;
 use connect_selection::connect_shape_and_selection;
+use distance_locks::{apply_item_move_with_locks, DistanceLocks};
 use guides::*;
 use items::*;
 use patch::*;
@@ -72,9 +82,9 @@ use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, 
 use sph_core::acoustics::{self, Acoustics, SimOptions, Surface, BAND_LABELS, NB};
 use sph_core::channels::Role;
 use sph_core::planner::{
-    analyze, analyze_drag, analyze_ready, blocked_by_objects, clamp_speaker_pos, heatmap, optimize, prepare_analyze,
-    Analysis, Anchor, Boundary, Heatmap, Layout, LayoutPreset, Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat,
-    PlannedSpeaker, RoomObject, SeatStyle, TipKind, Wall, SEAT_PITCH_M, TOE_MAX_DEG, TOE_MIN_DEG,
+    analyze, analyze_drag, analyze_ready, blocked_by_objects, heatmap, optimize, prepare_analyze, Analysis, Anchor,
+    Boundary, Heatmap, Layout, LayoutPreset, Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, PlannedSpeaker,
+    RoomObject, SeatStyle, TipKind, Wall, SEAT_PITCH_M, TOE_MAX_DEG, TOE_MIN_DEG,
 };
 use sph_core::room::{
     ray_hit_walls_2d, Bay, Ceiling, CutoutCorner, Footprint, Point3, RoomDims, SlopeWall, WallNotch, WallSegment,
@@ -367,17 +377,17 @@ pub(super) fn wall_name(w: Wall) -> &'static str {
     }
 }
 
-/// The height an item's card shows: for a window the top of its glass, which a low ceiling can
-/// bring under the height it was given ([`sph_core::openings::window_z`]).
+/// The height an item's card shows: for a window/door/TV, the top clamped cleanly under the ceiling.
 pub(super) fn shown_height(room: RoomDims, o: &RoomObject) -> f64 {
-    if o.kind == ObjectKind::Window {
-        sph_core::openings::window_z(room, o).1
-    } else {
-        o.height()
+    match o.kind {
+        ObjectKind::Window => sph_core::openings::window_z(room, o).1,
+        ObjectKind::Door => sph_core::openings::door_top(room, &o.clamped(room)),
+        ObjectKind::Tv => o.tv_z(room).1,
+        _ => o.height(),
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct HeatmapJobRequest {
     pub(super) layout: Layout,
     pub(super) kind: MapKind,
@@ -404,6 +414,8 @@ pub(super) struct Controller {
     pub(super) map_freq: f64,
     pub(super) wave_playing: bool,
     pub(super) mirror_lock: bool,
+    pub(super) lr_distance_lock: bool,
+    pub(super) head_distance_lock: bool,
     pub(super) show_reflections: bool,
     pub(super) show_ceiling: bool,
     pub(super) show_intro: bool,
@@ -428,7 +440,7 @@ pub(super) struct Controller {
     pub(super) dragging: Option<usize>,
     pub(super) drag_start_layout: Option<Layout>,
     pub(super) sub_drag_start_layout: Option<Layout>,
-    pub(super) toe_drag_start_layout: Option<Layout>,
+    pub(super) orient_drag_start_layout: Option<Layout>,
     pub(super) resize_start_layout: Option<Layout>,
 
     pub(super) undo: UndoStack<Layout>,
@@ -438,6 +450,7 @@ pub(super) struct Controller {
     pub(super) heatmap_running: bool,
     pub(super) heatmap_cancel: Arc<AtomicBool>,
     pub(super) heatmap_pending: Option<HeatmapJobRequest>,
+    pub(super) heatmap_for: Option<HeatmapJobRequest>,
     pub(super) cached_heatmap: Option<Heatmap>,
     pub(super) cached_ramp: Option<RampInfo>,
     pub(super) cached_wave: Option<WaveField>,
@@ -461,6 +474,8 @@ pub(super) struct Controller {
     // being solved (`modes_pending`); at most one worker runs (`modes_running`).
     pub(super) modes_pending: bool,
     pub(super) modes_running: bool,
+    /// Set when simulation work is deferred or interrupted while another app tab is active.
+    pub(super) sim_dirty_while_hidden: bool,
 
     // Animations & timers (UI-thread owned).
     pub(super) move_anim: Option<MoveAnimation>,
@@ -477,12 +492,18 @@ pub(super) struct Controller {
 }
 
 impl Controller {
+    fn distance_locks(&self) -> DistanceLocks {
+        DistanceLocks { lr: self.lr_distance_lock, head: self.head_distance_lock }
+    }
+
     pub(super) fn saved_state(&self) -> SavedPlanner {
         SavedPlanner {
             layout: self.layout.clone(),
             map_mode: self.map_mode,
             map_freq: self.map_freq,
             mirror_lock: self.mirror_lock,
+            lr_distance_lock: self.lr_distance_lock,
+            head_distance_lock: self.head_distance_lock,
             show_reflections: self.show_reflections,
             show_ceiling: self.show_ceiling,
             area_index: self.layout.area as i32,

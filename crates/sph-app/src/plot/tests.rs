@@ -166,3 +166,47 @@ fn dynamic_y_ticks_formats_db_and_delta_db_cleanly() {
     assert_eq!(dynamic_y_ticks(0.0, 0.0, "dB").row_count(), 0);
     assert_eq!(dynamic_y_ticks(-10.0, 10.0, "dB").row_count(), 0);
 }
+
+#[test]
+fn rating_limit_markers_draw_only_for_in_range_custom_limits() {
+    use sph_core::freq_limits::RatingFreqLimits;
+
+    let empty = || PlotData {
+        curves: Vec::new(),
+        grid: String::new(),
+        x_ticks: Vec::new(),
+        y_ticks: Vec::new(),
+        legend: Vec::new(),
+        log_f_min: 20.0_f64.log10() as f32,
+        log_f_max: 500.0_f64.log10() as f32,
+        y_top: 0.0,
+        y_bottom: -40.0,
+        y_unit: "dB",
+        heatmap: None,
+    };
+
+    // Auto adds nothing.
+    let mut p_auto = empty();
+    add_rating_limit_markers(&mut p_auto, (20.0, 500.0), RatingFreqLimits::default());
+    assert!(p_auto.curves.is_empty());
+    assert!(p_auto.legend.is_empty());
+
+    // 50 Hz low limit adds 1 dashed line + 1 legend item inside 20..500 Hz.
+    let mut p_50 = empty();
+    add_rating_limit_markers(&mut p_50, (20.0, 500.0), RatingFreqLimits::new(Some(50.0), None));
+    assert_eq!(p_50.curves.len(), 1);
+    assert_eq!(p_50.legend.len(), 1);
+    assert!(p_50.legend[0].label.as_str().contains("50 Hz"));
+
+    // Both 50 Hz and 200 Hz inside 20..500 Hz add 2 lines + 1 combined legend item.
+    let mut p_both = empty();
+    add_rating_limit_markers(&mut p_both, (20.0, 500.0), RatingFreqLimits::new(Some(50.0), Some(200.0)));
+    assert_eq!(p_both.curves.len(), 2);
+    assert_eq!(p_both.legend.len(), 1);
+
+    // Limits strictly outside 20..500 Hz add nothing.
+    let mut p_out = empty();
+    add_rating_limit_markers(&mut p_out, (20.0, 500.0), RatingFreqLimits::new(None, Some(10_000.0)));
+    assert!(p_out.curves.is_empty());
+    assert!(p_out.legend.is_empty());
+}

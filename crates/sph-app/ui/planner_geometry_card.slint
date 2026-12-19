@@ -1,0 +1,274 @@
+// Collapsible Listening / Stereo Geometry card for the Room planner Properties panel:
+// lets users enter L ↔ R speaker spacing and Head ↔ Speakers distances directly (in addition
+// to wall coordinates) and lock either or both to drag speakers or the whole group across the room.
+
+import { Theme, TipArea, InfoTip } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { PropField } from "planner_item_card_parts.slint";
+
+component LockToggleBtn inherits Rectangle {
+    in property <bool> locked;
+    in property <string> tip;
+    callback clicked();
+
+    width: 28px;
+    height: 24px;
+    border-radius: 6px;
+    background: root.locked
+        ? Theme.accent-soft
+        : touch.pressed ? Theme.line-strong
+        : touch.has-hover ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.locked
+        ? Theme.accent.with-alpha(0.75)
+        : touch.has-hover ? Theme.accent.with-alpha(0.45) : Theme.line-strong;
+    animate background, border-color { duration: 110ms; }
+
+    Path {
+        width: 12px;
+        height: 12px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        stroke: root.locked ? Theme.accent : (touch.has-hover ? Theme.text : Theme.muted);
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.locked
+            ? "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5"
+            : "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 3.6";
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PlannerGeometryCard inherits Rectangle {
+    private property <bool> collapsed: false;
+    property <bool> any-locked: Planner.lr-distance-lock || Planner.head-distance-lock;
+    property <bool> group-locked: Planner.has-lr-pair
+        ? (Planner.lr-distance-lock && Planner.head-distance-lock)
+        : Planner.head-distance-lock;
+
+    height: col.preferred-height;
+    border-radius: 10px;
+    background: Theme.card;
+    border-width: root.any-locked ? 1.3px : 1px;
+    border-color: root.any-locked ? Theme.accent.with-alpha(0.55) : Theme.line;
+    animate border-color { duration: 110ms; }
+    private property <int> req-lr: 0;
+    private property <int> req-head: 0;
+
+    col := VerticalLayout {
+        padding: 9px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 7px;
+
+        // ---- Header ----
+        HorizontalLayout {
+            spacing: 5px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 5px;
+                    background: chev-ta.has-hover ? Theme.line : transparent;
+                    Path {
+                        width: 9px;
+                        height: 9px;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        stroke: chev-ta.has-hover ? Theme.text : Theme.muted;
+                        stroke-width: 1.6px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        commands: root.collapsed
+                            ? "M 3.5 2 L 7 5 L 3.5 8"
+                            : "M 2 3.5 L 5 7 L 8 3.5";
+                    }
+                    chev-ta := TipArea {
+                        tip: root.collapsed ? "Expand stereo geometry controls" : "Collapse stereo geometry controls";
+                        mouse-cursor: pointer;
+                        clicked => { root.collapsed = !root.collapsed; }
+                    }
+                }
+            }
+
+            Text {
+                text: Planner.has-lr-pair ? "STEREO GEOMETRY" : "LISTENING DISTANCE";
+                font-size: 10px;
+                font-weight: 800;
+                letter-spacing: 0.55px;
+                color: root.any-locked ? Theme.accent : Theme.muted;
+                vertical-alignment: center;
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            if Planner.has-lr-pair && Planner.stereo-angle-text != "": VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 18px;
+                    width: ang-lbl.preferred-width + 10px;
+                    border-radius: 6px;
+                    background: (Planner.stereo-angle-good ? Theme.green : Theme.amber)
+                        .with-alpha(Theme.dark ? 0.20 : 0.13);
+                    border-width: 1px;
+                    border-color: (Planner.stereo-angle-good ? Theme.green : Theme.amber).with-alpha(0.45);
+                    ang-lbl := Text {
+                        text: Planner.stereo-angle-text;
+                        font-size: 10px;
+                        font-weight: 750;
+                        color: Planner.stereo-angle-good ? Theme.green : Theme.amber;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TipArea {
+                        tip: "Stereo angle at the listening seat (60° equilateral triangle is ideal)";
+                        mouse-cursor: help;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "Enter tape-measure distances directly instead of wall offsets.\n• L ↔ R: sets spacing between Left & Right speakers.\n• Head ↔ Speakers: sets distance from your ears to the speakers while keeping L–R spacing.\n• Padlocks: lock L–R spacing, Head–Speaker distance, or both (G) to drag the whole stereo group across the room.";
+                }
+            }
+        }
+
+        if !root.collapsed: VerticalLayout {
+            spacing: 7px;
+
+            Rectangle { height: 1px; background: Theme.line; }
+
+            // ---- L ↔ R spacing + Lock ----
+            if Planner.has-lr-pair: HorizontalLayout {
+                spacing: 6px;
+                lr-field := PropField {
+                    label: "L ↔ R SPACING";
+                    tip: "Distance between Left and Right speakers (Enter to apply; supports units like 220cm or 7ft 6in)";
+                    value: Planner.lr-distance-text;
+                    focus-request: root.req-lr;
+                    has-tab-next: Planner.has-any-speaker;
+                    tab-next => { root.req-head += 1; }
+                    commit => { Planner.lr-distance-entered(lr-field.text); }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    LockToggleBtn {
+                        locked: Planner.lr-distance-lock;
+                        tip: Planner.lr-distance-lock
+                            ? "L–R spacing locked — click to unlock (dragging L or R moves both together)"
+                            : "Lock Left–Right speaker spacing (drag L or R to move the pair together)";
+                        clicked => {
+                            Planner.distance-locks-changed(!Planner.lr-distance-lock, Planner.head-distance-lock);
+                        }
+                    }
+                }
+            }
+
+            // ---- Head ↔ Speakers + Lock ----
+            if Planner.has-any-speaker: VerticalLayout {
+                spacing: 3px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    head-field := PropField {
+                        label: Planner.has-lr-pair ? "HEAD ↔ SPEAKERS" : "HEAD ↔ SPEAKER";
+                        tip: Planner.has-lr-pair
+                            ? "Distance from listener's head (ears) to Left & Right speakers, keeping L–R spacing (Enter to apply; supports units like 250cm or 8ft)"
+                            : "Distance from listener's head (ears) to the speaker (Enter to apply)";
+                        value: Planner.head-distance-text;
+                        focus-request: root.req-head;
+                        has-tab-prev: Planner.has-lr-pair;
+                        tab-prev => { root.req-lr += 1; }
+                        commit => { Planner.head-distance-entered(head-field.text); }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        LockToggleBtn {
+                            locked: Planner.head-distance-lock;
+                            tip: Planner.head-distance-lock
+                                ? "Head–Speaker distance locked — click to unlock (drag Seat to move whole group; drag L/R to orbit)"
+                                : "Lock Head–Speaker distance (drag Seat to move the whole group across the room)";
+                            clicked => {
+                                Planner.distance-locks-changed(Planner.lr-distance-lock, !Planner.head-distance-lock);
+                            }
+                        }
+                    }
+                }
+
+                if Planner.head-distance-note != "": Text {
+                    text: "Asymmetric: " + Planner.head-distance-note + " (typing equalizes both)";
+                    font-size: 9.5px;
+                    color: Theme.amber;
+                    wrap: word-wrap;
+                }
+            }
+
+            // ---- One-click Group Lock pill ----
+            if Planner.has-lr-pair: Rectangle {
+                height: 25px;
+                border-radius: 6px;
+                background: root.group-locked
+                    ? Theme.accent-soft
+                    : grp-ta.pressed ? Theme.line-strong
+                    : grp-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                border-width: 1px;
+                border-color: root.group-locked
+                    ? Theme.accent.with-alpha(0.75)
+                    : grp-ta.has-hover ? Theme.accent.with-alpha(0.50) : Theme.line-strong;
+                animate background, border-color { duration: 110ms; }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Path {
+                            width: 11px;
+                            height: 11px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: root.group-locked ? Theme.accent : Theme.muted;
+                            stroke-width: 1.6px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            commands: root.group-locked
+                                ? "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5"
+                                : "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 3.6";
+                        }
+                    }
+
+                    Text {
+                        text: root.group-locked
+                            ? "Group locked · drag Seat, L, or R"
+                            : "Lock whole group to drag (G)";
+                        font-size: 10px;
+                        font-weight: root.group-locked ? 700 : 600;
+                        color: root.group-locked ? Theme.accent : Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                grp-ta := TipArea {
+                    tip: root.group-locked
+                        ? "Unlock both L–R and Head–Speaker locks (Hotkey: G)"
+                        : "Lock both L–R and Head–Speaker distances so dragging Seat, Left, or Right moves the whole triangle across the room (Hotkey: G)";
+                    mouse-cursor: pointer;
+                    clicked => { Planner.toggle-group-lock(); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,181 @@
+// Speaker stand mount (floor / custom height / disabled) and base elevation ("lift") controls
+// rendered inside each speaker's Properties card.
+
+import { Theme, InfoTip, ProSlider } from "widgets.slint";
+import { Planner, PlannerSelectedCard } from "planner_api.slint";
+import { PropField, PropChip } from "planner_item_card_parts.slint";
+
+export component SpeakerMountSection inherits VerticalLayout {
+    in property <PlannerSelectedCard> card;
+    private property <int> req-stand: 0;
+    private property <int> req-lift: 0;
+    spacing: 6px;
+
+    // Stand mount controls (Stand-mount / bookshelf main speakers only).
+    if root.card.kind-editable && root.card.kind-index == 0: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: "STAND MOUNT";
+                font-size: 9px;
+                font-weight: 700;
+                letter-spacing: 0.3px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.card.stand-summary;
+                font-size: 10px;
+                font-weight: 600;
+                color: root.card.stand-mode == 0 ? Theme.muted : Theme.accent;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "Speaker stand mount options.\n• Floor: automatic stand from the floor up to the cabinet bottom.\n• Custom: set an exact stand or desktop riser height (e.g. 15 cm on a desk, or 65 cm on the floor).\n• No stand: removes the stand so the speaker sits directly on a desk, shelf, cabinet, or wall bracket.\nAdjusting stand height keeps the stand's base anchored on its floor or desk surface and updates tweeter height, desk reflections, SBIR, and 3D rendering live.";
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                label: "Floor";
+                active: root.card.stand-mode == 0;
+                tip: "Automatic floor stand extending from the floor up to the cabinet bottom";
+                clicked => { Planner.item-stand-mode-chosen(root.card.item-index, 0); }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                label: "Custom";
+                active: root.card.stand-mode == 1;
+                tip: "Use a custom stand or desktop riser height (adjust with presets, field, or slider below)";
+                clicked => { Planner.item-stand-mode-chosen(root.card.item-index, 1); }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                label: "No stand";
+                active: root.card.stand-mode == 2;
+                tip: "Disable the stand mount — sit the speaker directly on a desk, cabinet, shelf, or wall mount";
+                clicked => { Planner.item-stand-mode-chosen(root.card.item-index, 2); }
+            }
+        }
+        if root.card.stand-mode != 2: HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                label: Planner.imperial ? "6″ desk" : "15 cm";
+                active: root.card.stand-mode == 1 && Math.abs(root.card.stand-height-m - 0.15) < 0.015;
+                tip: "Desktop monitor stand / riser height (15 cm / 6″)";
+                clicked => { Planner.item-stand-height-changed(root.card.item-index, 0.15); }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                label: Planner.imperial ? "26″ std" : "65 cm";
+                active: root.card.stand-mode == 1 && Math.abs(root.card.stand-height-m - 0.65) < 0.015;
+                tip: "Standard floor speaker stand height (65 cm / 26″)";
+                clicked => { Planner.item-stand-height-changed(root.card.item-index, 0.65); }
+            }
+            stand-field := PropField {
+                horizontal-stretch: 1;
+                show-label: false;
+                tip: "Exact stand height (Enter to apply; supports units like 15cm, 6in, \"auto\", or \"off\")";
+                value: root.card.stand-height-text;
+                focus-request: root.req-stand;
+                has-tab-next: root.card.is-speaker;
+                tab-next => { root.req-lift += 1; }
+                commit => { Planner.item-stand-height-text-entered(root.card.item-index, stand-field.text); }
+            }
+        }
+        if root.card.stand-mode != 2: ProSlider {
+            controlled: true;
+            minimum: 0;
+            maximum: Math.max(0.05, root.card.stand-height-max-m);
+            step: 0.01;
+            has-reset: true;
+            reset-value: 0.65;
+            tip: "Drag to adjust stand height (Shift = fine · Double-click = standard 65 cm)";
+            value: Math.min(root.card.stand-height-m, Math.max(0.05, root.card.stand-height-max-m));
+            changed(v) => { Planner.item-stand-height-live(root.card.item-index, Math.round(v * 100) / 100); }
+            released(v) => { Planner.item-stand-height-changed(root.card.item-index, Math.round(v * 100) / 100); }
+        }
+    }
+
+    // Base elevation / lift controls (all speakers: bookshelf, tower, and subwoofer).
+    if root.card.is-speaker: VerticalLayout {
+        spacing: 4px;
+        opacity: root.card.disabled ? 0.62 : 1.0;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: "ELEVATION / LIFT";
+                font-size: 9px;
+                font-weight: 700;
+                letter-spacing: 0.3px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.card.lift-label;
+                font-size: 10px;
+                font-weight: 600;
+                color: root.card.lift-m > 0.005 ? Theme.accent : Theme.muted;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: root.card.kind-editable && root.card.kind-index == 1
+                        ? "Lift this tower speaker onto a table, desk, cabinet, or riser.\nRaises the entire cabinet (both tweeter and woofers move up together), updating vertical room modes, SBIR floor/ceiling loading, floor bounce, and 3D rendering."
+                        : root.card.is-sub
+                            ? "Lift this subwoofer onto a riser, platform, or cabinet.\nRaises the driver centre above the floor, updating vertical room modes and 3D rendering."
+                            : "Height of the surface this speaker (or its desktop stand) rests on.\nUse \"On Desk\" / \"On Cabinet\" for a 1-click desktop setup, or lift to any shelf/table height. Speakers resting at or above a desk or cabinet top are allowed on that surface by Auto-place and heatmaps.";
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                label: "Floor";
+                active: root.card.lift-m <= 0.005;
+                tip: "Rest on the floor (0 elevation)";
+                clicked => { Planner.item-lift-changed(root.card.item-index, 0); }
+            }
+            if root.card.surface-label != "": PropChip {
+                horizontal-stretch: 2;
+                label: root.card.surface-label;
+                active: root.card.lift-m > 0.005 && Math.abs(root.card.lift-m - root.card.surface-height-m) < 0.015;
+                tip: root.card.surface-tip;
+                clicked => { Planner.item-lift-changed(root.card.item-index, root.card.surface-height-m); }
+            }
+            lift-field := PropField {
+                horizontal-stretch: 1;
+                show-label: false;
+                dimmed: root.card.disabled;
+                tip: "Base elevation above the floor (Enter to apply; supports units like 75cm, 30in, or \"floor\")";
+                value: root.card.lift-text;
+                focus-request: root.req-lift;
+                has-tab-prev: root.card.kind-editable && root.card.kind-index == 0;
+                tab-prev => { root.req-stand += 1; }
+                commit => { Planner.item-lift-text-entered(root.card.item-index, lift-field.text); }
+            }
+        }
+        ProSlider {
+            controlled: true;
+            minimum: 0;
+            maximum: Math.max(0.05, root.card.lift-max-m);
+            step: 0.01;
+            has-reset: true;
+            reset-value: 0;
+            tip: "Drag to adjust elevation (Shift = fine · Double-click = floor)";
+            value: Math.min(root.card.lift-m, Math.max(0.05, root.card.lift-max-m));
+            changed(v) => { Planner.item-lift-live(root.card.item-index, Math.round(v * 100) / 100); }
+            released(v) => { Planner.item-lift-changed(root.card.item-index, Math.round(v * 100) / 100); }
+        }
+    }
+}

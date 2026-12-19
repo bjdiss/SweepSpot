@@ -95,7 +95,10 @@ fn connect_canvas_drag_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                 }
                 c.banner_tip = None;
                 let mirror = c.mirror_lock;
-                apply_item_move(&mut c.layout, idx, x as f64, y as f64, mirror);
+                let locks = c.distance_locks();
+                let before_seat = c.layout.seat;
+                let before_sp: Vec<_> = c.layout.speakers.iter().map(|s| s.pos).collect();
+                apply_item_move_with_locks(&mut c.layout, idx, x as f64, y as f64, mirror, locks);
 
                 let do_analyze = first_move || c.last_drag_analyze.elapsed() >= Duration::from_millis(DRAG_ANALYZE_MS);
                 let mut patch = UiPatch::empty();
@@ -112,7 +115,13 @@ fn connect_canvas_drag_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                     drag::fill_drag_analysis_patch(&mut c, ui.as_ref(), &mut patch);
                 }
                 let need_hm = object_index(&c.layout, idx).is_none()
-                    && c.current_map_kind().is_some_and(|k| heatmap_depends_on_item(k, idx, &c.layout));
+                    && c.current_map_kind().is_some_and(|k| {
+                        heatmap_depends_on_item(k, idx, &c.layout)
+                            || (c.layout.seat != before_seat && heatmap_depends_on_item(k, 0, &c.layout))
+                            || c.layout.speakers.iter().zip(&before_sp).enumerate().any(|(sp_i, (sp, &p0))| {
+                                sp.pos != p0 && heatmap_depends_on_item(k, 1 + sp_i, &c.layout)
+                            })
+                    });
                 (ui, patch, need_hm, !do_analyze)
             };
             if let Some(ui) = ui {
@@ -197,7 +206,7 @@ fn connect_canvas_edit_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                 let opt_stopped = c.cancel_optimize();
                 c.banner_tip = None;
                 let mut target = c.layout.clone();
-                apply_item_move(&mut target, item_idx, x, y, c.mirror_lock);
+                apply_item_move_with_locks(&mut target, item_idx, x, y, c.mirror_lock, c.distance_locks());
                 let mut patch = UiPatch::empty();
                 if opt_stopped {
                     patch.optimizing = Some(false);

@@ -17,6 +17,7 @@
 
 use crate::fft::{ifft_complex, irfft, rfft};
 use rustfft::num_complex::Complex64;
+use serde::{Deserialize, Serialize};
 
 /// Group delay curves on a frequency grid, in milliseconds.
 #[derive(Clone, Debug, Default)]
@@ -188,13 +189,7 @@ pub fn time_frequency_map(
             let i0 = pos.floor();
             let frac = pos - i0;
             let i0 = i0 as isize;
-            let get = |i: isize| -> f64 {
-                if i < 0 || i as usize >= n {
-                    0.0
-                } else {
-                    buf[i as usize].norm() * scale
-                }
-            };
+            let get = |i: isize| -> f64 { buf[i.rem_euclid(n as isize) as usize].norm() * scale };
             let v = get(i0) * (1.0 - frac) + get(i0 + 1) * frac;
             global_max = global_max.max(v);
             values[ti * nf + fi] = v;
@@ -208,7 +203,7 @@ pub fn time_frequency_map(
 }
 
 /// How long one frequency keeps sounding after its direct sound.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ringing {
     pub freq_hz: f64,
     /// Time to fade 20 dB below its peak, with the analysis filter's own decay taken out.
@@ -241,8 +236,15 @@ pub fn ringing_decays(map: &TimeFrequencyMap, q: f64) -> Vec<Ringing> {
     }
     (0..nf)
         .map(|fi| {
+            let f = map.freqs[fi];
             let (tp, peak) =
                 (0..nt).map(|ti| (ti, map.at(ti, fi))).fold((0, f64::MIN), |a, b| if b.1 > a.1 { b } else { a });
+            // Silent/floor bands (below -60 dB re map global peak) have no audible ringing;
+            // without this guard, a flat -200 dB floor makes `peak - 20 = -220 < -200` report
+            // `open = true` at the full map length.
+            if !peak.is_finite() || peak <= -60.0 {
+                return Ringing { freq_hz: f, decay_ms: 0.0, open: false };
+            }
             let t = |ti: usize| map.times_ms[ti];
             // Peak time between grid steps: vertex of the parabola through the three top points.
             let t_peak = if tp > 0 && tp + 1 < nt {
@@ -254,15 +256,17 @@ pub fn ringing_decays(map: &TimeFrequencyMap, q: f64) -> Vec<Ringing> {
                 t(tp)
             };
             let level = peak - RINGING_DROP_DB;
-            let (t_end, open) = match (tp + 1..nt).find(|&ti| map.at(ti, fi) < level) {
-                // Linear in dB between the last point above the level and the first below it.
-                Some(ti) => {
-                    let (a, b) = (map.at(ti - 1, fi), map.at(ti, fi));
-                    (t(ti - 1) + (a - level) / (a - b) * (t(ti) - t(ti - 1)), false)
+            // Scan backward from the end of the map to find the last time the envelope stays at or
+            // above `level`, so momentary beat nulls between two closely spaced room modes do not
+            // truncate the reported ringing early.
+            let (t_end, open) = match (tp..nt).rev().find(|&ti| map.at(ti, fi) >= level) {
+                Some(last) if last + 1 < nt => {
+                    let (a, b) = (map.at(last, fi), map.at(last + 1, fi));
+                    let frac = if (a - b).abs() > 1e-12 { ((a - level) / (a - b)).clamp(0.0, 1.0) } else { 0.0 };
+                    (t(last) + frac * (t(last + 1) - t(last)), false)
                 }
-                None => (t(nt - 1), true),
+                _ => (t(nt - 1), true),
             };
-            let f = map.freqs[fi];
             let raw = (t_end - t_peak).max(0.0);
             let k = kernel_decay_ms(f, q);
             Ringing { freq_hz: f, decay_ms: (raw * raw - k * k).max(0.0).sqrt(), open }
@@ -304,14 +308,52 @@ pub fn bass_ringing_decays(ir: &[f64], peak_in_ir: f64, fs: f64) -> Vec<Ringing>
 /// The longest of `decays` at or above `f_lo` Hz. Frequencies the system does not reproduce are
 /// left out: there the "decay" is mostly noise, not a room mode you can hear.
 pub fn longest_ringing_above(decays: &[Ringing], f_lo: f64) -> Option<Ringing> {
-    let kept: Vec<Ringing> = decays.iter().copied().filter(|d| d.freq_hz >= f_lo).collect();
+    longest_ringing_in_band(decays, f_lo, f64::INFINITY)
+}
+
+/// The longest of `decays` inside `[f_lo, f_hi]` Hz.
+pub fn longest_ringing_in_band(decays: &[Ringing], f_lo: f64, f_hi: f64) -> Option<Ringing> {
+    if !f_lo.is_finite() || f_hi < f_lo {
+        return None;
+    }
+    let kept: Vec<Ringing> = decays.iter().copied().filter(|d| d.freq_hz >= f_lo && d.freq_hz <= f_hi).collect();
     longest_ringing(&kept, 1).into_iter().next()
 }
 
 /// The longest ringing between `f_lo` and 300 Hz (see [`bass_ringing_decays`]). `None` if `ir`
 /// is too short to analyse.
 pub fn bass_ringing(ir: &[f64], peak_in_ir: f64, fs: f64, f_lo: f64) -> Option<Ringing> {
-    longest_ringing_above(&bass_ringing_decays(ir, peak_in_ir, fs), f_lo)
+    bass_ringing_in_band(ir, peak_in_ir, fs, f_lo, 300.0)
+}
+
+/// The longest ringing inside `[f_lo, f_hi]` Hz (capped to 300 Hz). `None` if `ir` is too short
+/// or no frequencies lie inside the band.
+pub fn bass_ringing_in_band(ir: &[f64], peak_in_ir: f64, fs: f64, f_lo: f64, f_hi: f64) -> Option<Ringing> {
+    longest_ringing_in_band(&bass_ringing_decays(ir, peak_in_ir, fs), f_lo, f_hi)
+}
+
+/// The perceptually worst ringing inside `[f_lo, f_hi]` Hz ranked by room-grounded Fazenda et al.
+/// (2015, JASA) modal decay severity (`decay_ms / modal_ringing_ref_t20_ms(freq_hz)`), strictly
+/// matching [`crate::score::ringing_quality_at`].
+pub fn worst_perceptual_ringing_in_band(decays: &[Ringing], f_lo: f64, f_hi: f64) -> Option<Ringing> {
+    if !f_lo.is_finite() || f_hi < f_lo {
+        return None;
+    }
+    decays
+        .iter()
+        .copied()
+        .filter(|d| d.freq_hz >= f_lo && d.freq_hz <= f_hi && d.decay_ms > 0.0)
+        .max_by(|a, b| {
+            let ra = crate::score::modal_ringing_severity(a.freq_hz, a.decay_ms);
+            let rb = crate::score::modal_ringing_severity(b.freq_hz, b.decay_ms);
+            ra.total_cmp(&rb)
+        })
+        .or_else(|| longest_ringing_in_band(decays, f_lo, f_hi))
+}
+
+/// Perceptually worst bass ringing inside `[f_lo, f_hi]` Hz per Fazenda et al. (2015).
+pub fn bass_perceptual_ringing_in_band(ir: &[f64], peak_in_ir: f64, fs: f64, f_lo: f64, f_hi: f64) -> Option<Ringing> {
+    worst_perceptual_ringing_in_band(&bass_ringing_decays(ir, peak_in_ir, fs), f_lo, f_hi)
 }
 
 #[cfg(test)]

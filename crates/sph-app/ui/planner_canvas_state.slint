@@ -15,6 +15,13 @@ export global CanvasState {
     in-out property <length> ctx-x: 0px;
     in-out property <length> ctx-y: 0px;
 
+    in-out property <bool> dist-edit-open: false;
+    in-out property <int> dist-edit-kind: 0;
+    in-out property <int> dist-edit-item: -1;
+    in-out property <length> dist-edit-x: 0px;
+    in-out property <length> dist-edit-y: 0px;
+    in-out property <string> dist-edit-value: "";
+
     in-out property <int> drag-index: -1;
     in-out property <bool> drag-pressed: false;
     in-out property <bool> drag-moved: false;

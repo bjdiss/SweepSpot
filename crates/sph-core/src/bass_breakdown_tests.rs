@@ -32,6 +32,7 @@ fn make_take(caps: Vec<SpeakerCapture>, roles: Vec<Role>) -> (Measurement, crate
         latency_s: 0.0,
         repeatability_db: None,
         input_peak_dbfs: -18.0,
+        sweep_band_hz: None,
     };
     let ro = ReportOptions { channel_count: roles.len(), roles, ..Default::default() };
     let rep = build_report(&m, None, &ro);

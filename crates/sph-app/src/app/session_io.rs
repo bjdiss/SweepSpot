@@ -138,6 +138,7 @@ pub(super) fn new_session(ui: &AppWindow, shared: &Shared) {
         session::archive_autosave(st.demo_session);
     }
     st.positions.clear();
+    st.version = st.version.wrapping_add(1);
     st.ranking = Ranking::default();
     st.selected = None;
     st.compare = None;

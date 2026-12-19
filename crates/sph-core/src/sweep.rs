@@ -56,20 +56,26 @@ pub struct Sweep {
 impl Sweep {
     /// Generate a synchronized exponential sweep.
     pub fn synchronized(spec: &SweepSpec, fs: f64) -> Self {
-        let f1 = spec.f_start.max(1.0);
-        let f2 = spec.f_end.min(0.45 * fs).max(f1 * 2.0);
-        let ln = (f2 / f1).ln();
-        let rate = (f1 * spec.duration_s / ln).round().max(1.0) / f1;
+        let nyq_cap = (0.45 * fs).max(2.0);
+        let raw_f1 = if spec.f_start.is_finite() { spec.f_start } else { 10.0 };
+        let f1 = raw_f1.clamp(1.0, (nyq_cap / 2.0).max(1.0));
+        let raw_f2 = if spec.f_end.is_finite() { spec.f_end } else { 20_000.0 };
+        let f2 = raw_f2.clamp((f1 * 2.0).min(nyq_cap), nyq_cap);
+        let dur_req = if spec.duration_s.is_finite() && spec.duration_s > 0.0 { spec.duration_s } else { 3.0 };
+        let ln = (f2 / f1).ln().max(1e-6);
+        let rate = (f1 * dur_req / ln).round().max(1.0) / f1;
         let duration = rate * ln;
-        let n = (duration * fs).round() as usize;
+        let n = (duration * fs).round().max(1.0) as usize;
         let mut samples: Vec<f64> = (0..n)
             .map(|i| {
                 let t = i as f64 / fs;
                 (2.0 * PI * f1 * rate * ((t / rate).exp() - 1.0)).sin()
             })
             .collect();
-        fade_in(&mut samples, (spec.fade_in_s * fs) as usize);
-        fade_out(&mut samples, (spec.fade_out_s * fs) as usize);
+        let fi = if spec.fade_in_s.is_finite() && spec.fade_in_s > 0.0 { (spec.fade_in_s * fs) as usize } else { 0 };
+        let fo = if spec.fade_out_s.is_finite() && spec.fade_out_s > 0.0 { (spec.fade_out_s * fs) as usize } else { 0 };
+        fade_in(&mut samples, fi);
+        fade_out(&mut samples, fo);
         Self { samples, fs, f_start: f1, f_end: f2, rate }
     }
 

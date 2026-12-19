@@ -1,0 +1,683 @@
+// Equalisation (EQ) 3-zone page:
+// - Left zone: collapsible resizable DSP & source controls rail (Hotkey: [)
+// - Middle zone: uncluttered multi-plot visualiser (`eq_workspace.slint`)
+// - Right zone: dedicated collapsible resizable PEQ Points rail (`eq_right_rail.slint`, Hotkey: ])
+
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { EqStudio } from "eq_api.slint";
+import { EqWorkspace } from "eq_workspace.slint";
+import { EqRightRail } from "eq_right_rail.slint";
+import { EqPeqBudgetControl } from "eq_peq_budget.slint";
+import { Theme, Icons, Card, Overline, Badge, Segmented, BigButton, GhostButton, ProSlider, InfoTip, TipArea } from "widgets.slint";
+
+component RailStepBtn inherits Rectangle {
+    in property <string> label;
+    in property <string> tip;
+    callback clicked();
+
+    width: 24px;
+    height: 28px;
+    border-radius: 6px;
+    background: ta.pressed ? Theme.line-strong : ta.has-hover ? Theme.line : Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component EqSliderRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value-text;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in-out property <float> value: 0;
+    in property <bool> bipolar: false;
+    in property <float> reset-value: 0;
+    in property <string> tip;
+    callback committed(float);
+    spacing: 2px;
+
+    HorizontalLayout {
+        Text {
+            text: root.label;
+            font-size: 11px;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.value-text;
+            font-size: 11.5px;
+            font-weight: 650;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    ProSlider {
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        value <=> root.value;
+        bipolar: root.bipolar;
+        has-reset: true;
+        reset-value: root.reset-value;
+        tip: root.tip;
+        released(v) => { root.committed(v); }
+    }
+}
+
+export component EqPage inherits Rectangle {
+    background: Theme.window;
+    property <bool> compact: root.width < 1340px;
+    private property <bool> rail-open: true;
+    private property <length> rail-width: 312px;
+    private property <length> right-rail-width: 344px;
+    private property <length> eff-rail-w: Math.max(270px, Math.min(410px, root.compact ? Math.min(root.rail-width, 294px) : root.rail-width));
+    private property <length> eff-right-w: Math.max(296px, Math.min(460px, root.compact ? Math.min(root.right-rail-width, 316px) : root.right-rail-width));
+
+    init => { eq-focus.focus(); }
+
+    eq-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (!ev.modifiers.control && !ev.modifiers.alt) {
+                if (ev.text == "[") {
+                    root.rail-open = !root.rail-open;
+                    return accept;
+                } else if (ev.text == "]") {
+                    EqStudio.right-rail-open = !EqStudio.right-rail-open;
+                    return accept;
+                } else if (ev.text == " " && EqStudio.has-data) {
+                    EqStudio.toggle-bypass(!EqStudio.bypass);
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        HorizontalLayout {
+            // ===================== Left EQ Controls Rail =====================
+            Rectangle {
+                width: root.rail-open ? root.eff-rail-w : 32px;
+                horizontal-stretch: 0;
+                background: Theme.panel;
+                clip: true;
+
+                if !root.rail-open: Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    background: expand-ta.has-hover ? Theme.card-hover : Theme.panel;
+                    VerticalLayout {
+                        padding-top: 12px;
+                        spacing: 10px;
+                        alignment: start;
+                        HorizontalLayout {
+                            alignment: center;
+                            Path {
+                                width: 12px; height: 12px; viewbox-width: 16; viewbox-height: 16;
+                                stroke: expand-ta.has-hover ? Theme.accent : Theme.muted;
+                                stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+                                commands: Icons.chevron-right;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Path {
+                                width: 14px; height: 14px; viewbox-width: 16; viewbox-height: 16;
+                                stroke: expand-ta.has-hover ? Theme.accent : Theme.faint;
+                                stroke-width: 1.5px; stroke-line-cap: round;
+                                commands: Icons.sliders;
+                            }
+                        }
+                    }
+                    expand-ta := TipArea {
+                        tip: "Expand Equalisation controls rail (Hotkey: [)";
+                        mouse-cursor: pointer;
+                        clicked => { root.rail-open = true; }
+                    }
+                }
+
+                if root.rail-open: rail-scroll := ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.visible-width;
+                    content-height: rail-col.preferred-height;
+
+                    rail-col := VerticalLayout {
+                        width: rail-scroll.visible-width;
+                        padding: 14px;
+                        padding-bottom: 18px;
+                        spacing: 12px;
+                        alignment: start;
+
+                        // ---- SOURCE ----
+                        VerticalLayout {
+                            spacing: 7px;
+                            HorizontalLayout {
+                                height: 24px;
+                                spacing: 6px;
+                                Overline { text: "SOURCE"; vertical-alignment: center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Rectangle {
+                                    width: 22px; height: 22px; border-radius: 5px;
+                                    background: fold-ta.has-hover ? Theme.line : transparent;
+                                    Path {
+                                        width: 11px; height: 11px; viewbox-width: 16; viewbox-height: 16;
+                                        stroke: fold-ta.has-hover ? Theme.text : Theme.muted;
+                                        stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+                                        commands: Icons.chevron-left;
+                                    }
+                                    fold-ta := TipArea {
+                                        tip: "Collapse EQ controls rail (Hotkey: [)";
+                                        mouse-cursor: pointer;
+                                        clicked => { root.rail-open = false; }
+                                    }
+                                }
+                            }
+
+                            Segmented {
+                                small: true;
+                                items: ["Room planner", "Measured"];
+                                tips: [
+                                    "Synthesize and test SOTA EQ / MSO / MIMO ART directly on your Room planner modal model (no mic needed).",
+                                    EqStudio.has-measured
+                                        ? "Equalise your real microphone measurements from Measure."
+                                        : "No measurements recorded yet — measure a position first or use Room planner."
+                                ];
+                                current <=> EqStudio.source-mode;
+                                changed(i) => { EqStudio.source-changed(i); }
+                            }
+
+                            if EqStudio.has-data: Rectangle {
+                                height: sync-row.preferred-height;
+                                border-radius: 7px;
+                                background: EqStudio.source-is-measured
+                                    ? (sync-ta.has-hover ? Theme.green.with-alpha(Theme.dark ? 0.24 : 0.16) : Theme.green.with-alpha(Theme.dark ? 0.14 : 0.09))
+                                    : (sync-ta.has-hover ? Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.14) : Theme.accent-soft);
+                                border-width: 1px;
+                                border-color: EqStudio.source-is-measured
+                                    ? Theme.green.with-alpha(0.45)
+                                    : Theme.accent.with-alpha(0.32);
+                                sync-row := HorizontalLayout {
+                                    padding: 6px;
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 6px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 7px;
+                                            height: 7px;
+                                            border-radius: 3.5px;
+                                            background: EqStudio.source-is-measured ? Theme.green : Theme.accent;
+                                        }
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: EqStudio.source-label;
+                                        font-size: 11px;
+                                        font-weight: 650;
+                                        color: Theme.text;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: "Open ↗";
+                                        font-size: 10.5px;
+                                        font-weight: 700;
+                                        color: EqStudio.source-is-measured ? Theme.green : Theme.accent;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                sync-ta := TipArea {
+                                    tip: "Click to jump back to the active source tab. Use the banner at top-right to switch Measured follow mode or position.";
+                                    mouse-cursor: pointer;
+                                    clicked => { EqStudio.open-source-tab(); }
+                                }
+                            }
+
+                            if EqStudio.source-mode == 1 && EqStudio.has-measured: VerticalLayout {
+                                spacing: 5px;
+                                Segmented {
+                                    small: true;
+                                    items: ["Selected", "Best", "Latest", "Manual"];
+                                    tips: [
+                                        "Follow the position selected in the Measure tab.",
+                                        EqStudio.has-best-rank
+                                            ? "Follow the #1 ranked best position."
+                                            : "Follow #1 ranked position (needs 2+ measured positions).",
+                                        "Always follow the most recently measured position.",
+                                        "Lock to the position chosen in the dropdown."
+                                    ];
+                                    current <=> EqStudio.measured-select-mode;
+                                    changed(i) => { EqStudio.measured-select-mode-changed(i); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    if EqStudio.measured-count > 1: RailStepBtn {
+                                        label: "‹";
+                                        tip: "Previous measured position (switches to Manual)";
+                                        clicked => { EqStudio.step-measured-position(-1); }
+                                    }
+                                    ComboBox {
+                                        height: 28px;
+                                        horizontal-stretch: 1;
+                                        model: EqStudio.measured-positions;
+                                        current-index <=> EqStudio.measured-position-index;
+                                        selected => { EqStudio.measured-position-changed(self.current-index); }
+                                    }
+                                    if EqStudio.measured-count > 1: RailStepBtn {
+                                        label: "›";
+                                        tip: "Next measured position (switches to Manual)";
+                                        clicked => { EqStudio.step-measured-position(1); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---- PRIMARY ONE-CLICK CTA ----
+                        BigButton {
+                            text: EqStudio.busy ? "Optimizing DSP…" : "Optimize EQ";
+                            subtext: EqStudio.busy
+                                ? "Solving multi-seat acoustic filters"
+                                : ("Run " + (EqStudio.mode-index == 0 ? "Toole-Safe Auto PEQ" : EqStudio.mode-index == 1 ? "Multi-Sub MSO" : EqStudio.mode-index == 2 ? "MIMO Active Room Treatment" : "Mixed-Phase IIR + FIR"));
+                            enabled: EqStudio.has-data && !EqStudio.busy;
+                            running: EqStudio.busy;
+                            progress: 0.65;
+                            clicked => { EqStudio.optimize-clicked(); }
+                        }
+
+                        // ---- SOTA ENGINE MODE ----
+                        VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Overline { text: "DSP ENGINE"; vertical-alignment: center; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    InfoTip {
+                                        text: "• Auto PEQ: Toole-safe IIR with FDW, complex smoothing & CAPZ null guard.\n• MSO: Joint per-sub delay, gain, all-pass & PEQ across all seats (Welti).\n• MIMO ART: Multi-speaker active modal absorption FIR collapsing bass decay (Brännmark et al. 2013).\n• Mixed-Phase: Minimum-phase IIR + excess-phase linearizing FIR.";
+                                    }
+                                }
+                            }
+
+                            Segmented {
+                                small: true;
+                                items: ["Auto PEQ", "MSO", "MIMO ART", "Mixed"];
+                                tips: [
+                                    "Toole-safe Minimum-Phase Parametric EQ with FDW & CAPZ spatial guard.",
+                                    "Multi-Subwoofer Optimizer: per-sub delay, gain, all-pass biquads & PEQ + global target EQ.",
+                                    "MIMO Active Room Treatment: cooperating speakers actively cancel room modes and collapse ringing.",
+                                    "Mixed-Phase: Minimum-phase IIR magnitude + regularized excess-phase linearizing FIR."
+                                ];
+                                current <=> EqStudio.mode-index;
+                                changed(i) => { EqStudio.mode-changed(i); }
+                            }
+
+                            if EqStudio.mode-description != "": Text {
+                                text: EqStudio.mode-description;
+                                font-size: 11px;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        // ---- TARGET & CORRECTION (SIMPLE) ----
+                        VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Overline { text: "TARGET & SAFETY"; vertical-alignment: center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Badge { text: "f_S " + EqStudio.schroeder-label; tint: Theme.accent; }
+                            }
+
+                            Segmented {
+                                small: true;
+                                items: ["Harman +4", "Harman +6", "Studio", "Warm +8"];
+                                tips: [
+                                    "Harman preferred in-room curve (+4 dB bass shelf, −0.8 dB/oct tilt).",
+                                    "Richer Harman bass (+6 dB bass shelf, −0.8 dB/oct tilt).",
+                                    "Neutral studio reference (+1 dB bass shelf, −0.4 dB/oct tilt).",
+                                    "Warm home-theater curve (+8 dB bass shelf, −1.0 dB/oct tilt)."
+                                ];
+                                current <=> EqStudio.target-preset-index;
+                                changed(i) => { EqStudio.target-preset-changed(i); }
+                            }
+
+                            EqSliderRow {
+                                label: "Bass shelf";
+                                value-text: "+" + Math.round(EqStudio.bass-shelf-db * 10) / 10 + " dB";
+                                minimum: 0;
+                                maximum: 10;
+                                step: 0.5;
+                                reset-value: 4.0;
+                                value <=> EqStudio.bass-shelf-db;
+                                tip: "Harman target low-frequency bass shelf (+4 dB default). Double-click to reset.";
+                                committed(v) => { EqStudio.bass-shelf-changed(v); }
+                            }
+
+                            EqSliderRow {
+                                label: "Spectral tilt";
+                                value-text: (Math.round(EqStudio.tilt-db-oct * 10) / 10) + " dB/oct";
+                                minimum: -1.5;
+                                maximum: 0.0;
+                                step: 0.1;
+                                reset-value: -0.8;
+                                value <=> EqStudio.tilt-db-oct;
+                                tip: "Preferred in-room downward spectral slope (−0.8 dB/oct Harman default). Double-click to reset.";
+                                committed(v) => { EqStudio.tilt-changed(v); }
+                            }
+
+                            if EqStudio.mode-index != 2: VerticalLayout {
+                                spacing: 5px;
+                                Text { text: "Correction scope"; font-size: 11px; color: Theme.muted; }
+                                Segmented {
+                                    small: true;
+                                    items: ["Bass (< f_S)", "Bass + Tilt", "Full Range"];
+                                    tips: [
+                                        "Recommended (Toole 2006): fix room modes below Schroeder f_S; keep direct sound untouched above.",
+                                        "Fix modal bass below f_S plus one gentle broadband shelf above f_S.",
+                                        "Full-range correction guarded by Frequency-Dependent Windowing (FDW)."
+                                    ];
+                                    current <=> EqStudio.scope-index;
+                                    changed(i) => { EqStudio.scope-changed(i); }
+                                }
+                            }
+
+                            if EqStudio.mode-index != 2: VerticalLayout {
+                                spacing: 5px;
+                                Text { text: "Boost & headroom safety"; font-size: 11px; color: Theme.muted; }
+                                Segmented {
+                                    small: true;
+                                    items: ["Cut only", "Balanced +3", "Full +6"];
+                                    tips: [
+                                        "Safest: never boost dips (0 dB boost, −12 dB max cut).",
+                                        "Balanced: up to +3 dB boost only on minimum-phase, spatially consistent dips.",
+                                        "Full: up to +6 dB boost where CAPZ spatial guard confirms safety."
+                                    ];
+                                    current <=> EqStudio.aggression-index;
+                                    changed(i) => { EqStudio.aggression-changed(i); }
+                                }
+                            }
+
+                            if EqStudio.mode-index != 2: EqPeqBudgetControl {}
+                        }
+
+                        // ---- CONTEXTUAL MIMO ART / FIR CARD ----
+                        if EqStudio.mode-index == 2 || EqStudio.mode-index == 3: Card {
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Overline {
+                                        text: EqStudio.mode-index == 2 ? "MIMO ART CONTROL" : "EXCESS-PHASE FIR";
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Badge { text: "FIR"; tint: Theme.violet; }
+                                }
+
+                                if EqStudio.mode-index == 2: VerticalLayout {
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        Text { text: "ART ceiling"; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Segmented {
+                                            small: true;
+                                            horizontal-stretch: 0;
+                                            items: ["100 Hz", "150 Hz", "200 Hz"];
+                                            current <=> EqStudio.art-ceiling-index;
+                                            changed => { EqStudio.pro-setting-changed(); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        Text { text: "Decay control"; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Segmented {
+                                            small: true;
+                                            horizontal-stretch: 0;
+                                            items: ["Safe", "Balanced", "Strong"];
+                                            current <=> EqStudio.art-strength-index;
+                                            changed => { EqStudio.pro-setting-changed(); }
+                                        }
+                                    }
+                                    EqSliderRow {
+                                        label: "Support headroom";
+                                        value-text: (EqStudio.art-headroom-db >= 0 ? "+" : "") + Math.round(EqStudio.art-headroom-db) + " dB";
+                                        minimum: -3;
+                                        maximum: 9;
+                                        step: 1;
+                                        bipolar: true;
+                                        reset-value: 3;
+                                        value <=> EqStudio.art-headroom-db;
+                                        tip: "Max gain a support speaker may contribute relative to primary (water-filling excursion guard).";
+                                        committed => { EqStudio.pro-setting-changed(); }
+                                    }
+
+                                    Text { text: "Support speakers (click to toggle)"; font-size: 10.5px; color: Theme.muted; }
+                                    for ch in EqStudio.channels: Rectangle {
+                                        height: 26px;
+                                        border-radius: 6px;
+                                        background: ch.art-active ? Theme.accent-soft : Theme.sunken;
+                                        border-width: 1px;
+                                        border-color: ch.art-active ? Theme.accent.with-alpha(0.35) : Theme.line;
+                                        HorizontalLayout {
+                                            padding-left: 8px; padding-right: 8px; spacing: 6px;
+                                            Text {
+                                                text: ch.label;
+                                                font-size: 11px;
+                                                font-weight: 650;
+                                                color: ch.art-active ? Theme.text : Theme.faint;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: ch.art-active ? (ch.art-band + " · " + Math.round(ch.art-share-pct) + "%") : "Off";
+                                                font-size: 10.5px;
+                                                color: ch.art-active ? Theme.accent : Theme.faint;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        TipArea {
+                                            tip: "Include or exclude " + ch.label + " as an active low-frequency support absorber (protected below its roll-off).";
+                                            mouse-cursor: pointer;
+                                            clicked => { EqStudio.toggle-art-channel(ch.channel); }
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    Text { text: "FIR taps"; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Segmented {
+                                        small: true;
+                                        horizontal-stretch: 0;
+                                        items: ["2048", "4096", "8192"];
+                                        current <=> EqStudio.fir-taps-index;
+                                        changed => { EqStudio.pro-setting-changed(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---- COLLAPSIBLE PRO PSYCHOACOUSTICS DRAWER ----
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        VerticalLayout {
+                            spacing: 7px;
+                            Rectangle {
+                                height: 24px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Overline { text: "PRO PSYCHOACOUSTIC ENGINE"; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Path {
+                                        width: 12px; height: 12px; viewbox-width: 16; viewbox-height: 16;
+                                        stroke: Theme.muted; stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+                                        commands: EqStudio.pro-expanded ? Icons.chevron-up : Icons.chevron-down;
+                                    }
+                                }
+                                TipArea {
+                                    tip: "Show/hide advanced FDW, complex smoothing, CAPZ spatial guard, subsonic HPF, and filter budget controls.";
+                                    mouse-cursor: pointer;
+                                    clicked => { EqStudio.pro-expanded = !EqStudio.pro-expanded; }
+                                }
+                            }
+
+                            if EqStudio.pro-expanded: VerticalLayout {
+                                spacing: 7px;
+
+                                HorizontalLayout {
+                                    Text { text: "FDW cycles"; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Segmented {
+                                        small: true; horizontal-stretch: 0;
+                                        items: ["Off", "6", "10", "15"];
+                                        current <=> EqStudio.fdw-index;
+                                        changed => { EqStudio.pro-setting-changed(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    Text { text: "Smoothing"; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Segmented {
+                                        small: true; horizontal-stretch: 0;
+                                        items: ["1/12", "1/6", "1/3"];
+                                        current <=> EqStudio.smoothing-index;
+                                        changed => { EqStudio.pro-setting-changed(); }
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text { text: "Spatial pooling"; font-size: 11px; color: Theme.muted; }
+                                    Segmented {
+                                        small: true;
+                                        items: ["Center", "Power Avg", "CAPZ Guard"];
+                                        current <=> EqStudio.spatial-index;
+                                        changed => { EqStudio.pro-setting-changed(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    Text { text: "Subsonic HPF"; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Segmented {
+                                        small: true; horizontal-stretch: 0;
+                                        items: ["Off", "15", "20", "25", "30"];
+                                        current <=> EqStudio.hpf-index;
+                                        changed => { EqStudio.pro-setting-changed(); }
+                                    }
+                                }
+                                if !EqStudio.peq-limit-mode: EqSliderRow {
+                                    label: "Max PEQ bands";
+                                    value-text: EqStudio.max-filters + "";
+                                    minimum: 1; maximum: 16; step: 1;
+                                    reset-value: 10;
+                                    value: EqStudio.max-filters;
+                                    tip: "Maximum number of automatic parametric biquad bands.";
+                                    committed(v) => { EqStudio.max-filters = Math.round(v); EqStudio.pro-setting-changed(); }
+                                }
+                                EqSliderRow {
+                                    label: "Max Q factor";
+                                    value-text: (Math.round(EqStudio.max-q * 10) / 10) + "";
+                                    minimum: 2; maximum: 12; step: 0.5;
+                                    reset-value: 8.0;
+                                    value <=> EqStudio.max-q;
+                                    tip: "Upper Q limit for auto PEQ filters (lower Q = gentler phase shift).";
+                                    committed => { EqStudio.pro-setting-changed(); }
+                                }
+                            }
+                        }
+
+                        // ---- ACOUSTIC NOTES ----
+                        if EqStudio.notes.length > 0: Card {
+                            border-radius: 9px;
+                            VerticalLayout {
+                                padding: 9px;
+                                spacing: 5px;
+                                Overline { text: "DIAGNOSTICS"; }
+                                for line in EqStudio.notes: Text {
+                                    text: "• " + line;
+                                    font-size: 11px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Left resizable splitter ----
+            Rectangle {
+                width: root.rail-open ? 5px : 1px;
+                background: transparent;
+                horizontal-stretch: 0;
+                Rectangle {
+                    x: parent.width / 2 - 0.5px;
+                    width: (split-ta.has-hover || split-ta.pressed) && root.rail-open ? 2px : 1px;
+                    background: (split-ta.has-hover || split-ta.pressed) && root.rail-open ? Theme.accent : Theme.line;
+                }
+                split-ta := TouchArea {
+                    enabled: root.rail-open;
+                    mouse-cursor: root.rail-open ? col-resize : default;
+                    moved => {
+                        if (self.pressed) {
+                            root.rail-width = Math.max(270px, Math.min(410px, root.rail-width + self.mouse-x - self.pressed-x));
+                        }
+                    }
+                }
+            }
+
+            // ===================== Middle Zone: Visualiser =====================
+            EqWorkspace {}
+
+            // ---- Right resizable splitter ----
+            Rectangle {
+                width: EqStudio.right-rail-open ? 5px : 1px;
+                background: transparent;
+                horizontal-stretch: 0;
+                Rectangle {
+                    x: parent.width / 2 - 0.5px;
+                    width: (rsplit-ta.has-hover || rsplit-ta.pressed) && EqStudio.right-rail-open ? 2px : 1px;
+                    background: (rsplit-ta.has-hover || rsplit-ta.pressed) && EqStudio.right-rail-open ? Theme.accent : Theme.line;
+                }
+                rsplit-ta := TouchArea {
+                    enabled: EqStudio.right-rail-open;
+                    mouse-cursor: EqStudio.right-rail-open ? col-resize : default;
+                    moved => {
+                        if (self.pressed) {
+                            root.right-rail-width = Math.max(296px, Math.min(460px, root.right-rail-width - (self.mouse-x - self.pressed-x)));
+                        }
+                    }
+                }
+            }
+
+            // ===================== Right Zone: PEQ Points Rail =====================
+            EqRightRail {
+                expanded-width: root.eff-right-w;
+            }
+        }
+    }
+}

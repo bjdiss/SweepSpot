@@ -115,12 +115,21 @@ pub(super) struct BoundaryPower {
     pub(super) quality: f64,
 }
 
-pub(super) fn boundary_power_from(x: f64, y: f64, z: f64, lo_hz: f64) -> BoundaryPower {
+pub(super) fn boundary_power_in_band(x: f64, y: f64, z: f64, lo_hz: f64, hi_hz: f64) -> BoundaryPower {
     let db = boundary_power_db(x, y, z);
     let k = boundary_k();
-    let k_lo = 2.0 * PI * lo_hz.clamp(BOUNDARY_LO_HZ, BOUNDARY_HI_HZ * 0.8) / SPEED_OF_SOUND;
+    let lo_c = lo_hz.clamp(BOUNDARY_LO_HZ, BOUNDARY_HI_HZ * 0.8);
+    let hi_c = hi_hz.clamp(lo_c * 1.1, BOUNDARY_HI_HZ);
+    let k_lo = 2.0 * PI * lo_c / SPEED_OF_SOUND;
+    let k_hi = 2.0 * PI * hi_c / SPEED_OF_SOUND;
     let start = k.iter().position(|&ki| ki >= k_lo - 1e-9).unwrap_or(0).min(BOUNDARY_POINTS - 3);
-    let slice = &db[start..];
+    let end = k
+        .iter()
+        .rposition(|&ki| ki <= k_hi + 1e-9)
+        .map_or(BOUNDARY_POINTS, |i| i + 1)
+        .max(start + 3)
+        .min(BOUNDARY_POINTS);
+    let slice = &db[start..end];
     // Straight-line trend on a log-frequency axis (the points are evenly spaced in log f): the
     // boundary gain rising toward low frequencies is a tilt EQ or the speaker's design takes out,
     // the dips are what placement can fix.
@@ -148,37 +157,48 @@ pub(super) fn boundary_power_from(x: f64, y: f64, z: f64, lo_hz: f64) -> Boundar
     BoundaryPower { dip_hz, dip_db, ripple_db, quality }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
+pub(super) fn boundary_power_from(x: f64, y: f64, z: f64, lo_hz: f64) -> BoundaryPower {
+    boundary_power_in_band(x, y, z, lo_hz, BOUNDARY_HI_HZ)
+}
+
+#[cfg(test)]
 pub(super) fn boundary_power(x: f64, y: f64, z: f64) -> BoundaryPower {
     boundary_power_from(x, y, z, BOUNDARY_LO_HZ)
 }
 
-/// [`boundary_power_from`] of a woofer at `pos`, height `bass_z`, in `room`.
-pub(super) fn speaker_boundary_power(room: RoomDims, pos: Point3, bass_z: f64, lo_hz: f64) -> BoundaryPower {
+/// [`boundary_power_in_band`] of a woofer at `pos`, height `bass_z`, in `room`.
+pub(super) fn speaker_boundary_power_in_band(
+    room: RoomDims,
+    pos: Point3,
+    bass_z: f64,
+    lo_hz: f64,
+    hi_hz: f64,
+) -> BoundaryPower {
     let (side, end, floor) = loading_surfaces(room, pos, bass_z);
-    boundary_power_from(side.1, end.1, floor, lo_hz)
+    boundary_power_in_band(side.1, end.1, floor, lo_hz, hi_hz)
 }
-
-/// A distance (m) and the boundary quality there.
-pub(super) type DistQ = (f64, f64);
 
 /// Distances from the end wall (keeping the side-wall gap and the height) that would give a
 /// speaker the best boundary power response: (best up to 0.6 m, best 0.65–2 m), m, each with its
 /// quality; the near one leaves room for a cabinet `cabinet_m` deep. `None` where the room has no
 /// space for it.
-pub(super) fn better_end_distances_from(
+pub(super) type DistQ = (f64, f64);
+
+pub(super) fn better_end_distances_in_band(
     side: f64,
     floor: f64,
     cabinet_m: f64,
     room_depth: f64,
     lo_hz: f64,
+    hi_hz: f64,
 ) -> (Option<DistQ>, Option<DistQ>) {
     let best = |lo: f64, hi: f64| -> Option<DistQ> {
         let hi = hi.min(room_depth * 0.5);
         let mut out: Option<(f64, f64)> = None;
         let mut d = lo;
         while d <= hi + 1e-9 {
-            let q = boundary_power_from(side, d, floor, lo_hz).quality;
+            let q = boundary_power_in_band(side, d, floor, lo_hz, hi_hz).quality;
             if out.is_none_or(|(_, bq)| q > bq + 1e-9) {
                 out = Some((d, q));
             }
@@ -190,14 +210,14 @@ pub(super) fn better_end_distances_from(
     (best(near_lo.max(0.1), 0.6), best(0.65, 2.0))
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn better_end_distances(
     side: f64,
     floor: f64,
     cabinet_m: f64,
     room_depth: f64,
 ) -> (Option<DistQ>, Option<DistQ>) {
-    better_end_distances_from(side, floor, cabinet_m, room_depth, BOUNDARY_LO_HZ)
+    better_end_distances_in_band(side, floor, cabinet_m, room_depth, BOUNDARY_LO_HZ, BOUNDARY_HI_HZ)
 }
 
 /// First cancellation of the floor bounce at `ear` for a source at `src`, Hz: c / 2Δ with Δ the
@@ -214,15 +234,21 @@ pub(super) const FLOOR_WEIGHT: f64 = 0.25;
 
 /// 0..1 boundary quality of one main speaker at `pos` (bass from height `bass_z`) heard at `ear`.
 #[inline]
-pub(super) fn speaker_boundary_q(room: RoomDims, pos: Point3, bass_z: f64, ear: Point3, lo_hz: f64) -> f64 {
-    let power = speaker_boundary_power(room, pos, bass_z, lo_hz).quality;
-    boundary_q_with(power, Point3 { z: bass_z, ..pos }, ear)
+pub(super) fn speaker_boundary_q(room: RoomDims, pos: Point3, bass_z: f64, ear: Point3, lo_hz: f64, hi_hz: f64) -> f64 {
+    let power = speaker_boundary_power_in_band(room, pos, bass_z, lo_hz, hi_hz).quality;
+    boundary_q_with(power, Point3 { z: bass_z, ..pos }, ear, lo_hz, hi_hz)
 }
 
 /// [`speaker_boundary_q`] from a known boundary power quality and the woofer's position.
+/// Floor-bounce cancellations outside the active evaluation band `[lo_hz, hi_hz]` are ignored.
 #[inline]
-pub(super) fn boundary_q_with(power_quality: f64, bass_pos: Point3, ear: Point3) -> f64 {
-    let floor = boundary_quality(floor_bounce_hz(bass_pos, ear));
+pub(super) fn boundary_q_with(power_quality: f64, bass_pos: Point3, ear: Point3, lo_hz: f64, hi_hz: f64) -> f64 {
+    let fb = floor_bounce_hz(bass_pos, ear);
+    let floor = if fb < lo_hz * 0.85 || (hi_hz < BOUNDARY_HI_HZ - 1e-6 && fb > hi_hz * 1.15) {
+        1.0
+    } else {
+        boundary_quality(fb)
+    };
     (1.0 - FLOOR_WEIGHT) * power_quality + FLOOR_WEIGHT * floor
 }
 

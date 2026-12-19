@@ -481,12 +481,12 @@ mod tests {
         let left = apply_bay_wall(on, SlopeWall::Left).unwrap();
         assert!((left.width - 5.1).abs() < 1e-9 && (left.length - 6.0).abs() < 1e-9);
         assert_eq!(left.main_box(), [0.6, 0.0, 5.1, 6.0]);
-        let deeper = apply_bay_field(left, 2, "0.9").unwrap();
+        let deeper = apply_bay_field(left, 2, "90").unwrap();
         assert!((deeper.width - 5.4).abs() < 1e-9 && (deeper.bay.unwrap().depth - 0.9).abs() < 1e-9);
-        let narrow = apply_bay_field(deeper, 0, "1.0").unwrap();
+        let narrow = apply_bay_field(deeper, 0, "100").unwrap();
         let b = narrow.bay.unwrap();
         assert!((b.opening - 1.0).abs() < 1e-9 && b.front <= b.opening + 1e-9);
-        let shifted = apply_bay_field(narrow, 3, "-0.3").unwrap();
+        let shifted = apply_bay_field(narrow, 3, "-30").unwrap();
         assert!((shifted.bay.unwrap().offset + 0.3).abs() < 1e-9);
         let off = apply_bay_toggle(narrow, false, None).unwrap();
         assert!(off.bay.is_none() && (off.width - 4.5).abs() < 1e-9 && off.is_rectangular());
@@ -526,10 +526,10 @@ mod tests {
         let on = apply_bay_toggle(room, true, None).unwrap().normalized();
         assert!(near(resize_handles(on), [[4.5, 3.0], [2.25, 6.6], [4.5, 6.0]]));
         // Moved 1 m right (front pane 2.55 to 3.95): the handle follows the front pane.
-        let moved = apply_bay_field(on, 3, "1.0").unwrap().normalized();
+        let moved = apply_bay_field(on, 3, "100").unwrap().normalized();
         assert!(near(resize_handles(moved), [[4.5, 3.0], [3.25, 6.6], [4.5, 6.0]]));
         // A 1 m opening at x 3.25 to 4.25 leaves the middle of the back wall as wall.
-        let narrow = apply_bay_field(apply_bay_field(on, 0, "1.0").unwrap(), 3, "1.5").unwrap().normalized();
+        let narrow = apply_bay_field(apply_bay_field(on, 0, "100").unwrap(), 3, "150").unwrap().normalized();
         assert!(near(resize_handles(narrow), [[4.5, 3.0], [2.25, 6.0], [4.5, 6.0]]));
         // A right bay takes the middle of the right wall; a left bay moves the main room right.
         let right = apply_bay_wall(on, SlopeWall::Right).unwrap().normalized();
@@ -634,17 +634,17 @@ mod tests {
         };
         let on = apply_bay_wall(apply_bay_toggle(room, true, None).unwrap(), SlopeWall::Front).unwrap();
         assert_eq!(on.bay_stretch().map(|(s, _)| s), Some((2.5, 4.5)));
-        for text in ["2.0", "3.0", "4.0"] {
+        for text in ["200", "300", "400"] {
             assert_eq!(apply_bay_field(on, 0, text), None, "{text}");
         }
-        let widest = apply_bay_field(on, 0, "1.9").unwrap().bay.unwrap();
+        let widest = apply_bay_field(on, 0, "190").unwrap().bay.unwrap();
         assert!((widest.opening - 1.9).abs() < 1e-9);
         // A 1.0 m opening: its centre can be from 0.8 m to 1.7 m right of the wall's middle.
-        let narrow = apply_bay_field(on, 0, "1.0").unwrap();
-        for text in ["0.0", "-1.0", "0.75", "1.75", "2.0"] {
+        let narrow = apply_bay_field(on, 0, "100").unwrap();
+        for text in ["0", "-100", "75", "175", "200"] {
             assert_eq!(apply_bay_field(narrow, 3, text), None, "{text}");
         }
-        for (text, want) in [("0.8", 0.8), ("1.2", 1.2), ("1.7", 1.7)] {
+        for (text, want) in [("80", 0.8), ("120", 1.2), ("1.7m", 1.7)] {
             let b = apply_bay_field(narrow, 3, text).unwrap().bay.unwrap();
             assert!((b.offset - want).abs() < 1e-9 && (b.opening - 1.0).abs() < 1e-9, "{text}: {b:?}");
         }
@@ -662,21 +662,21 @@ mod tests {
         let u = apply_bay_field(
             apply_bay_wall(apply_bay_toggle(u, true, None).unwrap(), SlopeWall::Front).unwrap(),
             0,
-            "1.0",
+            "100",
         )
         .unwrap();
-        for (text, want) in [("-1.6", -1.6), ("1.6", 1.6), ("-2.05", -2.05), ("2.05", 2.05)] {
+        for (text, want) in [("-160", -1.6), ("160", 1.6), ("-205", -2.05), ("205", 2.05)] {
             let b = apply_bay_field(u, 3, text).unwrap().bay.unwrap();
             assert!((b.offset - want).abs() < 1e-6 && (b.opening - 1.0).abs() < 1e-9, "{text}: {b:?}");
         }
-        for text in ["0.0", "0.5", "-0.9", "2.2"] {
+        for text in ["0", "50", "-90", "220"] {
             assert_eq!(apply_bay_field(u, 3, text), None, "{text}");
         }
         // On a plain wall the limits are the whole wall, as before: the default 2.4 m opening's
         // centre can be up to 1.0 m either side of the middle.
         let plain = apply_bay_toggle(RoomDims::new(4.5, 6.0, 2.5), true, None).unwrap();
-        assert!(apply_bay_field(plain, 0, "4.3").is_some() && apply_bay_field(plain, 0, "4.4").is_none());
-        assert!(apply_bay_field(plain, 3, "-1.0").is_some() && apply_bay_field(plain, 3, "1.1").is_none());
+        assert!(apply_bay_field(plain, 0, "430").is_some() && apply_bay_field(plain, 0, "440").is_none());
+        assert!(apply_bay_field(plain, 3, "-100").is_some() && apply_bay_field(plain, 3, "110").is_none());
     }
 
     #[test]
@@ -690,7 +690,7 @@ mod tests {
         let before = lay.clone();
         // A 1 m deep front bay; everything moves back with the main room.
         let bayed = apply_bay_wall(
-            apply_bay_field(apply_bay_toggle(main, true, None).unwrap(), 2, "1.0").unwrap(),
+            apply_bay_field(apply_bay_toggle(main, true, None).unwrap(), 2, "100").unwrap(),
             SlopeWall::Front,
         )
         .unwrap();
@@ -702,7 +702,7 @@ mod tests {
         let card = |idx: usize| build_selection_card_with_locks(&lay, &a, Some(idx), false, &HashMap::new());
         // The seat, a speaker and the cabinet read as they did before the bay (to the field's
         // rounding: 1 cm).
-        let near = |text: String, want: f64| (text.parse::<f64>().unwrap() - want).abs() <= 0.0051;
+        let near = |text: String, want: f64| (text.parse::<f64>().unwrap() * 0.01 - want).abs() <= 0.0051;
         assert!(near(card(0).y, before.seat.y) && near(card(0).x, before.seat.x));
         assert!(near(card(1).y, before.speakers[0].pos.y) && near(card(1).x, before.speakers[0].pos.x));
         let k = object_item(&lay, 0);
@@ -720,7 +720,7 @@ mod tests {
         use sph_core::planner::{Layout, LayoutPreset, ObjectKind, RoomObject};
         // A 1 m front bay; a panel 2 m behind the main front wall, right in front of the opening.
         let room = apply_bay_wall(
-            apply_bay_field(apply_bay_toggle(RoomDims::new(4.5, 6.0, 2.5), true, None).unwrap(), 2, "1.0").unwrap(),
+            apply_bay_field(apply_bay_toggle(RoomDims::new(4.5, 6.0, 2.5), true, None).unwrap(), 2, "100").unwrap(),
             SlopeWall::Front,
         )
         .unwrap();
@@ -797,8 +797,8 @@ mod tests {
         };
         let mut lay = Layout::preset(main, LayoutPreset::Stereo);
         let plain = detail(&lay);
-        assert!(plain.contains("Back of the cabinet ≈ 0.53 m from the front wall"), "{plain}");
-        assert!(plain.contains("(front wall 0.80 m, left wall 1.12 m, floor"), "{plain}");
+        assert!(plain.contains("Back of the cabinet ≈ 53 cm from the front wall"), "{plain}");
+        assert!(plain.contains("(front wall 80 cm, left wall 113 cm, floor"), "{plain}");
         // The default bay in the front wall, the speakers 0.8 m from the main front wall beside
         // its opening: the cabinet's back is nearest that wall, and the woofer's first surface
         // towards the front is the bay's angled pane.
@@ -809,8 +809,8 @@ mod tests {
         let with_bay = detail(&lay);
         // With the bay cut into the front wall behind the toed-in rear-right corner, the closest
         // rear point still facing the solid front wall is the rear centre (0.57 m).
-        assert!(with_bay.contains("Back of the cabinet ≈ 0.57 m from the front wall"), "{with_bay}");
-        assert!(with_bay.contains("(bay window 0.89 m, left wall 1.12 m, floor"), "{with_bay}");
+        assert!(with_bay.contains("Back of the cabinet ≈ 57 cm from the front wall"), "{with_bay}");
+        assert!(with_bay.contains("(bay window 89 cm, left wall 113 cm, floor"), "{with_bay}");
         assert!(!with_bay.contains("inner wall"), "{with_bay}");
 
         // Only an L or U room's cutout walls count as inner walls.
@@ -849,8 +849,8 @@ mod tests {
         for room in [l_room, l_bay] {
             let Footprint::LShape { cut_length, .. } = room.footprint else { panic!("{room:?}") };
             let cl = units::field(cut_length);
-            assert_eq!(apply_shape_edit(room, 1, corner, "4.0", &cl), None, "{room:?}");
-            let cut = apply_shape_edit(room, 1, corner, "3.7", &cl).unwrap();
+            assert_eq!(apply_shape_edit(room, 1, corner, "400", &cl), None, "{room:?}");
+            let cut = apply_shape_edit(room, 1, corner, "370", &cl).unwrap();
             assert!(matches!(cut.footprint, Footprint::LShape { cut_width, .. } if (cut_width - 3.7).abs() < 1e-9));
         }
     }
@@ -866,7 +866,7 @@ mod tests {
         assert_eq!(b2.bays().len(), 2);
         assert!(room_summary(b2).contains("2 bays"), "{}", room_summary(b2));
         // Editing Left bay's depth leaves Back bay untouched.
-        let b2_edit = apply_bay_field_on(b2, SlopeWall::Left, 2, "0.90").unwrap();
+        let b2_edit = apply_bay_field_on(b2, SlopeWall::Left, 2, "90").unwrap();
         assert!((b2_edit.bay_on(SlopeWall::Left).unwrap().depth - 0.90).abs() < 1e-9);
         assert!((b2_edit.bay_on(SlopeWall::Back).unwrap().depth - 0.60).abs() < 1e-9);
         // bay_shapes assigns outward signs per wall (-1 for Left, +1 for Back).
@@ -883,7 +883,7 @@ mod tests {
         let n2 = apply_notch_wall_toggle(n1, SlopeWall::Right, true).unwrap();
         assert_eq!(n2.all_notches().iter().filter(|n| n.is_some()).count(), 2);
         assert!(room_summary(n2).contains("2-notch"), "{}", room_summary(n2));
-        let shifted = apply_notch_offset_edit(n2, SlopeWall::Front, "0.75").unwrap();
+        let shifted = apply_notch_offset_edit(n2, SlopeWall::Front, "75").unwrap();
         assert!((shifted.notch_on(SlopeWall::Front).unwrap().offset - 0.75).abs() < 1e-9);
         assert!((shifted.notch_on(SlopeWall::Right).unwrap().offset).abs() < 1e-9);
         // Live canvas drag adjusts only the selected wall's notch.
@@ -895,7 +895,7 @@ mod tests {
         use super::super::{apply_ceiling_edit, build_ceiling_contours, main_frame, wall_reach};
         let two_bays_two_notches = apply_bay_wall_toggle(dragged, SlopeWall::Back, true, None).unwrap();
         let (_, _, mw0, ml0) = main_frame(two_bays_two_notches);
-        let sloped = apply_ceiling_edit(two_bays_two_notches, 1, SlopeWall::Back.index() as i32, "3.4").unwrap();
+        let sloped = apply_ceiling_edit(two_bays_two_notches, 1, SlopeWall::Back.index() as i32, "340").unwrap();
         assert_eq!(sloped.bays().len(), 2);
         assert_eq!(sloped.cutout_rects().len(), 2);
         let (_, _, mw1, ml1) = main_frame(sloped);

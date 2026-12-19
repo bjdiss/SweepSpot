@@ -7,6 +7,28 @@ pub(super) fn connect_shape_and_selection(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
     connect_shape_and_cutout_callbacks(&p, ctrl);
     connect_selection_and_preset_callbacks(&p, ctrl);
     connect_io_and_arrange_callbacks(&p, ctrl);
+    connect_rating_limits_callbacks(&p, ui);
+}
+
+fn connect_rating_limits_callbacks(p: &Planner<'_>, ui: &AppWindow) {
+    let weak = ui.as_weak();
+    p.on_rating_min_accepted(move |text| {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<crate::MeasureUi>().invoke_rating_min_accepted(text);
+        }
+    });
+    let weak = ui.as_weak();
+    p.on_rating_max_accepted(move |text| {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<crate::MeasureUi>().invoke_rating_max_accepted(text);
+        }
+    });
+    let weak = ui.as_weak();
+    p.on_rating_limits_reset(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<crate::MeasureUi>().invoke_reset_rating_limits();
+        }
+    });
 }
 
 fn connect_shape_and_cutout_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
@@ -167,6 +189,7 @@ fn connect_selection_and_preset_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Con
                 next.seat_style = c.layout.seat_style;
                 next.eq = c.layout.eq;
                 next.bass_shelf_db = c.layout.bass_shelf_db;
+                next.rating_limits = c.layout.rating_limits;
                 next.rt60_s = c.layout.rt60_s;
                 c.layout = next;
                 c.axis_locks.clear();
@@ -418,8 +441,10 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                                 c.selection.clear();
                                 c.axis_locks.clear();
                                 c.sub_drag_start_layout = None;
-                                c.toe_drag_start_layout = None;
+                                c.orient_drag_start_layout = None;
+                                let rating_limits = c.layout.rating_limits;
                                 c.layout = imported;
+                                c.layout.rating_limits = rating_limits;
                                 c.sync_active_walls();
                                 true
                             });

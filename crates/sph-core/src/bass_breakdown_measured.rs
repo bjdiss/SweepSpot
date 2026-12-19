@@ -7,12 +7,13 @@ use super::{
 use crate::assess::{bass_members, extension_hz, AssessOptions, TakeInput, BASS_TOP_HZ};
 use crate::calibration::Calibration;
 use crate::channels::Role;
+use crate::freq_limits::intersect_sweep_bands;
 use crate::insights::bass_grid;
 use crate::preference::TargetCurve;
 use crate::response::Spectrum;
 use crate::score::{bass_low_edge_hz, bass_roughness, EqPlan};
 use crate::sub_config::{CrossoverFilterMode, SubTune};
-use crate::sum::{align_subs_calibrated, Alignment, MemberCfg, Prepared, Xover};
+use crate::sum::{align_subs_with_limits, Alignment, MemberCfg, Prepared, Xover};
 use rustfft::num_complex::Complex64;
 use std::collections::BTreeMap;
 
@@ -37,6 +38,7 @@ pub struct MeasuredBassContext {
     dgrid: Vec<f64>,
     bgrid: Vec<f64>,
     opts: AssessOptions,
+    sweep_band: Option<(f64, f64)>,
     default_alignment: Option<Alignment>,
     shared_sub_note: Option<String>,
 }
@@ -98,6 +100,7 @@ impl MeasuredBassContext {
                 .to_string()
         });
 
+        let sweep_band = takes.iter().fold(None, |acc, t| intersect_sweep_bands(acc, t.measurement.sweep_band_hz));
         Some(Self {
             source_label: source_label.into(),
             channels: members,
@@ -109,6 +112,7 @@ impl MeasuredBassContext {
             dgrid,
             bgrid,
             opts: opts.clone(),
+            sweep_band,
             default_alignment: precomputed_alignment,
             shared_sub_note,
         })
@@ -177,8 +181,17 @@ impl MeasuredBassContext {
             let align_fc = fc.or(self.opts.align_crossover_hz).unwrap_or(80.0);
             let pts: Vec<&Prepared> = self.takes.iter().map(|t| &t.prepared).collect();
             let cals: Vec<Option<&Calibration>> = self.takes.iter().map(|t| t.calibration.as_ref()).collect();
-            return align_subs_calibrated(&pts, &cals, &base_xover, &self.is_sub, align_fc, &self.opts.target)
-                .map_or(base_xover, |a| a.cfg);
+            return align_subs_with_limits(
+                &pts,
+                &cals,
+                &base_xover,
+                &self.is_sub,
+                align_fc,
+                &self.opts.target,
+                self.opts.freq_limits,
+                self.sweep_band,
+            )
+            .map_or(base_xover, |a| a.cfg);
         }
 
         let mut cfg = base_xover;
@@ -282,152 +295,36 @@ impl MeasuredBassContext {
             })
             .collect();
 
-        let f_lo_bin = 14.0;
-        let f_hi_bin = 620.0;
-
-        let smooth_power_on =
-            |power: &[f64], lo: usize, df: f64, grid: &[f64], frac: f64, cal: Option<&Calibration>| -> Vec<f64> {
-                let mut full = vec![0.0; lo + power.len()];
-                full[lo..].copy_from_slice(power);
-                Spectrum::from_power(full, df).smoothed_db(grid, frac, cal)
-            };
-
-        let mut base_d_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
-        let mut base_b_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
-        let mut act_d_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
-        let mut act_b_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
-        let mut pwr_d_by_pt: BTreeMap<usize, Vec<Vec<f64>>> = BTreeMap::new();
-        let mut comp_d_by_pt: Vec<BTreeMap<usize, Vec<Vec<f64>>>> = vec![BTreeMap::new(); n_comp];
-        let mut cmp_sum_d_by_pt: Vec<BTreeMap<usize, Vec<Vec<f64>>>> = vec![BTreeMap::new(); n_comp];
-        let mut cmp_sum_b_by_pt: Vec<BTreeMap<usize, Vec<Vec<f64>>>> = vec![BTreeMap::new(); n_comp];
-
+        let mut acc = TakeAccum::new(n_comp, self.dgrid.len());
         let seat_take_idx = self.takes.iter().position(|t| t.point == 0).unwrap_or(0);
-        let mut phase_vs_rest: Vec<Vec<f64>> = vec![vec![f64::NAN; self.dgrid.len()]; n_comp];
-
         for (ti, t) in self.takes.iter().enumerate() {
-            let p = &t.prepared;
-            let df = p.df();
-            let (lo, hi) = p.bin_range(f_lo_bin, f_hi_bin);
-            let nbins = hi - lo + 1;
-            let cal = t.calibration.as_ref();
-
-            let base_specs = p.component_spectra(&base_cfg, lo, hi);
-            let eff_specs = if has_overrides { p.component_spectra(&eff_cfg, lo, hi) } else { base_specs.clone() };
-
-            let mut base_sum = vec![Complex64::new(0.0, 0.0); nbins];
-            for s in &base_specs {
-                for b in 0..nbins {
-                    base_sum[b] += s[b];
-                }
-            }
-            let base_pow: Vec<f64> = base_sum.iter().map(|v| v.norm_sqr()).collect();
-            base_d_by_pt.entry(t.point).or_default().push(smooth_power_on(
-                &base_pow,
-                lo,
-                df,
-                &self.dgrid,
-                self.opts.display_smoothing,
-                cal,
-            ));
-            base_b_by_pt.entry(t.point).or_default().push(smooth_power_on(&base_pow, lo, df, &self.bgrid, 6.0, cal));
-
-            let mut act_sum = vec![Complex64::new(0.0, 0.0); nbins];
-            let mut inc_pow = vec![0.0; nbins];
-            for (k, s) in eff_specs.iter().enumerate() {
-                if ovs[k].enabled {
-                    for b in 0..nbins {
-                        act_sum[b] += s[b];
-                        inc_pow[b] += s[b].norm_sqr();
-                    }
-                }
-            }
-            if active_count > 0 {
-                let act_pow: Vec<f64> = act_sum.iter().map(|v| v.norm_sqr()).collect();
-                act_d_by_pt.entry(t.point).or_default().push(smooth_power_on(
-                    &act_pow,
-                    lo,
-                    df,
-                    &self.dgrid,
-                    self.opts.display_smoothing,
-                    cal,
-                ));
-                act_b_by_pt.entry(t.point).or_default().push(smooth_power_on(&act_pow, lo, df, &self.bgrid, 6.0, cal));
-                pwr_d_by_pt.entry(t.point).or_default().push(smooth_power_on(
-                    &inc_pow,
-                    lo,
-                    df,
-                    &self.dgrid,
-                    self.opts.display_smoothing,
-                    cal,
-                ));
-            }
-
-            for k in 0..n_comp {
-                let c_pow: Vec<f64> = eff_specs[k].iter().map(|v| v.norm_sqr()).collect();
-                comp_d_by_pt[k].entry(t.point).or_default().push(smooth_power_on(
-                    &c_pow,
-                    lo,
-                    df,
-                    &self.dgrid,
-                    self.opts.display_smoothing,
-                    cal,
-                ));
-
-                let has_cmp = (ovs[k].enabled && active_count >= 2) || (!ovs[k].enabled && active_count >= 1);
-                if has_cmp {
-                    let mut cmp_spec = vec![Complex64::new(0.0, 0.0); nbins];
-                    if ovs[k].enabled {
-                        for b in 0..nbins {
-                            cmp_spec[b] = act_sum[b] - eff_specs[k][b];
-                        }
-                    } else {
-                        for b in 0..nbins {
-                            cmp_spec[b] = act_sum[b] + eff_specs[k][b];
-                        }
-                    }
-                    let cmp_pow: Vec<f64> = cmp_spec.iter().map(|v| v.norm_sqr()).collect();
-                    cmp_sum_d_by_pt[k].entry(t.point).or_default().push(smooth_power_on(
-                        &cmp_pow,
-                        lo,
-                        df,
-                        &self.dgrid,
-                        self.opts.display_smoothing,
-                        cal,
-                    ));
-                    cmp_sum_b_by_pt[k].entry(t.point).or_default().push(smooth_power_on(
-                        &cmp_pow,
-                        lo,
-                        df,
-                        &self.bgrid,
-                        6.0,
-                        cal,
-                    ));
-
-                    if ti == seat_take_idx {
-                        let rest_spec: &[Complex64] = if ovs[k].enabled { &cmp_spec } else { &act_sum };
-                        phase_vs_rest[k] = smoothed_phase_diff_deg(
-                            &eff_specs[k],
-                            rest_spec,
-                            lo,
-                            df,
-                            &self.dgrid,
-                            self.opts.display_smoothing.min(12.0),
-                        );
-                    }
-                }
-            }
+            self.accumulate_take(
+                t,
+                ti == seat_take_idx,
+                &base_cfg,
+                &eff_cfg,
+                &ovs,
+                active_count,
+                has_overrides,
+                &mut acc,
+            );
         }
 
-        let (baseline_sum_db, _) = avg_by_pt(&base_d_by_pt);
-        let (baseline_bass, _) = avg_by_pt(&base_b_by_pt);
+        let (baseline_sum_db, _) = avg_by_pt(&acc.base_d);
+        let (baseline_bass, _) = avg_by_pt(&acc.base_b);
         let extension = extension_hz(&self.bgrid, &baseline_bass);
-        let band = (bass_low_edge_hz(extension), BASS_TOP_HZ);
+        let auto_lo = bass_low_edge_hz(extension);
+        let band = self
+            .opts
+            .freq_limits
+            .resolve_bass_band(auto_lo, BASS_TOP_HZ, self.sweep_band)
+            .unwrap_or((auto_lo, BASS_TOP_HZ));
         let baseline_roughness_db = roughness_in_band(&self.bgrid, &baseline_bass, band, self.opts.eq_plan);
 
         let (coherent_sum_db, spread_db, power_sum_db, interference_db, roughness_db) = if active_count > 0 {
-            let (area_d, pts_d) = avg_by_pt(&act_d_by_pt);
-            let (area_b, _) = avg_by_pt(&act_b_by_pt);
-            let (pwr_d, _) = avg_by_pt(&pwr_d_by_pt);
+            let (area_d, pts_d) = avg_by_pt(&acc.act_d);
+            let (area_b, _) = avg_by_pt(&acc.act_b);
+            let (pwr_d, _) = avg_by_pt(&acc.pwr_d);
             let interf: Vec<f64> = area_d.iter().zip(&pwr_d).map(|(c, p)| c - p).collect();
             let spread = (pts_d.len() >= 2).then(|| {
                 let lo =
@@ -455,10 +352,10 @@ impl MeasuredBassContext {
             band,
             &coherent_sum_db,
             roughness_db,
-            &comp_d_by_pt,
-            &cmp_sum_d_by_pt,
-            &cmp_sum_b_by_pt,
-            &phase_vs_rest,
+            &acc.comp_d,
+            &acc.cmp_sum_d,
+            &acc.cmp_sum_b,
+            &acc.phase_vs_rest,
         );
 
         BassBreakdown {
@@ -482,6 +379,163 @@ impl MeasuredBassContext {
             note: self.shared_sub_note.clone(),
         }
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate_take(
+        &self,
+        t: &PreparedTake,
+        is_seat: bool,
+        base_cfg: &[MemberCfg],
+        eff_cfg: &[MemberCfg],
+        ovs: &[ComponentOverride],
+        active_count: usize,
+        has_overrides: bool,
+        acc: &mut TakeAccum,
+    ) {
+        let p = &t.prepared;
+        let df = p.df();
+        let (lo, hi) = p.bin_range(14.0, 620.0);
+        let nbins = hi - lo + 1;
+        let cal = t.calibration.as_ref();
+        let base_specs = p.component_spectra(base_cfg, lo, hi);
+        let eff_specs = if has_overrides { p.component_spectra(eff_cfg, lo, hi) } else { base_specs.clone() };
+
+        let mut base_sum = vec![Complex64::new(0.0, 0.0); nbins];
+        for s in &base_specs {
+            for b in 0..nbins {
+                base_sum[b] += s[b];
+            }
+        }
+        let base_pow: Vec<f64> = base_sum.iter().map(|v| v.norm_sqr()).collect();
+        acc.base_d.entry(t.point).or_default().push(smooth_power_on(
+            &base_pow,
+            lo,
+            df,
+            &self.dgrid,
+            self.opts.display_smoothing,
+            cal,
+        ));
+        acc.base_b.entry(t.point).or_default().push(smooth_power_on(&base_pow, lo, df, &self.bgrid, 6.0, cal));
+
+        let mut act_sum = vec![Complex64::new(0.0, 0.0); nbins];
+        let mut inc_pow = vec![0.0; nbins];
+        for (k, s) in eff_specs.iter().enumerate() {
+            if ovs[k].enabled {
+                for b in 0..nbins {
+                    act_sum[b] += s[b];
+                    inc_pow[b] += s[b].norm_sqr();
+                }
+            }
+        }
+        if active_count > 0 {
+            let act_pow: Vec<f64> = act_sum.iter().map(|v| v.norm_sqr()).collect();
+            acc.act_d.entry(t.point).or_default().push(smooth_power_on(
+                &act_pow,
+                lo,
+                df,
+                &self.dgrid,
+                self.opts.display_smoothing,
+                cal,
+            ));
+            acc.act_b.entry(t.point).or_default().push(smooth_power_on(&act_pow, lo, df, &self.bgrid, 6.0, cal));
+            acc.pwr_d.entry(t.point).or_default().push(smooth_power_on(
+                &inc_pow,
+                lo,
+                df,
+                &self.dgrid,
+                self.opts.display_smoothing,
+                cal,
+            ));
+        }
+
+        for k in 0..self.channels.len() {
+            let c_pow: Vec<f64> = eff_specs[k].iter().map(|v| v.norm_sqr()).collect();
+            acc.comp_d[k].entry(t.point).or_default().push(smooth_power_on(
+                &c_pow,
+                lo,
+                df,
+                &self.dgrid,
+                self.opts.display_smoothing,
+                cal,
+            ));
+
+            let has_cmp = (ovs[k].enabled && active_count >= 2) || (!ovs[k].enabled && active_count >= 1);
+            if has_cmp {
+                let mut cmp_spec = vec![Complex64::new(0.0, 0.0); nbins];
+                if ovs[k].enabled {
+                    for b in 0..nbins {
+                        cmp_spec[b] = act_sum[b] - eff_specs[k][b];
+                    }
+                } else {
+                    for b in 0..nbins {
+                        cmp_spec[b] = act_sum[b] + eff_specs[k][b];
+                    }
+                }
+                let cmp_pow: Vec<f64> = cmp_spec.iter().map(|v| v.norm_sqr()).collect();
+                acc.cmp_sum_d[k].entry(t.point).or_default().push(smooth_power_on(
+                    &cmp_pow,
+                    lo,
+                    df,
+                    &self.dgrid,
+                    self.opts.display_smoothing,
+                    cal,
+                ));
+                acc.cmp_sum_b[k].entry(t.point).or_default().push(smooth_power_on(
+                    &cmp_pow,
+                    lo,
+                    df,
+                    &self.bgrid,
+                    6.0,
+                    cal,
+                ));
+                if is_seat {
+                    let rest_spec: &[Complex64] = if ovs[k].enabled { &cmp_spec } else { &act_sum };
+                    acc.phase_vs_rest[k] = smoothed_phase_diff_deg(
+                        &eff_specs[k],
+                        rest_spec,
+                        lo,
+                        df,
+                        &self.dgrid,
+                        self.opts.display_smoothing.min(12.0),
+                    );
+                }
+            }
+        }
+    }
+}
+
+struct TakeAccum {
+    base_d: BTreeMap<usize, Vec<Vec<f64>>>,
+    base_b: BTreeMap<usize, Vec<Vec<f64>>>,
+    act_d: BTreeMap<usize, Vec<Vec<f64>>>,
+    act_b: BTreeMap<usize, Vec<Vec<f64>>>,
+    pwr_d: BTreeMap<usize, Vec<Vec<f64>>>,
+    comp_d: Vec<BTreeMap<usize, Vec<Vec<f64>>>>,
+    cmp_sum_d: Vec<BTreeMap<usize, Vec<Vec<f64>>>>,
+    cmp_sum_b: Vec<BTreeMap<usize, Vec<Vec<f64>>>>,
+    phase_vs_rest: Vec<Vec<f64>>,
+}
+
+impl TakeAccum {
+    fn new(n_comp: usize, dgrid_len: usize) -> Self {
+        Self {
+            base_d: BTreeMap::new(),
+            base_b: BTreeMap::new(),
+            act_d: BTreeMap::new(),
+            act_b: BTreeMap::new(),
+            pwr_d: BTreeMap::new(),
+            comp_d: vec![BTreeMap::new(); n_comp],
+            cmp_sum_d: vec![BTreeMap::new(); n_comp],
+            cmp_sum_b: vec![BTreeMap::new(); n_comp],
+            phase_vs_rest: vec![vec![f64::NAN; dgrid_len]; n_comp],
+        }
+    }
+}
+
+fn smooth_power_on(power: &[f64], lo: usize, df: f64, grid: &[f64], frac: f64, cal: Option<&Calibration>) -> Vec<f64> {
+    let mut full = vec![0.0; lo + power.len()];
+    full[lo..].copy_from_slice(power);
+    Spectrum::from_power(full, df).smoothed_db(grid, frac, cal)
 }
 
 fn avg_by_pt(map: &BTreeMap<usize, Vec<Vec<f64>>>) -> (Vec<f64>, Vec<Vec<f64>>) {

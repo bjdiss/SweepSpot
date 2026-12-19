@@ -386,16 +386,54 @@ fn wooden_door_slab(m: &mut Mesh, slab: Block, color: Option<Vec3>, handle_near_
     m.outline(slab.corners(1.0), trim, false);
 }
 
-/// Render a [`ObjectKind::Door`] in 3D/Side view: subtle swing mat on the floor, plus a detailed
-/// closed wooden door or a standing 90° open wooden leaf (the through-wall opening itself is cut
-/// directly in `interior::shell`).
-pub(super) fn door(m: &mut Mesh, o: &RoomObject, b: Block, color: Option<Vec3>) -> Block {
-    let mat = Block { height: 0.014, ..b };
-    let mat_color = color.unwrap_or(rgb(if o.open { 0xdba352 } else { 0xc79962 }));
-    m.block_mat(mat, mat_color, MAT_WOOD);
-    m.outline(mat.corners(1.0), rgb(if o.open { 0xd97706 } else { 0x8f5b28 }), true);
+/// Draw a discrete quarter-arc on the floor showing the door's opening swing profile (no solid floor square).
+fn door_swing_arc(m: &mut Mesh, center: Vec3, r_a: Vec3, r_b: Vec3, color: Vec3, dashed: bool) {
+    const STEPS: usize = 16;
+    let pt = |i: usize| {
+        let t = std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32;
+        center + r_a * t.cos() + r_b * t.sin()
+    };
+    for i in 0..STEPS {
+        if dashed && i % 2 == 1 {
+            continue;
+        }
+        m.stroke(pt(i), pt(i + 1), if dashed { 1.3 } else { 1.6 }, color, false);
+    }
+}
 
+/// Render a [`ObjectKind::Door`] in 3D/Side view: discrete floor-level opening-angle arc(s) without
+/// any solid floor square, plus a detailed closed wooden door or a standing 90° open wooden leaf
+/// (the through-wall opening itself is cut directly in `interior::shell`).
+pub(super) fn door(m: &mut Mesh, o: &RoomObject, b: Block, color: Option<Vec3>) -> Block {
     let (hinge_right, hinge_back) = door_hinge(m.room, o);
+    let arc_col = color.unwrap_or(rgb(if o.open { 0xd97706 } else { 0x8f6b48 }));
+    let z_arc = 0.012;
+    let (x0, y0) = (b.base.x, b.base.y);
+    let (w, d) = (b.width.x, b.depth.y);
+    let on_side = sph_core::openings::leaf_on_side_wall(m.room, o);
+
+    if o.double_door {
+        if on_side {
+            let hx = if hinge_right { x0 + w } else { x0 };
+            let nx = if hinge_right { -1.0 } else { 1.0 };
+            let half = 0.5 * d;
+            door_swing_arc(m, vec3(hx, y0, z_arc), vec3(0., half, 0.), vec3(nx * half, 0., 0.), arc_col, !o.open);
+            door_swing_arc(m, vec3(hx, y0 + d, z_arc), vec3(0., -half, 0.), vec3(nx * half, 0., 0.), arc_col, !o.open);
+        } else {
+            let hy = if hinge_back { y0 + d } else { y0 };
+            let ny = if hinge_back { -1.0 } else { 1.0 };
+            let half = 0.5 * w;
+            door_swing_arc(m, vec3(x0, hy, z_arc), vec3(half, 0., 0.), vec3(0., ny * half, 0.), arc_col, !o.open);
+            door_swing_arc(m, vec3(x0 + w, hy, z_arc), vec3(-half, 0., 0.), vec3(0., ny * half, 0.), arc_col, !o.open);
+        }
+    } else {
+        let hx = if hinge_right { x0 + w } else { x0 };
+        let hy = if hinge_back { y0 + d } else { y0 };
+        let rx = if hinge_right { -w } else { w };
+        let ry = if hinge_back { -d } else { d };
+        door_swing_arc(m, vec3(hx, hy, z_arc), vec3(rx, 0., 0.), vec3(0., ry, 0.), arc_col, !o.open);
+    }
+
     let single_handle_near_hi = |slab: Block| {
         if slab.width.length() >= slab.depth.length() {
             !hinge_right
@@ -403,6 +441,8 @@ pub(super) fn door(m: &mut Mesh, o: &RoomObject, b: Block, color: Option<Vec3>) 
             !hinge_back
         }
     };
+
+    let mut select_block = Block { up: Vec3::Z * 0.014, ..b };
 
     if let Some((lo, hi)) = doorway_box(m.room, o) {
         if o.open {
@@ -419,6 +459,12 @@ pub(super) fn door(m: &mut Mesh, o: &RoomObject, b: Block, color: Option<Vec3>) 
                     leaf.depth.y = 0.04;
                 }
                 wooden_door_slab(m, leaf, color, single_handle_near_hi(leaf));
+                select_block = leaf;
+            } else {
+                // Open double door: draw a subtle floor threshold strip across the opening for picking & clarity.
+                let thresh = box_block(lo, [hi[0], hi[1], 0.018]);
+                m.block_mat(thresh, arc_col, MAT_WOOD);
+                select_block = box_block(lo, hi);
             }
         } else {
             let mut panel = box_block(lo, hi);
@@ -455,9 +501,10 @@ pub(super) fn door(m: &mut Mesh, o: &RoomObject, b: Block, color: Option<Vec3>) 
             } else {
                 wooden_door_slab(m, panel, color, single_handle_near_hi(panel));
             }
+            select_block = panel;
         }
     }
-    mat
+    select_block
 }
 
 /// Render a [`ObjectKind::Window`] in 3D/Side view: framed architectural glass from sill to top,

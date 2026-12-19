@@ -32,6 +32,9 @@ fn place() -> Option<&'static Place> {
     static PLACE: OnceLock<Option<Place>> = OnceLock::new();
     PLACE
         .get_or_init(|| {
+            if let Some(dir) = std::env::var_os("SWEEPSPOT_DATA_DIR").filter(|v| !v.is_empty()) {
+                return Some(Place { folder: PathBuf::from(dir), portable: true });
+            }
             let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
             let per_user = directories::ProjectDirs::from("", "", "SweepSpot").map(|d| d.data_dir().to_path_buf());
             resolve(exe_dir.as_deref(), per_user, &old_folders(exe_dir.as_deref()))

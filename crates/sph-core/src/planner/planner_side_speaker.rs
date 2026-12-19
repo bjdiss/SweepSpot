@@ -35,11 +35,12 @@ struct SideSpeakerCtx<'a> {
     both_groups: bool,
     n_mains: usize,
     has_sub: bool,
-    b_lo: f64,
+    b_band: Option<(f64, f64)>,
     fixed_bq_sum: f64,
     total_non_sub: usize,
     lr_idx: Option<(usize, usize)>,
     obstacles: &'a [DirectObstacle],
+    refl: &'a ReflectionCache,
     target_db: &'a [f64; OUT_POINTS],
 }
 
@@ -101,6 +102,7 @@ fn precompute_class(
     g_sub: &[Complex64; FINE_POINTS],
     g_sp: &[Complex64; FINE_POINTS],
     g_mir: &[Complex64; FINE_POINTS],
+    tunes: &[SubTune],
 ) -> ClassPrecomp {
     let n_modes = ctx.n_modes;
     let cls_axis = DIRS8[cls as usize];
@@ -125,6 +127,7 @@ fn precompute_class(
         ctx.grid,
         g_main,
         g_sub,
+        tunes,
     );
 
     let (b_sp_re, b_sp_im) = build_transfer_matrix(ctx.kernel, &rcv_shapes, n_modes, g_sp);
@@ -145,10 +148,10 @@ fn eval_side_speaker_cell(
         return 0.0;
     }
     let p_new = Point3::new(ctx.x_slice, y, z);
-    let probe = PlannedSpeaker { pos: p_new, ..ctx.sp };
+    let probe = ctx.sp.at_pos(p_new);
     let sp_bz = probe.bass_z();
     let p_mir = ctx.mir_sp.map(|_| reflect(ctx.mseat, ctx.maxis, p_new));
-    let mir_bz = ctx.mir_sp.zip(p_mir).map(|(m, pm)| PlannedSpeaker { pos: pm, ..m }.bass_z());
+    let mir_bz = ctx.mir_sp.zip(p_mir).map(|(m, pm)| m.at_pos(pm).bass_z());
 
     let (p_sp_bass, sp_load) = if ctx.sp.role.is_sub() {
         let pos = speaker_bass_pos_in(ctx.room, ctx.room_walls, pre.cls_axis, &probe);
@@ -273,14 +276,14 @@ fn eval_side_speaker_cell(
     let image_01 =
         ctx.lr_idx.map(|(li, ri)| image_from_lr(ctx.room, ctx.seat, pos_of(li), pos_of(ri), ctx.obstacles).0);
     let los_01 = direct_los_factor(ctx.room, ctx.seat, &ctx.layout.speakers, pos_of, ctx.obstacles);
-    let boundary_01 = if ctx.total_non_sub > 0 {
+    let boundary_01 = if let (Some((b_lo, b_hi)), true) = (ctx.b_band, ctx.total_non_sub > 0) {
         let mut bsum = ctx.fixed_bq_sum;
         if !ctx.sp.role.is_sub() {
-            bsum += speaker_boundary_q(ctx.room, p_new, sp_bz, ctx.seat, ctx.b_lo);
+            bsum += speaker_boundary_q(ctx.room, p_new, sp_bz, ctx.seat, b_lo, b_hi);
         }
         if let (Some(m), Some(pm), Some(mbz)) = (ctx.mir_sp, p_mir, mir_bz) {
             if !m.role.is_sub() {
-                bsum += speaker_boundary_q(ctx.room, pm, mbz, ctx.seat, ctx.b_lo);
+                bsum += speaker_boundary_q(ctx.room, pm, mbz, ctx.seat, b_lo, b_hi);
             }
         }
         Some(bsum / ctx.total_non_sub as f64)
@@ -291,7 +294,8 @@ fn eval_side_speaker_cell(
         let out = (-ctx.room.signed_wall_distance_xy(pm.x, pm.y)).max(0.0);
         ramp(out, 0.0, 0.5)
     });
-    combine_overall(bass_01, consistency_01, image_01, boundary_01, los_01) / 100.0 * fits
+    let reflections_01 = ctx.refl.eval(ctx.layout, ctx.obstacles, ctx.seat, pos_of);
+    combine_overall(bass_01, consistency_01, image_01, boundary_01, reflections_01, los_01) / 100.0 * fits
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -312,7 +316,7 @@ pub(super) fn side_heatmap_speaker(
         return Some(Heatmap { kind, nx, ny, values: vec![f64::NAN; nx * ny], phase: None, best: None, current: None });
     };
 
-    let grid = BassGrid::new();
+    let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
     if cancel.load(Ordering::Relaxed) {
         return None;
@@ -328,27 +332,27 @@ pub(super) fn side_heatmap_speaker(
     let sp_bass = b_roles[index];
     let mir_bass = partner.map_or(BassRole::None, |p| b_roles[p]);
 
+    let (eff_xo, tunes) = resolved_sub_state_with_kernel(room, layout, &kernel, &grid);
     let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let g_zero = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) =
-            planner_sub::source_factors_for_mode(f, n_mains, n_subs, layout.crossover_hz, layout.crossover_mode, 0.0);
+        let (gm, gs) = planner_sub::source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, 0.0);
         g_main[fi] = gm;
         g_sub[fi] = gs;
     }
-    let sp_filter = |r: BassRole, speaker: &PlannedSpeaker| -> [Complex64; FINE_POINTS] {
+    let sp_filter = |r: BassRole, idx: usize| -> [Complex64; FINE_POINTS] {
         match r {
             BassRole::Main => g_main,
             BassRole::Sub => {
-                let tune = active_map_sub_tune(layout, speaker);
+                let tune = tunes[idx];
                 std::array::from_fn(|fi| g_sub[fi] * tune.factor(grid.fine[fi]))
             }
             BassRole::None => g_zero,
         }
     };
-    let g_sp = sp_filter(sp_bass, &sp);
-    let g_mir = mir_sp.map_or(g_zero, |m| sp_filter(mir_bass, &m));
+    let g_sp = sp_filter(sp_bass, index);
+    let g_mir = partner.map_or(g_zero, |p| sp_filter(mir_bass, p));
 
     let mut col_class = vec![u8::MAX; nx];
     for (i, &y) in ys.iter().enumerate() {
@@ -369,18 +373,21 @@ pub(super) fn side_heatmap_speaker(
         col_class[i] = snap8_index(face) as u8;
     }
 
-    let b_lo = effective_boundary_lo_hz(layout, layout.crossover_hz);
+    let b_band = effective_boundary_band(layout, eff_xo);
     let mut fixed_bq_sum = 0.0;
     let mut total_non_sub = 0usize;
-    for (idx, s) in layout.speakers.iter().enumerate() {
-        if !s.role.is_sub() {
-            total_non_sub += 1;
-            if idx != index && Some(idx) != partner {
-                fixed_bq_sum += speaker_boundary_q(room, s.pos, s.bass_z(), seat, b_lo);
+    if let Some((b_lo, b_hi)) = b_band {
+        for (idx, s) in layout.speakers.iter().enumerate() {
+            if !s.role.is_sub() {
+                total_non_sub += 1;
+                if idx != index && Some(idx) != partner {
+                    fixed_bq_sum += speaker_boundary_q(room, s.pos, s.bass_z(), seat, b_lo, b_hi);
+                }
             }
         }
     }
     let obstacles = direct_obstacles(room, &layout.objects);
+    let refl = ReflectionCache::new(room, layout);
     let target_db = grid.target_curve(layout.bass_shelf_db);
     let room_walls = if room.is_rectangular() { Vec::new() } else { room.wall_segments() };
     let ctx = SideSpeakerCtx {
@@ -405,11 +412,12 @@ pub(super) fn side_heatmap_speaker(
         both_groups: n_mains > 0 && n_subs > 0,
         n_mains,
         has_sub: n_subs > 0,
-        b_lo,
+        b_band,
         fixed_bq_sum,
         total_non_sub,
         lr_idx: find_lr(&layout.speakers),
         obstacles: &obstacles,
+        refl: &refl,
         target_db: &target_db,
     };
 
@@ -424,7 +432,7 @@ pub(super) fn side_heatmap_speaker(
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let pre = precompute_class(&ctx, cls, &b_roles, &g_main, &g_sub, &g_sp, &g_mir);
+        let pre = precompute_class(&ctx, cls, &b_roles, &g_main, &g_sub, &g_sp, &g_mir, &tunes);
         let seat_w = crate::seat_weights::normalize(layout.seat_weights, pre.n_pts);
         let col_class_ref = &col_class;
         let ctx_ref = &ctx;

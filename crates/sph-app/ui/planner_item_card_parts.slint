@@ -1,7 +1,6 @@
 // Reusable property field/chip widgets and speaker/subwoofer orientation controls.
 
-import { Slider } from "std-widgets.slint";
-import { Theme, Icons, TipArea, InfoTip } from "widgets.slint";
+import { Theme, Icons, Tip, TipArea, InfoTip, ProSlider } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
 
 export component PropField inherits VerticalLayout {
@@ -14,7 +13,58 @@ export component PropField inherits VerticalLayout {
     out property <string> text <=> edit.text;
     out property <bool> editing <=> edit.has-focus;
     private property <bool> dirty;
+    private property <bool> invalid-flash;
+    private property <bool> scrubbing;
+    private property <length> scrub-origin-x;
+    private property <string> scrub-origin-val;
+    private property <int> scrub-last-steps;
+    in property <bool> has-tab-next: false;
+    in property <bool> has-tab-prev: false;
+    in property <int> focus-request: 0;
     callback commit();
+    callback tab-next();
+    callback tab-prev();
+
+    public function focus-field() {
+        edit.focus();
+        edit.select-all();
+    }
+
+    changed focus-request => {
+        if (self.focus-request > 0) {
+            self.focus-field();
+        }
+    }
+
+    function step-by(delta: int, coarse: bool) {
+        let next = Planner.step-field(edit.text, root.unit, delta, coarse);
+        if (next != "") {
+            root.dirty = false;
+            edit.text = next;
+            root.commit();
+            edit.text = root.value;
+        }
+    }
+
+    function submit-text() {
+        let submitted = edit.text;
+        let prev = root.value;
+        root.dirty = false;
+        root.commit();
+        if (submitted != "" && submitted != prev && root.value == prev
+            && Planner.step-field(submitted, root.unit, 1, false) == "") {
+            root.invalid-flash = true;
+        }
+        edit.text = root.value;
+    }
+
+    err-timer := Timer {
+        interval: 650ms;
+        running: root.invalid-flash;
+        triggered => {
+            root.invalid-flash = false;
+        }
+    }
 
     spacing: 2px;
     horizontal-stretch: 1;
@@ -27,70 +77,138 @@ export component PropField inherits VerticalLayout {
     }
     init => { edit.text = root.value; }
 
-    if root.show-label: Text {
-        text: root.label;
-        font-size: 9px;
-        font-weight: 700;
-        letter-spacing: 0.3px;
-        color: edit.has-focus ? Theme.accent : Theme.faint;
-        overflow: elide;
+    if root.show-label: Rectangle {
+        height: lbl.preferred-height;
+        lbl := Text {
+            width: parent.width;
+            text: root.label;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            color: (edit.has-focus || root.scrubbing || scrub-ta.has-hover) ? Theme.accent : Theme.faint;
+            overflow: elide;
+            animate color { duration: 110ms; }
+        }
+        scrub-ta := TipArea {
+            tip: (root.tip != "" ? root.tip + "\n" : "") + "Drag label left/right to scrub (Shift = 10×).";
+            mouse-cursor: ew-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    Tip.dismiss();
+                    root.scrubbing = true;
+                    root.scrub-origin-x = self.mouse-x;
+                    root.scrub-origin-val = root.value;
+                    root.scrub-last-steps = 0;
+                } else if (ev.kind == PointerEventKind.move && root.scrubbing) {
+                    let steps = Math.round((self.mouse-x - root.scrub-origin-x) / 10px);
+                    if (steps != root.scrub-last-steps) {
+                        root.scrub-last-steps = steps;
+                        let next = Planner.step-field(root.scrub-origin-val, root.unit, steps, ev.modifiers.shift);
+                        if (next != "") {
+                            edit.text = next;
+                            root.commit();
+                            edit.text = root.value;
+                        }
+                    }
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    root.scrubbing = false;
+                }
+            }
+        }
     }
 
     Rectangle {
-        height: 24px;
+        height: 25px;
         border-radius: 6px;
         background: edit.has-focus ? Theme.card : Theme.sunken;
-        border-width: 1px;
-        border-color: edit.has-focus ? Theme.accent : Theme.line-strong;
+        border-width: root.invalid-flash ? 1.5px : 1px;
+        border-color: root.invalid-flash
+            ? Theme.red
+            : (edit.has-focus || root.scrubbing) ? Theme.accent : Theme.line-strong;
         opacity: root.dimmed ? 0.65 : 1.0;
+        animate background, border-color { duration: 110ms; }
 
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 5px;
-            spacing: 2px;
-
-            FocusScope {
-                horizontal-stretch: 1;
-                min-width: 20px;
-                key-pressed(event) => {
-                    if (event.text == Key.Escape && edit.has-focus) {
-                        root.dirty = false;
-                        edit.text = root.value;
-                        edit.clear-focus();
-                        return accept;
-                    }
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: MouseCursor.text;
+            scroll-event(ev) => {
+                if (!edit.has-focus || ev.delta-y == 0px) {
                     return reject;
                 }
-
-                edit := TextInput {
-                    width: parent.width;
-                    height: parent.height;
-                    font-size: 11px;
-                    font-weight: 600;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                    single-line: true;
-                    selection-background-color: Theme.accent.with-alpha(0.35);
-                    edited => { root.dirty = true; }
-                    accepted => {
-                        root.dirty = false;
-                        self.clear-focus();
-                        root.commit();
-                        edit.text = root.value;
-                    }
-                }
+                root.step-by(ev.delta-y > 0px ? 1 : -1, ev.modifiers.shift);
+                return accept;
             }
 
-            if root.unit != "": Text {
-                text: root.unit;
-                font-size: 9.5px;
-                color: Theme.faint;
-                vertical-alignment: center;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 5px;
+                spacing: 2px;
+
+                FocusScope {
+                    horizontal-stretch: 1;
+                    min-width: 20px;
+                    forward-focus: edit;
+                    capture-key-pressed(event) => {
+                        if (edit.has-focus && (event.text == Key.Tab || event.text == Key.Backtab)) {
+                            let backward = event.text == Key.Backtab || event.modifiers.shift;
+                            if (root.dirty) {
+                                root.submit-text();
+                            }
+                            if (backward && root.has-tab-prev) {
+                                root.tab-prev();
+                                return accept;
+                            } else if (!backward && root.has-tab-next) {
+                                root.tab-next();
+                                return accept;
+                            }
+                        }
+                        return reject;
+                    }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape && edit.has-focus) {
+                            root.dirty = false;
+                            edit.text = root.value;
+                            edit.clear-focus();
+                            return accept;
+                        } else if (edit.has-focus && event.text == Key.UpArrow) {
+                            root.step-by(1, event.modifiers.shift);
+                            return accept;
+                        } else if (edit.has-focus && event.text == Key.DownArrow) {
+                            root.step-by(-1, event.modifiers.shift);
+                            return accept;
+                        }
+                        return reject;
+                    }
+
+                    edit := TextInput {
+                        width: parent.width;
+                        height: parent.height;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        selection-background-color: Theme.accent.with-alpha(0.35);
+                        edited => { root.dirty = true; }
+                        accepted => {
+                            self.clear-focus();
+                            root.submit-text();
+                        }
+                    }
+                }
+
+                if root.unit != "": Text {
+                    text: root.unit;
+                    font-size: 10px;
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                }
             }
         }
 
         TipArea {
-            tip: root.tip;
+            tip: (root.tip != "" ? root.tip + "\n" : "") + "Tip: ↑/↓ keys step (Shift = 10×).";
             enabled: !edit.has-focus;
             mouse-cursor: MouseCursor.text;
             clicked => { edit.focus(); edit.select-all(); }
@@ -98,12 +216,14 @@ export component PropField inherits VerticalLayout {
     }
 
     changed editing => {
-        if (!self.editing) {
+        if (self.editing) {
+            edit.select-all();
+        } else {
             if (root.dirty) {
-                root.dirty = false;
-                root.commit();
+                root.submit-text();
+            } else {
+                edit.text = root.value;
             }
-            edit.text = root.value;
         }
     }
 }
@@ -167,6 +287,8 @@ export component PropChip inherits Rectangle {
 
 export component SpeakerOrientSection inherits VerticalLayout {
     in property <PlannerSelectedCard> card;
+    private property <int> req-toe: 0;
+    private property <int> req-tilt: 0;
     spacing: 6px;
 
     // Main speaker toe-in / toe-out (Auto aim at seat, 0° straight, or custom −30°..+60°).
@@ -219,17 +341,100 @@ export component SpeakerOrientSection inherits VerticalLayout {
                 unit: "°";
                 tip: "Exact toe angle in degrees (−30° out to +60° in; Enter to apply, or type \"auto\")";
                 value: root.card.toe-text;
+                focus-request: root.req-toe;
+                has-tab-next: true;
+                tab-next => { root.req-tilt += 1; }
                 commit => { Planner.item-toe-text-entered(root.card.item-index, toe-field.text); }
             }
         }
-        Slider {
-            height: 20px;
+        ProSlider {
+            controlled: true;
             minimum: -30;
             maximum: 60;
             step: 1;
+            bipolar: true;
+            has-reset: true;
+            reset-value: 0;
+            tip: "Drag to adjust toe-in (Shift = fine · Double-click = 0°)";
             value: root.card.toe-deg;
             changed(v) => { Planner.item-toe-live(root.card.item-index, Math.round(v)); }
             released(v) => { Planner.item-toe-changed(root.card.item-index, Math.round(v)); }
+        }
+    }
+
+    // Main speaker vertical tilt (Auto aim at ear height within type limits, 0° level, or manual).
+    // Stand-mount / bookshelf: ±20° (stands/wedges/brackets); Tower: ±10° (angled plinth / floor-spike rake).
+    if root.card.kind-editable: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: "TILT";
+                font-size: 9px;
+                font-weight: 700;
+                letter-spacing: 0.3px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.card.tilt-label;
+                font-size: 10px;
+                font-weight: 600;
+                color: root.card.tilt-auto ? Theme.muted : Theme.accent;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: root.card.kind-index == 1
+                        ? "Vertical speaker tilt (Tower: −" + Math.round(Math.abs(root.card.tilt-min)) + "° to +" + Math.round(root.card.tilt-max) + "°).\n• Auto: aims toward ear height within the tower's floor-spike rake limit.\n• 0°: upright / level.\n• Positive (+°): tilt up; negative (−°): tilt down.\nFloor-standing towers allow half the tilt range of stand-mount bookshelves. Affects directivity, floor/ceiling/desk reflections, and Clarity C50."
+                        : "Vertical speaker tilt (Stand-mount: −" + Math.round(Math.abs(root.card.tilt-min)) + "° to +" + Math.round(root.card.tilt-max) + "°).\n• Auto: aims toward ear height within the stand/wedge tilt limit.\n• 0°: upright / level.\n• Positive (+°): tilt up; negative (−°): tilt down.\nBookshelf speakers on wedges, stands, or brackets tilt twice as far as towers. Affects directivity, floor/ceiling/desk reflections, and Clarity C50.";
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                label: "Auto";
+                active: root.card.tilt-auto;
+                tip: "Aim vertically toward ear height (clamped to speaker type's tilt range)";
+                clicked => { Planner.item-tilt-auto(root.card.item-index); }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                label: "0°";
+                active: !root.card.tilt-auto && Math.abs(root.card.tilt-deg) < 0.5;
+                tip: "Level / upright (0° vertical tilt)";
+                clicked => { Planner.item-tilt-changed(root.card.item-index, 0); }
+            }
+            tilt-field := PropField {
+                horizontal-stretch: 1;
+                show-label: false;
+                unit: "°";
+                tip: root.card.kind-index == 1
+                    ? "Exact tower tilt in degrees (−" + Math.round(Math.abs(root.card.tilt-min)) + "° down to +" + Math.round(root.card.tilt-max) + "° up; Enter to apply, or type \"auto\")"
+                    : "Exact bookshelf tilt in degrees (−" + Math.round(Math.abs(root.card.tilt-min)) + "° down to +" + Math.round(root.card.tilt-max) + "° up; Enter to apply, or type \"auto\")";
+                value: root.card.tilt-text;
+                focus-request: root.req-tilt;
+                has-tab-prev: true;
+                tab-prev => { root.req-toe += 1; }
+                commit => { Planner.item-tilt-text-entered(root.card.item-index, tilt-field.text); }
+            }
+        }
+        ProSlider {
+            controlled: true;
+            minimum: Math.min(root.card.tilt-min, -1);
+            maximum: Math.max(root.card.tilt-max, 1);
+            step: 1;
+            bipolar: true;
+            has-reset: true;
+            reset-value: 0;
+            tip: "Drag to adjust vertical tilt (Shift = fine · Double-click = 0°)";
+            value: root.card.tilt-deg;
+            changed(v) => { Planner.item-tilt-live(root.card.item-index, Math.round(v)); }
+            released(v) => { Planner.item-tilt-changed(root.card.item-index, Math.round(v)); }
         }
     }
 

@@ -210,35 +210,62 @@ pub(super) fn find_lr(speakers: &[PlannedSpeaker]) -> Option<(usize, usize)> {
     Some((l, r))
 }
 
-/// Boundary power quality and woofer position of every main speaker (they don't depend on the
-/// seat, so a map over seats computes them once).
-pub(super) fn boundary_powers(room: RoomDims, speakers: &[PlannedSpeaker], lo_hz: f64) -> Vec<(f64, Point3)> {
+/// Boundary power quality, woofer position, and active band of every main speaker
+/// (they don't depend on the seat, so a map over seats computes them once).
+pub(super) fn boundary_powers(
+    room: RoomDims,
+    speakers: &[PlannedSpeaker],
+    band: Option<(f64, f64)>,
+) -> Vec<(f64, Point3, f64, f64)> {
+    let Some((lo_hz, hi_hz)) = band else {
+        return Vec::new();
+    };
     speakers
         .iter()
         .filter(|sp| !sp.role.is_sub())
-        .map(|sp| (speaker_boundary_power(room, sp.pos, sp.bass_z(), lo_hz).quality, sp.bass_pos()))
+        .map(|sp| {
+            (
+                speaker_boundary_power_in_band(room, sp.pos, sp.bass_z(), lo_hz, hi_hz).quality,
+                sp.bass_pos(),
+                lo_hz,
+                hi_hz,
+            )
+        })
         .collect()
 }
 
 /// Mean boundary quality of the main speakers heard at `ear`, from [`boundary_powers`].
-pub(super) fn eval_boundary_cached(powers: &[(f64, Point3)], ear: Point3) -> Option<f64> {
-    (!powers.is_empty())
-        .then(|| powers.iter().map(|&(q, p)| boundary_q_with(q, p, ear)).sum::<f64>() / powers.len() as f64)
+pub(super) fn eval_boundary_cached(powers: &[(f64, Point3, f64, f64)], ear: Point3) -> Option<f64> {
+    (!powers.is_empty()).then(|| {
+        powers.iter().map(|&(q, p, lo, hi)| boundary_q_with(q, p, ear, lo, hi)).sum::<f64>() / powers.len() as f64
+    })
 }
 
-pub(super) fn eval_boundary_all(room: RoomDims, speakers: &[PlannedSpeaker], ear: Point3, lo_hz: f64) -> Option<f64> {
-    eval_boundary_cached(&boundary_powers(room, speakers, lo_hz), ear)
+pub(super) fn eval_boundary_all(
+    room: RoomDims,
+    speakers: &[PlannedSpeaker],
+    ear: Point3,
+    band: Option<(f64, f64)>,
+) -> Option<f64> {
+    eval_boundary_cached(&boundary_powers(room, speakers, band), ear)
 }
 
 #[inline]
 pub(super) fn combine_overall(
-    bass_01: f64,
+    bass_01: Option<f64>,
     consistency_01: Option<f64>,
     image_01: Option<f64>,
     boundary_01: Option<f64>,
+    reflections_01: Option<f64>,
     los_01: f64,
 ) -> f64 {
-    let sum = weighted(&[(Some(bass_01), 0.45), (consistency_01, 0.15), (image_01, 0.25), (boundary_01, 0.15)]);
+    let sum = weighted(&[
+        (bass_01, 0.40),
+        (consistency_01, 0.10),
+        (image_01, 0.20),
+        (boundary_01, 0.15),
+        (reflections_01, 0.15),
+    ]);
     // A broken stereo image is not made up for by smooth bass (a seat against a side wall must
     // never be the "best seat"): it scales the whole score, not just its own quarter. An occluded
     // main speaker scales it further so unobstructed positions always win.

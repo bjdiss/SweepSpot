@@ -15,6 +15,12 @@ export component PlannerBaySection inherits Rectangle {
         : Planner.bay-wall == 1 ? "Back"
         : Planner.bay-wall == 2 ? "Left"
         : "Right";
+    private property <int> req-open: 0;
+    private property <int> req-front: 0;
+    private property <int> req-depth: 0;
+    private property <int> req-off: 0;
+    private property <int> req-sill: 0;
+    private property <int> req-gap: 0;
 
     VerticalLayout {
         padding: Planner.has-bay ? 8px : 0px;
@@ -95,6 +101,9 @@ export component PlannerBaySection inherits Rectangle {
                 dot-color: Theme.amber;
                 tip: "Width where the bay meets the room (Enter to apply)";
                 value: Planner.bay-opening-text;
+                focus-request: root.req-open;
+                has-tab-next: true;
+                tab-next => { root.req-front += 1; }
                 commit => { Planner.bay-field-entered(0, self.text); }
             }
             DimField {
@@ -103,6 +112,11 @@ export component PlannerBaySection inherits Rectangle {
                 dot-color: Theme.accent;
                 tip: "Width of the front pane; as wide as the opening for a box bay (Enter to apply)";
                 value: Planner.bay-front-text;
+                focus-request: root.req-front;
+                has-tab-prev: true;
+                has-tab-next: true;
+                tab-prev => { root.req-open += 1; }
+                tab-next => { root.req-depth += 1; }
                 commit => { Planner.bay-field-entered(1, self.text); }
             }
         }
@@ -114,6 +128,11 @@ export component PlannerBaySection inherits Rectangle {
                 dot-color: Theme.green;
                 tip: "How far the bay reaches out from the wall; the room's overall size changes with it (Enter to apply)";
                 value: Planner.bay-depth-text;
+                focus-request: root.req-depth;
+                has-tab-prev: true;
+                has-tab-next: true;
+                tab-prev => { root.req-front += 1; }
+                tab-next => { root.req-off += 1; }
                 commit => { Planner.bay-field-entered(2, self.text); }
             }
             DimField {
@@ -122,6 +141,11 @@ export component PlannerBaySection inherits Rectangle {
                 dot-color: Theme.violet;
                 tip: "The bay's centre along its wall from the wall's centre: + toward the right (front/back wall) or the back (side wall); 0 centres it (Enter to apply)";
                 value: Planner.bay-offset-text;
+                focus-request: root.req-off;
+                has-tab-prev: true;
+                has-tab-next: true;
+                tab-prev => { root.req-depth += 1; }
+                tab-next => { root.req-sill += 1; }
                 commit => { Planner.bay-field-entered(3, self.text); }
             }
         }
@@ -133,6 +157,11 @@ export component PlannerBaySection inherits Rectangle {
                 dot-color: Theme.faint;
                 tip: "Height of the bottom of the glass; 0 for glass to the floor (Enter to apply)";
                 value: Planner.bay-sill-text;
+                focus-request: root.req-sill;
+                has-tab-prev: true;
+                has-tab-next: true;
+                tab-prev => { root.req-off += 1; }
+                tab-next => { root.req-gap += 1; }
                 commit => { Planner.bay-field-entered(4, self.text); }
             }
             DimField {
@@ -141,6 +170,9 @@ export component PlannerBaySection inherits Rectangle {
                 dot-color: Theme.faint;
                 tip: "Gap between the top of the glass and the ceiling (Enter to apply)";
                 value: Planner.bay-gap-text;
+                focus-request: root.req-gap;
+                has-tab-prev: true;
+                tab-prev => { root.req-sill += 1; }
                 commit => { Planner.bay-field-entered(5, self.text); }
             }
         }

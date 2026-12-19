@@ -1,0 +1,82 @@
+// Optional numbered frequency/gain markers overlaid on ResponsePlot (e.g. PEQ filter band nodes).
+
+import { PlotMarker } from "plot_probe.slint";
+import { Theme, TipArea } from "widgets.slint";
+
+export component PlotMarkerStems inherits Rectangle {
+    in property <[PlotMarker]> markers;
+    in property <int> highlighted-id: -1;
+    in property <float> log-f-min;
+    in property <float> log-f-max;
+    in property <float> eff-top;
+    in property <float> y-span;
+
+    clip: true;
+
+    for m in root.markers: Rectangle {
+        property <float> u: (m.log-f - root.log-f-min) / Math.max(0.001, root.log-f-max - root.log-f-min);
+        property <length> cy: ((root.eff-top - m.y-val) / Math.max(0.001, root.y-span)) * root.height;
+        property <length> by: ((root.eff-top - m.base-y) / Math.max(0.001, root.y-span)) * root.height;
+        property <bool> active: root.highlighted-id == m.id;
+        property <color> tint: m.applied
+            ? Theme.green
+            : m.kind == 1 ? Theme.accent : m.kind == 2 ? Theme.amber : m.kind == 3 ? Theme.violet : Theme.muted;
+        visible: m.has-stem && self.u >= 0.0 && self.u <= 1.0;
+        x: self.u * root.width - (self.active ? 1.5px : 1px);
+        y: Math.min(self.cy, self.by);
+        width: self.active ? 3px : 2px;
+        height: Math.max(2px, Math.abs(self.cy - self.by));
+        border-radius: 1px;
+        background: self.tint;
+        opacity: !m.enabled ? 0.22 : self.active ? 0.92 : 0.45;
+    }
+}
+
+export component PlotMarkerBadges inherits Rectangle {
+    in property <[PlotMarker]> markers;
+    in property <int> highlighted-id: -1;
+    in property <float> log-f-min;
+    in property <float> log-f-max;
+    in property <float> eff-top;
+    in property <float> y-span;
+    callback marker-clicked(int);
+
+    for m in root.markers: Rectangle {
+        property <float> u: (m.log-f - root.log-f-min) / Math.max(0.001, root.log-f-max - root.log-f-min);
+        property <length> raw-cx: self.u * root.width;
+        property <length> raw-cy: ((root.eff-top - m.y-val) / Math.max(0.001, root.y-span)) * root.height;
+        property <bool> in-bounds: self.u >= 0.0 && self.u <= 1.0 && self.raw-cy >= -4px && self.raw-cy <= root.height + 4px;
+        property <bool> active: root.highlighted-id == m.id || badge-ta.has-hover;
+        property <length> sz: self.active ? 22px : 18px;
+        property <color> tint: m.applied
+            ? Theme.green
+            : m.kind == 1 ? Theme.accent : m.kind == 2 ? Theme.amber : m.kind == 3 ? Theme.violet : Theme.muted;
+
+        visible: self.in-bounds;
+        x: Math.max(2px, Math.min(root.width - self.sz - 2px, self.raw-cx - self.sz / 2));
+        y: Math.max(2px, Math.min(root.height - self.sz - 2px, self.raw-cy - self.sz / 2));
+        width: self.sz;
+        height: self.sz;
+        border-radius: self.sz / 2;
+        background: m.enabled ? self.tint : Theme.card;
+        border-width: self.active ? 2px : 1.5px;
+        border-color: self.active ? #ffffff : (m.enabled ? Theme.card : self.tint);
+        opacity: m.enabled ? 1.0 : 0.55;
+
+        Text {
+            text: m.label;
+            font-size: self.active ? 10.5px : 9.5px;
+            property <bool> active: parent.active;
+            font-weight: 800;
+            color: m.enabled ? #ffffff : parent.tint;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        badge-ta := TipArea {
+            tip: m.tip;
+            mouse-cursor: pointer;
+            clicked => { root.marker-clicked(m.id); }
+        }
+    }
+}

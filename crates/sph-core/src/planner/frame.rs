@@ -440,6 +440,12 @@ impl Frame {
             sp.pos = self.point_to(sp.pos, layout.room);
             sp.sub_facing = sp.sub_facing.map(|w| self.wall_to(w));
         }
+        let rot_facing = match self {
+            Frame::Front => 0u8,
+            Frame::Right => 1,
+            Frame::Back => 2,
+            Frame::Left => 3,
+        };
         for (o, src) in out.objects.iter_mut().zip(&layout.objects) {
             let a = self.point_to(Point3::new(o.x, o.y, 0.0), layout.room);
             let b = self.point_to(Point3::new(o.x + o.w, o.y + o.d, 0.0), layout.room);
@@ -450,6 +456,7 @@ impl Frame {
                 d: (a.y - b.y).abs(),
                 // Turned a quarter, the side walls become the front and back walls.
                 side_wall: o.side_wall != matches!(self, Frame::Left | Frame::Right),
+                facing: (o.facing + rot_facing) & 3,
                 ..*o
             };
             // A single door keeps its hinge at the same end of the doorway. A door half way

@@ -43,16 +43,16 @@ export component PlannerCanvasRulers inherits Rectangle {
         // A tick in a right bay too close to the exact-width label is left out.
         visible: self.at-m >= -0.0001 && self.at-m <= root.rw + 0.0001 && Math.mod(Math.abs(self.i), root.ruler-step) == 0
             && !(root.ruler-x-exact && self.at-m > Planner.main-x1 && (self.at-m - Planner.main-x1) * root.ppm < 44px);
-        x: root.floor-x + self.at-m * root.ppm - 14px;
+        x: root.floor-x + self.at-m * root.ppm - 22px;
         y: root.floor-y - root.wall-t - 18px;
-        width: 28px;
+        width: 44px;
         height: 18px;
 
         Text {
             x: 0;
             y: 0;
             width: parent.width;
-            text: parent.i == 0 ? "0" : parent.i + root.unit-suffix;
+            text: parent.i == 0 ? "0" : (Planner.imperial ? parent.i + root.unit-suffix : (parent.i * 100) + root.unit-suffix);
             font-size: 9.5px;
             font-weight: 500;
             color: Theme.faint;
@@ -73,7 +73,7 @@ export component PlannerCanvasRulers inherits Rectangle {
         x: root.floor-x + Planner.main-x1 * root.ppm - 22px;
         y: root.floor-y - root.wall-t - 18px;
         width: 56px;
-        text: Planner.imperial ? Planner.room-w-text : PlannerFmt.fmt1(Planner.main-x1 - Planner.main-x0) + "m";
+        text: Planner.imperial ? Planner.room-w-text : Planner.room-w-text + " cm";
         font-size: 9.5px;
         font-weight: 600;
         color: Theme.muted;
@@ -88,17 +88,17 @@ export component PlannerCanvasRulers inherits Rectangle {
         // A tick in a back bay too close to the exact-length label is left out.
         visible: self.at-m >= -0.0001 && self.at-m <= root.rl + 0.0001 && Math.mod(Math.abs(self.i), root.ruler-step) == 0
             && !(root.ruler-y-exact && self.at-m > Planner.main-y1 && (self.at-m - Planner.main-y1) * root.ppm < 16px);
-        x: root.floor-x - root.wall-t - 36px;
+        x: root.floor-x - root.wall-t - 48px;
         y: root.floor-y + self.at-m * root.ppm - 7px;
-        width: 36px;
+        width: 48px;
         height: 14px;
 
         Text {
             x: 0;
             y: 0;
-            width: 28px;
+            width: 40px;
             height: parent.height;
-            text: parent.i == 0 ? "0" : parent.i + root.unit-suffix;
+            text: parent.i == 0 ? "0" : (Planner.imperial ? parent.i + root.unit-suffix : (parent.i * 100) + root.unit-suffix);
             font-size: 9.5px;
             font-weight: 500;
             color: Theme.faint;
@@ -107,7 +107,7 @@ export component PlannerCanvasRulers inherits Rectangle {
         }
 
         Rectangle {
-            x: 31px;
+            x: 43px;
             y: parent.height / 2 - 0.5px;
             width: 5px;
             height: 1px;
@@ -116,10 +116,10 @@ export component PlannerCanvasRulers inherits Rectangle {
     }
 
     if root.ruler-y-exact: Text {
-        x: root.floor-x - root.wall-t - 52px;
+        x: root.floor-x - root.wall-t - 54px;
         y: root.floor-y + Planner.main-y1 * root.ppm - 7px;
-        width: 46px;
-        text: Planner.imperial ? Planner.room-l-text : PlannerFmt.fmt1(Planner.main-y1 - Planner.main-y0) + "m";
+        width: 48px;
+        text: Planner.imperial ? Planner.room-l-text : Planner.room-l-text + " cm";
         font-size: 9.5px;
         font-weight: 600;
         color: Theme.muted;
@@ -368,7 +368,7 @@ export component PlannerCanvasScaleAndHud inherits Rectangle {
     in property <length> pad-bottom;
     in property <length> map-bar-right;
 
-    // ---- Architectural scale bar ("1 m") in top-right ----
+    // ---- Architectural scale bar ("100 cm") in top-right ----
     scale-bar := Rectangle {
         visible: self.width + 26px < root.width - root.map-bar-right;
         property <float> meters: Planner.imperial
@@ -386,7 +386,7 @@ export component PlannerCanvasScaleAndHud inherits Rectangle {
             width: parent.bar-w;
             text: Planner.imperial
                 ? (parent.meters < 0.5 ? "1 ft" : "3 ft")
-                : (parent.meters == 0.5 ? "0.5 m" : "1 m");
+                : (parent.meters == 0.5 ? "50 cm" : "100 cm");
             font-size: 9.5px;
             font-weight: 650;
             color: Theme.faint;

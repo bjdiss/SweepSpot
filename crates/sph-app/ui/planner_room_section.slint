@@ -10,6 +10,19 @@ import { PlannerBaySection } from "planner_bay_section.slint";
 export component PlannerRoomSection inherits VerticalLayout {
     in-out property <bool> collapsed: false;
     spacing: 8px;
+    private property <int> req-w: 0;
+    private property <int> req-l: 0;
+    private property <int> req-h: 0;
+    private property <int> req-l-cw: 0;
+    private property <int> req-l-cl: 0;
+    private property <int> req-u-cw: 0;
+    private property <int> req-u-cl: 0;
+    private property <int> req-u-off: 0;
+    private property <int> req-lo-h: 0;
+    private property <int> req-hi-h: 0;
+    private property <int> req-ang: 0;
+    private property <int> req-attic-ang: 0;
+    private property <int> req-attic-run: 0;
 
     property <string> shape-tag: Planner.shape-kind == 1
         ? " · L"
@@ -32,7 +45,7 @@ export component PlannerRoomSection inherits VerticalLayout {
     CollapsibleHeader {
         title: "ROOM";
         info-tip: "Inside dimensions: width (left to right), length (front to back), floor shape (Rectangle, L-shape, or U-shape) and ceiling profile (Flat, Sloped, Gable, or Attic). Type values + Enter, or drag outer/inner walls on the plan.";
-        badge: root.collapsed ? (Planner.room-w-text + " × " + Planner.room-l-text + root.shape-tag + root.bay-tag + root.ceil-tag) : "";
+        badge: root.collapsed ? (Planner.room-w-text + " × " + Planner.room-l-text + (Planner.imperial ? "" : " cm") + root.shape-tag + root.bay-tag + root.ceil-tag) : "";
         collapsed <=> root.collapsed;
     }
 
@@ -46,6 +59,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                 label: "WIDTH";
                 tip: "Inside distance from left wall to right wall (Enter to apply)";
                 value: Planner.room-w-text;
+                focus-request: root.req-w;
+                has-tab-next: true;
+                tab-next => { root.req-l += 1; }
                 commit => { Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text); }
             }
             l-field := DimField {
@@ -53,6 +69,11 @@ export component PlannerRoomSection inherits VerticalLayout {
                 label: "LENGTH";
                 tip: "Inside distance from front wall to back wall (Enter to apply)";
                 value: Planner.room-l-text;
+                focus-request: root.req-l;
+                has-tab-prev: true;
+                has-tab-next: Planner.ceiling-kind == 0;
+                tab-prev => { root.req-w += 1; }
+                tab-next => { root.req-h += 1; }
                 commit => { Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text); }
             }
             if Planner.ceiling-kind == 0: DimField {
@@ -60,6 +81,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                 label: "HEIGHT";
                 tip: "Floor-to-ceiling height (Enter to apply)";
                 value: Planner.room-h-text;
+                focus-request: root.req-h;
+                has-tab-prev: true;
+                tab-prev => { root.req-l += 1; }
                 commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
             }
         }
@@ -180,6 +204,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         dot-color: Theme.amber;
                         tip: "Width of the missing corner along room width (Enter to apply, or drag inner corner)";
                         value: Planner.cut-w-text;
+                        focus-request: root.req-l-cw;
+                        has-tab-next: true;
+                        tab-next => { root.req-l-cl += 1; }
                         active-changed(a) => { shape-card.cw-active = a; }
                         commit => {
                             root.commit-shape(1, Planner.shape-orient, self.text, l-cl.text);
@@ -191,6 +218,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         dot-color: Theme.accent;
                         tip: "Length of the missing corner along room length (Enter to apply, or drag inner corner)";
                         value: Planner.cut-l-text;
+                        focus-request: root.req-l-cl;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-l-cw += 1; }
                         active-changed(a) => { shape-card.cl-active = a; }
                         commit => {
                             root.commit-shape(1, Planner.shape-orient, l-cw.text, self.text);
@@ -273,6 +303,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         dot-color: Theme.amber;
                         tip: "Width of the recessed notch parallel to its wall (Enter to apply, or drag notch wall)";
                         value: Planner.cut-w-text;
+                        focus-request: root.req-u-cw;
+                        has-tab-next: true;
+                        tab-next => { root.req-u-cl += 1; }
                         active-changed(a) => { shape-card.cw-active = a; }
                         commit => {
                             root.commit-shape(2, Planner.shape-orient, self.text, u-cl.text);
@@ -284,6 +317,11 @@ export component PlannerRoomSection inherits VerticalLayout {
                         dot-color: Theme.accent;
                         tip: "Depth the recessed notch cuts into the room (Enter to apply, or drag notch wall)";
                         value: Planner.cut-l-text;
+                        focus-request: root.req-u-cl;
+                        has-tab-prev: true;
+                        has-tab-next: true;
+                        tab-prev => { root.req-u-cw += 1; }
+                        tab-next => { root.req-u-off += 1; }
                         active-changed(a) => { shape-card.cl-active = a; }
                         commit => {
                             root.commit-shape(2, Planner.shape-orient, u-cw.text, self.text);
@@ -295,6 +333,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         dot-color: Theme.violet;
                         tip: "Slide the notch along its wall from centre: + toward right (front/back wall) or back (side wall); 0 centres it (Enter to apply, or drag violet handle)";
                         value: Planner.cut-offset-text;
+                        focus-request: root.req-u-off;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-u-cl += 1; }
                         active-changed(a) => { shape-card.off-active = a; }
                         commit => {
                             Planner.notch-offset-entered(self.text);
@@ -412,6 +453,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         dot-color: Theme.amber;
                         tip: Planner.ceiling-low-wall-tip;
                         value: Planner.room-h-text;
+                        focus-request: root.req-lo-h;
+                        has-tab-next: true;
+                        tab-next => { root.req-hi-h += 1; }
                         commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
                     }
                     hi-h-field := DimField {
@@ -421,6 +465,14 @@ export component PlannerRoomSection inherits VerticalLayout {
                         dot-color: Theme.accent;
                         tip: Planner.ceiling-high-wall-tip;
                         value: Planner.room-h-high-text;
+                        focus-request: root.req-hi-h;
+                        has-tab-prev: true;
+                        has-tab-next: true;
+                        tab-prev => { root.req-lo-h += 1; }
+                        tab-next => {
+                            if (Planner.ceiling-kind == 3) { root.req-attic-ang += 1; }
+                            else { root.req-ang += 1; }
+                        }
                         commit => { root.commit-ceiling(Planner.ceiling-kind, Planner.ceiling-dir, self.text); }
                     }
                     if Planner.ceiling-kind != 3: DimField {
@@ -430,6 +482,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         unit-override: "°";
                         tip: Planner.ceiling-pitch-tip;
                         value: Planner.ceiling-angle-text;
+                        focus-request: root.req-ang;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-hi-h += 1; }
                         active-changed(a) => { ceiling-card.ang-active = a; }
                         commit => { Planner.ceiling-angle-entered(self.text); }
                     }
@@ -444,6 +499,11 @@ export component PlannerRoomSection inherits VerticalLayout {
                         unit-override: "°";
                         tip: Planner.ceiling-pitch-tip;
                         value: Planner.ceiling-angle-text;
+                        focus-request: root.req-attic-ang;
+                        has-tab-prev: true;
+                        has-tab-next: true;
+                        tab-prev => { root.req-hi-h += 1; }
+                        tab-next => { root.req-attic-run += 1; }
                         active-changed(a) => { ceiling-card.ang-active = a; }
                         commit => { Planner.ceiling-angle-entered(self.text); }
                     }
@@ -453,6 +513,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         dot-color: Theme.violet;
                         tip: "Horizontal distance from each outer wall to where the flat centre ceiling begins (synced with Angle).";
                         value: Planner.ceiling-run-text;
+                        focus-request: root.req-attic-run;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-attic-ang += 1; }
                         active-changed(a) => { ceiling-card.run-active = a; }
                         commit => { Planner.ceiling-run-entered(self.text); }
                     }

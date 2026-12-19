@@ -11,7 +11,7 @@ use sph_core::analysis::{analyze, AnalysisSettings};
 use sph_core::calibration::Calibration;
 use sph_core::chain::evaluate as evaluate_chain;
 use sph_core::level::{noise_program, noise_program_channels};
-use sph_core::plan::{MeasurementPlan, PlanSettings};
+use sph_core::plan::MeasurementPlan;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -86,7 +86,7 @@ pub(super) fn add_take(
     let before_best = st.ranking.ranked.as_ref().map(|r| r.leader);
     reevaluate(st);
     st.selected = Some(idx);
-    st.room.cache_key = None;
+    st.room.invalidate();
     st.touch();
     view::push_all(ui, st);
     push_speakers(ui, st);
@@ -203,7 +203,7 @@ pub(super) fn start_chain_check(ui: &AppWindow, shared: &Shared) {
         }
         let Some(job) = prepare_job(ui, &mut st) else { return };
         let reference = job.speakers[0];
-        let settings = PlanSettings { level_dbfs: st.settings.level_dbfs, ..Default::default() };
+        let settings = st.settings.plan_settings();
         let plan = MeasurementPlan::chain_check(job.sample_rate, reference, &settings, &[-10.0, -20.0]);
         (job, plan, st.label(reference), st.calibration.clone())
     };

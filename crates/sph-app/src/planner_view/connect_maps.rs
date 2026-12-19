@@ -102,8 +102,13 @@ fn connect_map_and_wave_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>
                     (c.ui.upgrade(), img, false)
                 }
             };
-            if let (Some(ui), Some(img)) = (ui, img_to_push) {
-                ui.global::<Planner>().set_heatmap(img);
+            if let Some(ui) = ui {
+                if let Some(img) = img_to_push {
+                    ui.global::<Planner>().set_heatmap(img);
+                }
+                if ui.global::<crate::RoomView>().get_mode() != 0 {
+                    ui.window().request_redraw();
+                }
             }
             if should_start_timer {
                 start_wave_timer(&ctrl);
@@ -122,6 +127,9 @@ fn connect_map_and_wave_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>
             let Some(ctrl) = weak.upgrade() else { return };
             let (ui, patch) = {
                 let mut c = ctrl.borrow_mut();
+                if c.map_mode == 2 && (c.map_freq - hz).abs() < 0.05 {
+                    return;
+                }
                 c.map_mode = 2;
                 c.map_freq = hz;
                 let mut patch = UiPatch::empty();

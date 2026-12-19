@@ -1,6 +1,7 @@
 // Reusable subwoofer crossover control (Auto / In chain / preset / custom Hz + LR24 vs full-range).
 
 import { Theme, Segmented, InfoTip, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
 
 export component SubModePill inherits Rectangle {
     in property <string> text;
@@ -65,10 +66,23 @@ export component SubStepBtn inherits Rectangle {
         ? Theme.sunken.with-alpha(0.5)
         : touch.pressed ? Theme.line-strong
         : touch.has-hover ? Theme.card-hover : Theme.card;
-    border-width: 1px;
-    border-color: root.enabled && touch.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line-strong;
+    border-width: fs.has-focus ? 1.5px : 1px;
+    border-color: fs.has-focus ? Theme.accent : (root.enabled && touch.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line-strong);
     opacity: root.enabled ? 1.0 : 0.45;
     animate background, border-color { duration: 100ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     Text {
         text: root.text;
@@ -112,30 +126,53 @@ component HzInputBox inherits Rectangle {
         padding-left: 8px;
         padding-right: 7px;
         spacing: 3px;
-        edit := TextInput {
+        FocusScope {
             horizontal-stretch: 1;
-            font-size: 11.5px;
-            font-weight: 650;
-            color: Theme.text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            single-line: true;
-            read-only: root.disabled;
-            selection-background-color: Theme.accent.with-alpha(0.35);
-            edited => { root.dirty = true; }
-            accepted => {
-                root.dirty = false;
-                self.clear-focus();
-                root.entered(self.text);
-                self.text = "" + root.freq-hz;
-            }
-            changed has-focus => {
-                if (!self.has-focus) {
-                    if (root.dirty) {
+            forward-focus: edit;
+            key-pressed(ev) => {
+                if (ev.text == Key.Escape && edit.has-focus) {
+                    root.dirty = false;
+                    edit.text = "" + root.freq-hz;
+                    edit.clear-focus();
+                    return accept;
+                } else if (edit.has-focus && !root.disabled && (ev.text == Key.UpArrow || ev.text == Key.DownArrow)) {
+                    let next = Planner.step-field(edit.text, "Hz", ev.text == Key.UpArrow ? 1 : -1, ev.modifiers.shift);
+                    if (next != "") {
                         root.dirty = false;
-                        root.entered(self.text);
+                        edit.text = next;
+                        root.entered(next);
+                        edit.text = "" + root.freq-hz;
                     }
+                    return accept;
+                }
+                return reject;
+            }
+            edit := TextInput {
+                width: parent.width;
+                height: parent.height;
+                font-size: 11.5px;
+                font-weight: 650;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                single-line: true;
+                read-only: root.disabled;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                edited => { root.dirty = true; }
+                accepted => {
+                    root.dirty = false;
+                    self.clear-focus();
+                    root.entered(self.text);
                     self.text = "" + root.freq-hz;
+                }
+                changed has-focus => {
+                    if (!self.has-focus) {
+                        if (root.dirty) {
+                            root.dirty = false;
+                            root.entered(self.text);
+                        }
+                        self.text = "" + root.freq-hz;
+                    }
                 }
             }
         }
@@ -144,6 +181,16 @@ component HzInputBox inherits Rectangle {
             font-size: 10.5px;
             color: Theme.faint;
             vertical-alignment: center;
+        }
+    }
+
+    TipArea {
+        tip: "Type exact crossover frequency (30–200 Hz). ↑/↓ steps by 1 Hz (Shift = 10 Hz).";
+        enabled: !edit.has-focus && !root.disabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            edit.focus();
+            edit.select-all();
         }
     }
 }

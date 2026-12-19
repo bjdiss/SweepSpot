@@ -83,12 +83,15 @@ impl Spectrum {
     /// `octave_fraction` = N means 1/N-octave smoothing (power average over the band);
     /// 0 disables smoothing. The calibration correction (if any) is subtracted.
     pub fn smoothed_db(&self, grid: &[f64], octave_fraction: f64, cal: Option<&Calibration>) -> Vec<f64> {
+        let last = self.power.len().saturating_sub(1);
         grid.iter()
             .map(|&f| {
-                let p = if octave_fraction > 0.0 {
+                let p = if self.power.is_empty() {
+                    0.0
+                } else if octave_fraction > 0.0 {
                     let k = 2f64.powf(1.0 / (2.0 * octave_fraction));
                     let lo = ((f / k) / self.df).ceil() as usize;
-                    let hi = (((f * k) / self.df).floor() as usize).min(self.power.len() - 1);
+                    let hi = (((f * k) / self.df).floor() as usize).min(last);
                     if hi > lo {
                         (self.prefix[hi + 1] - self.prefix[lo]) / (hi + 1 - lo) as f64
                     } else {

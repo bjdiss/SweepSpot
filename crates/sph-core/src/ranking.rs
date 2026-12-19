@@ -8,9 +8,10 @@
 //! - estimates the noise of one take from the evidence the session collects: the two reference
 //!   sweeps inside every run, repeated takes of the same position, and speakers the user did
 //!   not move between takes (their scores should not change), pooled with a conservative prior;
-//! - gives every position σ = σ_take / √(repeats per mic point);
+//! - gives every position σ = σ_take / √(repeats × points);
 //! - computes P(best) per position by Monte-Carlo over those errors;
-//! - calls the top a *tie* unless the leader's lead exceeds ~1.65 σ of the difference, and
+//! - calls the top a *tie* unless the leader beats every other position by ≥ 1.645 σ of the
+//!   difference AND has overall P(best) ≥ 95 % (preventing multiple-comparison false wins), and
 //! - remembers that the maximum of noisy scores is biased upward (the winner's curse): a
 //!   position that wins by a hair on one take is suggested for a repeat before it is crowned.
 
@@ -153,13 +154,22 @@ pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
         (0..cands.len()).filter(|&i| i != leader).max_by(|&a, &b| cands[a].score.total_cmp(&cands[b].score))?;
     let lead = cands[leader].score - cands[runner].score;
     let lead_sigma = (sigma[leader].powi(2) + sigma[runner].powi(2)).sqrt();
+    /// Minimum joint P(best) required to declare [`Verdict::ClearBest`] (prevents multiple-
+    /// comparison contradictions where a leader clears every pairwise 1.645 σ test individually
+    /// yet still has < 95 % joint probability of beating all runners-up simultaneously).
+    const P_CLEAR_BEST: f64 = 0.95;
+    let is_clear_best = tied.len() == 1 && p_best[leader] >= P_CLEAR_BEST;
+    let mut tied = tied;
+    if !is_clear_best && tied.len() == 1 {
+        tied.push(runner);
+    }
     let verdict = (0..cands.len())
         .map(|i| {
             if i == leader {
-                if tied.len() > 1 {
-                    Verdict::Tied
-                } else {
+                if is_clear_best {
                     Verdict::ClearBest
+                } else {
+                    Verdict::Tied
                 }
             } else if tied.contains(&i) {
                 Verdict::Tied
@@ -168,7 +178,7 @@ pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
             }
         })
         .collect();
-    let suggest_repeat = tied.len() > 1 && cands[leader].repeats < 1.5;
+    let suggest_repeat = !is_clear_best && cands[leader].repeats < 1.5;
     Some(Ranked { leader, sigma, p_best, verdict, tied, lead, lead_sigma, suggest_repeat })
 }
 
@@ -219,6 +229,14 @@ mod tests {
         let r_mp = rank(&[five_pts(72.0), five_pts(70.0)], 1.5, 1).unwrap();
         assert!((r_mp.sigma[0] - 1.5 / 5.0_f64.sqrt()).abs() < 1e-12);
         assert_eq!(r_mp.verdict[0], Verdict::ClearBest);
+
+        // Multiple-comparison guard: 1 leader vs 5 identical runners-up just past pairwise 1.65 σ
+        // has joint P(best) < 0.95 and must NOT be declared ClearBest.
+        let mut many = vec![one(73.6)];
+        many.extend(std::iter::repeat_n(one(70.0), 5));
+        let r_many = rank(&many, 1.5, 1).unwrap();
+        assert!(r_many.p_best[0] < 0.95, "expected joint p_best < 0.95, got {}", r_many.p_best[0]);
+        assert_eq!(r_many.verdict[0], Verdict::Tied);
     }
 
     #[test]

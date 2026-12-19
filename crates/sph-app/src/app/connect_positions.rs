@@ -213,7 +213,8 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
                 if view::active_count(&st) == 0 {
                     ui.set_stash_expanded(true);
                 }
-                st.room.cache_key = None;
+                st.room.invalidate();
+                st.version = st.version.wrapping_add(1);
                 let opts = st.options();
                 let cal = st.calibration.clone();
                 relink(&mut st.positions, cal.as_ref(), &opts);
@@ -240,7 +241,8 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
                 let name = st.positions[i].name.clone();
                 st.positions[i].hidden = false;
                 st.selected = Some(i);
-                st.room.cache_key = None;
+                st.room.invalidate();
+                st.version = st.version.wrapping_add(1);
                 let opts = st.options();
                 let cal = st.calibration.clone();
                 relink(&mut st.positions, cal.as_ref(), &opts);
@@ -279,7 +281,8 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
                 if st.selected.is_none() {
                     st.selected = st.positions.len().checked_sub(1);
                 }
-                st.room.cache_key = None;
+                st.room.invalidate();
+                st.version = st.version.wrapping_add(1);
                 let opts = st.options();
                 let cal = st.calibration.clone();
                 relink(&mut st.positions, cal.as_ref(), &opts);
@@ -340,7 +343,8 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
                         Kind::NewPosition => {}
                     }
                 }
-                st.room.cache_key = None;
+                st.room.invalidate();
+                st.version = st.version.wrapping_add(1);
                 let opts = st.options();
                 let cal = st.calibration.clone();
                 relink(&mut st.positions, cal.as_ref(), &opts);
@@ -482,10 +486,9 @@ fn connect_actions_and_room(ui: &AppWindow, shared: &Shared) {
         }
         view::maybe_compute_room(&ui, shared);
     });
-    on_m!(ui, shared, on_open_room_planner, |ui, st| {
-        st.settings.app_mode = 0;
-        st.settings.save();
+    on_m_shared!(ui, shared, on_open_room_planner, |ui, _shared| {
         ui.set_app_mode(0);
+        ui.invoke_app_mode_changed(0);
     });
     on_m_shared!(ui, shared, on_room_show_ceiling_toggled, |ui, shared, show: bool| {
         ui.set_room_show_ceiling(show);
@@ -530,7 +533,7 @@ fn connect_actions_and_room(ui: &AppWindow, shared: &Shared) {
         {
             let mut st = shared.lock().unwrap();
             st.room.map_index = index.max(0);
-            st.room.cache_key = None;
+            st.room.invalidate();
         }
         view::maybe_compute_room(&ui, shared);
     });

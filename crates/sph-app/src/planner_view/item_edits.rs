@@ -1,6 +1,6 @@
 //! Pure per-item layout mutation helpers (position, centering, rotation, pinning, kind, heights).
 
-use super::{apply_item_move, object_index, parse_len, Controller, WALL_MARGIN_M};
+use super::{apply_item_move_with_locks, object_index, parse_len, Controller, WALL_MARGIN_M};
 use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind};
 use sph_core::room::RoomDims;
 
@@ -39,8 +39,9 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
     let ceil_at = room.ceiling_height_at(nx, ny);
     let nz = nz.clamp(WALL_MARGIN_M, (ceil_at - WALL_MARGIN_M).max(WALL_MARGIN_M));
     let before = c.layout.clone();
+    let locks = c.distance_locks();
     if nx != cur.x || ny != cur.y {
-        apply_item_move(&mut c.layout, idx, nx, ny, mirror);
+        apply_item_move_with_locks(&mut c.layout, idx, nx, ny, mirror, locks);
     }
     let partner = if idx > 0 && mirror { c.layout.mirror_of(idx - 1) } else { None };
     if idx == 0 {
@@ -50,7 +51,11 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
         for k in std::iter::once(idx - 1).chain(partner) {
             let sp = &mut c.layout.speakers[k];
             if nz != cur.z {
+                let dz = nz - sp.pos.z;
                 sp.pos.z = nz;
+                if sp.is_tower() && sp.woofer_z.is_finite() && sp.woofer_z > 0.0 {
+                    sp.woofer_z = (sp.woofer_z + dz).clamp(0.05, sp.pos.z.max(0.05));
+                }
             }
             if let Some(d) = new_depth.filter(|d| *d != cur_depth) {
                 sp.cabinet_m = d;
@@ -90,7 +95,8 @@ pub(super) fn apply_center_for_item(c: &mut Controller, idx: usize, axis: i32) -
     let before = c.layout.clone();
     let maxis = c.layout.mirror_axis();
     let collapses_mirror = if axis == 0 { maxis.1.abs() >= maxis.0.abs() } else { maxis.0.abs() > maxis.1.abs() };
-    apply_item_move(&mut c.layout, idx, nx, ny, mirror && !collapses_mirror);
+    let locks = c.distance_locks();
+    apply_item_move_with_locks(&mut c.layout, idx, nx, ny, mirror && !collapses_mirror, locks);
     c.layout != before
 }
 
@@ -136,7 +142,8 @@ pub(super) fn apply_rotate_for_item(c: &mut Controller, idx: usize) -> bool {
         return true;
     }
     let (cx, cy) = o.centre();
-    let next = RoomObject { x: cx - 0.5 * o.d, y: cy - 0.5 * o.w, w: o.d, d: o.w, ..o }.clamped(c.layout.room);
+    let next = RoomObject { x: cx - 0.5 * o.d, y: cy - 0.5 * o.w, w: o.d, d: o.w, facing: (o.facing + 1) & 3, ..o }
+        .clamped(c.layout.room);
     c.layout.objects[k] = next;
     next != o
 }
@@ -167,6 +174,10 @@ pub(super) fn apply_kind_for_item(c: &mut Controller, idx: usize, tower: bool) -
     let partner = if c.mirror_lock { c.layout.mirror_of(idx - 1) } else { None };
     for k in std::iter::once(idx - 1).chain(partner) {
         c.layout.speakers[k].kind = kind;
+        let (lo, hi) = c.layout.speakers[k].tilt_range();
+        if let Some(deg) = c.layout.speakers[k].tilt_deg {
+            c.layout.speakers[k].tilt_deg = Some(deg.clamp(lo, hi));
+        }
         c.layout.clamp_speaker(k);
     }
     true
@@ -207,24 +218,57 @@ pub(super) fn parse_item_height(room: RoomDims, o: &RoomObject, text: &str) -> O
     let (lo, hi) = sph_core::planner::OBJECT_HEIGHT_RANGE_M;
     let cur = super::shown_height(room, o);
     let ceiling = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
-    let max_h = if o.kind == ObjectKind::Window { ceiling - sph_core::openings::GLASS_CEILING_GAP_M } else { ceiling };
+    let max_h = if matches!(o.kind, ObjectKind::Window | ObjectKind::Door | ObjectKind::Tv) {
+        ceiling - sph_core::openings::GLASS_CEILING_GAP_M
+    } else {
+        ceiling
+    };
     let h = parse_len(text, cur, lo, hi.min(max_h))?;
     ((h - cur).abs() >= 1e-9).then_some(h)
 }
 
-/// A window's sill height typed in the Properties panel: from the floor up to 10 cm under the
-/// top of the glass.
+/// A window's sill height or a TV's bottom height typed in the Properties panel.
 pub(super) fn apply_sill_for_item(c: &mut Controller, idx: usize, text: &str) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
     let o = c.layout.objects[k];
-    if o.kind != ObjectKind::Window {
-        return false;
+    if o.kind == ObjectKind::Window {
+        let (cur, top) = sph_core::openings::window_z(c.layout.room, &o);
+        let Some(sill) = parse_len(text, cur, 0.0, top - sph_core::openings::MIN_GLASS_M) else { return false };
+        if (sill - cur).abs() < 1e-9 {
+            return false;
+        }
+        c.layout.objects[k].window.sill = sill;
+        return true;
     }
-    let (cur, top) = sph_core::openings::window_z(c.layout.room, &o);
-    let Some(sill) = parse_len(text, cur, 0.0, top - sph_core::openings::MIN_GLASS_M) else { return false };
-    if (sill - cur).abs() < 1e-9 {
-        return false;
+    if o.kind == ObjectKind::Tv {
+        let (cur, top) = o.tv_z(c.layout.room);
+        let max_lo = (top - sph_core::planner::MIN_TV_HEIGHT_M).max(0.0);
+        let Some(bottom) = parse_len(text, cur, 0.0, max_lo) else { return false };
+        if (bottom - cur).abs() < 1e-9 {
+            return false;
+        }
+        c.layout.objects[k].mount_z = Some(bottom);
+        return true;
     }
-    c.layout.objects[k].window.sill = sill;
-    true
+    false
+}
+
+/// Double-click action on a room item:
+/// - Door: toggle open / closed.
+/// - Window with drapes: toggle drapes closed / open.
+/// - Window without drapes or any other item: focus and open Properties inspector.
+pub(super) fn apply_double_click_toggle(c: &mut Controller, idx: usize) -> Option<bool> {
+    let k = object_index(&c.layout, idx)?;
+    let o = &mut c.layout.objects[k];
+    match o.kind {
+        ObjectKind::Door => {
+            o.open = !o.open;
+            Some(true)
+        }
+        ObjectKind::Window if o.window.drapes != sph_core::planner::Drapes::None => {
+            o.window.drapes_closed = !o.window.drapes_closed;
+            Some(true)
+        }
+        _ => None,
+    }
 }

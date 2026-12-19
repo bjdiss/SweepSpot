@@ -15,6 +15,7 @@ mod speaker;
 use crate::analysis::Measurement;
 use crate::calibration::Calibration;
 use crate::channels::{default_role, Role};
+use crate::freq_limits::{format_freq_hz, RatingFreqLimits};
 use crate::groupdelay::Ringing;
 use crate::preference::{PreferenceScore, TargetCurve};
 use crate::response::{band_mean_db, log_grid, Spectrum};
@@ -50,6 +51,8 @@ pub struct ReportOptions {
     pub eq_plan: EqPlan,
     /// Stereo 2.1 handling when a subwoofer is fed automatically from L/R.
     pub stereo_sub: StereoSubKind,
+    /// Optional frequency limits applied to ratings, bass/tonal metrics, and hints.
+    pub freq_limits: RatingFreqLimits,
 }
 
 impl Default for ReportOptions {
@@ -66,6 +69,7 @@ impl Default for ReportOptions {
             target: TargetCurve::default(),
             eq_plan: EqPlan::None,
             stereo_sub: StereoSubKind::None,
+            freq_limits: RatingFreqLimits::default(),
         }
     }
 }
@@ -127,6 +131,8 @@ pub struct SpeakerReport {
     pub level_db: f64,
     /// This speaker's own bass roughness (alone, after the planned EQ), dB.
     pub bass_rough_db: f64,
+    /// Bass frequency band (Hz) used for `bass_rough_db` (`None` if outside rating limits).
+    pub bass_band: Option<(f64, f64)>,
     pub dip: Option<Feature>,
     pub peak: Option<Feature>,
     pub snr_db: f64,
@@ -134,6 +140,8 @@ pub struct SpeakerReport {
     pub preference: Option<PreferenceScore>,
     /// Tonal balance above the bass (main speakers).
     pub tonal: Option<TonalFit>,
+    /// Tonal-balance frequency band (Hz) used for `tonal` (`None` if not rated).
+    pub tonal_band: Option<(f64, f64)>,
     /// Early-reflection metrics (main speakers only).
     pub early: Option<EarlyReflections>,
     /// Longest ringing below 300 Hz, above the speaker's own low edge
@@ -273,7 +281,8 @@ fn finish_report(
         if let Some(ri) = speakers.iter().position(|s| s.role == partner) {
             let sixth_l = Spectrum::from_ir(&m.speakers[li].ir, m.fs, 32_768).smoothed_db(&grid, 6.0, cal);
             let sixth_r = Spectrum::from_ir(&m.speakers[ri].ir, m.fs, 32_768).smoothed_db(&grid, 6.0, cal);
-            pairs.push(pair_report(&speakers, &sixth_l, &sixth_r, &grid, li, ri, c));
+            let pair_band = opts.freq_limits.resolve_pair_band(m.sweep_band_hz);
+            pairs.push(pair_report(&speakers, &sixth_l, &sixth_r, &grid, li, ri, c, pair_band));
         }
     }
 
@@ -406,6 +415,7 @@ pub fn correlation(a: &[f64], b: &[f64]) -> f64 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pair_report(
     speakers: &[SpeakerReport],
     sixth_l: &[f64],
@@ -414,6 +424,7 @@ fn pair_report(
     l: usize,
     r: usize,
     c: f64,
+    band: (f64, f64),
 ) -> PairReport {
     let (ls, rs) = (&speakers[l], &speakers[r]);
     let distance_diff_cm = (rs.delay_ms - ls.delay_ms) / 1000.0 * c * 100.0;
@@ -421,7 +432,7 @@ fn pair_report(
     let diffs: Vec<f64> = grid
         .iter()
         .zip(sixth_r.iter().zip(sixth_l))
-        .filter(|(f, _)| **f >= 200.0 && **f <= 5_000.0)
+        .filter(|(f, _)| **f >= band.0 && **f <= band.1)
         .map(|(_, (a, b))| a - b)
         .collect();
     let mean = diffs.iter().sum::<f64>() / diffs.len().max(1) as f64;
@@ -453,9 +464,12 @@ fn pair_report(
     }
     if response_diff_db >= 2.0 {
         notes.push(format!(
-            "{} and {} differ by {response_diff_db:.1} dB RMS (200 Hz–5 kHz): the surroundings of the \
+            "{} and {} differ by {response_diff_db:.1} dB RMS ({}–{}): the surroundings of the \
              two speakers are not symmetric.",
-            ls.label, rs.label
+            ls.label,
+            rs.label,
+            format_freq_hz(band.0),
+            format_freq_hz(band.1),
         ));
     }
     let symmetry = symmetry_quality(distance_diff_cm, level_diff_db, response_diff_db);
@@ -510,6 +524,7 @@ mod tests {
             latency_s: 0.0,
             repeatability_db: Some(0.1),
             input_peak_dbfs: -15.0,
+            sweep_band_hz: None,
         };
         let opts = ReportOptions::default();
         let base = build_report(&m, None, &opts);

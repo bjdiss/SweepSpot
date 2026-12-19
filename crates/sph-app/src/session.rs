@@ -164,16 +164,22 @@ impl std::fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
+fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
 /// Write `session` to `path` atomically, keeping the previous file as `<path>.bak`.
 pub fn save(path: &Path, session: &SessionFile) -> Result<(), SessionError> {
     let json = serde_json::to_vec(session).map_err(|e| SessionError::Format(e.to_string()))?;
-    if let Some(dir) = path.parent() {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| SessionError::Io(e.to_string()))?;
     }
-    let tmp = path.with_extension("tmp");
+    let tmp = append_suffix(path, ".tmp");
     std::fs::write(&tmp, &json).map_err(|e| SessionError::Io(format!("could not write {}: {e}", tmp.display())))?;
     if path.exists() {
-        let _ = std::fs::copy(path, path.with_extension(format!("{EXTENSION}.bak")));
+        let _ = std::fs::copy(path, append_suffix(path, ".bak"));
     }
     std::fs::rename(&tmp, path).map_err(|e| SessionError::Io(format!("could not replace {}: {e}", path.display())))
 }
@@ -251,6 +257,7 @@ mod tests {
                 latency_s: 0.1,
                 repeatability_db: Some(0.1),
                 input_peak_dbfs: -20.0,
+                sweep_band_hz: None,
             },
             kind: TakeKind::New,
             point: 0,
@@ -292,5 +299,12 @@ mod tests {
         assert!(parse(future.as_bytes()).unwrap_err().to_string().contains("newer"));
         let ok = format!("{{\"format\":\"{FORMAT}\",\"version\":1,\"positions\":[]}}");
         assert!(parse(ok.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn append_suffix_preserves_multidot_filenames_and_no_extension() {
+        assert_eq!(append_suffix(Path::new("room.v2.sweepspot"), ".tmp"), PathBuf::from("room.v2.sweepspot.tmp"));
+        assert_eq!(append_suffix(Path::new("room.v2.sweepspot"), ".bak"), PathBuf::from("room.v2.sweepspot.bak"));
+        assert_eq!(append_suffix(Path::new("session"), ".tmp"), PathBuf::from("session.tmp"));
     }
 }

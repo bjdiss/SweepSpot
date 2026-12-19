@@ -7,11 +7,24 @@ import { Planner, PlannerSelectedCard } from "planner_api.slint";
 import { PlannerToggle, ToggleRow, GlazingDrapes } from "planner_utils.slint";
 import { SubTunePanel } from "sub_controls.slint";
 import { PropField, PropChip, SpeakerOrientSection } from "planner_item_card_parts.slint";
+import { SpeakerMountSection } from "planner_mount_section.slint";
 
 export component PlannerItemCard inherits Rectangle {
     in property <PlannerSelectedCard> card;
 
+    private property <bool> mount-aim-open: false;
+    private property <int> req-x: 0;
+    private property <int> req-y: 0;
+    private property <int> req-z: 0;
+    private property <int> req-d: 0;
+    private property <int> req-head: 0;
+    private property <int> req-woofer: 0;
+    private property <int> req-height: 0;
+    private property <int> req-sill: 0;
     property <color> dot-tint: root.card.color == transparent ? Theme.accent : root.card.color;
+    property <string> mount-aim-badge: root.card.is-sub
+        ? (root.card.lift-m > 0.005 ? (root.card.lift-label + " · " + root.card.sub-facing-label) : root.card.sub-facing-label)
+        : ((root.card.kind-index == 0 ? root.card.stand-summary + " · " : "") + root.card.toe-label + " · " + root.card.tilt-label);
 
     height: col.preferred-height;
     border-radius: 10px;
@@ -203,6 +216,9 @@ export component PlannerItemCard inherits Rectangle {
                         tip: root.card.tip-0;
                         value: root.card.x-text;
                         dimmed: root.card.disabled;
+                        focus-request: root.req-x;
+                        has-tab-next: true;
+                        tab-next => { root.req-y += 1; }
                         commit => {
                             Planner.item-position-entered(root.card.item-index, fx.text, fy.text, fz.text, "");
                         }
@@ -212,6 +228,11 @@ export component PlannerItemCard inherits Rectangle {
                         tip: root.card.tip-1;
                         value: root.card.y-text;
                         dimmed: root.card.disabled;
+                        focus-request: root.req-y;
+                        has-tab-prev: true;
+                        has-tab-next: true;
+                        tab-prev => { root.req-x += 1; }
+                        tab-next => { root.req-z += 1; }
                         commit => {
                             Planner.item-position-entered(root.card.item-index, fx.text, fy.text, fz.text, "");
                         }
@@ -221,6 +242,9 @@ export component PlannerItemCard inherits Rectangle {
                         tip: root.card.tip-2;
                         value: root.card.z-text;
                         dimmed: root.card.disabled;
+                        focus-request: root.req-z;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-y += 1; }
                         commit => {
                             Planner.item-position-entered(root.card.item-index, fx.text, fy.text, fz.text, "");
                         }
@@ -236,6 +260,9 @@ export component PlannerItemCard inherits Rectangle {
                             tip: root.card.tip-0;
                             value: root.card.x-text;
                             dimmed: root.card.disabled;
+                            focus-request: root.req-x;
+                            has-tab-next: true;
+                            tab-next => { root.req-y += 1; }
                             commit => {
                                 Planner.item-position-entered(root.card.item-index, fx2.text, fy2.text, fz2.text, fd.text);
                             }
@@ -245,6 +272,11 @@ export component PlannerItemCard inherits Rectangle {
                             tip: root.card.tip-1;
                             value: root.card.y-text;
                             dimmed: root.card.disabled;
+                            focus-request: root.req-y;
+                            has-tab-prev: true;
+                            has-tab-next: true;
+                            tab-prev => { root.req-x += 1; }
+                            tab-next => { root.req-z += 1; }
                             commit => {
                                 Planner.item-position-entered(root.card.item-index, fx2.text, fy2.text, fz2.text, fd.text);
                             }
@@ -257,6 +289,11 @@ export component PlannerItemCard inherits Rectangle {
                             tip: root.card.tip-2;
                             value: root.card.z-text;
                             dimmed: root.card.disabled;
+                            focus-request: root.req-z;
+                            has-tab-prev: true;
+                            has-tab-next: true;
+                            tab-prev => { root.req-y += 1; }
+                            tab-next => { root.req-d += 1; }
                             commit => {
                                 Planner.item-position-entered(root.card.item-index, fx2.text, fy2.text, fz2.text, fd.text);
                             }
@@ -266,9 +303,40 @@ export component PlannerItemCard inherits Rectangle {
                             tip: root.card.tip-3;
                             value: root.card.depth-text;
                             dimmed: root.card.disabled;
+                            focus-request: root.req-d;
+                            has-tab-prev: true;
+                            has-tab-next: root.card.head-dist-text != ""
+                                || (root.card.kind-editable && root.card.kind-index == 1)
+                                || root.card.height-text != ""
+                                || root.card.is-window
+                                || root.card.is-tv;
+                            tab-prev => { root.req-z += 1; }
+                            tab-next => {
+                                if (root.card.head-dist-text != "") { root.req-head += 1; }
+                                else if (root.card.kind-editable && root.card.kind-index == 1) { root.req-woofer += 1; }
+                                else if (root.card.height-text != "") { root.req-height += 1; }
+                                else if (root.card.is-window || root.card.is-tv) { root.req-sill += 1; }
+                            }
                             commit => {
                                 Planner.item-position-entered(root.card.item-index, fx2.text, fy2.text, fz2.text, fd.text);
                             }
+                        }
+                    }
+                    if root.card.head-dist-text != "": PropField {
+                        label: "DISTANCE TO HEAD";
+                        tip: "Distance from this speaker to the listener's head (ears). Enter to apply; supports units like 250cm or 8ft.";
+                        value: root.card.head-dist-text;
+                        dimmed: root.card.disabled;
+                        focus-request: root.req-head;
+                        has-tab-prev: true;
+                        has-tab-next: (root.card.kind-editable && root.card.kind-index == 1) || root.card.height-text != "";
+                        tab-prev => { root.req-d += 1; }
+                        tab-next => {
+                            if (root.card.kind-editable && root.card.kind-index == 1) { root.req-woofer += 1; }
+                            else if (root.card.height-text != "") { root.req-height += 1; }
+                        }
+                        commit => {
+                            Planner.item-head-distance-entered(root.card.item-index, self.text);
                         }
                     }
                 }
@@ -301,13 +369,87 @@ export component PlannerItemCard inherits Rectangle {
                     label: "WOOFERS";
                     tip: "Height of the woofers above the floor (bass comes from there; height field is the tweeter)";
                     value: root.card.woofer-text;
+                    focus-request: root.req-woofer;
+                    has-tab-prev: true;
+                    tab-prev => {
+                        if (root.card.head-dist-text != "") { root.req-head += 1; }
+                        else { root.req-d += 1; }
+                    }
                     commit => { Planner.item-woofer-entered(root.card.item-index, self.text); }
                 }
             }
 
 
-            if root.card.kind-editable || root.card.is-sub: SpeakerOrientSection {
-                card: root.card;
+            // Progressive disclosure for speaker mount, elevation, toe-in & tilt (reduces flat card clutter).
+            if root.card.is-speaker && (root.card.kind-editable || root.card.is-sub): Rectangle {
+                border-radius: 7px;
+                background: Theme.sunken.with-alpha(0.65);
+                border-width: 1px;
+                border-color: Theme.line;
+                height: ma-col.preferred-height;
+
+                ma-col := VerticalLayout {
+                    padding: 7px;
+                    spacing: 7px;
+
+                    Rectangle {
+                        height: 20px;
+                        HorizontalLayout {
+                            spacing: 5px;
+                            VerticalLayout {
+                                alignment: center;
+                                Path {
+                                    width: 8.5px;
+                                    height: 8.5px;
+                                    viewbox-width: 10;
+                                    viewbox-height: 10;
+                                    stroke: ma-ta.has-hover ? Theme.text : Theme.muted;
+                                    stroke-width: 1.6px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    commands: root.mount-aim-open
+                                        ? "M 2 3.5 L 5 7 L 8 3.5"
+                                        : "M 3.5 2 L 7 5 L 3.5 8";
+                                }
+                            }
+                            Text {
+                                text: root.card.is-sub ? "MOUNT & FACING" : "MOUNT & AIM";
+                                font-size: 10px;
+                                font-weight: 750;
+                                letter-spacing: 0.4px;
+                                color: ma-ta.has-hover ? Theme.text : Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                ElideText {
+                                    text: root.mount-aim-badge;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    text-color: Theme.accent;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                        ma-ta := TipArea {
+                            tip: root.mount-aim-open
+                                ? "Collapse mount, lift, and aiming controls"
+                                : "Expand stand mount, elevation/lift, toe-in, and vertical tilt controls";
+                            mouse-cursor: pointer;
+                            clicked => { root.mount-aim-open = !root.mount-aim-open; }
+                        }
+                    }
+
+                    if root.mount-aim-open: SpeakerMountSection {
+                        card: root.card;
+                    }
+
+                    if root.mount-aim-open && (root.card.kind-editable || root.card.is-sub): SpeakerOrientSection {
+                        card: root.card;
+                    }
+                }
             }
 
             // Wall panel thickness selector (5/10/15 cm or 2"/4"/6").
@@ -370,18 +512,27 @@ export component PlannerItemCard inherits Rectangle {
                 reset-clicked => { Planner.item-sub-reset(root.card.item-index); }
             }
 
-            // Object height + inline Rotate 90° (furniture & treatment).
+            // Object height + inline Rotate 90° (furniture, doors, windows, TV & treatment).
             if root.card.height-text != "": HorizontalLayout {
                 spacing: 5px;
                 opacity: root.card.disabled ? 0.62 : 1.0;
                 PropField {
                     horizontal-stretch: 1;
-                    label: root.card.is-window ? "TOP" : "HEIGHT";
+                    label: (root.card.is-window || root.card.is-tv) ? "TOP" : "HEIGHT";
                     tip: root.card.is-window
                         ? "Height of the top of the glass above the floor; the glass runs from the sill up to here (Enter to apply; supports math like 210cm or 84in)"
-                        : "Height of its top above the floor (Enter to apply; supports math like 90cm or 36in)";
+                        : root.card.is-tv
+                            ? "Height of the top of the TV screen above the floor (Enter to apply; supports math like 150cm or 60in)"
+                            : root.card.openable
+                                ? "Height of the doorway and door leaf above the floor (Enter to apply; default 2.0 m)"
+                                : "Height of its top above the floor (Enter to apply; supports math like 90cm or 36in)";
                     value: root.card.height-text;
                     dimmed: root.card.disabled;
+                    focus-request: root.req-height;
+                    has-tab-prev: root.card.depth-text != "";
+                    has-tab-next: root.card.is-window || root.card.is-tv;
+                    tab-prev => { root.req-d += 1; }
+                    tab-next => { root.req-sill += 1; }
                     commit => { Planner.item-height-entered(root.card.item-index, self.text); }
                 }
                 if root.card.rotatable: VerticalLayout {
@@ -390,7 +541,9 @@ export component PlannerItemCard inherits Rectangle {
                     PropChip {
                         height: 24px;
                         label: "Rotate 90°";
-                        tip: "Swap width and depth around this item's centre (Hotkey: R)";
+                        tip: root.card.openable
+                            ? "Move the door to the other wall of its corner (Hotkey: R)"
+                            : "Rotate 90° clockwise around this item's centre (Hotkey: R)";
                         clicked => { Planner.item-rotate(root.card.item-index); }
                     }
                 }
@@ -503,6 +656,22 @@ export component PlannerItemCard inherits Rectangle {
                 clicked => { Planner.item-flip-hinge(root.card.item-index); }
             }
 
+            // TV: bottom elevation above the floor.
+            if root.card.is-tv: VerticalLayout {
+                spacing: 6px;
+                opacity: root.card.disabled ? 0.62 : 1.0;
+                PropField {
+                    label: "BOTTOM";
+                    tip: "Height of the bottom edge of the TV screen above the floor (Enter to apply; supports units like 65cm or 26in)";
+                    value: root.card.sill-text;
+                    dimmed: root.card.disabled;
+                    focus-request: root.req-sill;
+                    has-tab-prev: root.card.height-text != "";
+                    tab-prev => { root.req-height += 1; }
+                    commit => { Planner.item-sill-entered(root.card.item-index, self.text); }
+                }
+            }
+
             // Window: sill, glazing and drapes.
             if root.card.is-window: VerticalLayout {
                 spacing: 6px;
@@ -512,6 +681,9 @@ export component PlannerItemCard inherits Rectangle {
                     tip: "Height of the bottom of the glass above the floor; 0 for a glass door (Enter to apply; supports units like 90cm or 36in)";
                     value: root.card.sill-text;
                     dimmed: root.card.disabled;
+                    focus-request: root.req-sill;
+                    has-tab-prev: root.card.height-text != "";
+                    tab-prev => { root.req-height += 1; }
                     commit => { Planner.item-sill-entered(root.card.item-index, self.text); }
                 }
                 GlazingDrapes {

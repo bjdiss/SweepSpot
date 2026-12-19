@@ -274,7 +274,7 @@ export component PlannerCanvasWallHandles inherits Rectangle {
 
     // ---- Floating live dimension pill while dragging a wall or cutout ----
     if CanvasState.resize-mode > 0: Rectangle {
-        property <string> unit: Planner.imperial ? "" : " m";
+        property <string> unit: Planner.imperial ? "" : " cm";
         property <string> dim-text: CanvasState.resize-mode == 1
             ? Planner.room-w-text + self.unit
             : CanvasState.resize-mode == 2

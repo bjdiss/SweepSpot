@@ -181,6 +181,8 @@ fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {
             let name = object_label(layout, index);
             if top {
                 format!("{name} top")
+            } else if layout.objects.get(index).is_some_and(|o| o.kind == ObjectKind::Tv) {
+                "TV screen".into()
             } else {
                 format!("side of the {name}")
             }

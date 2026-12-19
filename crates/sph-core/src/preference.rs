@@ -45,9 +45,10 @@
 
 use crate::response::{log_grid, Spectrum};
 use crate::window::fade_out;
+use serde::{Deserialize, Serialize};
 
 /// Smooth low shelf + constant tilt. Values are dB relative to 1 kHz.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TargetCurve {
     /// Bass shelf gain, dB (positive = more bass).
     pub bass_shelf_db: f64,
@@ -100,20 +101,29 @@ impl TargetCurve {
     /// shelf gains from `bass_shelf_db − bass_spread_db` to `bass_shelf_db + bass_spread_db`.
     pub fn range_at(&self, f: f64) -> (f64, f64) {
         let base = self.db_at(f) - self.shelf(f, self.bass_shelf_db) + self.shelf(1000.0, self.bass_shelf_db);
-        let lo_g = (self.bass_shelf_db - self.bass_spread_db).max(0.0);
+        let lo_g = if self.bass_shelf_db >= 0.0 {
+            (self.bass_shelf_db - self.bass_spread_db).max(0.0)
+        } else {
+            self.bass_shelf_db - self.bass_spread_db
+        };
         let hi_g = self.bass_shelf_db + self.bass_spread_db;
-        let lo = base + self.shelf(f, lo_g) - self.shelf(1000.0, lo_g);
-        let hi = base + self.shelf(f, hi_g) - self.shelf(1000.0, hi_g);
+        let a = base + self.shelf(f, lo_g) - self.shelf(1000.0, lo_g);
+        let b = base + self.shelf(f, hi_g) - self.shelf(1000.0, hi_g);
         let tol = self.tolerance_at(f);
-        (lo - tol, hi + tol)
+        (a.min(b) - tol, a.max(b) + tol)
     }
 
     /// Level offset that aligns the target with `curve` (equal means over 300 Hz–3 kHz).
     pub fn alignment_db(&self, grid: &[f64], curve: &[f64]) -> f64 {
+        self.alignment_db_in(grid, curve, 300.0, 3_000.0)
+    }
+
+    /// Level offset that aligns the target with `curve` (equal means over `f_lo..=f_hi` Hz).
+    pub fn alignment_db_in(&self, grid: &[f64], curve: &[f64], f_lo: f64, f_hi: f64) -> f64 {
         let mut sum = 0.0;
         let mut n = 0usize;
         for (&f, &y) in grid.iter().zip(curve) {
-            if (300.0..=3_000.0).contains(&f) && y.is_finite() {
+            if (f_lo..=f_hi).contains(&f) && y.is_finite() {
                 sum += y - self.db_at(f);
                 n += 1;
             }
@@ -157,8 +167,9 @@ pub fn narrow_band_deviation(grid: &[f64], curve: &[f64], f_lo: f64, f_hi: f64) 
     let mut total = 0.0;
     let mut bands = 0usize;
     let mut lo = f_lo;
-    while lo * 2f64.sqrt() <= f_hi * 1.0001 {
-        let hi = lo * 2f64.sqrt();
+    let step = 2f64.sqrt();
+    while lo < f_hi * 0.9999 {
+        let hi = (lo * step).min(f_hi * 1.0001);
         let ys: Vec<f64> =
             grid.iter().zip(curve).filter(|(f, y)| **f >= lo && **f < hi && y.is_finite()).map(|(_, y)| *y).collect();
         if ys.len() >= 2 {
@@ -166,7 +177,7 @@ pub fn narrow_band_deviation(grid: &[f64], curve: &[f64], f_lo: f64, f_hi: f64) 
             total += ys.iter().map(|y| (y - mean).abs()).sum::<f64>() / ys.len() as f64;
             bands += 1;
         }
-        lo = hi;
+        lo *= step;
     }
     (bands > 0).then(|| total / bands as f64)
 }
@@ -188,8 +199,11 @@ pub fn smoothness_r2(grid: &[f64], curve: &[f64], f_lo: f64, f_hi: f64) -> f64 {
     let sxy: f64 = pts.iter().map(|(x, y)| (x - mx) * (y - my)).sum();
     let sxx: f64 = pts.iter().map(|(x, _)| (x - mx).powi(2)).sum();
     let syy: f64 = pts.iter().map(|(_, y)| (y - my).powi(2)).sum();
-    if sxx <= 0.0 || syy <= 0.0 {
+    if sxx <= 0.0 {
         return 0.0;
+    }
+    if syy <= 1e-12 {
+        return 1.0;
     }
     (sxy * sxy / (sxx * syy)).clamp(0.0, 1.0)
 }
@@ -211,15 +225,20 @@ pub fn low_frequency_extension(grid: &[f64], curve: &[f64]) -> f64 {
         return *first;
     }
     let threshold = sum / n as f64 - 6.0;
-    // Running mean from the bottom of the grid.
+    // Running mean from the bottom of the grid, ignoring non-finite bins so a single
+    // missing/silent lowest bin cannot poison all higher frequencies.
     let mut below_mean = Vec::with_capacity(curve.len());
     let mut acc = 0.0;
-    for (i, &y) in curve.iter().enumerate() {
-        acc += y;
-        below_mean.push(acc / (i + 1) as f64);
+    let mut cnt = 0usize;
+    for &y in curve {
+        if y.is_finite() {
+            acc += y;
+            cnt += 1;
+        }
+        below_mean.push(if cnt > 0 { acc / cnt as f64 } else { f64::NEG_INFINITY });
     }
     for (i, (&f, &y)) in grid.iter().zip(curve).enumerate().rev() {
-        if f >= 300.0 {
+        if f >= 300.0 || !y.is_finite() {
             continue;
         }
         if y < threshold && below_mean[i] < threshold {
@@ -330,5 +349,46 @@ mod tests {
         // A perfect speaker: no deviation, 14.5 Hz extension, perfectly smooth → ~10.
         let s = olive_score(0.0, 0.0, 14.5, 1.0);
         assert!((s - 10.0).abs() < 0.05, "{s}");
+    }
+
+    #[test]
+    fn preference_edge_cases_high_band_flat_r2_nonfinite_lfx_and_negative_shelf() {
+        let grid = log_grid(20.0, 20_000.0, 480);
+        // 1. NBD must cover the top partial band (9.05-12 kHz).
+        let top_ripple: Vec<f64> = grid
+            .iter()
+            .enumerate()
+            .map(|(i, &f)| {
+                if (9_500.0..=11_500.0).contains(&f) {
+                    if i % 2 == 0 {
+                        4.0
+                    } else {
+                        -4.0
+                    }
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let nbd = narrow_band_deviation(&grid, &top_ripple, 100.0, 12_000.0).unwrap();
+        assert!(nbd > 0.1, "9.5-11.5 kHz ripple must contribute to NBD, got {nbd}");
+
+        // 2. Perfectly flat response must have r^2 = 1.0 (not 0.0).
+        let flat = vec![0.0; grid.len()];
+        assert!((smoothness_r2(&grid, &flat, 100.0, 16_000.0) - 1.0).abs() < 1e-12);
+
+        // 3. A non-finite value at the bottom bin must not poison LFX.
+        let mut with_inf: Vec<f64> = grid.iter().map(|f| -10.0 * (1.0 + (50.0 / f).powi(4)).log10()).collect();
+        with_inf[0] = f64::NEG_INFINITY;
+        let x = low_frequency_extension(&grid, &with_inf);
+        assert!(x > 35.0 && x < 45.0, "LFX poisoned by -inf: {x}");
+
+        // 4. Negative bass shelf must still satisfy lo <= hi everywhere.
+        let mut neg = TargetCurve::harman(-4.0);
+        neg.bass_spread_db = 2.0;
+        for &f in &[20.0, 50.0, 200.0, 1000.0, 10_000.0] {
+            let (lo, hi) = neg.range_at(f);
+            assert!(lo <= hi, "range inverted at {f} Hz: ({lo}, {hi})");
+        }
     }
 }

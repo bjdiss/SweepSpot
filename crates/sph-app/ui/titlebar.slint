@@ -89,7 +89,7 @@ export component TitleBar inherits Rectangle {
     in property <string> version;
     in property <bool> maximized;
     in property <int> theme-mode; // 0 system, 1 light, 2 dark
-    // 0 room planner, 1 measure, 2 bass graphs.
+    // 0 room planner, 1 measure, 2 bass graphs, 3 equalisation.
     in-out property <int> mode;
     // Optional horizontal center to align the mode switcher with the toolbar underneath (0px = window center).
     in property <length> align-center-x: 0px;
@@ -171,9 +171,9 @@ export component TitleBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 BarButton {
-                    text: root.imperial ? "ft · in" : "Metric";
+                    text: root.imperial ? "ft · in" : "cm";
                     icon-stroke: "M 1.5 5 L 14.5 5 L 14.5 11 L 1.5 11 Z M 4 5 L 4 7.5 M 6.5 5 L 6.5 8.5 M 9 5 L 9 7.5 M 11.5 5 L 11.5 8.5";
-                    tip: "Length units: metres, or feet and inches. Click to switch.";
+                    tip: "Length units: centimetres, or feet and inches. Click to switch.";
                     clicked => { root.toggle-units(); }
                 }
             }
@@ -266,6 +266,7 @@ export component TitleBar inherits Rectangle {
                 { label: "Room planner", icon: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 5 6 L 5 6.01 M 11 6 L 11 6.01 M 8 10.5 L 8 10.51", tip: "Room planner (Ctrl+1): plan the layout on a floor plan with predicted acoustics. No microphone needed." },
                 { label: "Measure", icon: "M 1 9 C 3 9 3.5 4 5.5 4 C 7.5 4 7.5 12 9.5 12 C 11.5 12 12 7 15 7", tip: "Measure (Ctrl+2): measure positions with a microphone and compare them." },
                 { label: "Bass graphs", icon: "M 1.5 12.5 L 14.5 12.5 M 2 10.5 C 4.5 5 7 5 9 8.5 C 10.5 11 12.5 4.5 14.5 4.5 M 2 7 C 4.5 11.5 7 11 9.5 6.5 C 11.5 3.5 13 7.5 14.5 9", tip: "Bass graphs (Ctrl+3): large frequency plots showing how each speaker and subwoofer sums or cancels in the bass." },
+                { label: "Equalisation", icon: "M 3 13 L 3 9 M 3 6 L 3 3 M 1.5 7.5 L 4.5 7.5 M 8 13 L 8 5 M 8 3 L 8 3 M 6.5 4.5 L 9.5 4.5 M 13 13 L 13 11 M 13 8 L 13 3 M 11.5 9.5 L 14.5 9.5", tip: "Equalisation (Ctrl+4): SOTA Auto PEQ, Multi-Sub MSO, MIMO Active Room Treatment & DSP export." },
             ]: Rectangle {
                 width: mode-label.preferred-width + 34px;
                 border-radius: 6px;

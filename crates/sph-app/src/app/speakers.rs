@@ -10,7 +10,7 @@ use slint::ComponentHandle;
 use sph_core::assess::MicPoint;
 use sph_core::calibration::Calibration;
 use sph_core::channels::Role;
-use sph_core::plan::{MeasurementPlan, PlanSettings};
+use sph_core::plan::MeasurementPlan;
 
 pub fn push_speakers(ui: &AppWindow, st: &State) {
     let reference = st.effective_reference();
@@ -46,7 +46,9 @@ pub fn push_speakers(ui: &AppWindow, st: &State) {
         format!("{n} speaker{}", if n == 1 { "" } else { "s" })
     };
     let vol_tag = if st.level_ok { " · Vol OK" } else { "" };
-    ui.set_setup_summary(format!("{mic_name}{cal_tag} · {spk_tag}{vol_tag}").into());
+    let fl = freq_limits::summary_badge(&st.settings);
+    let fl_tag = if fl.is_empty() { String::new() } else { format!(" · {fl}") };
+    ui.set_setup_summary(format!("{mic_name}{cal_tag} · {spk_tag}{vol_tag}{fl_tag}").into());
 
     // Simple stereo uses the sticky `Both | Left | Right` selector instead of per-take moved chips.
     let stereo_tune_avail = simple_stereo && active_n > 0 && st.sequence.is_none() && st.pending_mains.is_none();
@@ -92,7 +94,7 @@ pub fn push_speakers(ui: &AppWindow, st: &State) {
 
 fn push_measure_prompts(ui: &AppWindow, st: &State, active_n: usize, stereo_tune_avail: bool) {
     let order = st.measure_order();
-    let settings = PlanSettings { level_dbfs: st.settings.level_dbfs, ..Default::default() };
+    let settings = st.settings.plan_settings();
     let use_fast_tail = active_n > 0 && order.len() >= 2 && st.stereo_sub_mode() != StereoSubKind::Separated;
     let secs_full = MeasurementPlan::new(48_000, &order, &settings).map(|p| p.duration_s() + 1.5).unwrap_or(0.0);
     let secs = if use_fast_tail {
@@ -280,7 +282,7 @@ pub fn reevaluate(st: &mut State) {
 pub(crate) fn options_changed(ui: &AppWindow, shared: &Shared) {
     let mut st = shared.lock().unwrap();
     st.version += 1;
-    st.room.cache_key = None;
+    st.room.invalidate();
     if st.reanalysing || st.busy {
         // A session load, reanalysis, or measurement is running: re-analyse when it finishes.
         st.reanalyse_again = true;
@@ -297,7 +299,7 @@ pub(crate) fn options_changed(ui: &AppWindow, shared: &Shared) {
     st.busy = true;
     ui.set_busy(true);
     ui.set_reanalysing(true);
-    let positions = std::mem::take(&mut st.positions);
+    let mut positions = std::mem::take(&mut st.positions);
     let opts = st.options();
     let cal = st.calibration.clone();
     let version = st.version;
@@ -305,21 +307,24 @@ pub(crate) fn options_changed(ui: &AppWindow, shared: &Shared) {
     let weak = ui.as_weak();
     let shared = shared.clone();
     std::thread::spawn(move || {
-        let mut positions = positions;
-        for p in &mut positions {
-            for t in &mut p.takes {
-                t.rebuild(cal.as_ref(), &opts);
+        let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for p in &mut positions {
+                for t in &mut p.takes {
+                    t.rebuild(cal.as_ref(), &opts);
+                }
+                p.invalidate_caches();
             }
-            p.invalidate_caches();
-        }
-        // Links and carried distances depend on the speed of sound and the calibration.
-        relink(&mut positions, cal.as_ref(), &opts);
-        let ranking = evaluate(&mut positions, cal.as_ref(), &opts, version);
+            // Links and carried distances depend on the speed of sound and the calibration.
+            relink(&mut positions, cal.as_ref(), &opts);
+            evaluate(&mut positions, cal.as_ref(), &opts, version)
+        }));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let again = {
                 let mut st = shared.lock().unwrap();
                 st.positions = positions;
-                st.ranking = ranking;
+                if let Ok(ranking) = worked {
+                    st.ranking = ranking;
+                }
                 st.reanalysing = false;
                 st.busy = false;
                 ui.set_busy(false);

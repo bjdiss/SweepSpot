@@ -231,10 +231,19 @@ impl RoomDims {
                 .into_iter()
                 .map(|p| RoomPlane { offset: p.offset - p.normal[0] * ox - p.normal[1] * oy, ..p })
                 .collect();
+            let mut next_idx = planes
+                .iter()
+                .filter_map(|p| match p.kind {
+                    RoomPlaneKind::Ceiling(i) => Some(i + 1),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
             for b in s.bays.into_iter().flatten() {
                 let level = |p: &RoomPlane| p.normal == [0.0, 0.0, -1.0] && (p.offset - b.height).abs() < 1e-12;
                 if !planes.iter().any(level) {
-                    let kind = RoomPlaneKind::Ceiling(planes.len());
+                    let kind = RoomPlaneKind::Ceiling(next_idx);
+                    next_idx += 1;
                     planes.push(RoomPlane { normal: [0.0, 0.0, -1.0], offset: b.height, kind });
                 }
             }

@@ -74,15 +74,24 @@ pub fn evaluate(m: &Measurement, cal: Option<&Calibration>) -> Option<ChainRepor
             0.0
         }
     };
+    let (s_lo, s_hi) = crate::freq_limits::sanitize_sweep_band(m.sweep_band_hz).unwrap_or((10.0, 20_000.0));
     let mut probes = Vec::new();
     for p in &m.probes {
         let y = curve(&p.capture.ir);
         let d: Vec<f64> = y.iter().zip(&base).map(|(a, b)| a - b).collect();
-        let mid = band(&d, 300.0, 3_000.0);
-        let bass = band(&d, 30.0, 120.0) - mid;
-        let treble = band(&d, 6_000.0, 14_000.0) - mid;
+        let mid_lo = 300.0_f64.max(s_lo);
+        let mid_hi = 3_000.0_f64.min(s_hi);
+        let mid = if mid_hi >= mid_lo * 1.15 { band(&d, mid_lo, mid_hi) } else { band(&d, s_lo, s_hi) };
+        let bass_lo = 30.0_f64.max(s_lo);
+        let bass_hi = 120.0_f64.min(s_hi);
+        let bass = if bass_hi >= bass_lo * 1.15 { band(&d, bass_lo, bass_hi) - mid } else { 0.0 };
+        let treb_lo = 6_000.0_f64.max(s_lo);
+        let treb_hi = 14_000.0_f64.min(s_hi);
+        let treble = if treb_hi >= treb_lo * 1.15 { band(&d, treb_lo, treb_hi) - mid } else { 0.0 };
+        let sh_lo = 40.0_f64.max(s_lo);
+        let sh_hi = 12_000.0_f64.min(s_hi);
         let sel: Vec<f64> =
-            grid.iter().zip(&d).filter(|(f, _)| **f >= 40.0 && **f <= 12_000.0).map(|(_, v)| v - mid).collect();
+            grid.iter().zip(&d).filter(|(f, _)| **f >= sh_lo && **f <= sh_hi).map(|(_, v)| v - mid).collect();
         let shape = (sel.iter().map(|v| v * v).sum::<f64>() / sel.len().max(1) as f64).sqrt();
         probes.push(ProbeResult {
             gain_db: p.gain_db,
@@ -270,6 +279,7 @@ mod tests {
             latency_s: 0.0,
             repeatability_db: None,
             input_peak_dbfs: -15.0,
+            sweep_band_hz: None,
         };
         let rep = evaluate(&m, None).unwrap();
         assert!(!rep.ok);

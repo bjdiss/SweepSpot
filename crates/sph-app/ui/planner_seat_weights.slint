@@ -55,28 +55,52 @@ component SeatPctBox inherits VerticalLayout {
             padding-right: 4px;
             spacing: 1px;
 
-            edit := TextInput {
+            FocusScope {
                 horizontal-stretch: 1;
                 min-width: 16px;
-                font-size: 10.5px;
-                font-weight: 650;
-                color: Theme.text;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                single-line: true;
-                selection-background-color: Theme.accent.with-alpha(0.35);
-                edited => { root.dirty = true; }
-                accepted => {
-                    root.dirty = false;
-                    self.clear-focus();
-                    root.commit(self.text);
-                    edit.text = root.seat.percent-text;
+                forward-focus: edit;
+                key-pressed(ev) => {
+                    if (ev.text == Key.Escape && edit.has-focus) {
+                        root.dirty = false;
+                        edit.text = root.seat.percent-text;
+                        edit.clear-focus();
+                        return accept;
+                    } else if (edit.has-focus && (ev.text == Key.UpArrow || ev.text == Key.DownArrow)) {
+                        let next = Planner.step-field(edit.text, "%", ev.text == Key.UpArrow ? 1 : -1, ev.modifiers.shift);
+                        if (next != "") {
+                            root.dirty = false;
+                            edit.text = next;
+                            root.commit(next);
+                            edit.text = root.seat.percent-text;
+                        }
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                edit := TextInput {
+                    width: parent.width;
+                    height: parent.height;
+                    font-size: 11px;
+                    font-weight: 650;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent.with-alpha(0.35);
+                    edited => { root.dirty = true; }
+                    accepted => {
+                        root.dirty = false;
+                        self.clear-focus();
+                        root.commit(self.text);
+                        edit.text = root.seat.percent-text;
+                    }
                 }
             }
 
             Text {
                 text: "%";
-                font-size: 9px;
+                font-size: 10px;
                 color: Theme.faint;
                 vertical-alignment: center;
             }

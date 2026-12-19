@@ -60,6 +60,11 @@ export global MeasureUi {
     in-out property <bool> level-ok;
     in-out property <[HintItem]> chain-hints;
     in-out property <int> eq-plan-index;
+    in-out property <string> sweep-min-hz: "10";
+    in-out property <string> sweep-max-hz: "20k";
+    in-out property <string> rating-min-hz: "";
+    in-out property <string> rating-max-hz: "";
+    in-out property <string> freq-limits-badge: "";
     in-out property <int> crossover-index: 4;
     in-out property <bool> xover-is-in-chain: false;
     in-out property <bool> xover-auto: false;
@@ -232,6 +237,12 @@ export global MeasureUi {
     callback check-level();
     callback check-chain();
     callback analysis-changed();
+    callback sweep-min-accepted(string);
+    callback sweep-max-accepted(string);
+    callback rating-min-accepted(string);
+    callback rating-max-accepted(string);
+    callback reset-freq-limits();
+    callback reset-rating-limits();
     callback select-crossover(int);
     callback set-xover-in-chain(bool);
     callback set-xover-auto(bool);
@@ -280,6 +291,8 @@ export global MeasureUi {
     callback speaker-note-edited(int, string);
     callback view-changed();
     callback export-csv();
+    callback launch-demo();
+    in-out property <bool> setup-rail-open: true;
     in-out property <float> results-split: 0.5;
     callback results-split-changed();
     in-out property <int> chip-max;

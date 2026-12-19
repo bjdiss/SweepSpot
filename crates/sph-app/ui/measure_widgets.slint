@@ -74,6 +74,7 @@ export component NoteField inherits Rectangle {
         FocusScope {
             horizontal-stretch: 1;
             min-width: 40px;
+            forward-focus: edit;
             key-pressed(event) => {
                 if (event.text == Key.Escape && edit.has-focus) {
                     edit.clear-focus();
@@ -268,33 +269,36 @@ export component PositionRow inherits Rectangle {
         }
     }
 
-    // Floating quick actions on hover: Compare (VS), Stash (hide), Delete.
+    // Floating quick actions on hover: placed on top row beside ScoreRing (never occludes speaker chips).
     Rectangle {
         visible: !root.pinned;
-        x: parent.width - self.width - 6px;
-        y: parent.height - self.height - 5px;
+        x: parent.width - self.width - 56px;
+        y: 6px;
         width: act-row.preferred-width;
-        height: 22px;
-        border-radius: 11px;
-        background: Theme.card.with-alpha(0.95);
+        height: 26px;
+        border-radius: 13px;
+        background: Theme.card.with-alpha(0.97);
         border-width: 1px;
         border-color: Theme.line-strong;
-        opacity: touch.has-hover || cmp-touch.has-hover || stash-touch.has-hover || del-touch.has-hover || root.item.is-compared ? 1 : 0;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
+        opacity: touch.has-hover || cmp-touch.has-hover || stash-touch.has-hover || del-touch.has-hover || root.item.is-compared || root.confirm-delete ? 1 : 0;
         animate opacity { duration: 120ms; }
         act-row := HorizontalLayout {
             padding: 2px;
             spacing: 2px;
             // Compare (A/B) toggle.
             Rectangle {
-                width: 24px;
-                height: 18px;
-                border-radius: 9px;
+                width: 28px;
+                height: 22px;
+                border-radius: 11px;
                 background: root.item.is-compared
                     ? Theme.violet
                     : (cmp-touch.has-hover ? Theme.violet.with-alpha(0.22) : transparent);
                 Text {
                     text: "VS";
-                    font-size: 9px;
+                    font-size: 9.5px;
                     font-weight: 800;
                     color: root.item.is-compared ? white : (cmp-touch.has-hover ? Theme.violet : Theme.muted);
                     horizontal-alignment: center;
@@ -313,9 +317,9 @@ export component PositionRow inherits Rectangle {
             // Stash (hide from list, recoverable).
             Rectangle {
                 visible: root.can-delete;
-                width: root.can-delete ? 18px : 0px;
-                height: 18px;
-                border-radius: 9px;
+                width: root.can-delete ? 22px : 0px;
+                height: 22px;
+                border-radius: 11px;
                 background: stash-touch.has-hover ? Theme.amber.with-alpha(0.25) : transparent;
                 Path {
                     width: 11px;
@@ -336,21 +340,22 @@ export component PositionRow inherits Rectangle {
             // Delete permanently (2-step inline confirm to prevent accidental clicks next to Stash).
             Rectangle {
                 visible: root.can-delete;
-                width: !root.can-delete ? 0px : root.confirm-delete ? 52px : 18px;
-                height: 18px;
-                border-radius: 9px;
+                width: !root.can-delete ? 0px : root.confirm-delete ? 54px : 22px;
+                height: 22px;
+                border-radius: 11px;
                 background: root.confirm-delete ? Theme.red : (del-touch.has-hover ? Theme.red : transparent);
+                animate width { duration: 110ms; }
                 if root.confirm-delete: Text {
                     text: "Delete?";
-                    font-size: 9.5px;
+                    font-size: 10px;
                     font-weight: 800;
                     color: white;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
                 if !root.confirm-delete: Path {
-                    width: 8px;
-                    height: 8px;
+                    width: 9px;
+                    height: 9px;
                     viewbox-width: 8;
                     viewbox-height: 8;
                     stroke: del-touch.has-hover ? white : Theme.muted;

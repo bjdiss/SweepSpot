@@ -60,7 +60,7 @@ pub fn optimize(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> Opt
 /// searched, a centre speaker sits between them; subwoofers are searched as usual afterwards.
 pub(super) fn optimize_diagonal(layout: &Layout, what: OptimizeWhat, cancel: &AtomicBool) -> Option<Layout> {
     let room = safe_room(layout.room);
-    let grid = BassGrid::new();
+    let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
     let groups = classify_speakers(layout);
     let a = layout.mirror_axis();
@@ -494,7 +494,7 @@ pub(super) fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &Atomi
     }
 
     let room = safe_room(layout.room);
-    let grid = BassGrid::new();
+    let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
     let groups = classify_speakers(layout);
 
@@ -504,7 +504,12 @@ pub(super) fn optimize_front(layout: &Layout, what: OptimizeWhat, cancel: &Atomi
         f64::NEG_INFINITY
     };
     let seat_blocked = !movable_clear_of_objects(layout, room, OptimizeWhat { seat: true, mains: false, subs: false });
-    let lock_seat_x = room.is_rectangular() && (layout.seat.x - room.width * 0.5).abs() <= 0.05 && !seat_blocked;
+    let mains_centered = what.mains
+        || groups.front_lr.is_none_or(|(l, r)| {
+            (0.5 * (layout.speakers[l].pos.x + layout.speakers[r].pos.x) - room.width * 0.5).abs() <= 0.05
+        });
+    let lock_seat_x =
+        room.is_rectangular() && mains_centered && (layout.seat.x - room.width * 0.5).abs() <= 0.05 && !seat_blocked;
     let seat_grid = front_seat_grid(layout, room, what, lock_seat_x);
 
     let mut seeds: Vec<(f64, Layout)> = vec![(base_score, layout.clone())];

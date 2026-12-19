@@ -8,13 +8,13 @@ use std::f64::consts::PI;
 /// Otherwise the first [`analyze`] for this room shape and size solves them; [`prepare_analyze`]
 /// does that part (and warms the cached [`RoomKernel`]) on a worker thread.
 pub fn analyze_ready(layout: &Layout) -> bool {
-    ModalModel::is_ready(safe_room(safe_room(layout.room)), MODAL_MAX_HZ, SPEED_OF_SOUND)
+    ModalModel::is_ready(safe_room(layout.room), MODAL_MAX_HZ, SPEED_OF_SOUND)
 }
 
 /// Solve and cache the room modes (and [`RoomKernel`]) [`analyze`] needs for `layout`, so that
 /// [`analyze_ready`] returns true for this room shape and size.
 pub fn prepare_analyze(layout: &Layout) {
-    let grid = BassGrid::new();
+    let grid = BassGrid::for_limits(layout.rating_limits);
     let _ = RoomKernel::for_layout(safe_room(layout.room), layout, &grid);
 }
 
@@ -33,7 +33,7 @@ pub fn analyze_drag(layout: &Layout, crossover_hint_hz: Option<f64>) -> Analysis
 fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Option<f64>) -> Analysis {
     let room = safe_room(layout.room);
     let seat = room.clamp(layout.seat, 0.05);
-    let grid = BassGrid::new();
+    let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
 
     let (pts_arr, n_pts) = layout_points(room, layout);
@@ -105,41 +105,50 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
     let reflections = compute_reflections(room, seat, &layout.speakers, &layout.panels, &layout.objects, &obstacles);
     let floor_reflections = compute_floor_reflections(room, seat, &layout.speakers, &layout.objects);
 
-    let b_lo = effective_boundary_lo_hz(layout, eff_xo);
+    let b_band = effective_boundary_band(layout, eff_xo);
     let mut boundaries = Vec::new();
     let mut bq_sum = 0.0;
-    for (idx, sp) in layout.speakers.iter().enumerate() {
-        if !sp.role.is_sub() {
-            let (wall, distance_m) = nearest_wall(room, sp.pos);
-            let (side, end, floor_m) = loading_surfaces(room, sp.pos, sp.bass_z());
-            let power = boundary_power_from(side.1, end.1, floor_m, b_lo);
-            bq_sum += boundary_q_with(power.quality, sp.bass_pos(), seat);
-            let floor_hz = floor_bounce_hz(sp.bass_pos(), seat);
-            boundaries.push(Boundary {
-                speaker: idx,
-                wall,
-                distance_m,
-                side,
-                end,
-                floor_m,
-                dip_hz: power.dip_hz,
-                dip_db: power.dip_db,
-                ripple_db: power.ripple_db,
-                floor_hz,
-            });
+    if let Some((b_lo, b_hi)) = b_band {
+        for (idx, sp) in layout.speakers.iter().enumerate() {
+            if !sp.role.is_sub() {
+                let (wall, distance_m) = nearest_wall(room, sp.pos);
+                let (side, end, floor_m) = loading_surfaces(room, sp.pos, sp.bass_z());
+                let power = boundary_power_in_band(side.1, end.1, floor_m, b_lo, b_hi);
+                bq_sum += boundary_q_with(power.quality, sp.bass_pos(), seat, b_lo, b_hi);
+                let floor_hz = floor_bounce_hz(sp.bass_pos(), seat);
+                boundaries.push(Boundary {
+                    speaker: idx,
+                    wall,
+                    distance_m,
+                    side,
+                    end,
+                    floor_m,
+                    dip_hz: power.dip_hz,
+                    dip_db: power.dip_db,
+                    ripple_db: power.ripple_db,
+                    floor_hz,
+                });
+            }
         }
     }
     let boundary_01 = (!boundaries.is_empty()).then(|| bq_sum / boundaries.len() as f64);
+    let refl_cache = ReflectionCache::new(room, layout);
+    let reflections_01 = refl_cache.eval(layout, &obstacles, seat, |i| layout.speakers[i].pos);
+    let has_sub = layout.speakers.iter().any(PlannedSpeaker::is_active_sub);
+    let bass_band = bass_01.and_then(|_| grid.bass_band(has_sub));
 
     let scores = if layout.speakers.is_empty() {
         Scores::default()
     } else {
         Scores {
-            overall: combine_overall(bass_01, consistency_01, image_01, boundary_01, los_01),
-            bass: bass_01 * 100.0,
+            overall: combine_overall(bass_01, consistency_01, image_01, boundary_01, reflections_01, los_01),
+            bass: bass_01.map_or(0.0, |b| b * 100.0),
+            bass_band,
             consistency: consistency_01.map(|c| c * 100.0),
             image: image_01.map(|i| i * 100.0),
-            boundary: boundary_01.map_or(100.0, |b| b * 100.0),
+            boundary: boundary_01.map_or(if b_band.is_some() { 100.0 } else { 0.0 }, |b| b * 100.0),
+            boundary_available: boundary_01.is_some(),
+            reflections: reflections_01.map(|r| r * 100.0),
             rough_db,
         }
     };

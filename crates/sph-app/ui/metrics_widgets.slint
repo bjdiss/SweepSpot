@@ -51,8 +51,9 @@ export component ScoreRing inherits Rectangle {
     in property <length> thickness: 9px;
     in property <string> caption;
     in property <bool> empty;
+    in property <duration> anim-duration: 550ms;
     property <float> shown: root.empty ? 0 : Math.max(0, Math.min(100, root.value));
-    animate shown { duration: 650ms; easing: ease-out; }
+    animate shown { duration: root.anim-duration; easing: ease-out; }
     property <float> frac: Math.min(0.9999, root.shown / 100);
     property <color> tint: Theme.score-color(root.value);
     width: root.size;

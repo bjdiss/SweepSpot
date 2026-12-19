@@ -663,3 +663,237 @@ fn speaker_toe_changes_3d_sidewall_reflection_and_clarity_map() {
         "aiming speakers toward seat should give higher C50 at seat than toeing out: in={c50_in:.2}, out={c50_out:.2}"
     );
 }
+
+#[test]
+fn speaker_tilt_changes_3d_floor_ceiling_reflections_and_vertical_clarity() {
+    let mut base = stereo(Liveliness::Furnished);
+    base.speakers[0].pos = Point3::new(1.2, 0.9, 1.0);
+    base.speakers[1].pos = Point3::new(3.3, 0.9, 1.0);
+    base.seat = Point3::new(2.25, 3.4, 1.0);
+    base.speakers[0].toe_deg = Some(0.0);
+    base.speakers[1].toe_deg = Some(0.0);
+
+    let mut lay_up = base.clone();
+    lay_up.speakers[0].tilt_deg = Some(20.0);
+    lay_up.speakers[1].tilt_deg = Some(20.0);
+
+    let mut lay_down = base.clone();
+    lay_down.speakers[0].tilt_deg = Some(-20.0);
+    lay_down.speakers[1].tilt_deg = Some(-20.0);
+
+    let a_up = run(&lay_up);
+    let a_down = run(&lay_down);
+    let refl_4k = |a: &Acoustics, surf: Surface| {
+        a.speakers[0].reflections.iter().find(|r| r.surface == surf).unwrap().level_db[B4K]
+    };
+    let floor_up = refl_4k(&a_up, Surface::Floor);
+    let floor_down = refl_4k(&a_down, Surface::Floor);
+    let ceil_up = refl_4k(&a_up, Surface::Ceiling);
+    let ceil_down = refl_4k(&a_down, Surface::Ceiling);
+    assert!(
+        floor_down > floor_up + 1.5,
+        "tilting down should raise 4 kHz floor bounce vs tilting up: down={floor_down:.2}, up={floor_up:.2}"
+    );
+    assert!(
+        ceil_up > ceil_down + 1.5,
+        "tilting up should raise 4 kHz ceiling bounce vs tilting down: up={ceil_up:.2}, down={ceil_down:.2}"
+    );
+
+    // Vertical clarity slice: tilting up boosts C50 above horizontal vs below; tilting down reverses it.
+    let ys = vec![3.4];
+    let zs = vec![0.4, 1.8];
+    let (up_vals, _) = clarity_side_map(&lay_up, 2.25, &ys, &zs, &AtomicBool::new(false)).unwrap();
+    let (down_vals, _) = clarity_side_map(&lay_down, 2.25, &ys, &zs, &AtomicBool::new(false)).unwrap();
+    assert!(
+        up_vals[1] > down_vals[1] && down_vals[0] > up_vals[0],
+        "vertical clarity should follow tilt beam: up={up_vals:?}, down={down_vals:?}"
+    );
+
+    // Bookshelf vs Tower with same requested +20° tilt: tower clamps to +10°, yielding less ceiling boost.
+    let mut lay_tower = lay_up.clone();
+    lay_tower.speakers[0].kind = crate::planner::SpeakerKind::Tower;
+    lay_tower.speakers[1].kind = crate::planner::SpeakerKind::Tower;
+    let a_tower = run(&lay_tower);
+    let ceil_tower = refl_4k(&a_tower, Surface::Ceiling);
+    assert!(
+        ceil_up > ceil_tower + 0.3 && ceil_tower > ceil_down + 0.5,
+        "tower (+10° clamp) should sit between bookshelf (+20°) and down (-20°): book={ceil_up:.2}, tower={ceil_tower:.2}, down={ceil_down:.2}"
+    );
+}
+
+#[test]
+fn desktop_speaker_and_desktop_stand_acoustics_reflections_and_zero_lost_rays() {
+    use crate::planner::SeatStyle;
+
+    let mut l = stereo(Liveliness::Furnished);
+    l.seat_style = SeatStyle::Head;
+    // Wide 1.6 m × 0.8 m desk (h = 0.75 m) against the front area; listener sitting at desk.
+    let desk = RoomObject::sized(ObjectKind::Desk, 1.45, 0.40, 1.60, 0.80);
+    l.objects.push(desk);
+    l.seat = Point3::new(2.25, 1.35, 1.12);
+    l.speakers[0].pos = Point3::new(1.75, 0.55, 1.0);
+    l.speakers[1].pos = Point3::new(2.75, 0.55, 1.0);
+    // Sit both bookshelves directly on the 75 cm desk (no stand).
+    for sp in &mut l.speakers {
+        sp.lift_to(0.75, l.room.height);
+    }
+    assert!(l.speakers[0].stand_disabled);
+    assert!((l.speakers[0].pos.z - 1.01).abs() < 1e-9);
+
+    RAYS_LOST.with(|n| n.set(0));
+    let a_desk = run(&l);
+    assert_eq!(RAYS_LOST.with(|n| n.get()), 0, "no lost rays in desktop setup");
+    let sp0 = &a_desk.speakers[0];
+    assert!(sp0.blocked_by.is_empty(), "speaker on desk must have clear direct path");
+
+    // Exact image-source desk-top first reflection at z = 0.75 m.
+    let top_desk = sp0
+        .reflections
+        .iter()
+        .find(|r| r.surface == Surface::Object { index: 0, top: true })
+        .expect("desk-top first reflection");
+    let s0 = l.speakers[0].pos;
+    let img0 = Point3::new(s0.x, s0.y, 2.0 * 0.75 - s0.z);
+    let expected_delay0 = (img0.dist(&l.seat) - s0.dist(&l.seat)) / C * 1000.0;
+    assert!((top_desk.delay_ms - expected_delay0).abs() < 1e-5);
+    assert!((top_desk.point.z - 0.75).abs() < 1e-9);
+    // Floor bounce ray is shadowed by the solid desk top underneath the nearfield path.
+    assert!(
+        !sp0.reflections.iter().any(|r| r.surface == Surface::Floor),
+        "desk top should shadow direct floor bounce for desktop speaker"
+    );
+
+    // Raise both speakers on a 15 cm desktop stand (base stays on desk at 0.75 m, tweeter at 1.16 m).
+    let mut l_riser = l.clone();
+    for sp in &mut l_riser.speakers {
+        sp.set_stand_height(0.15, l_riser.room.height);
+    }
+    assert!((l_riser.speakers[0].support_z() - 0.75).abs() < 1e-9);
+    assert!((l_riser.speakers[0].pos.z - 1.16).abs() < 1e-9);
+
+    RAYS_LOST.with(|n| n.set(0));
+    let a_riser = run(&l_riser);
+    assert_eq!(RAYS_LOST.with(|n| n.get()), 0, "no lost rays with desktop stands");
+    let top_riser = a_riser.speakers[0]
+        .reflections
+        .iter()
+        .find(|r| r.surface == Surface::Object { index: 0, top: true })
+        .expect("desk-top reflection with desktop stand");
+    assert!(
+        top_riser.delay_ms > top_desk.delay_ms + 0.15,
+        "desktop stand should lengthen desk-bounce delay: {:.3} ms vs {:.3} ms",
+        top_riser.delay_ms,
+        top_desk.delay_ms
+    );
+    assert!(
+        top_riser.level_db[B4K] < top_desk.level_db[B4K],
+        "desktop stand should weaken 4 kHz desk-bounce level via path & vertical directivity: {:.2} vs {:.2}",
+        top_riser.level_db[B4K],
+        top_desk.level_db[B4K]
+    );
+}
+
+#[test]
+fn lifted_tower_on_table_acoustics_reflections_and_zero_lost_rays() {
+    let mut base = stereo(Liveliness::Furnished);
+    for sp in &mut base.speakers {
+        sp.kind = crate::planner::SpeakerKind::Tower;
+        sp.tilt_deg = Some(0.0);
+    }
+    let a_floor = run(&base);
+
+    // Lift towers onto a 75 cm table/cabinet (tweeter 1.75 m, woofers 1.15 m).
+    let mut lifted = base.clone();
+    for sp in &mut lifted.speakers {
+        sp.lift_to(0.75, lifted.room.height);
+    }
+    RAYS_LOST.with(|n| n.set(0));
+    let a_lifted = run(&lifted);
+    assert_eq!(RAYS_LOST.with(|n| n.get()), 0);
+
+    let delay_of =
+        |a: &Acoustics, surf: Surface| a.speakers[0].reflections.iter().find(|r| r.surface == surf).unwrap().delay_ms;
+    assert!(
+        delay_of(&a_lifted, Surface::Ceiling) < delay_of(&a_floor, Surface::Ceiling),
+        "lifted tower is closer to ceiling -> shorter ceiling bounce delay"
+    );
+    assert!(
+        delay_of(&a_lifted, Surface::Floor) > delay_of(&a_floor, Surface::Floor),
+        "lifted tower is higher above floor -> longer floor bounce delay"
+    );
+    assert!(a_lifted.c50.iter().all(|v| v.is_finite()));
+    assert!(a_lifted.rt60.iter().all(|v| v.is_finite() && *v > 0.05));
+}
+
+#[test]
+fn nearfield_high_dr_shortens_edt_below_rt60() {
+    let mut lay = stereo(Liveliness::Furnished);
+    // Move seat very close to speakers (nearfield: ~0.45 m, high direct-to-reverberant ratio).
+    lay.seat = Point3::new(2.25, 1.35, 1.0);
+    lay.speakers[0].pos = Point3::new(1.95, 1.0, 1.0);
+    lay.speakers[1].pos = Point3::new(2.55, 1.0, 1.0);
+    let a = run(&lay);
+    let sp = &a.speakers[0];
+    // At 2 kHz in nearfield (DRR > +5 dB), ISO 3382-1 EDT must be much shorter than RT60
+    // (never falling back to full RT60).
+    assert!(sp.dr_db[B2K] > 4.0, "expected high DRR, got {:.1} dB", sp.dr_db[B2K]);
+    assert!(
+        sp.edt[B2K] < sp.rt60[B2K] * 0.5,
+        "nearfield EDT ({:.3} s) should be much shorter than RT60 ({:.3} s)",
+        sp.edt[B2K],
+        sp.rt60[B2K]
+    );
+}
+
+#[test]
+fn open_single_door_leaf_reports_positive_clear_below_m() {
+    use crate::planner::{ObjectKind, RoomObject};
+    let mut lay = stereo(Liveliness::Furnished);
+    // Left speaker near front-left, seat at center-back; place an open single door on the
+    // left wall whose inward leaf sticks into the direct path at y = 2.0 m.
+    lay.speakers[0].pos = Point3::new(0.6, 1.0, 1.0);
+    lay.seat = Point3::new(1.2, 3.2, 1.0);
+    let mut door = RoomObject::new(ObjectKind::Door, 0.0, 2.0);
+    door.open = true;
+    door.w = 0.9;
+    door.d = 0.9;
+    lay.objects.push(door);
+    let a = run(&lay);
+    let sp = &a.speakers[0];
+    assert!(sp.blocked_by.contains(&0), "open door leaf should block direct path: blocked_by={:?}", sp.blocked_by);
+    let pos = sp.blocked_by.iter().position(|&k| k == 0).unwrap();
+    assert!(
+        sp.clear_below_m[pos] > 0.5,
+        "clear_below_m for open door leaf should be near ray height (~0.95 m), got {:.3} m",
+        sp.clear_below_m[pos]
+    );
+}
+
+#[test]
+fn tv_reflects_sound_like_hard_surface_and_custom_door_height_applies() {
+    use crate::planner::{ObjectKind, RoomObject};
+    let mut lay = stereo(Liveliness::Furnished);
+    lay.objects.clear();
+    // Place a TV along the left wall between left speaker and seat so a crisp first reflection lands on the TV screen.
+    let tv = RoomObject::sized(ObjectKind::Tv, 0.0, 1.4, 0.08, 1.45);
+    lay.objects.push(tv);
+    let a = run(&lay);
+    let tv_refl = a
+        .speakers
+        .iter()
+        .flat_map(|s| &s.reflections)
+        .find(|r| matches!(r.surface, Surface::Object { index: 0, top: false }))
+        .expect("TV screen should produce a specular early reflection");
+    assert_eq!(describe_surface(&lay, tv_refl), "TV screen");
+    assert_eq!(tv_refl.material, TV.name);
+
+    // Custom door height flows into doorway_box and door_leaf_box.
+    let room = lay.room;
+    let mut door = RoomObject::sized(ObjectKind::Door, 0.0, 0.0, 0.9, 0.9);
+    door.open = true;
+    door.h = 2.35;
+    let (_, hi_box) = crate::openings::doorway_box(room, &door).unwrap();
+    let (_, hi_leaf) = crate::openings::door_leaf_box(room, &door).unwrap();
+    assert!((hi_box[2] - 2.35).abs() < 1e-9);
+    assert!((hi_leaf[2] - 2.35).abs() < 1e-9);
+}

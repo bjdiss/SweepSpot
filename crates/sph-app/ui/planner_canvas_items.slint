@@ -1,7 +1,7 @@
 // Draggable seat, speakers, and subwoofers plus marquee box, hover pill, and busy badge.
 
 import { Theme, Icons } from "widgets.slint";
-import { Planner, PlannerItem } from "planner_api.slint";
+import { Planner, PlannerItem, RoomView } from "planner_api.slint";
 import { PlannerFmt, PlannerSpinner } from "planner_utils.slint";
 import { SpeakerIcon, SubwooferIcon, SeatIcon, HeadIcon } from "planner_canvas_icons.slint";
 import { CanvasState } from "planner_canvas_state.slint";
@@ -208,6 +208,7 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
                     root.request-focus();
+                    CanvasState.dist-edit-open = false;
                     Planner.item-pressed(i);
                     CanvasState.ctx-item-index = i;
                     CanvasState.ctx-x = root.floor-x + item-box.x + self.mouse-x;
@@ -218,6 +219,7 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                     root.request-focus();
                     CanvasState.ctx-open = false;
+                    CanvasState.dist-edit-open = false;
                     if (root.ctrl-held) {
                         Planner.item-toggle-select(i);
                         return;
@@ -331,8 +333,8 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
         }
     }
 
-    // ---- Heatmap busy shimmer badge ----
-    if Planner.heatmap-busy: Rectangle {
+    // ---- Heatmap busy shimmer badge (only instantiated in 2D Plan view so hidden spinner idles) ----
+    if Planner.heatmap-busy && RoomView.mode == 0: Rectangle {
         x: parent.width - self.width - 8px;
         y: 8px;
         width: busy-row.preferred-width;

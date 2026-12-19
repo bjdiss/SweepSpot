@@ -78,6 +78,7 @@ impl Layout {
             sub_use_delay: true,
             eq: EqPlan::None,
             bass_shelf_db: DEFAULT_BASS_SHELF_DB,
+            rating_limits: RatingFreqLimits::default(),
             rt60_s: 0.4,
             objects: Vec::new(),
             panels: Vec::new(),
@@ -474,7 +475,7 @@ impl Layout {
         }
         let (w, d) = kind.default_size();
         let f = self.facing();
-        if kind == ObjectKind::Sofa && f.0.abs() > f.1.abs() + 0.2 {
+        if matches!(kind, ObjectKind::Sofa | ObjectKind::TvConsole | ObjectKind::Tv) && f.0.abs() > f.1.abs() + 0.2 {
             (d, w)
         } else {
             (w, d)
@@ -506,6 +507,19 @@ impl Layout {
             (cx, cy, w, d)
         };
         let mut o = RoomObject::sized(kind, cx - 0.5 * w, cy - 0.5 * d, w, d);
+        let f = self.facing();
+        match kind {
+            ObjectKind::Sofa => o.facing = RoomObject::facing_for_dir(f.0, f.1),
+            ObjectKind::TvConsole => o.facing = RoomObject::facing_for_dir(-f.0, -f.1),
+            ObjectKind::Tv => {
+                if let Some(tc) = self.objects.iter().rev().find(|x| !x.disabled && x.kind == ObjectKind::TvConsole) {
+                    o = RoomObject::tv_above_console(tc);
+                } else {
+                    o.facing = RoomObject::facing_for_dir(-f.0, -f.1);
+                }
+            }
+            _ => {}
+        }
         // A new window: also the top, sill, glazing and drapes of the last one added.
         if let Some(last) = self.last_window().filter(|_| kind == ObjectKind::Window) {
             o.h = last.h;
@@ -604,7 +618,17 @@ impl Layout {
             return c;
         }
         let (hw, hd) = (0.5 * w, 0.5 * d);
-        let mut spots = vec![
+        let mut spots = Vec::new();
+        if matches!(kind, ObjectKind::TvConsole | ObjectKind::Tv) {
+            let f = self.facing();
+            let front = if f.0.abs() > f.1.abs() + 0.2 {
+                (if f.0 > 0.0 { room.width - hw } else { hw }, 0.5 * room.length)
+            } else {
+                (0.5 * room.width, if f.1 > 0.0 { room.length - hd } else { hd })
+            };
+            spots.push(front);
+        }
+        spots.extend([
             (hw, room.length - hd),
             (room.width - hw, room.length - hd),
             (0.5 * room.width, room.length - hd),
@@ -612,7 +636,7 @@ impl Layout {
             (room.width - hw, 0.5 * room.length),
             (hw, hd),
             (room.width - hw, hd),
-        ];
+        ]);
         if kind == ObjectKind::Door {
             spots.truncate(2);
             spots.extend([(hw, hd), (room.width - hw, hd)]);

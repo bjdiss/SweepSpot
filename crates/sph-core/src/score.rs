@@ -16,9 +16,72 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Bass ringing (20 dB decay, ms) that scores 100 and 0.
+/// Bass ringing (20 dB decay, ms) fallback bounds when frequency is unknown.
 pub const RINGING_GOOD_MS: f64 = 80.0;
 pub const RINGING_BAD_MS: f64 = 350.0;
+
+/// Default upper frequency limit of modal bass ringing evaluation, Hz.
+///
+/// Matches the Room Planner's 200 Hz modal bass ceiling: below ~200 Hz (the Schroeder transition
+/// region of typical domestic rooms) placement governs discrete room modes, whereas above ~200 Hz
+/// decay is dominated by statistical diffuse reverberation that speaker placement cannot fix.
+pub const RINGING_TOP_HZ: f64 = 200.0;
+
+/// Healthy-room reverberation floor (`T20`, ms; ≈ `0.17 s` RT60) combined in quadrature with
+/// Fazenda et al.'s (2015) anechoic modal detection threshold when scoring real rooms.
+pub const RINGING_ROOM_FLOOR_T20_MS: f64 = 55.0;
+
+/// Fazenda, Stephenson & Goldberg (JASA 137(3), 2015) perceptual modal-decay threshold (`T60`, ms)
+/// as a function of frequency for small rooms:
+/// 32 Hz ≈ 900 ms → 63 Hz ≈ 510 ms (knee) → 125 Hz ≈ 250 ms → 250 Hz ≈ 120 ms.
+pub fn fazenda_threshold_t60_ms(freq_hz: f64) -> f64 {
+    const ANCHORS: [(f64, f64); 4] = [(32.0, 900.0), (63.0, 510.0), (125.0, 250.0), (250.0, 120.0)];
+    if !freq_hz.is_finite() || freq_hz <= ANCHORS[0].0 {
+        return ANCHORS[0].1;
+    }
+    for w in ANCHORS.windows(2) {
+        let ((f0, t0), (f1, t1)) = (w[0], w[1]);
+        if freq_hz <= f1 {
+            let u = (freq_hz / f0).ln() / (f1 / f0).ln();
+            return (t0.ln() + u * (t1.ln() - t0.ln())).exp();
+        }
+    }
+    ANCHORS[ANCHORS.len() - 1].1
+}
+
+/// Perceptual 20 dB modal-decay threshold (`T20 = T60 / 3`, ms) at `freq_hz` per Fazenda et al. (2015).
+pub fn fazenda_threshold_t20_ms(freq_hz: f64) -> f64 {
+    fazenda_threshold_t60_ms(freq_hz) / 3.0
+}
+
+/// Ratio of measured 20 dB decay to Fazenda's (2015) perceptual threshold at `freq_hz`.
+/// Values `<= 1.0` are at or below the musical audibility threshold for modal overhang.
+pub fn fazenda_decay_ratio(freq_hz: f64, decay_t20_ms: f64) -> f64 {
+    if !decay_t20_ms.is_finite() || decay_t20_ms <= 0.0 {
+        return 0.0;
+    }
+    decay_t20_ms / fazenda_threshold_t20_ms(freq_hz)
+}
+
+/// Room-grounded 20 dB modal-decay reference (`T20`, ms) at `freq_hz`.
+///
+/// Combines Fazenda et al.'s (2015) frequency-dependent anechoic modal detection threshold in
+/// quadrature with [`RINGING_ROOM_FLOOR_T20_MS`] so low-frequency modes track Fazenda closely
+/// (305 ms at 32 Hz, 179 ms at 63 Hz) while upper-bass frequencies near 150–200 Hz are not
+/// judged against an unattainable anechoic 0.12 s reverberation time.
+pub fn modal_ringing_ref_t20_ms(freq_hz: f64) -> f64 {
+    fazenda_threshold_t20_ms(freq_hz).hypot(RINGING_ROOM_FLOOR_T20_MS)
+}
+
+/// Severity ratio of measured 20 dB decay relative to [`modal_ringing_ref_t20_ms`] at `freq_hz`.
+/// Strictly monotonic with [`ringing_quality_at`], so ranking bins by this value always selects
+/// the exact modal resonance that governs the Bass decay score.
+pub fn modal_ringing_severity(freq_hz: f64, decay_t20_ms: f64) -> f64 {
+    if !decay_t20_ms.is_finite() || decay_t20_ms <= 0.0 {
+        return 0.0;
+    }
+    decay_t20_ms / modal_ringing_ref_t20_ms(freq_hz)
+}
 
 /// Bass roughness (dB) that scores 100 and 0.
 pub const ROUGH_GOOD_DB: f64 = 1.5;
@@ -31,9 +94,16 @@ pub fn bass_low_edge_hz(extension_hz: f64) -> f64 {
     (extension_hz * 1.15).clamp(25.0, 60.0)
 }
 
-/// 0..1: shorter bass ringing scores higher.
+/// 0..1: shorter bass ringing scores higher (frequency-independent fallback).
 pub fn ringing_quality(decay_ms: f64) -> f64 {
     ramp(decay_ms, RINGING_GOOD_MS, RINGING_BAD_MS)
+}
+
+/// 0..1: psychoacoustic modal-decay score at `freq_hz` normalized against
+/// [`modal_ringing_ref_t20_ms`] (Fazenda et al. 2015 with a realistic healthy-room T20 floor).
+/// Below 0.85× the reference scores 1.0; 3.2× above reference scores 0.0.
+pub fn ringing_quality_at(freq_hz: f64, decay_ms: f64) -> f64 {
+    ramp(modal_ringing_severity(freq_hz, decay_ms), 0.85, 3.2)
 }
 
 /// 0..1: smoother bass scores higher.
@@ -107,6 +177,39 @@ impl EqPlan {
     }
 }
 
+fn median_f64(mut vals: Vec<f64>) -> f64 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    vals.sort_by(|a, b| a.total_cmp(b));
+    let m = vals.len() / 2;
+    if vals.len() % 2 == 1 {
+        vals[m]
+    } else {
+        0.5 * (vals[m - 1] + vals[m])
+    }
+}
+
+/// Robust initial line `(mx, my, slope)` via Theil-Sen median slope + median intercept.
+fn robust_line(xs: &[f64], ys: &[f64]) -> (f64, f64, f64) {
+    let n = xs.len();
+    let step = (n / 64).max(1);
+    let idx: Vec<usize> = (0..n).step_by(step).collect();
+    let mut slopes = Vec::with_capacity(idx.len() * idx.len() / 2);
+    for (a, &i) in idx.iter().enumerate() {
+        for &j in &idx[a + 1..] {
+            let dx = xs[j] - xs[i];
+            if dx.abs() > 1e-12 {
+                slopes.push((ys[j] - ys[i]) / dx);
+            }
+        }
+    }
+    let b = median_f64(slopes);
+    let mx = xs.iter().sum::<f64>() / n as f64;
+    let my = median_f64(xs.iter().zip(ys).map(|(&x, &y)| y - b * (x - mx)).collect());
+    (mx, my, b)
+}
+
 /// Bass roughness, dB: RMS of the deviations from the straight-line trend (log frequency) of
 /// `curve` over `grid`, after the residual EQ of `plan`. The trend is removed so a speaker's
 /// natural roll-off and the room's broad tilt do not count; only peaks and dips do.
@@ -127,14 +230,22 @@ pub fn bass_roughness(grid: &[f64], curve: &[f64], plan: EqPlan) -> f64 {
         (mx, my, if sxx > 0.0 { sxy / sxx } else { 0.0 })
     };
     let mut mask = vec![true; n];
-    let (mut mx, mut my, mut b) = fit(&mask);
+    let (mut mx, mut my, mut b) = if plan == EqPlan::None { fit(&mask) } else { robust_line(&xs, ys) };
     if plan != EqPlan::None {
-        // An EQ sets its level by the body of the response, not by the peaks it is going to
-        // cut: fit the trend without the peaks (iteratively), so one big mode does not lift
-        // the line and make the rest of the curve look like a dip.
+        // An EQ sets its level by the body of the response, excluding both narrow modal peaks
+        // (>= +2 dB) and deep cancellation dips (<= -3 dB) while requiring at least half of
+        // the band to stay in the body so a wide dip can never collapse the baseline downward.
+        let min_keep = n.div_ceil(2);
         for _ in 0..4 {
-            let next: Vec<bool> = xs.iter().zip(ys).map(|(x, y)| y - my - b * (x - mx) < 2.0).collect();
-            if next.iter().filter(|m| **m).count() < n / 3 || next == mask {
+            let next: Vec<bool> = xs
+                .iter()
+                .zip(ys)
+                .map(|(x, y)| {
+                    let r = y - my - b * (x - mx);
+                    r > -3.0 && r < 2.0
+                })
+                .collect();
+            if next.iter().filter(|m| **m).count() < min_keep || next == mask {
                 break;
             }
             mask = next;
@@ -159,23 +270,24 @@ pub fn bass_target_roughness(curve: &[f64], target_db: &[f64], plan: EqPlan) -> 
     }
     let ys = &curve[..n];
     let ts = &target_db[..n];
+    let ds: Vec<f64> = ys.iter().zip(ts).map(|(y, t)| y - t).collect();
 
-    let mut my = ys.iter().zip(ts).map(|(y, t)| y - t).sum::<f64>() / n as f64;
+    let mut my = if plan == EqPlan::None { ds.iter().sum::<f64>() / n as f64 } else { median_f64(ds.clone()) };
     if plan != EqPlan::None {
-        // Fit the level offset to the body of the curve without narrow modal peaks (iteratively),
-        // matching how room EQ cuts peaks down to the target curve without pulling the whole
-        // target upward.
+        // Fit the level offset to the body of the curve without modal peaks or deep dips,
+        // requiring at least half of the band so a wide dip cannot drag the reference down.
+        let min_keep = n.div_ceil(2);
         for _ in 0..4 {
             let mut sum = 0.0;
             let mut count = 0usize;
-            for (&y, &t) in ys.iter().zip(ts) {
-                let d = y - t;
-                if d - my < 2.0 {
+            for &d in &ds {
+                let r = d - my;
+                if r > -3.0 && r < 2.0 {
                     sum += d;
                     count += 1;
                 }
             }
-            if count < n / 3 {
+            if count < min_keep {
                 break;
             }
             let next_my = sum / count as f64;
@@ -185,11 +297,11 @@ pub fn bass_target_roughness(curve: &[f64], target_db: &[f64], plan: EqPlan) -> 
             my = next_my;
         }
     }
-    let sq: f64 = ys.iter().zip(ts).map(|(&y, &t)| plan.residual((y - t) - my).powi(2)).sum();
+    let sq: f64 = ds.iter().map(|&d| plan.residual(d - my).powi(2)).sum();
     (sq / n as f64).sqrt()
 }
 
-/// Early-reflection measurements of one speaker (envelope of the broadband IR).
+/// Early-reflection measurements of one speaker (zero-phase band-limited envelope of the IR).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EarlyReflections {
     /// Level of the strongest reflection 1–15 ms after the direct sound, dB re direct.
@@ -202,12 +314,34 @@ pub struct EarlyReflections {
     pub energy_db: f64,
     /// Number of distinct reflections stronger than −10 dB in that window.
     pub strong_count: usize,
+    /// Strongest reflection in the destructive comb-filtering window (1–5 ms: desk, floor, front wall).
+    #[serde(default)]
+    pub ultra_early_db: Option<f64>,
+    /// Strongest reflection in the spaciousness / lateral window (5–15 ms: side wall, ceiling).
+    #[serde(default)]
+    pub lateral_window_db: Option<f64>,
 }
 
 impl EarlyReflections {
-    /// 0..1: weaker and fewer early reflections score higher.
+    /// 0..1: psychoacoustic early-reflection score (Toole 2006 / Olive & Toole 1989 / Bech 1998).
+    ///
+    /// Destructive ultra-early reflections (1–5 ms: desk, floor, front-wall comb filtering) carry
+    /// the main weight, while 5–15 ms reflections (typically lateral spaciousness energy in domestic
+    /// rooms) are judged more gently unless `studio` (ITU-R BS.1116) mode is requested.
     pub fn quality(&self) -> f64 {
-        0.6 * ramp(self.strongest_db, -18.0, -4.0) + 0.4 * ramp(self.energy_db, -8.0, 4.0)
+        self.quality_for_profile(false)
+    }
+
+    pub fn quality_for_profile(&self, studio: bool) -> f64 {
+        if studio {
+            return 0.6 * ramp(self.strongest_db, -18.0, -4.0) + 0.4 * ramp(self.energy_db, -8.0, 4.0);
+        }
+        match (self.ultra_early_db, self.lateral_window_db) {
+            (Some(ultra), Some(lat)) => {
+                0.55 * ramp(ultra, -15.0, -3.0) + 0.20 * ramp(lat, -12.0, -1.0) + 0.25 * ramp(self.energy_db, -6.0, 6.0)
+            }
+            _ => 0.6 * ramp(self.strongest_db, -15.0, -3.0) + 0.4 * ramp(self.energy_db, -6.0, 6.0),
+        }
     }
 }
 
@@ -241,7 +375,7 @@ pub const SW_TONAL: f64 = 0.25;
 pub struct SpeakerScore {
     /// 0–100.
     pub total: f64,
-    pub bass: f64,
+    pub bass: Option<f64>,
     pub ringing: Option<f64>,
     pub reflections: Option<f64>,
     pub tonal: Option<f64>,
@@ -255,16 +389,48 @@ impl SpeakerScore {
         reflections: Option<&EarlyReflections>,
         tonal: Option<&TonalFit>,
     ) -> Self {
-        let bass = roughness_quality(bass_rough_db);
+        Self::from_parts(is_sub, Some(bass_rough_db), ringing_ms, reflections, tonal)
+    }
+
+    pub fn from_parts(
+        is_sub: bool,
+        bass_rough_db: Option<f64>,
+        ringing_ms: Option<f64>,
+        reflections: Option<&EarlyReflections>,
+        tonal: Option<&TonalFit>,
+    ) -> Self {
+        let bass = bass_rough_db.map(roughness_quality);
         let ringing = ringing_ms.map(ringing_quality);
         if is_sub {
-            let total = weighted(&[(Some(bass), 0.6), (ringing, 0.4)]);
+            let total = weighted(&[(bass, 0.6), (ringing, 0.4)]);
             return Self { total, bass, ringing, reflections: None, tonal: None };
         }
         let reflections = reflections.map(|r| r.quality());
         let tonal = tonal.map(|t| t.quality());
         let total =
-            weighted(&[(Some(bass), SW_BASS), (ringing, SW_RINGING), (reflections, SW_REFLECTIONS), (tonal, SW_TONAL)]);
+            weighted(&[(bass, SW_BASS), (ringing, SW_RINGING), (reflections, SW_REFLECTIONS), (tonal, SW_TONAL)]);
+        Self { total, bass, ringing, reflections, tonal }
+    }
+
+    /// Like [`Self::from_parts`], scoring modal ringing against Fazenda et al. (2015, JASA)
+    /// frequency-dependent perceptual thresholds using `(freq_hz, decay_t20_ms)`.
+    pub fn from_parts_at(
+        is_sub: bool,
+        bass_rough_db: Option<f64>,
+        ringing: Option<(f64, f64)>,
+        reflections: Option<&EarlyReflections>,
+        tonal: Option<&TonalFit>,
+    ) -> Self {
+        let bass = bass_rough_db.map(roughness_quality);
+        let ringing = ringing.map(|(f, ms)| ringing_quality_at(f, ms));
+        if is_sub {
+            let total = weighted(&[(bass, 0.6), (ringing, 0.4)]);
+            return Self { total, bass, ringing, reflections: None, tonal: None };
+        }
+        let reflections = reflections.map(|r| r.quality());
+        let tonal = tonal.map(|t| t.quality());
+        let total =
+            weighted(&[(bass, SW_BASS), (ringing, SW_RINGING), (reflections, SW_REFLECTIONS), (tonal, SW_TONAL)]);
         Self { total, bass, ringing, reflections, tonal }
     }
 }
@@ -334,6 +500,8 @@ mod tests {
             strongest_extra_m: 0.7,
             energy_db: -4.0,
             strong_count: 0,
+            ultra_early_db: Some(-14.0),
+            lateral_window_db: Some(-20.0),
         };
         let tonal = TonalFit { target_rms_db: 1.5, nbd_db: 1.2, tilt_vs_target_db_oct: 0.0 };
         let a = SpeakerScore::new(false, 4.0, Some(200.0), Some(&refl), Some(&tonal));
@@ -369,5 +537,67 @@ mod tests {
         let dippy: Vec<f64> = g.iter().zip(&target).map(|(&f, &t)| t + bump(f, 60.0, -8.0)).collect();
         assert!(bass_target_roughness(&peaky, &target, EqPlan::CutOnly) < 0.5);
         assert!(bass_target_roughness(&dippy, &target, EqPlan::CutOnly) > 1.0);
+    }
+
+    #[test]
+    fn wide_deep_dip_does_not_collapse_eq_baseline() {
+        let g = grid();
+        let n = g.len();
+        // 40% of the band is a -10 dB null, 60% is flat at 0 dB.
+        let cut = (n * 4) / 10;
+        let curve: Vec<f64> = (0..n).map(|i| if i < cut { -10.0 } else { 0.0 }).collect();
+        let target = vec![0.0; n];
+        let r_cut = bass_roughness(&g, &curve, EqPlan::CutOnly);
+        let r_full = bass_roughness(&g, &curve, EqPlan::Full);
+        assert!(r_cut > 4.0, "wide -10 dB dip under CutOnly must stay rough, got {r_cut:.2}");
+        assert!(r_full > 1.5 && r_full < r_cut, "Full={r_full:.2} vs CutOnly={r_cut:.2}");
+
+        let t_cut = bass_target_roughness(&curve, &target, EqPlan::CutOnly);
+        let t_full = bass_target_roughness(&curve, &target, EqPlan::Full);
+        assert!(t_cut > 4.0, "target CutOnly must stay rough on wide dip, got {t_cut:.2}");
+        assert!(t_full > 1.5 && t_full < t_cut, "target Full={t_full:.2} vs CutOnly={t_cut:.2}");
+    }
+
+    #[test]
+    fn modal_ringing_quality_respects_healthy_room_floor_and_penalizes_modes() {
+        // Normal furnished-room decay (T20 = 120-140 ms, RT60 ≈ 0.36-0.42 s) near 160-200 Hz
+        // must not pin to 0%, while genuinely severe modal ringing scores low.
+        let good_180 = ringing_quality_at(180.0, 120.0);
+        let bad_180 = ringing_quality_at(180.0, 260.0);
+        assert!(good_180 > 0.55 && good_180 < 0.90, "normal 180 Hz room decay got {good_180:.3}");
+        assert!(bad_180 < 0.10, "severe 180 Hz ringing got {bad_180:.3}");
+
+        // A 75 Hz mode ringing 260 ms must score clearly worse than one ringing 180 ms.
+        let clean_75 = ringing_quality_at(75.0, 180.0);
+        let boomy_75 = ringing_quality_at(75.0, 260.0);
+        assert!(clean_75 > boomy_75 + 0.15, "clean={clean_75:.3} boomy={boomy_75:.3}");
+
+        // Severity and quality move strictly in opposite directions.
+        assert!(modal_ringing_severity(75.0, 260.0) > modal_ringing_severity(75.0, 180.0));
+        assert!(modal_ringing_ref_t20_ms(40.0) > modal_ringing_ref_t20_ms(125.0));
+        assert!(modal_ringing_ref_t20_ms(125.0) > modal_ringing_ref_t20_ms(200.0));
+    }
+
+    #[test]
+    fn early_reflections_domestic_profile_separates_cramped_good_and_studio() {
+        let mk = |ultra: f64, lat: f64, energy: f64| EarlyReflections {
+            strongest_db: ultra.max(lat),
+            strongest_delay_ms: 1.5,
+            strongest_extra_m: 0.5,
+            energy_db: energy,
+            strong_count: 4,
+            ultra_early_db: Some(ultra),
+            lateral_window_db: Some(lat),
+        };
+        let cramped = mk(-5.3, -5.0, 4.0);
+        let living = mk(-9.0, -7.0, 1.0);
+        let bs1116 = mk(-11.0, -11.0, -2.5);
+        let studio = mk(-14.5, -13.0, -4.5);
+
+        assert!(cramped.quality() > 0.15 && cramped.quality() < 0.30, "cramped={:.3}", cramped.quality());
+        assert!(living.quality() > cramped.quality() + 0.20, "living={:.3}", living.quality());
+        assert!(bs1116.quality() > 0.65 && bs1116.quality() < 0.85, "bs1116={:.3}", bs1116.quality());
+        assert!(studio.quality() > 0.90, "studio={:.3}", studio.quality());
+        assert!(bs1116.quality_for_profile(true) < bs1116.quality_for_profile(false));
     }
 }

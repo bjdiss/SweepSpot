@@ -7,7 +7,7 @@
 
 use std::f64::consts::PI;
 
-const HALF_TAPS: f64 = 32.0;
+const HALF_TAPS: f64 = 64.0;
 const OVERSAMPLE: usize = 512;
 const KAISER_BETA: f64 = 9.0;
 /// Passband edge relative to the (output) Nyquist frequency.
@@ -136,6 +136,26 @@ mod tests {
         let expect: Vec<f64> = (0..y.len()).map(|i| (2.0 * PI * 1_000.0 * i as f64 / 48_000.0).sin()).collect();
         let err = (100..y.len() - 100).map(|i| (y[i] - expect[i]).abs()).fold(0.0, f64::max);
         assert!(err < 1e-4, "max error {err}");
+    }
+
+    #[test]
+    fn decimation_48k_to_44k1_preserves_passband_and_rejects_aliases() {
+        // 19.5 kHz tone passes cleanly at 44.1 kHz output (passband edge ~20 kHz).
+        let x_pass = tone(24_000, 19_500.0, 48_000.0, 0.0, 1.0);
+        let ratio = 48_000.0 / 44_100.0;
+        let y_pass = resample(&x_pass, ratio);
+        let rms_pass =
+            (y_pass[200..y_pass.len() - 200].iter().map(|v| v * v).sum::<f64>() / (y_pass.len() - 400) as f64).sqrt();
+        assert!((rms_pass - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.01, "19.5 kHz attenuated: rms={rms_pass}");
+
+        // 22.5 kHz tone (above 44.1 kHz Nyquist = 22.05 kHz) must be rejected by > 60 dB.
+        let x_alias = tone(24_000, 22_500.0, 48_000.0, 0.0, 1.0);
+        let y_alias = resample(&x_alias, ratio);
+        let rms_alias = (y_alias[200..y_alias.len() - 200].iter().map(|v| v * v).sum::<f64>()
+            / (y_alias.len() - 400) as f64)
+            .sqrt();
+        let rej_db = 20.0 * (rms_alias / std::f64::consts::FRAC_1_SQRT_2).max(1e-12).log10();
+        assert!(rej_db < -60.0, "alias rejection only {rej_db:.1} dB");
     }
 
     #[test]

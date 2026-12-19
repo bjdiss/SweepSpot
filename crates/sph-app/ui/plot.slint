@@ -6,9 +6,10 @@
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "widgets.slint";
-import { PlotProbe, PlotSync, Curve, AxisTick, LegendItem, ProbeCard, PlotHeader } from "plot_probe.slint";
+import { PlotProbe, PlotSync, Curve, AxisTick, LegendItem, PlotMarker, ProbeCard, PlotHeader } from "plot_probe.slint";
+import { PlotMarkerStems, PlotMarkerBadges } from "plot_markers.slint";
 
-export { PlotProbe, PlotSync, Curve, AxisTick, LegendItem }
+export { PlotProbe, PlotSync, Curve, AxisTick, LegendItem, PlotMarker }
 
 export component ResponsePlot inherits Rectangle {
     in property <[Curve]> curves;
@@ -27,6 +28,9 @@ export component ResponsePlot inherits Rectangle {
     in property <bool> sync-group: false;
     in property <int> sync-channel: 0;
     in property <int> sync-id: 0;
+    in property <[PlotMarker]> markers: [];
+    in-out property <int> highlighted-marker-id: -1;
+    callback marker-clicked(int);
 
     property <length> pad-left: 46px;
     property <length> pad-right: 14px;
@@ -170,11 +174,13 @@ export component ResponsePlot inherits Rectangle {
             root.shift-held = ev.modifiers.shift || ev.text == Key.Shift;
             if (ev.text == Key.Control || ev.text == Key.Shift) { return reject; }
             if (root.y-zoomable) {
-                if (ev.modifiers.shift && ev.text == Key.UpArrow) { root.pan-y(-2.0); return accept; }
-                else if (ev.modifiers.shift && ev.text == Key.DownArrow) { root.pan-y(2.0); return accept; }
+                if (ev.modifiers.control && ev.text == Key.UpArrow) { root.zoom-y(true); return accept; }
+                else if (ev.modifiers.control && ev.text == Key.DownArrow) { root.zoom-y(false); return accept; }
+                else if (ev.text == Key.UpArrow) { root.pan-y(ev.modifiers.shift ? -1.0 : -5.0); return accept; }
+                else if (ev.text == Key.DownArrow) { root.pan-y(ev.modifiers.shift ? 1.0 : 5.0); return accept; }
                 else if (ev.text == "+" || ev.text == "=") { root.zoom-y(true); return accept; }
                 else if (ev.text == "-" || ev.text == "_") { root.zoom-y(false); return accept; }
-                else if (ev.modifiers.control && ev.text == "0") { root.reset-y(); return accept; }
+                else if (ev.text == "0") { root.reset-y(); return accept; }
             }
             if (root.eff-pinned && (ev.text == Key.LeftArrow || ev.text == Key.RightArrow)) {
                 let next-u = Math.max(0.0, Math.min(1.0, root.eff-pinned-u + (ev.text == Key.LeftArrow ? -1.0 : 1.0) * (ev.modifiers.shift ? 0.002 : 0.01)));
@@ -272,6 +278,17 @@ export component ResponsePlot inherits Rectangle {
             fill: c.fill;
             stroke-width: c.width * 1px;
             opacity: c.faded ? 0.35 : 1.0;
+        }
+
+        if root.markers.length > 0: PlotMarkerStems {
+            width: 100%;
+            height: 100%;
+            markers: root.markers;
+            highlighted-id: root.highlighted-marker-id;
+            log-f-min: root.log-f-min;
+            log-f-max: root.log-f-max;
+            eff-top: root.eff-top;
+            y-span: root.y-span;
         }
 
         // Selected frequency range shaded band + left/right boundary lines.
@@ -476,6 +493,21 @@ export component ResponsePlot inherits Rectangle {
         }
     }
 
+    // Interactive numbered marker badges placed above hover-touch so clicking highlights the band.
+    if root.markers.length > 0: PlotMarkerBadges {
+        x: root.pad-left;
+        y: root.pad-top;
+        width: area.width;
+        height: area.height;
+        markers: root.markers;
+        highlighted-id: root.highlighted-marker-id;
+        log-f-min: root.log-f-min;
+        log-f-max: root.log-f-max;
+        eff-top: root.eff-top;
+        y-span: root.y-span;
+        marker-clicked(id) => { root.marker-clicked(id); }
+    }
+
     // Floating comparison card placed above hover-touch so its direct unpin button is clickable.
     if root.probe-active: ProbeCard {
         property <length> anchor-right: root.range-active ? root.sel-x1 : root.probe-x;
@@ -584,6 +616,27 @@ export component ResponsePlot inherits Rectangle {
                     root.y-dragging = false;
                 }
             }
+        }
+    }
+
+    // Quiet idle gesture hint so users discover pin, band-averaging, and Y-axis zoom without cluttering probes.
+    if !root.probe-active && area.width >= 360px && area.height >= 115px: Rectangle {
+        x: root.pad-left + area.width - self.width - 8px;
+        y: root.pad-top + area.height - self.height - 6px;
+        width: hint-txt.preferred-width + 12px;
+        height: 18px;
+        border-radius: 4px;
+        background: Theme.card.with-alpha(Theme.dark ? 0.72 : 0.78);
+        border-width: 1px;
+        border-color: Theme.line;
+        hint-txt := Text {
+            text: root.y-zoomable
+                ? "Click: pin · Drag: avg band · Y-axis: scroll/drag"
+                : "Click: pin · Drag: avg band";
+            font-size: 10px;
+            color: Theme.faint;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 

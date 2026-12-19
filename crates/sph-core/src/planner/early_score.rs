@@ -1,0 +1,329 @@
+//! Fast analytic early-reflection quality scoring for the Room Planner.
+//!
+//! Evaluates first-order reflections off all visible room walls, the floor (accounting for rugs),
+//! and the ceiling (flat, slanted, gable, or 4-way attic) within [`EARLY_REFLECTION_MS`] (15 ms),
+//! using the same broadband 1–4 kHz energy weighting and [`EarlyReflections::quality`] function as
+//! the measurement scorer so Planner and Measure judge early reflections on the same scale.
+//!
+//! Designed to be zero-allocation per cell so `analyze`, `optimize`, and all 2D/side heatmaps
+//! share the exact same objective and match to `< 1e-6`.
+
+use super::reflections::{segment_blocked_by_obstacles, DirectObstacle};
+use super::{
+    listener_facing_by, snap8, speaker_axis_3d, wall_from_side, Dir, ObjectKind, Panel, PlannedSpeaker, RoomObject,
+    EARLY_REFLECTION_MS, SPEED_OF_SOUND,
+};
+use crate::acoustics::{Material, AIR_M, BANDS_HZ, CEILING, FLOOR, PANELS, RUG, WALLS};
+use crate::room::{Point3, RoomDims, RoomPlane, WallSegment};
+use crate::score::EarlyReflections;
+
+/// Owned precomputed room walls & ceiling planes for fast per-cell reflection scoring across
+/// heatmaps, `optimize`, and `analyze`.
+pub(super) struct ReflectionCache {
+    pub(super) room: RoomDims,
+    pub(super) walls: Vec<WallSegment>,
+    pub(super) ceilings: Vec<RoomPlane>,
+    pub(super) include: bool,
+}
+
+impl ReflectionCache {
+    pub(super) fn new(room: RoomDims, layout: &super::Layout) -> Self {
+        let include = layout.rating_limits.includes_reflections(None);
+        let walls = if include { room.wall_segments() } else { Vec::new() };
+        let ceilings = if include { room.ceiling_planes() } else { Vec::new() };
+        Self { room, walls, ceilings, include }
+    }
+
+    pub(super) fn eval(
+        &self,
+        layout: &super::Layout,
+        obstacles: &[DirectObstacle],
+        seat: Point3,
+        pos_of: impl Fn(usize) -> Point3,
+    ) -> Option<f64> {
+        let env = ReflectionEnv {
+            room: self.room,
+            walls: &self.walls,
+            ceilings: &self.ceilings,
+            panels: &layout.panels,
+            objects: &layout.objects,
+            obstacles,
+            include: self.include,
+        };
+        eval_reflections_score(&env, seat, &layout.speakers, pos_of)
+    }
+}
+
+/// Precomputed room geometry & treatment context shared across heatmap cells and `analyze`.
+pub(super) struct ReflectionEnv<'a> {
+    pub(super) room: RoomDims,
+    pub(super) walls: &'a [WallSegment],
+    pub(super) ceilings: &'a [RoomPlane],
+    pub(super) panels: &'a [Panel],
+    pub(super) objects: &'a [RoomObject],
+    pub(super) obstacles: &'a [DirectObstacle],
+    pub(super) include: bool,
+}
+
+/// Broadband 1–4 kHz power-averaged reflection level relative to direct sound, dB.
+///
+/// Matches the 700 Hz – 5 kHz Hilbert-envelope reflection measurement band in
+/// [`crate::insights::early_reflections`] rather than the conservative single-octave worst-case
+/// peak used for ITU-R BS.1116 tip markers.
+fn reflection_broadband_db(
+    s: Point3,
+    axis: (f64, f64, f64),
+    seat: Point3,
+    bounce: Point3,
+    path_m: f64,
+    mat: &Material,
+) -> f64 {
+    let to_seat = (seat.x - s.x, seat.y - s.y, seat.z - s.z);
+    let out = (bounce.x - s.x, bounce.y - s.y, bounce.z - s.z);
+    let angle = |v: (f64, f64, f64)| {
+        let nv = (v.0 * v.0 + v.1 * v.1 + v.2 * v.2).sqrt();
+        if nv > 1e-9 {
+            ((axis.0 * v.0 + axis.1 * v.1 + axis.2 * v.2) / nv).clamp(-1.0, 1.0).acos()
+        } else {
+            0.0
+        }
+    };
+    let theta_direct = angle(to_seat);
+    let theta_bounce = angle(out);
+    let direct = s.dist(&seat).max(0.05);
+    let path = path_m.max(direct);
+    let extra = (path - direct).max(0.0);
+    let dist_ratio = direct / path;
+
+    let mut power_sum = 0.0;
+    for b in [3usize, 4, 5] {
+        let f = BANDS_HZ[b];
+        let dir = crate::sim::directivity(f, theta_bounce) / crate::sim::directivity(f, theta_direct).max(1e-6);
+        let spec_refl = ((1.0 - mat.alpha[b]) * (1.0 - mat.scattering)).max(1e-6);
+        let air = (-AIR_M[b] * extra).exp();
+        let gain_amp = dist_ratio * dir;
+        power_sum += gain_amp * gain_amp * spec_refl * air;
+    }
+    10.0 * (power_sum / 3.0).max(1e-12).log10()
+}
+
+struct Accum {
+    strongest_db: f64,
+    strongest_delay_ms: f64,
+    strongest_extra_m: f64,
+    ultra_db: f64,
+    lateral_db: f64,
+    energy_lin: f64,
+    strong_count: usize,
+}
+
+impl Accum {
+    fn new() -> Self {
+        Self {
+            strongest_db: -60.0,
+            strongest_delay_ms: 0.0,
+            strongest_extra_m: 0.0,
+            ultra_db: -60.0,
+            lateral_db: -60.0,
+            energy_lin: 0.0,
+            strong_count: 0,
+        }
+    }
+
+    fn push(&mut self, delay_ms: f64, extra_m: f64, level_db: f64) {
+        if !(delay_ms > 0.0 && delay_ms <= EARLY_REFLECTION_MS && level_db.is_finite()) {
+            return;
+        }
+        if level_db > self.strongest_db {
+            self.strongest_db = level_db;
+            self.strongest_delay_ms = delay_ms;
+            self.strongest_extra_m = extra_m;
+        }
+        if delay_ms < 5.0 {
+            self.ultra_db = self.ultra_db.max(level_db);
+        } else {
+            self.lateral_db = self.lateral_db.max(level_db);
+        }
+        if level_db >= -10.0 {
+            self.strong_count += 1;
+        }
+        self.energy_lin += 10.0_f64.powf(level_db / 10.0);
+    }
+
+    fn finish(self) -> EarlyReflections {
+        EarlyReflections {
+            strongest_db: self.strongest_db,
+            strongest_delay_ms: self.strongest_delay_ms,
+            strongest_extra_m: self.strongest_extra_m,
+            energy_db: 10.0 * self.energy_lin.max(1e-6).log10(),
+            strong_count: self.strong_count,
+            ultra_early_db: Some(self.ultra_db),
+            lateral_window_db: Some(self.lateral_db),
+        }
+    }
+}
+
+/// Evaluate analytic first-order early reflections (walls, floor, ceiling) for one main speaker.
+pub(super) fn eval_speaker_early_reflections(
+    env: &ReflectionEnv<'_>,
+    seat: Point3,
+    axis: Dir,
+    sp: &PlannedSpeaker,
+) -> EarlyReflections {
+    let room = env.room;
+    let s = sp.pos;
+    let direct = s.dist(&seat);
+    let sp_axis = speaker_axis_3d(room, seat, axis, sp);
+    let mut acc = Accum::new();
+
+    // 1. All visible vertical wall segments (side walls, rear wall behind seat, front wall, alcoves).
+    for seg in env.walls {
+        let ds = seg.signed_dist(s.x, s.y);
+        let dr = seg.signed_dist(seat.x, seat.y);
+        if ds <= 1e-4 || dr <= 1e-4 {
+            continue;
+        }
+        let t = ds / (ds + dr);
+        let (x, y) = if seg.is_axis() {
+            let (mut x, mut y) = (s.x + t * (seat.x - s.x), s.y + t * (seat.y - s.y));
+            if seg.is_constant_x() {
+                x = seg.coord();
+            } else {
+                y = seg.coord();
+            }
+            let (lo, hi) = seg.span();
+            let along = if seg.is_constant_x() { y } else { x };
+            if along < lo - 1e-4 || along > hi + 1e-4 {
+                continue;
+            }
+            (x, y)
+        } else {
+            let (ix, iy) = seg.reflect_xy(seat.x, seat.y);
+            let (x, y) = (s.x + t * (ix - s.x), s.y + t * (iy - s.y));
+            if !seg.covers(x, y, 1e-4) {
+                continue;
+            }
+            (x, y)
+        };
+        let (ix, iy) = seg.reflect_xy(seat.x, seat.y);
+        let path = s.dist(&Point3::new(ix, iy, seat.z));
+        let extra_m = (path - direct).max(0.0);
+        let delay_ms = extra_m / SPEED_OF_SOUND * 1000.0;
+        if delay_ms <= 0.0 || delay_ms > EARLY_REFLECTION_MS {
+            continue;
+        }
+        let bounce = Point3::new(x, y, s.z + t * (seat.z - s.z));
+        if bounce.z < -1e-5 || bounce.z > room.ceiling_height_at(x, y) + 1e-5 {
+            continue;
+        }
+        if room.segment_blocked_2d(s.x, s.y, x, y) || room.segment_blocked_2d(x, y, seat.x, seat.y) {
+            continue;
+        }
+        let wall = wall_from_side(seg.side);
+        if crate::openings::in_open_doorway(room, env.objects, wall, x, y, bounce.z) {
+            continue;
+        }
+        let axis_coord = seg.is_axis().then(|| seg.coord());
+        let treat_obj = axis_coord
+            .and_then(|c| crate::treatment::covers_wall_reflection(room, env.objects, wall, c, x, y, bounce.z));
+        if segment_blocked_by_obstacles(s, bounce, env.obstacles, treat_obj)
+            || segment_blocked_by_obstacles(bounce, seat, env.obstacles, treat_obj)
+        {
+            continue;
+        }
+        let mat = if let Some(oidx) = treat_obj {
+            crate::treatment::material_for(env.objects[oidx].kind).unwrap_or(&PANELS)
+        } else if axis_coord.is_some_and(|c| env.panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y))) {
+            &PANELS
+        } else {
+            &WALLS
+        };
+        let lv = reflection_broadband_db(s, sp_axis, seat, bounce, path, mat);
+        acc.push(delay_ms, extra_m, lv);
+    }
+
+    // 2. Floor reflection (with rug absorption when a rug lies under the bounce point).
+    if s.z > 1e-4 && seat.z > 1e-4 && !room.segment_blocked_2d(s.x, s.y, seat.x, seat.y) {
+        let img = Point3::new(seat.x, seat.y, -seat.z);
+        let path = s.dist(&img);
+        let extra_m = (path - direct).max(0.0);
+        let delay_ms = extra_m / SPEED_OF_SOUND * 1000.0;
+        if delay_ms > 0.0 && delay_ms <= EARLY_REFLECTION_MS {
+            let t = s.z / (s.z + seat.z);
+            let bx = s.x + t * (seat.x - s.x);
+            let by = s.y + t * (seat.y - s.y);
+            let bounce = Point3::new(bx, by, 0.0);
+            if room.contains_xy(bx, by)
+                && !segment_blocked_by_obstacles(s, bounce, env.obstacles, None)
+                && !segment_blocked_by_obstacles(bounce, seat, env.obstacles, None)
+            {
+                let on_rug =
+                    env.objects.iter().any(|o| !o.disabled && o.kind == ObjectKind::Rug && o.gap(bx, by) <= 0.0);
+                let mat = if on_rug { &RUG } else { &FLOOR };
+                let lv = reflection_broadband_db(s, sp_axis, seat, bounce, path, mat);
+                acc.push(delay_ms, extra_m, lv);
+            }
+        }
+    }
+
+    // 3. Ceiling reflection(s) across flat, slanted, gable, or 4-way attic ceiling planes.
+    let sp3 = [s.x, s.y, s.z];
+    let st3 = [seat.x, seat.y, seat.z];
+    for plane in env.ceilings {
+        let ds = plane.signed_dist(sp3);
+        let dr = plane.signed_dist(st3);
+        if ds <= 1e-4 || dr <= 1e-4 {
+            continue;
+        }
+        let img = plane.reflect_point(st3);
+        let path = s.dist(&Point3::new(img[0], img[1], img[2]));
+        let extra_m = (path - direct).max(0.0);
+        let delay_ms = extra_m / SPEED_OF_SOUND * 1000.0;
+        if delay_ms <= 0.0 || delay_ms > EARLY_REFLECTION_MS {
+            continue;
+        }
+        let t = ds / (ds + dr);
+        let bp = [s.x + t * (img[0] - s.x), s.y + t * (img[1] - s.y), s.z + t * (img[2] - s.z)];
+        if !room.contains_xy(bp[0], bp[1]) || !room.on_ceiling(env.ceilings, bp) {
+            continue;
+        }
+        if room.segment_blocked_2d(s.x, s.y, bp[0], bp[1]) || room.segment_blocked_2d(bp[0], bp[1], seat.x, seat.y) {
+            continue;
+        }
+        let bounce = Point3::new(bp[0], bp[1], bp[2]);
+        if segment_blocked_by_obstacles(s, bounce, env.obstacles, None)
+            || segment_blocked_by_obstacles(bounce, seat, env.obstacles, None)
+        {
+            continue;
+        }
+        let lv = reflection_broadband_db(s, sp_axis, seat, bounce, path, &CEILING);
+        acc.push(delay_ms, extra_m, lv);
+    }
+
+    acc.finish()
+}
+
+/// Mean early-reflection quality (`0..1`) across all active non-subwoofer speakers, or `None` when
+/// there are no main speakers or reflections lie outside the configured rating limits.
+pub(super) fn eval_reflections_score(
+    env: &ReflectionEnv<'_>,
+    seat: Point3,
+    speakers: &[PlannedSpeaker],
+    pos_of: impl Fn(usize) -> Point3,
+) -> Option<f64> {
+    if !env.include {
+        return None;
+    }
+    let axis = snap8(listener_facing_by(seat, speakers, &pos_of));
+    let mut sum = 0.0;
+    let mut count = 0usize;
+    for (idx, sp) in speakers.iter().enumerate() {
+        if sp.role.is_sub() || sp.disabled {
+            continue;
+        }
+        let probe = sp.at_pos(pos_of(idx));
+        sum += eval_speaker_early_reflections(env, seat, axis, &probe).quality();
+        count += 1;
+    }
+    (count > 0).then(|| sum / count as f64)
+}

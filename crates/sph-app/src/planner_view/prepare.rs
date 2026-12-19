@@ -60,8 +60,14 @@ pub(super) fn format_constraints_summary(layout: &Layout) -> String {
 
 pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuide>, Vec<PlannerMarker>) {
     let active = c.active_cached_heatmap().cloned();
-    let (mut guides, mut markers, mut actions) =
-        build_guides_and_markers(&c.layout, &c.analysis, c.selection.primary(), c.show_reflections, active.as_ref());
+    let (mut guides, mut markers, mut actions) = build_guides_and_markers_with_locks(
+        &c.layout,
+        &c.analysis,
+        c.selection.primary(),
+        c.show_reflections,
+        active.as_ref(),
+        c.distance_locks(),
+    );
     // The simulation's shadows and furniture reflections, once it is up to date (not mid-drag).
     if c.show_reflections && c.acoustics_for.as_ref() == Some(&c.layout) {
         if let Some(a) = &c.acoustics {
@@ -100,15 +106,15 @@ pub(super) fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<Plan
         if let Some(&k) = s.blocked_by.first() {
             let name =
                 layout.objects.get(k).map_or_else(|| "furniture".to_string(), |o| o.display_name().to_lowercase());
-            guides.push(PlannerGuide {
-                x1: sp.pos.x as f32,
-                y1: sp.pos.y as f32,
-                x2: seat.x as f32,
-                y2: seat.y as f32,
-                label: format!("{} blocked by the {name}", sp.role.short()).into(),
-                kind: 2,
-                color: color_rgb(QUALITY_LO),
-            });
+            guides.push(plain_guide(
+                sp.pos.x,
+                sp.pos.y,
+                seat.x,
+                seat.y,
+                format!("{} blocked by the {name}", sp.role.short()).into(),
+                2,
+                color_rgb(QUALITY_LO),
+            ));
         }
         let col = speaker_color(&layout.speakers, s.speaker);
         // A closed door reflects about as much as the wall it is in, and that wall reflection has
@@ -124,15 +130,7 @@ pub(super) fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<Plan
         {
             for (x1, y1, x2, y2) in [(sp.pos.x, sp.pos.y, r.point.x, r.point.y), (r.point.x, r.point.y, seat.x, seat.y)]
             {
-                guides.push(PlannerGuide {
-                    x1: x1 as f32,
-                    y1: y1 as f32,
-                    x2: x2 as f32,
-                    y2: y2 as f32,
-                    label: SharedString::default(),
-                    kind: 2,
-                    color: col,
-                });
+                guides.push(plain_guide(x1, y1, x2, y2, SharedString::default(), 2, col));
             }
             markers.push(PlannerMarker {
                 x: r.point.x as f32,
@@ -288,6 +286,7 @@ pub(super) fn build_acoustics_patch(layout: &Layout, a: &Acoustics) -> Acoustics
 
 pub(super) fn prepare_legend_patch(c: &Controller, ramp: Option<RampInfo>) -> LegendPatch {
     let kind = c.current_map_kind();
+    let (q_lo, q_mid, q_hi) = render::active_quality_stops();
     match kind {
         None => LegendPatch {
             caption: if c.map_mode == 1 && c.layout.speakers.is_empty() {
@@ -299,9 +298,9 @@ pub(super) fn prepare_legend_patch(c: &Controller, ramp: Option<RampInfo>) -> Le
             },
             lo_label: Some(String::new()),
             hi_label: Some(String::new()),
-            lo_color: color_rgb(QUALITY_LO),
-            mid_color: color_rgb(QUALITY_MID),
-            hi_color: color_rgb(QUALITY_HI),
+            lo_color: color_rgb(q_lo),
+            mid_color: color_rgb(q_mid),
+            hi_color: color_rgb(q_hi),
         },
         Some(MapKind::Frequency { .. }) => LegendPatch {
             caption: map_caption(kind, &c.layout),
@@ -323,9 +322,9 @@ pub(super) fn prepare_legend_patch(c: &Controller, ramp: Option<RampInfo>) -> Le
                 caption: map_caption(kind, &c.layout),
                 lo_label,
                 hi_label,
-                lo_color: color_rgb(QUALITY_LO),
-                mid_color: color_rgb(QUALITY_MID),
-                hi_color: color_rgb(QUALITY_HI),
+                lo_color: color_rgb(q_lo),
+                mid_color: color_rgb(q_mid),
+                hi_color: color_rgb(q_hi),
             }
         }
         Some(MapKind::Seat | MapKind::Speaker { .. }) => {
@@ -340,9 +339,9 @@ pub(super) fn prepare_legend_patch(c: &Controller, ramp: Option<RampInfo>) -> Le
                 caption: map_caption(kind, &c.layout),
                 lo_label,
                 hi_label,
-                lo_color: color_rgb(QUALITY_LO),
-                mid_color: color_rgb(QUALITY_MID),
-                hi_color: color_rgb(QUALITY_HI),
+                lo_color: color_rgb(q_lo),
+                mid_color: color_rgb(q_mid),
+                hi_color: color_rgb(q_hi),
             }
         }
     }
@@ -389,6 +388,7 @@ pub(super) fn prepare_full_patch(c: &mut Controller, include_room: bool) -> UiPa
         &c.axis_locks,
     ));
     patch.cards_update = Some(selection::prepare_cards_update(c));
+    patch.stereo_geometry = Some(distance_ops::build_stereo_geometry(&c.layout, &c.analysis));
     let (guides, markers) = prepare_guides_and_markers(c);
     patch.guides = Some(guides);
     patch.markers = Some(markers);

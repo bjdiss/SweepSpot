@@ -174,7 +174,8 @@ pub(super) fn lanczos_shift_invert(
     // Weyl estimate of 2D mode count up to k_max, plus generous margin.
     let k_max = k_max_sq.sqrt();
     let n_est = ((area * k_max_sq / (4.0 * PI) + perim * k_max / (4.0 * PI)).ceil() as usize) + 14;
-    let m_steps = ((n_est as f64 * 2.5).ceil() as usize + 30).clamp(90, n.min(640));
+    let max_cap = (n_est * 3).max(640);
+    let m_steps = ((n_est as f64 * 2.5).ceil() as usize + 30).clamp(90, n.min(max_cap));
 
     // Negative shift τ = 0.35 * k_max² keeps (K + τ M) strictly SPD and compresses the entire
     // spectrum [0, k_max²] into well-separated largest eigenvalues of (K + τ M)⁻¹ M.
@@ -281,6 +282,7 @@ pub(super) fn lanczos_shift_invert(
     }
 
     let m = alpha.len();
+    let beta_last = beta.get(m).copied().unwrap_or(0.0);
     let mut d = alpha;
     let mut e = beta;
     e.resize(m, 0.0);
@@ -290,13 +292,21 @@ pub(super) fn lanczos_shift_invert(
     }
     tql2(&mut d, &mut e, &mut z, m);
 
-    // Collect eigenpairs sorted ascending by physical eigenvalue λ = 1/μ - τ.
+    // Collect converged eigenpairs sorted ascending by physical eigenvalue λ = 1/μ - τ.
+    // The Lanczos Ritz residual bound is `beta_last * |z_{m-1, col}|`; filter out unconverged
+    // ghost Ritz values when Lanczos stopped short of full dimension `n`.
     let mut pairs: Vec<(f64, usize)> = d
         .iter()
         .enumerate()
         .filter_map(|(col, &mu)| {
             if mu <= 1e-12 {
                 return None;
+            }
+            if m < n && beta_last > 0.0 {
+                let rel_res = beta_last * z[col * m + (m - 1)].abs() / mu;
+                if rel_res > 0.05 {
+                    return None;
+                }
             }
             let lam = 1.0 / mu - tau;
             let k2 = if lam < 1e-8 { 0.0 } else { lam };

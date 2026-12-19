@@ -9,35 +9,59 @@ import { Planner, PlannerItem, RoomView } from "planner_api.slint";
 component HudPillBtn inherits Rectangle {
     in property <string> text;
     in property <string> tip;
+    in property <string> leading-icon: "";
     in property <bool> active: false;
+    in property <bool> enabled: true;
     in property <bool> compact;
     in property <color> active-color: Theme.accent;
     callback clicked();
 
     height: 24px;
-    width: lbl.preferred-width + (root.compact ? 9px : 14px);
+    width: content-row.preferred-width;
     border-radius: 6px;
-    background: root.active
+    opacity: root.enabled ? 1.0 : 0.45;
+    background: root.active && root.enabled
         ? root.active-color.with-alpha(Theme.dark ? 0.24 : 0.14)
-        : (ta.has-hover ? Theme.card-hover : Theme.sunken);
+        : (ta.has-hover && root.enabled ? Theme.card-hover : Theme.sunken);
     border-width: 1px;
-    border-color: root.active ? root.active-color.with-alpha(0.65) : Theme.line;
+    border-color: root.active && root.enabled ? root.active-color.with-alpha(0.65) : Theme.line;
     animate background, border-color { duration: 100ms; }
 
-    lbl := Text {
-        width: parent.width;
-        height: parent.height;
-        text: root.text;
-        font-size: 11px;
-        font-weight: root.active ? 700 : 550;
-        color: root.active ? root.active-color : Theme.muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    content-row := HorizontalLayout {
+        padding-left: root.compact ? 4.5px : 7px;
+        padding-right: root.compact ? 4.5px : 7px;
+        spacing: 4px;
+        alignment: center;
+
+        if root.leading-icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 10px;
+                height: 10px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.active && root.enabled ? root.active-color : Theme.muted;
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.leading-icon;
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: root.active && root.enabled ? 700 : 550;
+            color: root.active && root.enabled ? root.active-color : Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 
     ta := TipArea {
         tip: root.tip;
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.clicked(); }
     }
 }
@@ -82,6 +106,8 @@ export component CanvasViewBar inherits CanvasFloat {
 }
 
 component PlanLayers inherits HorizontalLayout {
+    property <string> lock-closed: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5";
+    property <string> lock-open: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 3.6";
     spacing: 4px;
     HudPillBtn {
         text: "Mirror";
@@ -90,6 +116,36 @@ component PlanLayers inherits HorizontalLayout {
         clicked => {
             Planner.mirror-lock = !Planner.mirror-lock;
             Planner.options-changed();
+        }
+    }
+
+    HudPillBtn {
+        text: "L–R";
+        leading-icon: Planner.lr-distance-lock ? parent.lock-closed : parent.lock-open;
+        active: Planner.lr-distance-lock;
+        enabled: Planner.has-lr-pair;
+        tip: !Planner.has-lr-pair
+            ? "Add Left and Right speakers to lock L–R spacing"
+            : Planner.lr-distance-lock
+                ? "L–R spacing locked — drag L or R to move the pair together (click to unlock)"
+                : "Lock L–R speaker spacing (drag L or R to move the pair together)";
+        clicked => {
+            Planner.distance-locks-changed(!Planner.lr-distance-lock, Planner.head-distance-lock);
+        }
+    }
+
+    HudPillBtn {
+        text: "Head–Spk";
+        leading-icon: Planner.head-distance-lock ? parent.lock-closed : parent.lock-open;
+        active: Planner.head-distance-lock;
+        enabled: Planner.has-any-speaker;
+        tip: !Planner.has-any-speaker
+            ? "Add a speaker to lock Head–Speaker distance"
+            : Planner.head-distance-lock
+                ? "Head–Speaker distance locked — drag Seat to move the whole group (lock L–R too or press G to drag from L/R)"
+                : "Lock Head–Speaker distance to drag the whole group across the room (Hotkey: G locks both)";
+        clicked => {
+            Planner.distance-locks-changed(Planner.lr-distance-lock, !Planner.head-distance-lock);
         }
     }
 
@@ -433,6 +489,28 @@ export component CanvasContextMenu inherits Rectangle {
             label: root.item.lock-y ? "Unlock Y axis" : "Lock Y axis";
             shortcut: "Y";
             clicked => { Planner.item-toggle-axis-lock(root.item-index, 1); root.close(); }
+        }
+
+        if root.item.kind <= 1 && Planner.has-lr-pair: CtxMenuRow {
+            label: Planner.lr-distance-lock ? "Unlock L–R spacing" : "Lock L–R spacing";
+            clicked => {
+                Planner.distance-locks-changed(!Planner.lr-distance-lock, Planner.head-distance-lock);
+                root.close();
+            }
+        }
+
+        if root.item.kind <= 1 && Planner.has-any-speaker: CtxMenuRow {
+            label: Planner.head-distance-lock ? "Unlock Head–Spk" : "Lock Head–Spk";
+            clicked => {
+                Planner.distance-locks-changed(Planner.lr-distance-lock, !Planner.head-distance-lock);
+                root.close();
+            }
+        }
+
+        if root.item.kind <= 1 && Planner.has-lr-pair: CtxMenuRow {
+            label: (Planner.lr-distance-lock && Planner.head-distance-lock) ? "Unlock stereo group" : "Lock stereo group";
+            shortcut: "G";
+            clicked => { Planner.toggle-group-lock(); root.close(); }
         }
 
         if root.item.kind < 3: CtxMenuRow {

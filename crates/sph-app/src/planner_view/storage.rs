@@ -15,6 +15,10 @@ pub struct SavedPlanner {
     pub map_mode: i32,
     pub map_freq: f64,
     pub mirror_lock: bool,
+    #[serde(default)]
+    pub lr_distance_lock: bool,
+    #[serde(default)]
+    pub head_distance_lock: bool,
     pub show_reflections: bool,
     pub show_ceiling: bool,
     pub area_index: i32,
@@ -36,6 +40,8 @@ impl Default for SavedPlanner {
             map_mode: 0,
             map_freq: 45.0,
             mirror_lock: true,
+            lr_distance_lock: false,
+            head_distance_lock: false,
             show_reflections: true,
             show_ceiling: true,
             show_intro: true,
@@ -57,6 +63,22 @@ impl SavedPlanner {
             .unwrap_or_default();
         s.sanitize();
         s
+    }
+
+    /// Load either a `planner.json` (`SavedPlanner`) or an exported `.sphroom` layout file.
+    pub fn load_from(path: &std::path::Path) -> Result<Self, String> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("could not read planner file {}: {e}", path.display()))?;
+        let mut s: Self = match serde_json::from_str::<Self>(&raw) {
+            Ok(saved) => saved,
+            Err(_) => {
+                let layout = super::LayoutFile::parse(&raw)
+                    .map_err(|e| format!("invalid planner file {}: {e}", path.display()))?;
+                Self { area_index: layout.area as i32, eq_index: layout.eq.index(), layout, ..Self::default() }
+            }
+        };
+        s.sanitize();
+        Ok(s)
     }
 
     pub(super) fn sanitize(&mut self) {
@@ -134,6 +156,7 @@ impl SavedPlanner {
         } else {
             sph_core::planner::DEFAULT_BASS_SHELF_DB
         };
+        self.layout.rating_limits = self.layout.rating_limits.sanitized();
     }
 
     pub fn save(&self) {
@@ -142,11 +165,13 @@ impl SavedPlanner {
     }
 
     pub(super) fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        let tmp = path.with_extension("json.tmp");
+        let mut tmp_os = path.as_os_str().to_os_string();
+        tmp_os.push(".tmp");
+        let tmp = std::path::PathBuf::from(tmp_os);
         std::fs::write(&tmp, &json)?;
         if std::fs::rename(&tmp, path).is_err() {
             std::fs::write(path, &json)?;

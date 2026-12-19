@@ -17,7 +17,7 @@ import { PlannerListeningSection } from "planner_listening_section.slint";
 export component PlannerControls inherits Rectangle {
     in property <length> panel-width: 256px;
     private property <bool> room-collapsed: false;
-    private property <bool> layout-collapsed: true;
+    private property <bool> layout-collapsed: false;
     private property <bool> add-collapsed: false;
     private property <bool> listening-collapsed: true;
     private property <bool> sub-collapsed: true;
@@ -94,7 +94,7 @@ export component PlannerControls inherits Rectangle {
             }
             Rectangle { horizontal-stretch: 1; }
 
-            // Compact Import / Export file actions.
+            // Compact Import (Folder) / Save (Floppy disk) file actions — matching Measure tab icons.
             Rectangle {
                 width: 24px;
                 height: 22px;
@@ -109,7 +109,7 @@ export component PlannerControls inherits Rectangle {
                     stroke-width: 1.5px;
                     stroke-line-cap: round;
                     stroke-line-join: round;
-                    commands: "M 8 10 L 8 2.5 M 5 5.5 L 8 2.5 L 11 5.5 M 3 12.5 L 13 12.5";
+                    commands: "M 1.5 12.5 L 1.5 3.5 L 6 3.5 L 7.5 5 L 14.5 5 L 14.5 12.5 Z";
                 }
                 imp-ta := TipArea {
                     tip: "Import room & layout from file…";
@@ -132,12 +132,21 @@ export component PlannerControls inherits Rectangle {
                     stroke-width: 1.5px;
                     stroke-line-cap: round;
                     stroke-line-join: round;
-                    commands: "M 8 2.5 L 8 10 M 5 7 L 8 10 L 11 7 M 3 12.5 L 13 12.5";
+                    commands: "M 2.5 2.5 L 11.5 2.5 L 13.5 4.5 L 13.5 13.5 L 2.5 13.5 Z M 5 2.5 L 5 6 L 10.5 6 L 10.5 2.5 M 5 13.5 L 5 9.5 L 11 9.5 L 11 13.5";
                 }
                 exp-ta := TipArea {
-                    tip: "Export room & layout to file…";
+                    tip: "Save room & layout to file…";
                     mouse-cursor: pointer;
                     clicked => { Planner.export-layout(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 1px;
+                    height: 12px;
+                    background: Theme.line-strong;
                 }
             }
 
@@ -145,13 +154,14 @@ export component PlannerControls inherits Rectangle {
                 width: 24px;
                 height: 22px;
                 border-radius: 5px;
-                background: reset-ta.has-hover ? Theme.line : transparent;
+                background: reset-ta.has-hover ? Theme.red.with-alpha(0.14) : transparent;
+                animate background { duration: 100ms; }
                 Path {
                     width: 13px;
                     height: 13px;
                     viewbox-width: 16;
                     viewbox-height: 16;
-                    stroke: reset-ta.has-hover ? Theme.text : Theme.muted;
+                    stroke: reset-ta.has-hover ? Theme.red : Theme.muted;
                     stroke-width: 1.5px;
                     stroke-line-cap: round;
                     stroke-line-join: round;
@@ -211,95 +221,12 @@ export component PlannerControls inherits Rectangle {
                     collapsed <=> root.room-collapsed;
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: Theme.line;
-                }
-
-                // ---- 2. ADD SPEAKERS, FURNITURE & TREATMENT ----
-                VerticalLayout {
-                    spacing: 8px;
-
-                    CollapsibleHeader {
-                        title: "ADD";
-                        badge: root.add-collapsed ? "Speakers · Furniture" : "";
-                        collapsed <=> root.add-collapsed;
-                    }
-
-                    if !root.add-collapsed: VerticalLayout {
-                        spacing: 8px;
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            AddItemButton {
-                                horizontal-stretch: 1;
-                                label: "+ Speaker";
-                                tip: "Add a main speaker (L, R, C, surrounds…)";
-                                clicked => { Planner.add-item(0); }
-                            }
-                            AddItemButton {
-                                horizontal-stretch: 1;
-                                label: "+ Subwoofer";
-                                is-sub: true;
-                                tip: "Add a subwoofer. Multiple subs at opposite wall midpoints even out bass across seats.";
-                                clicked => { Planner.add-item(1); }
-                            }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Text {
-                                text: "Furniture, doors & windows";
-                                font-size: 11.5px;
-                                font-weight: 550;
-                                color: Theme.text;
-                                vertical-alignment: center;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                InfoTip {
-                                    text: "Furniture shapes 3D reflections, decay time and shadowing above the bass. Auto-place keeps speakers and seat off beds, desks, cabinets and door swings (rugs are walkable). Windows in a wall also add bass damping through their glass, and speakers and seat can stand in front of them.";
-                                }
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Bed"; tip: "Add a bed (" + Planner.object-sizes[0] + ")"; clicked => { Planner.add-object(0); } }
-                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Desk"; tip: "Add a desk or table (" + Planner.object-sizes[1] + ")"; clicked => { Planner.add-object(1); } }
-                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Cabinet"; tip: "Add a cabinet or TV stand (" + Planner.object-sizes[2] + ")"; clicked => { Planner.add-object(2); } }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Door"; tip: "Add a door + swing zone (" + Planner.object-sizes[3] + ")"; clicked => { Planner.add-object(3); } }
-                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Rug"; tip: "Add a rug (" + Planner.object-sizes[4] + "): absorbs floor bounce"; clicked => { Planner.add-object(4); } }
-                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Sofa"; tip: "Add a sofa (" + Planner.object-sizes[5] + "): absorbs sound & shortens echo"; clicked => { Planner.add-object(5); } }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            PresetChip {
-                                compact: true;
-                                horizontal-stretch: 1;
-                                preferred-width: 10px;
-                                text: "Window";
-                                tip: "Add a window (" + Planner.object-sizes[10] + ") in the back wall: glass soaks up some bass, drapes the mids and treble";
-                                clicked => { Planner.add-object(10); }
-                            }
-                            Rectangle { horizontal-stretch: 1; preferred-width: 10px; }
-                            Rectangle { horizontal-stretch: 1; preferred-width: 10px; }
-                        }
-
-                        PlannerTreatmentPicker { }
-                    }
-                }
-
+                // ---- 2. LAYOUT PRESETS & ORIENTATION ----
                 if Planner.layout-presets.length > 0: Rectangle {
                     height: 1px;
                     background: Theme.line;
                 }
 
-                // ---- 3. LAYOUT PRESETS & ORIENTATION ----
                 if Planner.layout-presets.length > 0: VerticalLayout {
                     spacing: 8px;
 
@@ -362,6 +289,99 @@ export component PlannerControls inherits Rectangle {
                             horizontal-alignment: center;
                             wrap: word-wrap;
                         }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                // ---- 3. ADD SPEAKERS, FURNITURE, OPENINGS & TREATMENT ----
+                VerticalLayout {
+                    spacing: 8px;
+
+                    CollapsibleHeader {
+                        title: "ADD";
+                        badge: root.add-collapsed ? "Speakers · Furniture" : "";
+                        collapsed <=> root.add-collapsed;
+                    }
+
+                    if !root.add-collapsed: VerticalLayout {
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AddItemButton {
+                                horizontal-stretch: 1;
+                                label: "+ Speaker";
+                                tip: "Add a main speaker (L, R, C, surrounds…)";
+                                clicked => { Planner.add-item(0); }
+                            }
+                            AddItemButton {
+                                horizontal-stretch: 1;
+                                label: "+ Subwoofer";
+                                is-sub: true;
+                                tip: "Add a subwoofer. Multiple subs at opposite wall midpoints even out bass across seats.";
+                                clicked => { Planner.add-item(1); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Furniture";
+                                font-size: 11.5px;
+                                font-weight: 550;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                InfoTip {
+                                    text: "Furniture shapes 3D reflections, decay time and shadowing above the bass. Auto-place keeps speakers and seat off beds, desks, cabinets and door swings (rugs are walkable).";
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Bed"; tip: "Add a bed (" + Planner.object-sizes[0] + ")"; clicked => { Planner.add-object(0); } }
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Desk"; tip: "Add a desk or table (" + Planner.object-sizes[1] + ")"; clicked => { Planner.add-object(1); } }
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Cabinet"; tip: "Add a cabinet or bookcase (" + Planner.object-sizes[2] + ")"; clicked => { Planner.add-object(2); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Sofa"; tip: "Add a sofa (" + Planner.object-sizes[5] + "): absorbs sound & shortens echo"; clicked => { Planner.add-object(5); } }
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Rug"; tip: "Add a rug (" + Planner.object-sizes[4] + "): absorbs floor bounce"; clicked => { Planner.add-object(4); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "TV console"; tip: "Add a low TV console (" + Planner.object-sizes[11] + "): speakers can sit on top"; clicked => { Planner.add-object(11); } }
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "TV"; tip: "Add a flat-screen TV (" + Planner.object-sizes[12] + "): hard reflective screen at ear height"; clicked => { Planner.add-object(12); } }
+                        }
+
+                        Text {
+                            text: "Walls & openings";
+                            font-size: 11.5px;
+                            font-weight: 550;
+                            color: Theme.text;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Door"; tip: "Add a door + swing zone (" + Planner.object-sizes[3] + ")"; clicked => { Planner.add-object(3); } }
+                            PresetChip {
+                                compact: true;
+                                horizontal-stretch: 1;
+                                preferred-width: 10px;
+                                text: "Window";
+                                tip: "Add a window (" + Planner.object-sizes[10] + ") in a wall: glass damps bass, drapes absorb mids and treble";
+                                clicked => { Planner.add-object(10); }
+                            }
+                        }
+
+                        PlannerTreatmentPicker { }
                     }
                 }
 

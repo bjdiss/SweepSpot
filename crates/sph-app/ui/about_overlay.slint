@@ -7,6 +7,7 @@ export component AboutOverlay inherits Rectangle {
     in property <string> version;
     in property <string> storage;
     callback open-data-folder();
+    callback export-debug-snapshot();
     callback open-github();
     callback close();
 
@@ -20,7 +21,7 @@ export component AboutOverlay inherits Rectangle {
     }
 
     Rectangle {
-        width: Math.min(420px, parent.width - 32px);
+        width: Math.min(470px, parent.width - 32px);
         height: about-layout.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -107,6 +108,12 @@ export component AboutOverlay inherits Rectangle {
                     text: "Open data folder";
                     tint: Theme.accent;
                     clicked => { root.open-data-folder(); }
+                }
+                GhostButton {
+                    text: "Export debug snapshot";
+                    tip: "Save one anonymized JSON file (safe to share online — personal paths, device IDs/names, mic serials, notes, and timestamps are stripped) with settings, room plan, measurements, bass breakdown, EQ, and plots (Ctrl+Shift+D)";
+                    tint: Theme.accent;
+                    clicked => { root.export-debug-snapshot(); }
                 }
                 GhostButton {
                     text: "GitHub ↗";

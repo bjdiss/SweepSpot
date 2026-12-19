@@ -185,7 +185,7 @@ $state = if ($null -ne $before -and $item.LastWriteTimeUtc -eq $before) { 'UP TO
 
 # Belt and braces: an input newer than the exe means it was saved during the build (or cargo
 # missed it). Say so instead of running something that may not contain it.
-$inputs = @(Get-ChildItem -LiteralPath (Join-Path $root 'crates') -Recurse -File -Include *.rs, *.slint, Cargo.toml |
+$inputs = @(Get-ChildItem -LiteralPath (Join-Path $root 'crates') -Recurse -File -Include *.rs, *.slint, *.wgsl, *.ico, *.svg, *.png, Cargo.toml |
     Where-Object { $_.FullName -notmatch '\\(tests|examples|benches)\\' })
 $inputs += Get-Item -LiteralPath (Join-Path $root 'Cargo.toml'), (Join-Path $root 'Cargo.lock')
 $newer = @($inputs | Where-Object { $_.LastWriteTimeUtc -gt $item.LastWriteTimeUtc })

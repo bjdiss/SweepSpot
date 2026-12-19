@@ -76,7 +76,7 @@ fn side_heatmap_seat(
 ) -> Option<Heatmap> {
     let nx = ys.len();
     let ny = zs.len();
-    let grid = BassGrid::new();
+    let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
     if cancel.load(Ordering::Relaxed) {
         return None;
@@ -89,8 +89,8 @@ fn side_heatmap_seat(
     let (b_re, b_im, bs_re, bs_im) =
         heatmap_general::build_seat_basis_spectra(layout, room, &kernel, &grid, &b_roles, n_mains, n_subs, None);
 
-    let b_lo = effective_boundary_lo_hz(layout, layout.crossover_hz);
-    let boundary_pow = boundary_powers(room, &layout.speakers, b_lo);
+    let b_band = effective_boundary_band(layout, layout.crossover_hz);
+    let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));
     let obstacles = direct_obstacles(room, &layout.objects);
     let has_sub = n_subs > 0;
@@ -108,6 +108,8 @@ fn side_heatmap_seat(
     let model_ref = &kernel.model;
     let boundary_ref = &boundary_pow;
     let obstacles_ref = &obstacles;
+    let refl = ReflectionCache::new(room, layout);
+    let refl_ref = &refl;
     let target_db_ref = &target_db;
     let grid_ref = &grid;
 
@@ -182,7 +184,10 @@ fn side_heatmap_seat(
                         let los_01 =
                             direct_los_factor(room, cell, &layout.speakers, |k| layout.speakers[k].pos, obstacles_ref);
                         let boundary_01 = eval_boundary_cached(boundary_ref, cell);
-                        row[i] = combine_overall(bass_01, consistency_01, image_01, boundary_01, los_01) / 100.0;
+                        let reflections_01 = refl_ref.eval(layout, obstacles_ref, cell, |k| layout.speakers[k].pos);
+                        row[i] =
+                            combine_overall(bass_01, consistency_01, image_01, boundary_01, reflections_01, los_01)
+                                / 100.0;
                     }
                 }
             });
