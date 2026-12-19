@@ -1,0 +1,221 @@
+// Panels under the ceiling on the plan: a dashed outline and a light fill, so what is under
+// them stays visible.
+//
+// The layer is placed twice. Under the guides, markers, seat and speakers it takes the pointer
+// (`visuals: false`): those stay within reach under a panel. Above everything on the floor it
+// draws (`visuals: true`).
+
+import { Theme } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { PlannerFmt } from "planner_utils.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+export component PlannerCanvasCeilingPanels inherits Rectangle {
+    callback request-focus();
+    in property <length> ppm;
+    in property <length> floor-x;
+    in property <length> floor-y;
+    in property <bool> visuals: false;
+    in property <bool> shift-held;
+    in property <bool> alt-held;
+    in property <bool> ctrl-held;
+    in-out property <int> drag-axis-override;
+    clip: false;
+
+    for it[i] in Planner.items: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+
+        if it.ceiling: cp := Rectangle {
+            property <bool> is-dragging: CanvasState.drag-moved && CanvasState.drag-index == i;
+            property <bool> is-selected: it.selected || Planner.selected == i;
+            property <bool> hovered: CanvasState.hovered-index == i;
+            property <float> cx: self.is-dragging ? CanvasState.drag-x : it.x;
+            property <float> cy: self.is-dragging ? CanvasState.drag-y : it.y;
+            property <float> pw: Math.max(1, self.width / 1px);
+            property <float> ph: Math.max(1, self.height / 1px);
+            // Whether the panel was already selected when the current press began.
+            property <bool> was-selected: false;
+            // Whether the current press is the second of a double-click, which asks for the
+            // panel's own card.
+            property <bool> was-double-clicked: false;
+
+            x: self.cx * root.ppm - self.width / 2;
+            y: self.cy * root.ppm - self.height / 2;
+            width: Math.max(8px, it.width * root.ppm);
+            height: Math.max(8px, it.depth * root.ppm);
+
+            if root.visuals: Rectangle {
+                opacity: it.disabled ? 0.55 : 1.0;
+                border-radius: 2.5px;
+                background: it.disabled
+                    ? Theme.sunken.with-alpha(0.16)
+                    : Theme.green.with-alpha(cp.is-selected || cp.hovered ? 0.17 : Theme.dark ? 0.13 : 0.10);
+
+                Path {
+                    viewbox-width: cp.pw;
+                    viewbox-height: cp.ph;
+                    fit: fill;
+                    stroke: cp.is-selected
+                        ? Theme.accent
+                        : cp.hovered ? Theme.accent.with-alpha(0.75) : it.disabled ? Theme.muted : Theme.green.with-alpha(0.9);
+                    stroke-width: cp.is-selected ? 2px : 1.4px;
+                    stroke-dash-array: [6px, 4px];
+                    MoveTo { x: 1; y: 1; }
+                    LineTo { x: cp.pw - 1; y: 1; }
+                    LineTo { x: cp.pw - 1; y: cp.ph - 1; }
+                    LineTo { x: 1; y: cp.ph - 1; }
+                    Close { }
+                }
+
+                // The ceiling mark (a line with a panel hanging from it) and, when the box is
+                // large enough to read it, the thickness as on a wall panel.
+                if cp.pw >= 18 && cp.ph >= 12: VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Path {
+                            width: 12px;
+                            height: 7px;
+                            viewbox-width: 12;
+                            viewbox-height: 7;
+                            stroke: cp.is-selected ? Theme.accent : it.disabled ? Theme.faint : Theme.green;
+                            stroke-width: 1.3px;
+                            commands: "M 0 0.7 L 12 0.7 M 3.5 0.7 L 3.5 5 M 8.5 0.7 L 8.5 5 M 1.5 5.6 L 10.5 5.6";
+                        }
+                    }
+                    if cp.pw >= 30 && cp.ph >= 26: Text {
+                        text: it.disabled ? (it.label + " (off)") : it.label;
+                        font-size: 9px;
+                        font-weight: 650;
+                        color: cp.is-selected ? Theme.accent : it.disabled ? Theme.faint : Theme.green;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            if !root.visuals: TouchArea {
+                mouse-cursor: cp.is-dragging ? grabbing : grab;
+
+                changed has-hover => {
+                    if (self.has-hover) {
+                        CanvasState.hovered-index = i;
+                    } else if (CanvasState.hovered-index == i) {
+                        CanvasState.hovered-index = -1;
+                    }
+                }
+
+                // Runs before the release of the second click is seen below.
+                double-clicked => {
+                    cp.was-double-clicked = true;
+                    Planner.item-focus(i);
+                    Planner.inspector-open = true;
+                    Planner.inspector-tab = 1;
+                }
+
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                        root.request-focus();
+                        Planner.item-pressed(i);
+                        CanvasState.ctx-item-index = i;
+                        CanvasState.ctx-x = root.floor-x + cp.x + self.mouse-x;
+                        CanvasState.ctx-y = root.floor-y + cp.y + self.mouse-y;
+                        CanvasState.ctx-open = true;
+                        return;
+                    }
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.request-focus();
+                        CanvasState.ctx-open = false;
+                        if (root.ctrl-held) {
+                            Planner.item-toggle-select(i);
+                            return;
+                        }
+                        cp.was-selected = cp.is-selected;
+                        cp.was-double-clicked = false;
+                        CanvasState.drag-index = i;
+                        CanvasState.drag-pressed = true;
+                        CanvasState.drag-moved = false;
+                        root.drag-axis-override = 0;
+                        CanvasState.active-drag-axis = 0;
+                        CanvasState.snapped-center-x = false;
+                        CanvasState.snapped-center-y = false;
+                        CanvasState.drag-start-x = Planner.items[i].x;
+                        CanvasState.drag-start-y = Planner.items[i].y;
+                        CanvasState.drag-x = Planner.items[i].x;
+                        CanvasState.drag-y = Planner.items[i].y;
+                        // Pointer offset from the centre of the item being moved.
+                        CanvasState.press-off-x = cp.x + self.mouse-x - Planner.items[i].x * root.ppm;
+                        CanvasState.press-off-y = cp.y + self.mouse-y - Planner.items[i].y * root.ppm;
+                        CanvasState.press-start-px-x = cp.x + self.mouse-x;
+                        CanvasState.press-start-px-y = cp.y + self.mouse-y;
+                        Planner.item-pressed(i);
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        if (CanvasState.drag-pressed && CanvasState.drag-index == i) {
+                            if (CanvasState.drag-moved) {
+                                Planner.item-released(i, CanvasState.drag-x, CanvasState.drag-y);
+                            } else if (e.kind == PointerEventKind.up && cp.was-selected && !cp.was-double-clicked
+                                && Planner.selected-count <= 1)
+                            {
+                                // A click on a panel that was already selected goes to the floor
+                                // object under the pointer, if there is one: things under a panel
+                                // stay reachable. A drag always moves the panel. With several
+                                // items selected the click keeps the selection, and a double-click
+                                // keeps the panel, whose card it opens.
+                                let under = Planner.floor-item-under((cp.x + self.mouse-x) / root.ppm, (cp.y + self.mouse-y) / root.ppm, 4px / root.ppm);
+                                if (under >= 0 && under < Planner.items.length) {
+                                    Planner.item-pressed(under);
+                                }
+                            }
+                            cp.was-selected = false;
+                            cp.was-double-clicked = false;
+                            CanvasState.drag-pressed = false;
+                            CanvasState.drag-moved = false;
+                            CanvasState.drag-index = -1;
+                            root.drag-axis-override = 0;
+                            CanvasState.active-drag-axis = 0;
+                            CanvasState.snapped-center-x = false;
+                            CanvasState.snapped-center-y = false;
+                        }
+                    }
+                }
+
+                moved => {
+                    if (self.pressed && CanvasState.drag-pressed && CanvasState.drag-index == i
+                        && i < Planner.items.length)
+                    {
+                        if (!CanvasState.drag-moved) {
+                            if (Math.abs(cp.x + self.mouse-x - CanvasState.press-start-px-x) >= 3px
+                                || Math.abs(cp.y + self.mouse-y - CanvasState.press-start-px-y) >= 3px)
+                            {
+                                CanvasState.drag-moved = true;
+                            }
+                        }
+                        if (CanvasState.drag-moved) {
+                            // The whole item stays inside the room.
+                            let half-w = Planner.items[i].width / 2;
+                            let half-d = Planner.items[i].depth / 2;
+                            let raw-x = PlannerFmt.clamp(
+                                (cp.x + self.mouse-x - CanvasState.press-off-x) / root.ppm,
+                                half-w,
+                                Math.max(half-w, Planner.room-w - half-w)
+                            );
+                            let raw-y = PlannerFmt.clamp(
+                                (cp.y + self.mouse-y - CanvasState.press-off-y) / root.ppm,
+                                half-d,
+                                Math.max(half-d, Planner.room-l - half-d)
+                            );
+                            CanvasState.apply-drag-constraints(raw-x, raw-y, Planner.items[i].lock-x, Planner.items[i].lock-y, root.ppm, root.shift-held, root.alt-held, root.drag-axis-override);
+                            Planner.item-moved(i, CanvasState.drag-x, CanvasState.drag-y);
+                            CanvasState.drag-x = Planner.items[i].x;
+                            CanvasState.drag-y = Planner.items[i].y;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

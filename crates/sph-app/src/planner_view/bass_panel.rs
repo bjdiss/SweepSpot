@@ -304,16 +304,17 @@ pub(super) fn treatment_note(layout: &Layout, o: &RoomObject, gap: f64) -> Strin
     )
 }
 
-/// A line of its own about the air gap `gap` in effect behind the wall panel `o`; empty without
-/// one.
+/// A line of its own about the air gap `gap` in effect behind the wall panel `o` (above it, for
+/// a ceiling panel); empty without one.
 fn air_gap_line(o: &RoomObject, gap: f64) -> String {
     if gap <= 0.0 {
         return String::new();
     }
     let lower = 100.0 * (1.0 - mounting::gap_frequency_scale(o.panel_thickness_m(), gap));
+    let side = if o.is_ceiling_panel() { "above" } else { "behind" };
     format!(
-        "\nAir gap of {} behind it: its bass absorption sits about {lower:.0}% lower in frequency.",
-        units::short(gap)
+        "\nAir gap of {} {side} it: its bass absorption sits about {lower:.0}% lower in frequency.",
+        units::small(gap)
     )
 }
 
@@ -326,6 +327,8 @@ fn placement_zone_text(room: RoomDims, o: &RoomObject, gap: f64) -> &'static str
         treatment::TreatmentZone::Freestanding => {
             "Freestanding — move into a corner or against a wall for strongest effect"
         }
+        treatment::TreatmentZone::Ceiling if gap > 0.0 => "Hung under the ceiling — treats reflections and room modes",
+        treatment::TreatmentZone::Ceiling => "Flush under the ceiling — treats reflections and room modes",
     }
 }
 
@@ -339,6 +342,10 @@ pub(super) fn treatment_selection_note(room: RoomDims, o: &RoomObject, gap: f64)
         .map(|m| format!("Absorption α: {:.2} @ 125 Hz · {:.2} @ 1 kHz", m.alpha[0], m.alpha[3]))
         .unwrap_or_default();
     let role = match o.kind {
+        ObjectKind::Panel5 if o.is_ceiling_panel() => {
+            "Thin ceiling absorber (best for first reflections & 500 Hz–4 kHz)."
+        }
+        ObjectKind::Panel10 if o.is_ceiling_panel() => "Broadband ceiling absorber (effective down to 125–250 Hz).",
         ObjectKind::Soffit => "Broadband corner bass trap (damps 20–250 Hz modes & 125 Hz+ decay).",
         ObjectKind::Panel5 => "Thin wall absorber (best for first reflections & 500 Hz–4 kHz).",
         ObjectKind::Panel10 => "Broadband wall absorber (effective down to 125–250 Hz).",

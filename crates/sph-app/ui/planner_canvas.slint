@@ -14,8 +14,9 @@ import { FloatingMapBar, FloatingLegend, IntroCoach } from "planner_canvas_bars.
 import { PlannerCanvasCeilingLayer } from "planner_canvas_ceiling.slint";
 import { PlannerCanvasRulers, PlannerCanvasCutoutsAndBays, PlannerCanvasScaleAndHud } from "planner_canvas_shell.slint";
 import { PlannerCanvasObjectsLayer } from "planner_canvas_objects.slint";
+import { PlannerCanvasCeilingPanels } from "planner_canvas_ceiling_panels.slint";
 import { PlannerCanvasOverlaysLayer } from "planner_canvas_overlays.slint";
-import { PlannerCanvasItemsLayer } from "planner_canvas_items.slint";
+import { PlannerCanvasItemsLayer, PlannerCanvasItemsTop } from "planner_canvas_items.slint";
 import { PlannerCanvasCutoutHandles } from "planner_canvas_cutout_handles.slint";
 import { PlannerCanvasWallHandles } from "planner_canvas_wall_handles.slint";
 
@@ -343,6 +344,21 @@ export component PlannerCanvas inherits Rectangle {
             request-focus => { root.request-focus(); }
         }
 
+        // Ceiling panels take the pointer above the floor objects but under the guides, markers,
+        // seat and speakers, so those stay within reach under a panel.
+        PlannerCanvasCeilingPanels {
+            width: parent.width;
+            height: parent.height;
+            ppm: root.ppm;
+            floor-x: root.floor-x;
+            floor-y: root.floor-y;
+            shift-held: root.shift-held;
+            alt-held: root.alt-held;
+            ctrl-held: root.ctrl-held;
+            drag-axis-override <=> root.drag-axis-override;
+            request-focus => { root.request-focus(); }
+        }
+
         PlannerCanvasOverlaysLayer {
             width: parent.width;
             height: parent.height;
@@ -361,6 +377,21 @@ export component PlannerCanvas inherits Rectangle {
             ctrl-held: root.ctrl-held;
             drag-axis-override <=> root.drag-axis-override;
             request-focus => { root.request-focus(); }
+        }
+
+        // Ceiling panels are drawn above everything else on the floor.
+        PlannerCanvasCeilingPanels {
+            width: parent.width;
+            height: parent.height;
+            ppm: root.ppm;
+            visuals: true;
+        }
+
+        // The marquee box and the hover name stay readable over a ceiling panel.
+        PlannerCanvasItemsTop {
+            width: parent.width;
+            height: parent.height;
+            ppm: root.ppm;
         }
     }
 

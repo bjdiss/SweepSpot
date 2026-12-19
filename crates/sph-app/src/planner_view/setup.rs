@@ -136,6 +136,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     bay::connect_bay_callbacks(ui, &ctrl);
     item_ops::connect_item_ops_callbacks(ui, &ctrl);
     panel_types::connect_panel_type_callbacks(ui, &ctrl);
+    ceiling_tools::connect_ceiling_tools_callbacks(ui, &ctrl);
     sub_controls::connect_sub_callbacks(ui, &ctrl);
 
     // Kick off the initial background heatmap and acoustics without blocking startup.
@@ -146,6 +147,19 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
     }
 
     PlannerHandle { ctrl }
+}
+
+/// The layout's part of [`commit_edit`]: run `edit`, and when it changed the layout, keep
+/// everything inside the room and record the layout as it was as one undo step. Returns whether
+/// the layout changed.
+pub(super) fn apply_edit(c: &mut Controller, edit: impl FnOnce(&mut Controller) -> bool) -> bool {
+    let prev = c.layout.clone();
+    let changed = edit(c) && c.layout != prev;
+    if changed {
+        c.layout.clamp_into_room();
+        c.push_undo_step(prev);
+    }
+    changed
 }
 
 /// Apply an edit to the layout as one undo step: `edit` returns whether it changed anything.
@@ -162,11 +176,8 @@ pub(super) fn commit_edit(
         c.stop_move_animation();
         c.sub_drag_start_layout = None;
         c.toe_drag_start_layout = None;
-        let prev = c.layout.clone();
-        let changed = edit(&mut c) && c.layout != prev;
+        let changed = apply_edit(&mut c, edit);
         if changed {
-            c.layout.clamp_into_room();
-            c.push_undo_step(prev);
             c.run_analyze();
             c.ghost_curve.clear();
         }
@@ -291,6 +302,8 @@ pub(super) fn push_unit_texts(ui: &AppWindow) {
     p.set_object_labels(list(&|k| k.short_label().to_string()));
     p.set_object_sizes(list(&object_size_text));
     p.set_seat_pitch_text(units::short(SEAT_PITCH_M).into());
+    let (short, long) = sph_core::planner::CEILING_PANEL_SIZE_M;
+    p.set_ceiling_panel_size(format!("{} × {}", units::short(short), units::short(long)).into());
 }
 
 /// Re-label everything after the length units changed (values are kept as they are, in m).

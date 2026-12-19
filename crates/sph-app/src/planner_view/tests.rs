@@ -2,6 +2,12 @@ use super::render::*;
 use super::*;
 use sph_core::room::RidgeAxis;
 
+#[path = "ceiling_panel_tests.rs"]
+mod ceiling_panels;
+
+#[path = "ceiling_tools_tests.rs"]
+mod ceiling_tools_tests;
+
 #[test]
 fn door_items_and_cards_follow_the_wall_the_door_stands_against() {
     let mut lay = sample_layout();
@@ -922,6 +928,32 @@ fn sub_card_clearance_sloped_boundary_label_lr_center_and_frequency_seat_depende
     assert!(!heatmap_depends_on_item(freq, 0, &lr_lay));
 }
 
+/// `edit` as one edit of the planner ([`setup::apply_edit`], the layout's part of
+/// `commit_edit`): an undo step when it changed the layout.
+fn edit(c: &mut Controller, edit: impl FnOnce(&mut Controller) -> bool) -> bool {
+    let changed = setup::apply_edit(c, edit);
+    let n = item_count(&c.layout);
+    c.selection.clamp_to_count(n);
+    changed
+}
+
+/// How long one run of `f` takes, ms: the mean over `runs` runs after one that is not counted.
+/// For the timing tests, which are run by hand (`-- --ignored --nocapture`).
+fn timing_ms(f: &mut dyn FnMut(), runs: usize) -> f64 {
+    f();
+    let t = Instant::now();
+    for _ in 0..runs {
+        f();
+    }
+    t.elapsed().as_secs_f64() * 1000.0 / runs as f64
+}
+
+/// Take back the last edit; panics when there is none.
+fn undo(c: &mut Controller) {
+    let current = c.layout.clone();
+    c.layout = c.undo.undo(current).expect("an undo step");
+}
+
 /// A controller with no window, for testing the non-UI state transitions.
 fn test_controller(layout: Layout) -> Controller {
     let analysis = analyze(&layout);
@@ -1410,7 +1442,7 @@ fn a_wall_panel_can_stand_off_its_wall_by_an_air_gap() {
     let gap = |c: &Controller| c.layout.objects[0].air_gap;
     let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-9);
     let shown = cards(&c);
-    assert_eq!(shown[panel].air_gap_text.as_str(), "0.00");
+    assert_eq!(shown[panel].air_gap_text.as_str(), "0 cm");
     assert!(shown[panel].air_gap_enabled);
     assert_eq!(shown[panel].air_gap_note.as_str(), "Flush on the wall");
     assert!(shown[bed].air_gap_text.is_empty() && !shown[bed].air_gap_enabled && shown[bed].air_gap_note.is_empty());
@@ -1418,6 +1450,7 @@ fn a_wall_panel_can_stand_off_its_wall_by_an_air_gap() {
     assert!(flush_detail.contains("Flush against wall") && !flush_detail.contains("Air gap"), "{flush_detail}");
 
     // Typing what the field shows, or something that is not a length, changes nothing.
+    assert!(!selection_actions::apply_air_gap_for_item(&mut c, panel, "0 cm"));
     assert!(!selection_actions::apply_air_gap_for_item(&mut c, panel, "0.00"));
     assert!(!selection_actions::apply_air_gap_for_item(&mut c, panel, "wide"));
     // Only a wall panel has an air gap to set.
@@ -1428,9 +1461,9 @@ fn a_wall_panel_can_stand_off_its_wall_by_an_air_gap() {
     let before = c.layout.clone();
     assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "10cm"));
     assert!(near(gap(&c), 0.10), "{:?}", gap(&c));
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "0.1+0.05"));
+    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "10+5"));
     assert!(near(gap(&c), 0.15), "{:?}", gap(&c));
-    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "0.2"));
+    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "0.2 m"));
     assert!(near(gap(&c), 0.20), "{:?}", gap(&c));
     assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "5"));
     assert!(near(gap(&c), 0.05), "{:?}", gap(&c));
@@ -1442,40 +1475,40 @@ fn a_wall_panel_can_stand_off_its_wall_by_an_air_gap() {
     assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "-0.5"));
     assert_eq!(gap(&c), None);
     assert_eq!(c.layout, before);
-    // Metres above the largest, as the field writes them, are the largest too.
-    for over in ["0.31", "0.35", "0.5"] {
+    // Just above the largest, with or without a unit, is the largest too.
+    for over in ["31", "35 cm", "0.5 m"] {
         assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, over), "{over}");
         assert!(near(gap(&c), sph_core::planner::AIR_GAP_MAX_M), "{over}: {:?}", gap(&c));
         assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "0"));
     }
     assert_eq!(c.layout, before);
-    // The same reading whatever the unit setting: metres or feet below 1, then cm or inches.
-    let read = |text: &str, imperial: bool| item_edits::parse_air_gap(text, 0.0, imperial).unwrap();
+    // A number alone is centimetres, or inches in imperial, however small it is.
+    let read = |text: &str, imperial: bool| units::parse_small_in(text, 0.0, imperial).unwrap();
     for (text, imperial, m) in [
-        ("0.3", false, 0.30),
-        ("0.31", false, 0.31),
-        ("0.5", false, 0.5),
+        ("0.3", false, 0.003),
+        ("0.5", false, 0.005),
         ("1", false, 0.01),
         ("5", false, 0.05),
         ("30", false, 0.30),
-        ("31", false, 31.0),
-        ("0.5", true, 0.1524),
-        ("0.98", true, 0.98 * 0.3048),
-        ("0.99", true, 0.99 * 0.3048),
+        ("31", false, 0.31),
+        ("25 mm", false, 0.025),
+        ("0.125", true, 0.003175),
+        ("1/8 in", true, 0.003175),
+        ("0.5", true, 0.0127),
         ("1", true, 0.0254),
         ("6", true, 0.1524),
         ("10 cm", true, 0.10),
     ] {
         assert!((read(text, imperial) - m).abs() < 1e-9, "{text} {imperial}: {}", read(text, imperial));
     }
-    assert!(item_edits::parse_air_gap("wide", 0.0, true).is_none());
+    assert!(units::parse_small_in("wide", 0.0, true).is_none());
 
     // The footprint stays on the wall; the card and the plan show the panel 10 cm off it.
     assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "10"));
     assert!(near(gap(&c), 0.10), "{:?}", gap(&c));
     assert_eq!((c.layout.objects[0].x, c.layout.objects[0].w), (0.0, 0.10));
     let shown = cards(&c);
-    assert_eq!(shown[panel].air_gap_text.as_str(), "0.10");
+    assert_eq!(shown[panel].air_gap_text.as_str(), "10 cm");
     assert_eq!(shown[panel].air_gap_note.as_str(), format!("Front face {} from the wall", units::short(0.20)));
     let item = build_items(&c.layout, None)[panel].clone();
     assert!((item.x - 0.05).abs() < 1e-6 && (item.gap_x - 0.10).abs() < 1e-6 && item.gap_y == 0.0);
@@ -1509,6 +1542,18 @@ fn a_wall_panel_can_stand_off_its_wall_by_an_air_gap() {
     assert!(detail.contains(&format!("{typed_gap:.2} @ 125 Hz · {:.2} @ 1 kHz", typed_flush[3])), "{detail}");
     assert!(c.layout.set_object_panel_type(0, None));
 
+    // A gap that is not a whole centimetre is written in the notes as its field writes it.
+    let ten = c.layout.clone();
+    assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "2.5"));
+    let shown = cards(&c);
+    assert_eq!(shown[panel].air_gap_text.as_str(), "2.5 cm");
+    assert_eq!(shown[panel].air_gap_note.as_str(), "Front face 12.5 cm from the wall");
+    assert!(shown[panel].detail.contains("Air gap of 2.5 cm behind it"), "{}", shown[panel].detail);
+    assert!(c.layout.set_object_panel_type(0, Some(id)));
+    assert!(cards(&c)[panel].detail.contains("Air gap of 2.5 cm behind it"));
+    c.layout = ten;
+    assert!(!cards(&c)[panel].detail.contains("the thickness sets"));
+
     // One undo step takes the gap away again.
     let prev = c.layout.clone();
     assert!(selection_actions::apply_air_gap_for_item(&mut c, panel, "0"));
@@ -1524,7 +1569,7 @@ fn a_wall_panel_can_stand_off_its_wall_by_an_air_gap() {
     assert!(sph_core::mounting::backing_wall(room, &c.layout.objects[0]).is_none());
     let shown = cards(&c);
     assert!(!shown[panel].air_gap_enabled);
-    assert_eq!(shown[panel].air_gap_text.as_str(), "0.10");
+    assert_eq!(shown[panel].air_gap_text.as_str(), "10 cm");
     assert_eq!(shown[panel].air_gap_note.as_str(), "Not on a wall");
     assert!(!shown[panel].detail.contains("Air gap"), "{}", shown[panel].detail);
     assert!(!selection_actions::apply_air_gap_for_item(&mut c, panel, "0.20"));

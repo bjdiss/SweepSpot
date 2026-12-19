@@ -21,30 +21,60 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+/// Take the items `indices` out of the layout (the seat stays; repeats and indices that are
+/// not there are skipped). The selection and the axis locks follow the items that are left.
+/// Returns whether anything went.
+pub(super) fn remove_items(c: &mut Controller, indices: &[usize]) -> bool {
+    let count = item_count(&c.layout);
+    let mut valid: Vec<usize> = indices.iter().copied().filter(|&i| i >= 1 && i < count).collect();
+    valid.sort_unstable();
+    valid.dedup();
+    // From the last one down, so the indices still to go stay right.
+    for &idx in valid.iter().rev() {
+        if let Some(k) = object_index(&c.layout, idx) {
+            c.layout.objects.remove(k);
+        } else {
+            c.layout.speakers.remove(idx - 1);
+        }
+        shift_axis_locks_removed(&mut c.axis_locks, idx);
+        c.selection.on_item_removed(idx);
+    }
+    !valid.is_empty()
+}
+
+/// The marquee: select what the box from `(x0, y0)` to `(x1, y1)`, m, touches (the seat and the
+/// speakers by their centre, objects and ceiling panels by any part of them), and nothing else.
+pub(super) fn select_in_box(c: &mut Controller, x0: f64, y0: f64, x1: f64, y1: f64) {
+    let (lo_x, hi_x) = (x0.min(x1), x0.max(x1));
+    let (lo_y, hi_y) = (y0.min(y1), y0.max(y1));
+    c.selection.clear();
+    if c.layout.seat.x >= lo_x && c.layout.seat.x <= hi_x && c.layout.seat.y >= lo_y && c.layout.seat.y <= hi_y {
+        c.selection.toggle_item(0);
+    }
+    for (k, sp) in c.layout.speakers.iter().enumerate() {
+        if sp.pos.x >= lo_x && sp.pos.x <= hi_x && sp.pos.y >= lo_y && sp.pos.y <= hi_y {
+            c.selection.toggle_item(1 + k);
+        }
+    }
+    let base = 1 + c.layout.speakers.len();
+    for (k, obj) in c.layout.objects.iter().enumerate() {
+        if obj.x + obj.w >= lo_x && obj.x <= hi_x && obj.y + obj.d >= lo_y && obj.y <= hi_y {
+            c.selection.toggle_item(base + k);
+        }
+    }
+}
+
 pub(super) fn remove_items_in_order(ctrl: &Rc<RefCell<Controller>>, indices: Vec<usize>) {
     let (ui, patch) = {
         let mut c = ctrl.borrow_mut();
-        let count = item_count(&c.layout);
-        let mut valid: Vec<usize> = indices.into_iter().filter(|&i| i >= 1 && i < count).collect();
-        valid.sort_unstable();
-        valid.dedup();
-        if valid.is_empty() {
+        let prev = c.layout.clone();
+        if !remove_items(&mut c, &indices) {
             return;
         }
         let opt_stopped = c.cancel_optimize();
         c.stop_move_animation();
         c.banner_tip = None;
         c.ghost_curve.clear();
-        let prev = c.layout.clone();
-        for &idx in valid.iter().rev() {
-            if let Some(k) = object_index(&c.layout, idx) {
-                c.layout.objects.remove(k);
-            } else {
-                c.layout.speakers.remove(idx - 1);
-            }
-            shift_axis_locks_removed(&mut c.axis_locks, idx);
-            c.selection.on_item_removed(idx);
-        }
         c.push_undo_step(prev);
         c.run_analyze();
         let mut patch = prepare_full_patch(&mut c, false);
@@ -204,28 +234,8 @@ pub(super) fn connect_selection_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Cont
         let weak = Rc::downgrade(ctrl);
         p.on_select_in_box(move |x0, y0, x1, y1| {
             let Some(ctrl) = weak.upgrade() else { return };
-            let (lo_x, hi_x) = (f64::from(x0.min(x1)), f64::from(x0.max(x1)));
-            let (lo_y, hi_y) = (f64::from(y0.min(y1)), f64::from(y0.max(y1)));
             refresh_selection_only(&ctrl, true, move |c| {
-                c.selection.clear();
-                if c.layout.seat.x >= lo_x
-                    && c.layout.seat.x <= hi_x
-                    && c.layout.seat.y >= lo_y
-                    && c.layout.seat.y <= hi_y
-                {
-                    c.selection.toggle_item(0);
-                }
-                for (k, sp) in c.layout.speakers.iter().enumerate() {
-                    if sp.pos.x >= lo_x && sp.pos.x <= hi_x && sp.pos.y >= lo_y && sp.pos.y <= hi_y {
-                        c.selection.toggle_item(1 + k);
-                    }
-                }
-                let base = 1 + c.layout.speakers.len();
-                for (k, obj) in c.layout.objects.iter().enumerate() {
-                    if obj.x + obj.w >= lo_x && obj.x <= hi_x && obj.y + obj.d >= lo_y && obj.y <= hi_y {
-                        c.selection.toggle_item(base + k);
-                    }
-                }
+                select_in_box(c, f64::from(x0), f64::from(y0), f64::from(x1), f64::from(y1));
             });
         });
     }

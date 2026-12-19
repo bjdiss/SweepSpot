@@ -6,6 +6,7 @@
 mod bass_panel;
 mod bay;
 mod ceiling;
+mod ceiling_tools;
 mod drag;
 mod item_edits;
 mod item_ops;
@@ -376,7 +377,7 @@ pub(super) fn wall_name(w: Wall) -> &'static str {
 pub(super) fn shown_height(room: RoomDims, o: &RoomObject) -> f64 {
     if o.kind == ObjectKind::Window {
         sph_core::openings::window_z(room, o).1
-    } else if o.kind.is_wall_panel() {
+    } else if o.is_wall_panel() {
         let (lo, hi) = sph_core::mounting::mounting(room, o).panel;
         hi[2] - lo[2]
     } else {

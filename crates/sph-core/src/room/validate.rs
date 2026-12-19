@@ -214,6 +214,52 @@ impl RoomDims {
         }
     }
 
+    /// The rectangles `[x0, y0, x1, y1]` an axis-aligned rectangle can lie in to be inside the
+    /// floor plan, as [`Self::clamp_rect`] takes it: every maximal wing, and the bar across each
+    /// bay's opening. They overlap.
+    pub fn rect_bars(&self) -> Vec<[f64; 4]> {
+        self.maximal_rects().into_iter().chain(self.bay_bars()).collect()
+    }
+
+    /// [`Self::clamp_rect`] for a rectangle that is to stay over the point `(px, py)` it lies
+    /// over: among the wings the point is in, the one that needs the smallest move. In a room
+    /// with a cutout or a bay the nearest wing can be one that leaves the point uncovered. A
+    /// point in no wing gives the plain [`Self::clamp_rect`].
+    pub fn clamp_rect_over(&self, x: f64, y: f64, w: f64, d: f64, px: f64, py: f64) -> (f64, f64, f64, f64) {
+        let plain = self.clamp_rect(x, y, w, d);
+        let over = |(cx, cy, cw, cd): (f64, f64, f64, f64)| {
+            px >= cx - 1e-9 && px <= cx + cw + 1e-9 && py >= cy - 1e-9 && py <= cy + cd + 1e-9
+        };
+        if self.is_rectangular() || over(plain) || ![x, y, w, d].iter().all(|v| v.is_finite()) {
+            return plain;
+        }
+        let (w_in, d_in) = (w.max(0.02), d.max(0.02));
+        let mut best: Option<(f64, f64, [f64; 4])> = None; // (shrink_loss, dist2, [x, y, w, d])
+        for [rx0, ry0, rx1, ry1] in self.maximal_rects().into_iter().chain(self.bay_bars()) {
+            if px < rx0 - 1e-9 || px > rx1 + 1e-9 || py < ry0 - 1e-9 || py > ry1 + 1e-9 {
+                continue;
+            }
+            let cw = w_in.min((rx1 - rx0).max(0.1));
+            let cd = d_in.min((ry1 - ry0).max(0.1));
+            let cx = x.clamp(rx0, (rx1 - cw).max(rx0));
+            let cy = y.clamp(ry0, (ry1 - cd).max(ry0));
+            let shrink = (w_in - cw) + (d_in - cd);
+            let d2 = (cx - x).powi(2) + (cy - y).powi(2);
+            // Only a place the rectangle then stays at, and over the point.
+            let stays = {
+                let (sx, sy, sw, sd) = self.clamp_rect(cx, cy, cw, cd);
+                (sx - cx).abs() < 1e-9 && (sy - cy).abs() < 1e-9 && (sw - cw).abs() < 1e-9 && (sd - cd).abs() < 1e-9
+            };
+            if !stays || !over((cx, cy, cw, cd)) {
+                continue;
+            }
+            if best.is_none_or(|(bs, bd2, _)| shrink < bs - 1e-6 || ((shrink - bs).abs() <= 1e-6 && d2 < bd2)) {
+                best = Some((shrink, d2, [cx, cy, cw, cd]));
+            }
+        }
+        best.map_or(plain, |(_, _, [cx, cy, cw, cd])| (cx, cy, cw, cd))
+    }
+
     pub fn is_valid(&self) -> bool {
         let xy_ok = [self.width, self.length].iter().all(|v| v.is_finite() && *v >= 1.5 && *v <= 40.0);
         if !xy_ok || !self.height.is_finite() {

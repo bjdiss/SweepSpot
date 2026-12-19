@@ -141,6 +141,20 @@ impl RoomDims {
         }
     }
 
+    /// Area of the ceiling over the rectangle `(x0, y0)`–`(x1, y1)` of the plan (sloped surface
+    /// area), m². The rectangle is taken to lie inside the room; a bay's ceiling is flat.
+    pub fn ceiling_area_over_rect(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
+        let plan = (x1 - x0).max(0.0) * (y1 - y0).max(0.0);
+        if let Some(s) = self.bay_split() {
+            let [ox, oy] = s.origin;
+            let (ax, ay) = ((x0 - ox).max(0.0), (y0 - oy).max(0.0));
+            let (bx, by) = ((x1 - ox).min(s.main.width), (y1 - oy).min(s.main.length));
+            let in_main = (bx - ax).max(0.0) * (by - ay).max(0.0);
+            return plan - in_main + s.main.integrate_ceiling_over_rect([ax, ay, bx, by]).1;
+        }
+        self.integrate_ceiling_over_rect([x0, y0, x1, y1]).1
+    }
+
     /// Area of the ceiling (sloped surface area, not projected floor area), m². With bay(s) it
     /// includes each bay's flat ceiling and vertical header face above its opening.
     pub fn ceiling_area(&self) -> f64 {

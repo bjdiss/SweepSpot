@@ -67,13 +67,54 @@ fn reflection_layers_match_the_selected_speaker_and_inspector() {
     let a =
         acoustics::simulate(&layout, &SimOptions { rays: 64, ..Default::default() }, &AtomicBool::new(false)).unwrap();
     for kind in [1, 2, 3] {
-        let r = reflection(&a, Some(2), kind, -1).unwrap();
+        let r = reflection(&layout, &a, Some(2), kind, -1).unwrap();
         assert_eq!(r.speaker, 1);
-        assert_eq!(layer(r.surface), kind);
+        assert_eq!(layer(&layout, r.surface), kind);
     }
     for (row, r) in ranked(&a).into_iter().take(5).enumerate() {
-        assert_eq!(reflection(&a, None, layer(r.surface), row as i32), Some(r));
+        assert_eq!(reflection(&layout, &a, None, layer(&layout, r.surface), row as i32), Some(r));
     }
+}
+
+#[test]
+fn the_ceiling_layer_shows_the_reflection_off_a_ceiling_panel() {
+    let mut layout = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::Stereo);
+    let sim = |l: &Layout| {
+        acoustics::simulate(l, &SimOptions { rays: 64, ..Default::default() }, &AtomicBool::new(false)).unwrap()
+    };
+    let bare = sim(&layout);
+    let off_ceiling = reflection(&layout, &bare, Some(1), 1, -1).unwrap().clone();
+    assert_eq!(off_ceiling.surface, Surface::Ceiling);
+
+    // A panel under each speaker's ceiling reflection point: the ray now ends on the panel's
+    // underside, is weaker, and is still the ceiling layer's ray for that speaker.
+    let marks = sph_core::planner::analyze(&layout).ceiling_reflections;
+    assert!(!marks.is_empty());
+    for r in &marks {
+        let panel = layout.ceiling_panel_for(r);
+        layout.objects.push(panel);
+    }
+    let a = sim(&layout);
+    for selected in [1, 2] {
+        let r = reflection(&layout, &a, Some(selected), 1, -1).unwrap();
+        assert_eq!(r.speaker + 1, selected);
+        assert!(matches!(r.surface, Surface::Object { index, .. } if layout.objects[index].is_ceiling_panel()));
+        assert_eq!(layer(&layout, r.surface), 1);
+        assert!(r.level_db[4] < off_ceiling.level_db[4] - 6.0);
+        assert!(r.point.z < layout.room.height - 0.05);
+    }
+    // Nothing of the ceiling panels is left in the furniture layer.
+    assert!(a.speakers.iter().flat_map(|s| &s.reflections).all(|r| {
+        layer(&layout, r.surface) != 5
+            || !matches!(r.surface, Surface::Object { index, .. } if layout.objects[index].is_ceiling_panel())
+    }));
+
+    // Switched off, the panels are out of the way and the ray is the one off the ceiling again.
+    for o in &mut layout.objects {
+        o.disabled = true;
+    }
+    let off = sim(&layout);
+    assert_eq!(reflection(&layout, &off, Some(1), 1, -1).unwrap().surface, Surface::Ceiling);
 }
 
 fn item_z_span(layout: &Layout, side: bool, item: usize) -> (f32, f32) {
@@ -311,7 +352,7 @@ fn bay_window_and_openings_build_clean_3d_and_side_meshes() {
     interior::populate(&mut pop_only, &layout, &[]);
     let drape_tris = pop_only.vertices.as_chunks::<3>().0.iter().filter(|tri| tri[0][8] == mesh::MAT_DRAPE).count();
     assert!(drape_tris >= 4, "expected twin pleated drapes (left + right panels), got {drape_tris} triangles");
-    assert_eq!(layer(Surface::Bay), 3);
+    assert_eq!(layer(&layout, Surface::Bay), 3);
 }
 
 #[test]
@@ -456,6 +497,30 @@ fn pollster_block<F: std::future::Future>(fut: F) -> F::Output {
         }
         std::thread::yield_now();
     }
+}
+
+#[test]
+fn a_ceiling_panel_is_drawn_where_it_hangs() {
+    let mut layout = Layout::preset(RoomDims::new(4.5, 6., 2.6), LayoutPreset::Stereo);
+    layout.objects = vec![RoomObject::ceiling_panel(ObjectKind::Panel10, 2.25, 3.0, true)];
+    let item = object_item(&layout, 0);
+    // Flush: from 10 cm under the ceiling up to it, in the 3D view and the Side view.
+    for side in [false, true] {
+        let (lo, hi) = item_z_span(&layout, side, item);
+        assert!((lo - 2.5).abs() < 1e-4 && (hi - 2.6).abs() < 1e-4, "{lo} {hi}");
+    }
+    // Lowered by its air gap.
+    layout.objects[0].air_gap = Some(0.2);
+    for side in [false, true] {
+        let (lo, hi) = item_z_span(&layout, side, item);
+        assert!((lo - 2.3).abs() < 1e-4 && (hi - 2.4).abs() < 1e-4, "{lo} {hi}");
+    }
+    // Under a slanted ceiling it lies flat under the lowest point over it.
+    layout.room = RoomDims::slanted(4.5, 6., 2.2, 3.0, sph_core::room::SlopeWall::Back);
+    layout.objects[0].air_gap = None;
+    let top = layout.room.min_ceiling_over_rect(1.95, 2.4, 2.55, 3.6) as f32;
+    let (lo, hi) = item_z_span(&layout, true, item);
+    assert!((hi - top).abs() < 1e-4 && (lo - (top - 0.10)).abs() < 1e-4, "{lo} {hi} {top}");
 }
 
 #[test]

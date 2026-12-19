@@ -49,6 +49,30 @@ fn short_in(m: f64, imperial: bool) -> String {
     }
 }
 
+/// A small length, such as a panel's thickness or an air gap, for labels and edit fields: inches
+/// with up to three decimals ("0.125″", "1″", "12″") or centimetres with up to one ("0.3 cm",
+/// "2.5 cm", "10 cm"). [`parse_small`] reads it back.
+pub fn small(m: f64) -> String {
+    small_in(m, imperial())
+}
+
+/// [`small`] with the unit system given instead of taken from the setting.
+pub fn small_in(m: f64, imperial: bool) -> String {
+    let (value, decimals) = if imperial { (m / M_PER_IN, 3) } else { (m * 100.0, 1) };
+    let mut text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
+    }
+    if text == "-0" {
+        text.remove(0);
+    }
+    if imperial {
+        format!("{text}″")
+    } else {
+        format!("{text} cm")
+    }
+}
+
 /// Feet and whole inches, e.g. 2.35 → "7′ 9″" (or "9″" under a foot).
 pub fn ft_in(m: f64) -> String {
     let neg = m < 0.0;
@@ -105,7 +129,7 @@ pub fn eval_number(text: &str) -> Option<f64> {
     if tokens.is_empty() {
         return None;
     }
-    let mut p = Parser { tokens: &tokens, pos: 0, imperial: false, allow_units: false };
+    let mut p = Parser { tokens: &tokens, pos: 0, imperial: false, allow_units: false, small: false };
     let val = p.parse_expr()?;
     if p.pos != tokens.len() || val.is_length || !val.value.is_finite() {
         return None;
@@ -232,6 +256,8 @@ struct Parser<'a> {
     pos: usize,
     imperial: bool,
     allow_units: bool,
+    /// A number without a unit is inches or centimetres ([`parse_small`]), not feet or metres.
+    small: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -240,6 +266,9 @@ impl<'a> Parser<'a> {
     }
 
     fn default_unit_factor(&self) -> f64 {
+        if self.small {
+            return if self.imperial { M_PER_IN } else { 0.01 };
+        }
         if self.imperial {
             IN_PER_FT * M_PER_IN
         } else {
@@ -351,7 +380,7 @@ impl<'a> Parser<'a> {
                         let m = a * IN_PER_FT * M_PER_IN + b * M_PER_IN;
                         return Some(EvalVal { value: m, is_length: true });
                     }
-                    if self.imperial && ua.is_empty() && (ub.is_empty() || is_inch_unit(ub)) {
+                    if self.imperial && !self.small && ua.is_empty() && (ub.is_empty() || is_inch_unit(ub)) {
                         self.pos += 1;
                         let m = a * IN_PER_FT * M_PER_IN + b * M_PER_IN;
                         return Some(EvalVal { value: m, is_length: true });
@@ -375,7 +404,42 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// A fraction of a unit as one number: "1/8 in" is an eighth of an inch (plain numbers over a
+/// number with a unit; not after another division). A whole number directly before a fraction
+/// is added to it: "1 1/2 in" is an inch and a half, and "1 1/2" is one and a half of the
+/// field's unit.
+fn join_fractions(tokens: Vec<Token>) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        let after_slash = matches!(out.last(), Some(Token::Slash));
+        if let [Token::Num(whole, uw), Token::Num(a, ua), Token::Slash, Token::Num(b, ub), ..] = &tokens[i..] {
+            let plain = uw.is_empty() && ua.is_empty() && whole.fract() == 0.0;
+            let after_num = matches!(out.last(), Some(Token::Num(..)));
+            if plain && *b != 0.0 && !after_slash && !after_num {
+                out.push(Token::Num(whole + a / b, ub.clone()));
+                i += 4;
+                continue;
+            }
+        }
+        if let [Token::Num(a, ua), Token::Slash, Token::Num(b, ub), ..] = &tokens[i..] {
+            if ua.is_empty() && !ub.is_empty() && *b != 0.0 && !after_slash {
+                out.push(Token::Num(a / b, ub.clone()));
+                i += 3;
+                continue;
+            }
+        }
+        out.push(tokens[i].clone());
+        i += 1;
+    }
+    out
+}
+
 fn parse_eval_in(text: &str, imperial: bool) -> Option<EvalVal> {
+    parse_eval_with(text, imperial, false)
+}
+
+fn parse_eval_with(text: &str, imperial: bool, small: bool) -> Option<EvalVal> {
     let t = normalize_expr_text(text);
     if t.is_empty() {
         return None;
@@ -384,7 +448,8 @@ fn parse_eval_in(text: &str, imperial: bool) -> Option<EvalVal> {
     if tokens.is_empty() {
         return None;
     }
-    let mut p = Parser { tokens: &tokens, pos: 0, imperial, allow_units: true };
+    let tokens = if small { join_fractions(tokens) } else { tokens };
+    let mut p = Parser { tokens: &tokens, pos: 0, imperial, allow_units: true, small };
     let val = p.parse_expr()?;
     if p.pos != tokens.len() || !val.value.is_finite() {
         return None;
@@ -419,6 +484,31 @@ fn parse_field_in(text: &str, current: f64, imperial: bool) -> Option<f64> {
     }
 }
 
+/// `text` as typed in a field for a small length that was showing `current` (metres) as
+/// [`small`] writes it: `current` itself when the text is still what the field showed, else the
+/// typed length, m. A number without a unit is inches in imperial and centimetres in metric
+/// ("1" is 1 in or 1 cm); explicit units ("1 in", "2.5 cm", "25 mm") and arithmetic
+/// ("1/8 in", "5 / 2") work as in [`parse`]. The caller keeps the value in its range.
+pub fn parse_small(text: &str, current: f64) -> Option<f64> {
+    parse_small_in(text, current, imperial())
+}
+
+/// [`parse_small`] with the unit system given instead of taken from the setting.
+pub fn parse_small_in(text: &str, current: f64, imperial: bool) -> Option<f64> {
+    if current.is_finite() && text.trim() == small_in(current, imperial) {
+        return Some(current);
+    }
+    let val = parse_eval_with(text, imperial, true)?;
+    let m = if val.is_length {
+        val.value
+    } else if imperial {
+        val.value * M_PER_IN
+    } else {
+        val.value * 0.01
+    };
+    m.is_finite().then_some(m)
+}
+
 /// Parse a typed length field within `[min_m, max_m]` (metres), supporting arithmetic expressions,
 /// explicit units, and smart unit fallback when the user omits the smaller unit:
 /// - In metric: a bare value `v > max_m` (with `v >= 10`) that fits when interpreted as
@@ -430,7 +520,7 @@ pub fn parse_field_range(text: &str, current: f64, min_m: f64, max_m: f64) -> Op
 }
 
 /// [`parse_field_range`] with the unit system given instead of taken from the setting.
-pub fn parse_field_range_in(text: &str, current: f64, min_m: f64, max_m: f64, imperial: bool) -> Option<f64> {
+fn parse_field_range_in(text: &str, current: f64, min_m: f64, max_m: f64, imperial: bool) -> Option<f64> {
     if text.trim() == field_in(current, imperial) {
         return (current.is_finite() && (min_m..=max_m).contains(&current)).then_some(current);
     }
@@ -503,6 +593,78 @@ mod tests {
             assert_eq!(parse_field_range_in(&field_in(m, i), m, -3.0, 3.0, i), Some(m));
         }
         assert!((parse_in("-1′ 6″", i).unwrap() + 18.0 * M_PER_IN).abs() < 1e-9);
+    }
+
+    #[test]
+    fn small_lengths_format_and_read_back() {
+        let (m, i) = (false, true);
+        // Inches with up to three decimals, trailing zeros removed.
+        for (inches, text) in [(0.125, "0.125″"), (1.0, "1″"), (4.0, "4″"), (12.0, "12″"), (0.0, "0″"), (2.5, "2.5″")]
+        {
+            assert_eq!(small_in(inches * M_PER_IN, i), text);
+        }
+        // Centimetres with up to one decimal.
+        for (cm, text) in [(0.3, "0.3 cm"), (2.5, "2.5 cm"), (10.0, "10 cm"), (0.0, "0 cm"), (30.0, "30 cm")] {
+            assert_eq!(small_in(cm * 0.01, m), text);
+        }
+        assert_eq!(small_in(0.003175, m), "0.3 cm");
+        assert_eq!(small_in(0.0254, m), "2.5 cm");
+        assert_eq!(small_in(0.025, i), "0.984″");
+        assert_eq!(small_in(-0.00001, m), "0 cm");
+        assert_eq!(small_in(-0.0254, i), "-1″");
+
+        // What is shown reads back as the stored value, in both unit systems.
+        for v in [0.003175, 0.0254, 0.025, 0.05, 0.1016, 0.30, 0.0] {
+            for imp in [m, i] {
+                let shown = small_in(v, imp);
+                assert_eq!(parse_small_in(&shown, v, imp), Some(v), "{shown}");
+                // Typed again from nothing: the same within what the field shows.
+                let typed = parse_small_in(&shown, 1.0, imp).unwrap();
+                let step = if imp { 0.0005 * M_PER_IN } else { 0.0005 };
+                assert!((typed - v).abs() <= step + 1e-12, "{shown}: {typed} vs {v}");
+                assert_eq!(small_in(typed, imp), shown);
+            }
+        }
+        // 1/8 in, 1 in and 2.5 cm, with their units, are exact in either system.
+        for imp in [m, i] {
+            assert!((parse_small_in("1/8 in", 0.0, imp).unwrap() - 0.003175).abs() < 1e-12);
+            assert!((parse_small_in("0.125″", 0.0, imp).unwrap() - 0.003175).abs() < 1e-12);
+            assert!((parse_small_in("1 in", 0.0, imp).unwrap() - 0.0254).abs() < 1e-12);
+            assert!((parse_small_in("2.5 cm", 0.0, imp).unwrap() - 0.025).abs() < 1e-12);
+            assert!((parse_small_in("25 mm", 0.0, imp).unwrap() - 0.025).abs() < 1e-12);
+            assert!((parse_small_in("0.1 m", 0.0, imp).unwrap() - 0.1).abs() < 1e-12);
+            assert_eq!(parse_small_in("abc", 0.0, imp), None);
+            assert_eq!(parse_small_in("", 0.0, imp), None);
+        }
+        // A number without a unit: inches in imperial, centimetres in metric.
+        assert!((parse_small_in("1", 0.0, i).unwrap() - 0.0254).abs() < 1e-12);
+        assert!((parse_small_in("0.125", 0.0, i).unwrap() - 0.003175).abs() < 1e-12);
+        assert!((parse_small_in("1/8", 0.0, i).unwrap() - 0.003175).abs() < 1e-12);
+        assert!((parse_small_in("1 + 1/2", 0.0, i).unwrap() - 1.5 * M_PER_IN).abs() < 1e-12);
+        assert!((parse_small_in("2.5", 0.0, m).unwrap() - 0.025).abs() < 1e-12);
+        assert!((parse_small_in("2,5", 0.0, m).unwrap() - 0.025).abs() < 1e-12);
+        assert!((parse_small_in("5 / 2", 0.0, m).unwrap() - 0.025).abs() < 1e-12);
+        assert!((parse_small_in("1 in + 1", 0.0, m).unwrap() - 0.0354).abs() < 1e-12);
+        assert!((parse_small_in("3/4\"", 0.0, m).unwrap() - 0.75 * M_PER_IN).abs() < 1e-12);
+        assert!((parse_small_in("1 in + 1/8 in", 0.0, m).unwrap() - 1.125 * M_PER_IN).abs() < 1e-12);
+        assert!((parse_small_in("5 cm / 2", 0.0, i).unwrap() - 0.025).abs() < 1e-12);
+        // A whole number and a fraction, with or without the unit, in either system.
+        for imp in [m, i] {
+            assert!((parse_small_in("1 1/2 in", 0.0, imp).unwrap() - 1.5 * M_PER_IN).abs() < 1e-12);
+            assert!((parse_small_in("1 1/2″", 0.0, imp).unwrap() - 1.5 * M_PER_IN).abs() < 1e-12);
+            assert!((parse_small_in("1 1/2\"", 0.0, imp).unwrap() - 1.5 * M_PER_IN).abs() < 1e-12);
+            assert!((parse_small_in("2 1/2 cm", 0.0, imp).unwrap() - 0.025).abs() < 1e-12);
+            assert!((parse_small_in("1 1/2 in + 1/2 in", 0.0, imp).unwrap() - 2.0 * M_PER_IN).abs() < 1e-12);
+            // Not a whole number before the fraction, or nothing to divide by.
+            assert_eq!(parse_small_in("1.5 1/2 in", 0.0, imp), None);
+            assert_eq!(parse_small_in("1 1/0 in", 0.0, imp), None);
+            assert_eq!(parse_small_in("1 1 1/2 in", 0.0, imp), None);
+        }
+        assert!((parse_small_in("1 1/2", 0.0, i).unwrap() - 1.5 * M_PER_IN).abs() < 1e-12);
+        assert!((parse_small_in("1 1/2", 0.0, m).unwrap() - 0.015).abs() < 1e-12);
+        // Two bare numbers are not feet and inches here.
+        assert_eq!(parse_small_in("1 2", 0.0, i), None);
+        assert!((parse_small_in("1' 2\"", 0.0, i).unwrap() - 14.0 * M_PER_IN).abs() < 1e-12);
     }
 
     #[test]

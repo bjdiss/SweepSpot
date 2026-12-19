@@ -312,7 +312,7 @@ export component PlannerItemCard inherits Rectangle {
             }
 
             // Wall panel thickness selector (5/10/15 cm or 2"/4"/6").
-            if root.card.is-wall-panel: VerticalLayout {
+            if root.card.is-wall-panel && !root.card.is-ceiling-panel: VerticalLayout {
                 spacing: 2px;
                 opacity: root.card.disabled ? 0.62 : 1.0;
                 Text {
@@ -343,7 +343,7 @@ export component PlannerItemCard inherits Rectangle {
                 }
             }
 
-            // Wall panel or soffit: built-in absorption or a named panel type.
+            // Wall panel, ceiling panel or soffit: built-in absorption or a named panel type.
             if root.card.is-treatment: PanelTypeChooser {
                 opacity: root.card.disabled ? 0.62 : 1.0;
                 card: root.card;
@@ -407,8 +407,11 @@ export component PlannerItemCard inherits Rectangle {
                     PropField {
                         width: (parent.width - parent.spacing) / 2;
                         label: "AIR GAP";
+                        unit: "";
                         tip: root.card.air-gap-enabled
-                            ? "Air space between the panel and the wall behind it (Enter to apply; supports math like 10cm or 4in)"
+                            ? (Planner.imperial
+                                ? "Air space between the panel and the wall behind it (Enter to apply; a number alone is inches; 1/8 in or 10 cm work too)"
+                                : "Air space between the panel and the wall behind it (Enter to apply; a number alone is centimetres; 25 mm or 4 in work too)")
                             : "Air space between the panel and the wall behind it. This panel is not on a wall, so the gap shown has no effect and cannot be changed: drag the panel flat against a wall (Rotate 90° if it stands end-on)";
                         value: root.card.air-gap-text;
                         dimmed: root.card.disabled || !root.card.air-gap-enabled;
@@ -449,6 +452,44 @@ export component PlannerItemCard inherits Rectangle {
                 }
                 Text {
                     text: root.card.panel-top-text;
+                    font-size: 9.5px;
+                    color: Theme.faint;
+                    overflow: elide;
+                }
+            }
+
+            // Ceiling panel: its thickness and the air gap above it, then how high its underside
+            // is. Rotate 90° is with the alignment actions below.
+            if root.card.is-ceiling-panel: VerticalLayout {
+                spacing: 3px;
+                opacity: root.card.disabled ? 0.62 : 1.0;
+                HorizontalLayout {
+                    spacing: 5px;
+                    PropField {
+                        width: (parent.width - parent.spacing) / 2;
+                        label: "THICKNESS";
+                        unit: "";
+                        tip: Planner.imperial
+                            ? "How thick the panel is, 0.8″ to 11.8″ (Enter to apply; a number alone is inches; 1/8 in, 2.5 cm or 25 mm work too). 2″, 4″ and 6″ are the built-in panels; other thicknesses continue their absorption curves, an estimate and not a measured value"
+                            : "How thick the panel is, 2 to 30 cm (Enter to apply; a number alone is centimetres; 25 mm or 1 in work too). 5, 10 and 15 cm are the built-in panels; other thicknesses continue their absorption curves, an estimate and not a measured value";
+                        value: root.card.thickness-text;
+                        dimmed: root.card.disabled;
+                        commit => { Planner.item-thickness-entered(root.card.item-index, self.text); }
+                    }
+                    PropField {
+                        width: (parent.width - parent.spacing) / 2;
+                        label: "AIR GAP";
+                        unit: "";
+                        tip: Planner.imperial
+                            ? "Air space between the panel and the ceiling above it (Enter to apply; a number alone is inches; 1/8 in or 10 cm work too)"
+                            : "Air space between the panel and the ceiling above it (Enter to apply; a number alone is centimetres; 25 mm or 4 in work too)";
+                        value: root.card.air-gap-text;
+                        dimmed: root.card.disabled;
+                        commit => { Planner.item-air-gap-entered(root.card.item-index, self.text); }
+                    }
+                }
+                Text {
+                    text: root.card.air-gap-note;
                     font-size: 9.5px;
                     color: Theme.faint;
                     overflow: elide;

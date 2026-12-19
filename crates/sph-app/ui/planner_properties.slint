@@ -6,6 +6,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Overline, GhostButton, TipArea, Segmented } from "widgets.slint";
 import { Planner, PlannerItem } from "planner_api.slint";
 import { PlannerItemCard } from "planner_item_card.slint";
+import { CeilingGroupCard } from "planner_ceiling_group.slint";
 
 component RoomItemChip inherits Rectangle {
     in property <PlannerItem> item;
@@ -334,6 +335,9 @@ export component PlannerPropertiesPanel inherits Rectangle {
                         }
                     }
                 }
+
+                // Two or more ceiling panels and nothing else are selected: what they share.
+                if Planner.ceiling-group.count >= 2: CeilingGroupCard { }
 
                 for card in Planner.selected-cards: PlannerItemCard {
                     card: card;

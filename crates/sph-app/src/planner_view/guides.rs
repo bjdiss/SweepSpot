@@ -21,6 +21,8 @@ pub(super) enum MarkerAction {
         y: f64,
         z: f64,
     },
+    /// Put a ceiling panel under this ceiling reflection point, or take away the one covering it.
+    ToggleCeilingPanel(sph_core::planner::CeilingReflection),
 }
 
 /// Find the best cell within `SUGGEST_RADIUS_M` of `(ix, iy)` where the item can really go
@@ -107,7 +109,29 @@ pub(super) fn build_guides_and_markers(
 
     add_stereo_and_reflection_guides(layout, analysis, show_reflections, &mut guides, &mut markers, &mut actions);
     add_selected_and_map_guides(layout, selected, active_map, &mut guides, &mut markers, &mut actions);
+    set_ceiling_marker_neighbours(&mut markers);
     (guides, markers, actions)
+}
+
+/// For each ceiling reflection marker (kind 6), how far the nearest wall, floor or furniture
+/// reflection marker is, m (`neighbour`; negative with none): the plan draws it beside one it
+/// would hide. With tweeters at ear height the floor and ceiling points are the same.
+pub(super) fn set_ceiling_marker_neighbours(markers: &mut [PlannerMarker]) {
+    let others: Vec<(f32, f32)> =
+        markers.iter().filter(|m| matches!(m.kind, 0 | 3 | 4 | 5)).map(|m| (m.x, m.y)).collect();
+    for m in markers.iter_mut().filter(|m| m.kind == 6) {
+        m.neighbour =
+            others.iter().map(|&(x, y)| (x - m.x).hypot(y - m.y)).fold(
+                -1.0,
+                |best: f32, d| {
+                    if best < 0.0 {
+                        d
+                    } else {
+                        best.min(d)
+                    }
+                },
+            );
+    }
 }
 
 fn add_stereo_and_reflection_guides(
@@ -226,6 +250,7 @@ fn add_stereo_and_reflection_guides(
                 label: format!("{} reflection off the {off}", sp.role.short()).into(),
                 color: col,
                 treated: refl.treated,
+                neighbour: -1.0,
             });
             if angled {
                 actions.push(MarkerAction::None);
@@ -260,9 +285,24 @@ fn add_stereo_and_reflection_guides(
                     label: format!("{} floor reflection", sp.role.short()).into(),
                     color: speaker_color(&layout.speakers, f.speaker),
                     treated: f.on_rug,
+                    neighbour: -1.0,
                 });
                 actions.push(MarkerAction::None);
             }
+        }
+        // Ceiling reflections (marker kind 6), with or without a ceiling panel in the room.
+        for r in &analysis.ceiling_reflections {
+            let Some(sp) = layout.speakers.get(r.speaker) else { continue };
+            markers.push(PlannerMarker {
+                x: r.x as f32,
+                y: r.y as f32,
+                kind: 6,
+                label: format!("{} ceiling reflection", sp.role.short()).into(),
+                color: speaker_color(&layout.speakers, r.speaker),
+                treated: r.treated,
+                neighbour: -1.0,
+            });
+            actions.push(MarkerAction::ToggleCeilingPanel(*r));
         }
     }
 }
@@ -366,6 +406,7 @@ fn add_selected_and_map_guides(
                     label: format!("Try here (+{pts})").into(),
                     color: green,
                     treated: false,
+                    neighbour: -1.0,
                 });
                 actions.push(MarkerAction::MoveItem { item_idx, x: sx, y: sy });
                 suggestion_xy = Some((sx, sy));
@@ -388,6 +429,7 @@ fn add_selected_and_map_guides(
                     label: label.into(),
                     color: color_rgb(QUALITY_HI),
                     treated: false,
+                    neighbour: -1.0,
                 });
                 actions.push(MarkerAction::MoveItem { item_idx, x: bx, y: by });
             }

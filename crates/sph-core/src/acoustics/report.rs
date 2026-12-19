@@ -151,7 +151,8 @@ fn speaker_label(layout: &Layout, idx: usize) -> String {
 fn object_label(layout: &Layout, k: usize) -> String {
     let Some(o) = layout.objects.get(k) else { return "something".into() };
     // A treatment piece with a panel type goes by the type's name.
-    layout.panel_type_of(o).map_or_else(|| o.kind.name().to_lowercase(), |t| t.label())
+    let built_in = || if o.is_ceiling_panel() { o.display_name() } else { o.kind.name().to_lowercase() };
+    layout.panel_type_of(o).map_or_else(built_in, |t| t.label())
 }
 
 fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {
@@ -181,7 +182,10 @@ fn surface_label(layout: &Layout, s: Surface, material: &str) -> String {
         Surface::Ceiling => "ceiling".into(),
         Surface::Object { index, top } => {
             let name = object_label(layout, index);
-            if top {
+            // A ceiling panel is met from below or at its edges.
+            if layout.objects.get(index).is_some_and(|o| o.is_ceiling_panel()) {
+                name
+            } else if top {
                 format!("{name} top")
             } else {
                 format!("side of the {name}")
@@ -219,7 +223,11 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
         }
         for (j, &k) in s.blocked_by.iter().enumerate() {
             let below = s.clear_below_m.get(j).copied().unwrap_or(0.0);
-            let fix = if below > 0.15 {
+            // A ceiling panel hangs down into the line: lower is further into it.
+            let hung = layout.objects.get(k).is_some_and(|o| o.is_ceiling_panel());
+            let fix = if hung {
+                "hang it closer to the ceiling (a smaller air gap) or move it out of the line".to_string()
+            } else if below > 0.15 {
                 format!("keep it lower than {} or move it out of the line", len(below))
             } else {
                 "move it out of the line between them".to_string()
@@ -235,8 +243,11 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                         s.shadow_db[B4K],
                         capitalise(&fix)
                     ),
-                    "It stands between the speaker and your ears. The bass bends round it, the treble does not, \
-                     which dulls the sound and blurs the image.",
+                    format!(
+                        "It {} between the speaker and your ears. The bass bends round it, the treble does not, \
+                         which dulls the sound and blurs the image.",
+                        if hung { "hangs" } else { "stands" }
+                    ),
                 ),
             ));
         }

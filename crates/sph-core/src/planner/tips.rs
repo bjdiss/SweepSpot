@@ -28,16 +28,22 @@ fn tip_occlusions(layout: &Layout, occluded: &[OccludedSpeaker], items: &mut Vec
         let Some(k) = occ.by_object else { continue };
         let obj = layout.objects.get(k).map_or_else(|| "furniture".to_string(), |o| o.display_name().to_lowercase());
         let sp = layout.speakers[occ.speaker].role.name();
+        // A ceiling panel hangs down into the line: lower is further into it.
+        let hung = layout.objects.get(k).is_some_and(|o| o.is_ceiling_panel());
+        let (fix, is_there) = if hung {
+            ("Move it out of the line or hang it closer to the ceiling (a smaller air gap)", "hangs")
+        } else {
+            ("Move it out of the line or lower it", "stands")
+        };
         items.push((
             95.0,
             Tip::new(
                 TipKind::Warn,
+                format!("The {obj} blocks the {sp} speaker (~{:.0} dB loss). {fix}.", occ.loss_db),
                 format!(
-                    "The {obj} blocks the {sp} speaker (~{:.0} dB loss). Move it out of the line or lower it.",
-                    occ.loss_db
+                    "It {is_there} directly between the speaker and your ears. Bass bends around it, but midrange \
+                     and treble are shadowed, dulling the sound and collapsing the stereo image."
                 ),
-                "It stands directly between the speaker and your ears. Bass bends around it, but midrange and \
-                 treble are shadowed, dulling the sound and collapsing the stereo image.",
             ),
         ));
     }
@@ -389,6 +395,7 @@ fn tip_reflections_and_room(
     scores: &Scores,
     reflections: &[Reflection],
     floor_reflections: &[FloorReflection],
+    ceiling_reflections: &[CeilingReflection],
     items: &mut Vec<(f64, Tip)>,
 ) {
     let early: Vec<&Reflection> = reflections.iter().filter(|r| r.delay_ms <= EARLY_REFLECTION_MS).collect();
@@ -457,6 +464,32 @@ fn tip_reflections_and_room(
                 ),
             ));
         }
+    }
+
+    // Below every other tip: it is shown where there is room for it and never takes the place
+    // of another.
+    let bare = ceiling_reflections
+        .iter()
+        .filter(|c| !c.treated && c.delay_ms <= EARLY_REFLECTION_MS && is_front_main(layout.speakers[c.speaker].role))
+        .min_by(|a, b| a.delay_ms.total_cmp(&b.delay_ms));
+    if let Some(c) = bare {
+        items.push((
+            28.0,
+            Tip::new(
+                TipKind::Info,
+                format!(
+                    "The {}'s ceiling reflection is untreated, {:.1} ms late. A ceiling panel at its marker reduces it.",
+                    layout.speakers[c.speaker].role.name(),
+                    c.delay_ms,
+                ),
+                format!(
+                    "It lands {} from the front wall, {} from the left wall. A panel hung there absorbs that \
+                     reflection in the mids and treble; an air gap above the panel extends it lower.",
+                    len(c.y - layout.room.main_box()[1]),
+                    len(c.x - layout.room.main_box()[0])
+                ),
+            ),
+        ));
     }
 
     if crate::openings::any_open_door(layout.room, &layout.objects) {
@@ -549,6 +582,7 @@ pub(super) fn build_tips(
     boundaries: &[Boundary],
     reflections: &[Reflection],
     floor_reflections: &[FloorReflection],
+    ceiling_reflections: &[CeilingReflection],
     occluded: &[OccludedSpeaker],
 ) -> Vec<Tip> {
     if layout.speakers.is_empty() {
@@ -562,7 +596,7 @@ pub(super) fn build_tips(
     tip_stereo_geometry(layout, room, stereo_angle_deg, distance_diff_m, occluded, &mut items);
     tip_boundaries(layout, room, eff_xo, boundaries, &mut items);
     tip_bass_curve_and_consistency(layout, scores, curve, target_curve, &mut items);
-    tip_reflections_and_room(layout, room, scores, reflections, floor_reflections, &mut items);
+    tip_reflections_and_room(layout, room, scores, reflections, floor_reflections, ceiling_reflections, &mut items);
 
     items.sort_by(|a, b| b.0.total_cmp(&a.0));
     items.truncate(6);

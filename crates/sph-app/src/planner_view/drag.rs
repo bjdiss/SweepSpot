@@ -1,5 +1,5 @@
 use super::{
-    apply_item_move, build_selection_card_with_locks, heatmap_depends_on_item, item_count, prepare_analysis_patch,
+    build_selection_card_with_locks, ceiling_tools, heatmap_depends_on_item, item_count, prepare_analysis_patch,
     prepare_full_patch, prepare_guides_and_markers, request_acoustics, request_heatmap, schedule_ghost_clear,
     schedule_save, selection, sub_controls, Controller, Layout, MapKind, Planner, UiPatch, DRAG_ANALYZE_MS,
     GHOST_CLEAR_MS,
@@ -97,8 +97,7 @@ pub(super) fn finish(ctrl: &Rc<RefCell<Controller>>, index: i32, x: f32, y: f32)
         let dragged = c.dragging.take();
         let item = usize::try_from(index).ok().filter(|&i| i < item_count(&c.layout)).or(dragged);
         if let Some(idx) = item.filter(|_| x.is_finite() && y.is_finite()) {
-            let mirror = c.mirror_lock;
-            apply_item_move(&mut c.layout, idx, x as f64, y as f64, mirror);
+            ceiling_tools::move_dragged(&mut c, idx, x as f64, y as f64);
         }
         let mut refresh = Refresh::None;
         if let Some(before) = c.drag_start_layout.take() {

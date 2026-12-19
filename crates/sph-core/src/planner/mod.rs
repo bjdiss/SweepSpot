@@ -36,6 +36,7 @@ mod extra_tests;
 mod tests;
 
 pub use analyze::{analyze, analyze_drag, analyze_ready, prepare_analyze};
+pub(crate) use bass_eval::is_front_main;
 pub use bass_eval::SEAT_PITCH_M;
 pub use frame::{listener_facing, snap8, Anchor, Dir};
 pub use heatmap::{heatmap, MapMask};
@@ -43,7 +44,8 @@ pub use optimize::blocked_by_objects;
 pub use optimize_search::optimize;
 pub use planner_bass::{PlannerBassComponent, PlannerBassContext, SeatSpread};
 pub use planner_objects::{
-    Drapes, ObjectKind, Panel, RoomObject, SeatStyle, WindowSpec, AIR_GAP_MAX_M, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M,
+    Drapes, Mount, ObjectKind, Panel, RoomObject, SeatStyle, WindowSpec, AIR_GAP_MAX_M, CEILING_PANEL_SIZE_M,
+    CEILING_PANEL_THICKNESS_RANGE_M, OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M,
 };
 pub use planner_orient::{
     auto_sub_facing, clamp_speaker_pos, speaker_axis_3d, speaker_bass_pos, speaker_dir_xy, speaker_toe_deg,
@@ -397,6 +399,24 @@ pub struct FloorReflection {
     pub on_rug: bool,
 }
 
+/// Where the sound of one speaker bounces off the ceiling on its way to the seat (mirror image of
+/// the tweeter in the ceiling).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CeilingReflection {
+    pub speaker: usize,
+    /// The point on the ceiling, m.
+    pub x: f64,
+    pub y: f64,
+    /// Height of the ceiling there, m.
+    pub z: f64,
+    /// Extra path length vs the direct sound, m.
+    pub extra_m: f64,
+    /// Arrival after the direct sound, ms.
+    pub delay_ms: f64,
+    /// A ceiling panel hangs under the point ([`crate::treatment::covers_ceiling_reflection`]).
+    pub treated: bool,
+}
+
 /// Speaker-boundary interference of one main speaker.
 ///
 /// Its bass is loaded by the three nearest surfaces, the side wall, the wall behind or in front
@@ -508,6 +528,8 @@ pub struct Analysis {
     pub reflections: Vec<Reflection>,
     /// One per non-sub speaker with an unblocked floor path.
     pub floor_reflections: Vec<FloorReflection>,
+    /// One per non-sub speaker and ceiling facet its sound reaches the seat by.
+    pub ceiling_reflections: Vec<CeilingReflection>,
     /// Main speakers whose direct line of sight to the seat is obstructed by a wall or furniture.
     pub occluded: Vec<OccludedSpeaker>,
     /// One per non-sub speaker.

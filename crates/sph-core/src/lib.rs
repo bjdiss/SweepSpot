@@ -25,6 +25,8 @@ pub mod analysis;
 pub mod assess;
 pub mod bass_breakdown;
 pub mod calibration;
+pub mod ceiling_grid;
+pub mod ceiling_panel;
 pub mod chain;
 pub mod channels;
 pub mod codec;

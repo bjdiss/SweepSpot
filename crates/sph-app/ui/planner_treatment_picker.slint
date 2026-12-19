@@ -1,14 +1,17 @@
-// Acoustic treatment picker for the Room planner left rail: Soffit bass traps & 5/10/15 cm panels.
+// Acoustic treatment picker for the Room planner left rail: Soffit bass traps & 5/10/15 cm panels
+// on a wall or under the ceiling.
 // Names and sizes come from Rust (`Planner.object-names` / `object-sizes`) in the current units.
 
 import { Theme, InfoTip, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
+import { PresetChip } from "planner_control_parts.slint";
 
 component TreatChip inherits Rectangle {
     in property <string> text;
     in property <string> badge;
     in property <string> tip;
     in property <bool> is-soffit: false;
+    in property <bool> is-ceiling: false;
     callback clicked();
 
     height: 30px;
@@ -31,8 +34,8 @@ component TreatChip inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: root.is-soffit ? 8px : 5px;
-                height: root.is-soffit ? 8px : 11px;
+                width: root.is-soffit ? 8px : root.is-ceiling ? 11px : 5px;
+                height: root.is-soffit ? 8px : root.is-ceiling ? 5px : 11px;
                 border-radius: 2px;
                 background: Theme.green.with-alpha(0.75);
             }
@@ -70,7 +73,7 @@ export component PlannerTreatmentPicker inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             InfoTip {
-                text: "Place broadband acoustic treatment on the plan to tune BOTH bass modes (20–250 Hz) and 3D room acoustics (125 Hz–4 kHz).\n\n• Soffit trap: floor-to-ceiling corner bass trap (" + Planner.object-sizes[6] + ") that strongly damps room modes where pressure peaks in corners.\n• Wall panel: porous wall absorber (" + Planner.object-sizes[8] + " default) that treats first reflections and decay — change thickness (" + Planner.object-labels[7] + " / " + Planner.object-labels[8] + " / " + Planner.object-labels[9] + ") in Properties to A/B test absorption depth.\n\nClick any piece to resize, Duplicate (Ctrl+D), Rotate (R), or Disable (D).";
+                text: "Place broadband acoustic treatment on the plan to tune BOTH bass modes (20–250 Hz) and 3D room acoustics (125 Hz–4 kHz).\n\n• Soffit trap: floor-to-ceiling corner bass trap (" + Planner.object-sizes[6] + ") that strongly damps room modes where pressure peaks in corners.\n• Wall panel: porous wall absorber (" + Planner.object-sizes[8] + " default) that treats first reflections and decay — change thickness (" + Planner.object-labels[7] + " / " + Planner.object-labels[8] + " / " + Planner.object-labels[9] + ") in Properties to A/B test absorption depth.\n• Ceiling panel: the same absorber lying flat under the ceiling (" + Planner.ceiling-panel-size + " default), flush or lowered by an air gap; it treats the ceiling reflection and can hang over furniture, the seat and the speakers.\n\nClick any piece to resize, Duplicate (Ctrl+D), Rotate (R), or Disable (D).";
             }
         }
         Rectangle { horizontal-stretch: 1; }
@@ -93,5 +96,25 @@ export component PlannerTreatmentPicker inherits VerticalLayout {
             tip: "Add a broadband porous wall panel (" + Planner.object-sizes[8] + "): treats first reflections & decay. Adjust thickness (" + Planner.object-labels[7] + " / " + Planner.object-labels[8] + " / " + Planner.object-labels[9] + ") in Properties.";
             clicked => { Planner.add-object(8); }
         }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        TreatChip {
+            horizontal-stretch: 1;
+            preferred-width: 10px;
+            is-ceiling: true;
+            text: "Ceiling panel";
+            tip: "Add a " + Planner.object-labels[8] + " panel under the ceiling (" + Planner.ceiling-panel-size + "), halfway between the main speakers and the seat: treats the ceiling reflection & decay. Adjust thickness and air gap in Properties.";
+            clicked => { Planner.add-ceiling-panel(); }
+        }
+    }
+
+    // All the ceiling panels at once: select them.
+    if Planner.has-ceiling-panels: PresetChip {
+        compact: true;
+        text: "Select all ceiling panels";
+        tip: "Select every ceiling panel, to move, edit, disable, delete or arrange them together in Properties";
+        clicked => { Planner.select-ceiling-panels(); }
     }
 }

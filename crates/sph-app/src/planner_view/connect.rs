@@ -94,8 +94,7 @@ fn connect_canvas_drag_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                     c.ghost_curve = c.current_curve.clone();
                 }
                 c.banner_tip = None;
-                let mirror = c.mirror_lock;
-                apply_item_move(&mut c.layout, idx, x as f64, y as f64, mirror);
+                ceiling_tools::move_dragged(&mut c, idx, x as f64, y as f64);
 
                 let do_analyze = first_move || c.last_drag_analyze.elapsed() >= Duration::from_millis(DRAG_ANALYZE_MS);
                 let mut patch = UiPatch::empty();
@@ -193,6 +192,14 @@ fn connect_canvas_edit_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                     item_ops::toggle_reflection_panel(&ctrl, wall, coord, through, x, y, z);
                     return;
                 }
+                if let Some(MarkerAction::ToggleCeilingPanel(r)) = action {
+                    if c.modes_pending {
+                        return;
+                    }
+                    drop(c);
+                    item_ops::toggle_ceiling_reflection_panel(&ctrl, r);
+                    return;
+                }
                 let Some(MarkerAction::MoveItem { item_idx, x, y }) = action else { return };
                 let opt_stopped = c.cancel_optimize();
                 c.banner_tip = None;
@@ -270,6 +277,25 @@ fn connect_canvas_edit_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                 c.selection.select_single(idx);
                 true
             });
+        });
+    }
+
+    // ---- add-ceiling-panel ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_add_ceiling_panel(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            commit_edit(&ctrl, None, item_ops::add_ceiling_panel);
+        });
+    }
+
+    // ---- floor-item-under (what a click on a selected ceiling panel reaches) ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_floor_item_under(move |x, y, tol| {
+            let Some(ctrl) = weak.upgrade() else { return -1 };
+            let Ok(c) = ctrl.try_borrow() else { return -1 };
+            item_ops::floor_object_under(&c.layout, x as f64, y as f64, tol as f64).map_or(-1, |i| i as i32)
         });
     }
 

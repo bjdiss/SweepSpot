@@ -51,7 +51,9 @@ pub(super) fn safe_xover(hz: f64) -> f64 {
     }
 }
 
-pub(super) fn is_front_main(role: Role) -> bool {
+/// Whether a speaker with this role is one of the front ones: not a subwoofer, a surround or a
+/// rear speaker.
+pub(crate) fn is_front_main(role: Role) -> bool {
     !role.is_sub() && !matches!(role, Role::SurroundLeft | Role::SurroundRight | Role::RearLeft | Role::RearRight)
 }
 

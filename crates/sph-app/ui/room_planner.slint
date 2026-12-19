@@ -11,6 +11,7 @@ import { PlannerPropertiesPanel } from "planner_properties.slint";
 import { PlannerCanvas } from "planner_canvas.slint";
 import { PlannerInspector } from "planner_inspector.slint";
 import { PanelTypeEditor } from "planner_panel_types.slint";
+import { CeilingGridPopup } from "planner_ceiling_group.slint";
 
 component VerticalSplitter inherits Rectangle {
     in property <bool> active: true;
@@ -80,6 +81,15 @@ export component RoomPlanner inherits Rectangle {
                     || !(event.text == "z" || event.text == "Z" || event.text == "y" || event.text == "Y")) {
                     return reject;
                 }
+            }
+
+            // So is the Arrange as grid pop-up: Esc closes it, and no key reaches the plan.
+            if (Planner.grid-popup-open) {
+                if (event.text == Key.Escape) {
+                    Planner.grid-popup-open = false;
+                    return accept;
+                }
+                return reject;
             }
 
             if (event.modifiers.control && (event.text == "a" || event.text == "A")) {
@@ -257,6 +267,15 @@ export component RoomPlanner inherits Rectangle {
             height: parent.height;
             close => {
                 Planner.panel-editor-open = false;
+                planner-focus.focus();
+            }
+        }
+
+        if Planner.grid-popup-open: CeilingGridPopup {
+            width: parent.width;
+            height: parent.height;
+            close => {
+                Planner.grid-popup-open = false;
                 planner-focus.focus();
             }
         }

@@ -260,11 +260,18 @@ pub fn object_absorption_in(room: RoomDims, o: &RoomObject) -> Option<Bands> {
 
 /// [`object_absorption_in`] in a layout with the panel types `types`: a treatment piece with a
 /// panel type counts at the type's values. A wall panel with an air gap behind it counts the
-/// area of the flush panel at the values the gap gives it.
+/// area of the flush panel at the values the gap gives it. A ceiling panel counts its underside
+/// and edge faces, net of the ceiling and any wall it covers.
 pub fn object_absorption_typed(room: RoomDims, o: &RoomObject, types: &[PanelType]) -> Option<Bands> {
     if o.kind.is_treatment() {
         let m = crate::mounting::mounting(room, o);
         let mat = crate::mounting::material_gap(o, types, m.gap)?;
+        if m.ceiling {
+            let (exposed, covered, covered_wall) = crate::treatment::ceiling_panel_areas(room, m.panel.0, m.panel.1);
+            return Some(std::array::from_fn(|b| {
+                exposed * mat.alpha[b] - covered * CEILING.alpha[b] - covered_wall * WALLS.alpha[b]
+            }));
+        }
         let (lo, hi) = m.flush;
         let (exposed, covered_wall) = crate::treatment::exposed_and_covered_areas(room, lo, hi);
         let floor_cover = if lo[2] < 0.01 { (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0) } else { 0.0 };
@@ -356,8 +363,10 @@ pub(super) struct Obstacle {
     /// Its panel type, if it has one: the position of the type's name in `Scene::type_names`.
     pub(super) type_name: Option<usize>,
     /// The box its absorbing area is that of, where that is not `lo`..`hi`: the flush panel of
-    /// a wall panel with an air gap behind it.
+    /// a wall panel with an air gap behind it, or a ceiling panel where it hangs.
     pub(super) area_box: Option<(V3, V3)>,
+    /// A panel under the ceiling: its areas are those of [`crate::treatment::ceiling_panel_areas`].
+    pub(super) ceiling: bool,
 }
 
 impl Obstacle {
@@ -423,7 +432,8 @@ pub(crate) fn obstacle_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], 
         return None;
     }
     if o.kind.is_treatment() {
-        // With an air gap behind it, from the wall to its front face.
+        // With an air gap behind it, from the wall to its front face; under the ceiling, from
+        // the ceiling down to its underside.
         return Some(crate::mounting::mounting(room, o).solid);
     }
     let o = o.clamped(room);
