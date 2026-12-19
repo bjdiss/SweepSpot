@@ -7,7 +7,7 @@
 
 
 import { Theme } from "widgets.slint";
-import { Planner } from "planner_api.slint";
+import { Planner, RoomView } from "planner_api.slint";
 import { CanvasLayersBar, CanvasZoomBar, CanvasQuickSelectionBar, CanvasContextMenu, CanvasToast } from "planner_canvas_hud.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 import { FloatingMapBar, FloatingLegend, IntroCoach } from "planner_canvas_bars.slint";
@@ -33,18 +33,11 @@ export component PlannerCanvas inherits Rectangle {
     out property <bool> context-menu-open: CanvasState.ctx-open;
 
     private property <float> zoom: 1.0;
-    private property <length> pan-x: 0px;
-    private property <length> pan-y: 0px;
-    private property <bool> panning: false;
-    private property <length> pan-start-x: 0px;
-    private property <length> pan-start-y: 0px;
-    private property <length> pan-orig-x: 0px;
-    private property <length> pan-orig-y: 0px;
 
     public function reset-view() {
         root.zoom = 1.0;
-        root.pan-x = 0px;
-        root.pan-y = 0px;
+        RoomView.plan-pan-x = 0px;
+        RoomView.plan-pan-y = 0px;
     }
 
     public function close-context-menu() {
@@ -55,8 +48,8 @@ export component PlannerCanvas inherits Rectangle {
         let next = Math.max(0.5, Math.min(3.0, root.zoom * factor));
         root.zoom = Math.abs(next - 1.0) < 0.04 ? 1.0 : next;
         if (root.zoom == 1.0) {
-            root.pan-x = 0px;
-            root.pan-y = 0px;
+            RoomView.plan-pan-x = 0px;
+            RoomView.plan-pan-y = 0px;
         }
     }
 
@@ -80,8 +73,10 @@ export component PlannerCanvas inherits Rectangle {
     property <length> ppm: root.base-ppm * root.zoom;
     property <length> floor-w: root.rw * root.ppm;
     property <length> floor-h: root.rl * root.ppm;
-    property <length> floor-x: root.pad-left + (root.avail-w - root.floor-w) / 2 + root.pan-x;
-    property <length> floor-y: root.pad-top + (root.avail-h - root.floor-h) / 2 + root.pan-y;
+    property <length> floor-x: root.pad-left + (root.avail-w - root.floor-w) / 2 + RoomView.plan-pan-x;
+    property <length> floor-y: root.pad-top + (root.avail-h - root.floor-h) / 2 + RoomView.plan-pan-y;
+    // The room is larger than the space it is fitted into: part of it is out of view.
+    property <bool> overflows: root.floor-w > root.avail-w + 1px || root.floor-h > root.avail-h + 1px;
 
     // Ruler and grid unit: 1 m, or 1 ft in imperial.
     property <float> unit-m: Planner.imperial ? 0.3048 : 1.0;
@@ -106,9 +101,9 @@ export component PlannerCanvas inherits Rectangle {
 
 
 
-    // Background: click deselects, scroll zooms, middle-drag or Alt-drag pans.
+    // Background: click deselects, scroll zooms, right-, middle- or Alt-drag pans.
     TouchArea {
-        mouse-cursor: root.panning ? grabbing : default;
+        mouse-cursor: RoomView.plan-panning ? grabbing : default;
         scroll-event(ev) => {
             if (ev.delta-y != 0px) {
                 root.zoom-by(ev.delta-y > 0px ? 1.12 : 0.89);
@@ -117,19 +112,10 @@ export component PlannerCanvas inherits Rectangle {
             return reject;
         }
         pointer-event(ev) => {
-            if (ev.kind == PointerEventKind.down && (ev.button == PointerEventButton.middle || (ev.button == PointerEventButton.left && root.alt-held))) {
+            if (CanvasState.pan(ev, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y) == 1
+                && ev.kind == PointerEventKind.down)
+            {
                 root.request-focus();
-                CanvasState.ctx-open = false;
-                root.panning = true;
-                root.pan-start-x = self.mouse-x;
-                root.pan-start-y = self.mouse-y;
-                root.pan-orig-x = root.pan-x;
-                root.pan-orig-y = root.pan-y;
-            } else if (ev.kind == PointerEventKind.move && root.panning) {
-                root.pan-x = root.pan-orig-x + (self.mouse-x - root.pan-start-x);
-                root.pan-y = root.pan-orig-y + (self.mouse-y - root.pan-start-y);
-            } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
-                root.panning = false;
             }
         }
         clicked => {
@@ -210,9 +196,9 @@ export component PlannerCanvas inherits Rectangle {
             }
         }
 
-        // Empty floor: click deselects, left-drag marquee-selects, scroll zooms, middle/Alt-drag pans.
+        // Empty floor: click deselects, left-drag marquee-selects, scroll zooms, right/middle/Alt-drag pans.
         TouchArea {
-            mouse-cursor: root.panning ? grabbing : (CanvasState.marquee-moved ? crosshair : default);
+            mouse-cursor: RoomView.plan-panning ? grabbing : (CanvasState.marquee-moved ? crosshair : default);
             scroll-event(ev) => {
                 if (ev.delta-y != 0px) {
                     root.zoom-by(ev.delta-y > 0px ? 1.12 : 0.89);
@@ -221,15 +207,13 @@ export component PlannerCanvas inherits Rectangle {
                 return reject;
             }
             pointer-event(ev) => {
-                if (ev.kind == PointerEventKind.down && (ev.button == PointerEventButton.middle || (ev.button == PointerEventButton.left && root.alt-held))) {
-                    root.request-focus();
-                    CanvasState.ctx-open = false;
-                    root.panning = true;
-                    root.pan-start-x = root.floor-x + self.mouse-x;
-                    root.pan-start-y = root.floor-y + self.mouse-y;
-                    root.pan-orig-x = root.pan-x;
-                    root.pan-orig-y = root.pan-y;
-                } else if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                if (CanvasState.pan(ev, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y) != 0) {
+                    if (ev.kind == PointerEventKind.down) {
+                        root.request-focus();
+                    }
+                    return;
+                }
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                     root.request-focus();
                     CanvasState.ctx-open = false;
                     CanvasState.marquee-active = true;
@@ -239,10 +223,7 @@ export component PlannerCanvas inherits Rectangle {
                     CanvasState.marquee-x1 = self.mouse-x;
                     CanvasState.marquee-y1 = self.mouse-y;
                 } else if (ev.kind == PointerEventKind.move) {
-                    if (root.panning) {
-                        root.pan-x = root.pan-orig-x + (root.floor-x + self.mouse-x - root.pan-start-x);
-                        root.pan-y = root.pan-orig-y + (root.floor-y + self.mouse-y - root.pan-start-y);
-                    } else if (CanvasState.marquee-active) {
+                    if (CanvasState.marquee-active) {
                         CanvasState.marquee-x1 = self.mouse-x;
                         CanvasState.marquee-y1 = self.mouse-y;
                         if (Math.abs(self.mouse-x - CanvasState.marquee-x0) >= 6px || Math.abs(self.mouse-y - CanvasState.marquee-y0) >= 6px) {
@@ -250,9 +231,6 @@ export component PlannerCanvas inherits Rectangle {
                         }
                     }
                 } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
-                    if (root.panning) {
-                        root.panning = false;
-                    }
                     if (CanvasState.marquee-active) {
                         if (CanvasState.marquee-moved && ev.kind == PointerEventKind.up) {
                             let inv-ppm = Math.max(1px, root.ppm);
@@ -455,6 +433,31 @@ export component PlannerCanvas inherits Rectangle {
         x: (root.width - self.width) / 2;
         y: root.height - root.pad-bottom - self.height;
         dismissed => { Planner.dismiss-toast(); }
+    }
+
+    // ---- Pan hint above the zoom controls while part of the room is out of view ----
+    if root.overflows && Planner.toast-text == "" && !CanvasState.drag-moved && !CanvasState.ctx-open: Rectangle {
+        x: root.width - self.width - 12px;
+        y: root.height - root.pad-bottom - 16px;
+        width: pan-hint.preferred-width + 18px;
+        height: 22px;
+        border-radius: 11px;
+        background: Theme.card.with-alpha(0.92);
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
+
+        pan-hint := Text {
+            width: parent.width;
+            height: parent.height;
+            text: "Right-drag to pan";
+            font-size: 10.5px;
+            font-weight: 550;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 
     // ---- Bottom-right Zoom & View Layers HUD ----

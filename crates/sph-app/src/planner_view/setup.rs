@@ -137,6 +137,7 @@ pub fn setup(ui: &AppWindow) -> PlannerHandle {
 
     connect_callbacks(ui, &ctrl);
     spatial::connect(ui, &ctrl);
+    plan_pan::connect(ui);
     selection_actions::connect_selection_callbacks(ui, &ctrl);
     bay::connect_bay_callbacks(ui, &ctrl);
     item_ops::connect_item_ops_callbacks(ui, &ctrl);

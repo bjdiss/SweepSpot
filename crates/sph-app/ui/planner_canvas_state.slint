@@ -1,6 +1,6 @@
 // Shared interactive drag, marquee, context-menu, and wall/cutout resize state for PlannerCanvas.
 
-import { Planner } from "planner_api.slint";
+import { Planner, RoomView } from "planner_api.slint";
 
 export global CanvasState {
     in-out property <bool> marquee-active: false;
@@ -51,6 +51,20 @@ export global CanvasState {
     in-out property <length> resize-start-px-y: 0px;
     in-out property <float> resize-bay-w: 0;
     in-out property <float> resize-bay-l: 0;
+
+    // Forward a plan touch area's pointer event (at window position `x`, `y`) to the view
+    // panning, see `RoomView.plan-event`; a press the pan takes closes the item menu. No pan
+    // starts during an item drag, a wall or cutout resize or a box selection.
+    public function pan(ev: PointerEvent, x: length, y: length) -> int {
+        if (ev.kind == PointerEventKind.down && (self.drag-pressed || self.resize-mode > 0 || self.marquee-active)) {
+            return 0;
+        }
+        let reply = RoomView.plan-event(ev, x, y);
+        if (reply == 1 && ev.kind == PointerEventKind.down) {
+            self.ctx-open = false;
+        }
+        return reply;
+    }
 
     public function apply-drag-constraints(
         raw-x: float,

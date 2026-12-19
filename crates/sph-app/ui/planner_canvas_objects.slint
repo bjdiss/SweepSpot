@@ -1,7 +1,7 @@
 // Furniture, rugs, doors, windows, and acoustic treatment rendering & drag interaction.
 
 import { Theme } from "widgets.slint";
-import { Planner } from "planner_api.slint";
+import { Planner, RoomView } from "planner_api.slint";
 import { PlannerFmt } from "planner_utils.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 
@@ -404,7 +404,7 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                 }
 
                 obj-touch := TouchArea {
-                    mouse-cursor: obj.is-dragging ? grabbing : grab;
+                    mouse-cursor: obj.is-dragging || RoomView.plan-panning ? grabbing : grab;
 
                     changed has-hover => {
                         if (self.has-hover) {
@@ -421,13 +421,26 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                     }
 
                     pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                        // A right, middle or Alt + left drag pans the view; a right press released
+                        // without moving opens the object's menu, an Alt-click selects it.
+                        let pan = CanvasState.pan(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        if (pan == 2 && e.button == PointerEventButton.right) {
                             root.request-focus();
                             Planner.item-pressed(i);
                             CanvasState.ctx-item-index = i;
                             CanvasState.ctx-x = root.floor-x + obj.x + self.mouse-x;
                             CanvasState.ctx-y = root.floor-y + obj.y + self.mouse-y;
                             CanvasState.ctx-open = true;
+                            return;
+                        }
+                        if (pan == 2 && e.button == PointerEventButton.left) {
+                            Planner.item-pressed(i);
+                            return;
+                        }
+                        if (pan != 0) {
+                            if (e.kind == PointerEventKind.down) {
+                                root.request-focus();
+                            }
                             return;
                         }
                         if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {

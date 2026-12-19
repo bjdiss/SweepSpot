@@ -13,6 +13,7 @@ mod group_tools;
 mod item_edits;
 mod item_ops;
 mod panel_types;
+mod plan_pan;
 mod render;
 mod selection;
 mod selection_actions;

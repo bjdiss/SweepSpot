@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Panning the floor plan**: right-drag now moves the Plan view from anywhere on it, including over items, as in the 3D and Side views; a right-click that does not move still opens the item's menu. Middle-drag and Alt-drag also pan when started over an item, and a hint above the zoom controls shows while part of the room is out of view.
 - **Speaker layout chips keep the room**: choosing Stereo, Stereo + sub, Stereo + 2 subs or 5.1 now changes only the speakers. The seat, furniture and treatment stay, speakers both layouts share stay where they are, new ones are placed relative to the seat and the main pair, and speakers taken away are remembered (also after a restart), so switching back restores them as they were. What was selected stays selected (a speaker taken away drops out of the selection). Choosing the layout already in use changes nothing.
 - **Reset and Import ask first**: Reset and Import in the Room planner ask first when the room holds objects or wall panels, or a changed room, speakers or seat, and say what will be removed or replaced; a default room is still reset or replaced at once.
 - **Note after deleting several items**: deleting several selected items at once shows how many were deleted and that Ctrl+Z brings them back.
