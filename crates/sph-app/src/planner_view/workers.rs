@@ -603,7 +603,10 @@ pub(super) fn on_optimize_finished(
                 let any_pinned = (choice.seat && c.layout.seat_pinned)
                     || c.layout.speakers.iter().any(|sp| sp.pinned && chosen(sp.role.is_sub()))
                     || (choice.treatment && c.layout.objects.iter().any(|o| o.pinned && o.kind.is_wall_panel()));
-                let text = if any_pinned {
+                let no_wall = choice.treatment && c.layout.objects.iter().any(|o| panel_off_the_wall(c.layout.room, o));
+                let text = if no_wall {
+                    "No open wall has room for the panels that stand in the room."
+                } else if any_pinned {
                     "Already the best layout the model finds with these pins."
                 } else if !(choice.speakers && choice.subs && choice.seat) {
                     "Already the best places the model finds for what is chosen."

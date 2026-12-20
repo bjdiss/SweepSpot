@@ -91,9 +91,9 @@ use sph_core::acoustics::{self, Acoustics, SimOptions, Surface, BAND_LABELS, NB}
 use sph_core::channels::Role;
 use sph_core::planner::{
     analyze, analyze_drag, analyze_ready, anything_to_place, auto_place, chosen_blocked_by_objects, heatmap,
-    prepare_analyze, Analysis, Anchor, Boundary, Heatmap, Layout, LayoutPreset, Liveliness, MapKind, MapMask,
-    ObjectKind, Placement, PlannedSpeaker, RoomObject, SeatStyle, TipKind, Wall, SEAT_PITCH_M, TOE_MAX_DEG,
-    TOE_MIN_DEG,
+    movable_panel, panel_off_the_wall, prepare_analyze, Analysis, Anchor, Boundary, Heatmap, Layout, LayoutPreset,
+    Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, Placement, PlannedSpeaker, RoomObject, SeatStyle, TipKind,
+    Wall, SEAT_PITCH_M, TOE_MAX_DEG, TOE_MIN_DEG,
 };
 use sph_core::room::{
     ray_hit_walls_2d, Bay, Ceiling, CutoutCorner, Footprint, Point3, RoomDims, SlopeWall, WallNotch, WallSegment,

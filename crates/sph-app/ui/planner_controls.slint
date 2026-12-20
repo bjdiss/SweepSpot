@@ -14,22 +14,27 @@ import { PlannerTreatmentPicker } from "planner_treatment_picker.slint";
 import { SeatWeightsCard } from "planner_seat_weights.slint";
 import { PlannerListeningSection } from "planner_listening_section.slint";
 
-// One of the choices above Auto-place: on (filled) or off.
+// One of the choices above Auto-place: on (filled) or off, or greyed out with nothing to move.
 component AutoChoice inherits Rectangle {
     in property <string> label;
-    in property <bool> on;
+    in property <bool> chosen;
     in property <string> tip;
+    // Why there is nothing to move; empty if there is.
+    in property <string> why;
     callback toggled();
+    property <bool> on: root.chosen && root.why == "";
 
     height: 24px;
+    opacity: root.why == "" ? 1.0 : 0.45;
     min-width: name.preferred-width + 10px;
     horizontal-stretch: 1;
     border-radius: 6px;
     background: root.on ? Theme.accent-soft
+        : root.why != "" ? Theme.sunken
         : touch.pressed ? Theme.line-strong
         : touch.has-hover ? Theme.card-hover : Theme.sunken;
     border-width: 1px;
-    border-color: root.on ? Theme.accent.with-alpha(0.75) : touch.has-hover ? Theme.line-strong : Theme.line;
+    border-color: root.on ? Theme.accent.with-alpha(0.75) : touch.has-hover && root.why == "" ? Theme.line-strong : Theme.line;
     animate background, border-color { duration: 100ms; }
 
     name := Text {
@@ -42,9 +47,13 @@ component AutoChoice inherits Rectangle {
     }
     touch := TipArea {
         enabled: !Planner.optimizing;
-        tip: root.tip;
-        mouse-cursor: pointer;
-        clicked => { root.toggled(); }
+        tip: root.why != "" ? root.why : root.tip;
+        mouse-cursor: root.why == "" ? pointer : default;
+        clicked => {
+            if (root.why == "") {
+                root.toggled();
+            }
+        }
     }
 }
 
@@ -569,33 +578,40 @@ export component PlannerControls inherits Rectangle {
                 spacing: 4px;
                 AutoChoice {
                     label: "Speakers";
-                    on: Planner.auto-speakers;
+                    chosen: Planner.auto-speakers;
+                    why: Planner.auto-speakers-why;
                     tip: "Let Auto-place move the main speakers.";
                     toggled => { Planner.auto-place-choice-changed(!Planner.auto-speakers, Planner.auto-subs, Planner.auto-seat, Planner.auto-treatment); }
                 }
                 AutoChoice {
                     label: "Sub";
-                    on: Planner.auto-subs;
+                    chosen: Planner.auto-subs;
+                    why: Planner.auto-subs-why;
                     tip: "Let Auto-place move the subwoofers.";
                     toggled => { Planner.auto-place-choice-changed(Planner.auto-speakers, !Planner.auto-subs, Planner.auto-seat, Planner.auto-treatment); }
                 }
                 AutoChoice {
                     label: "Seat";
-                    on: Planner.auto-seat;
+                    chosen: Planner.auto-seat;
+                    why: Planner.auto-seat-why;
                     tip: "Let Auto-place move the listening seat.";
                     toggled => { Planner.auto-place-choice-changed(Planner.auto-speakers, Planner.auto-subs, !Planner.auto-seat, Planner.auto-treatment); }
                 }
                 AutoChoice {
                     label: "Treatment";
-                    on: Planner.auto-treatment;
-                    tip: "Let Auto-place move the acoustic panels in the plan to where they treat the strongest early reflections. Wall panels go on open wall and ceiling panels stay on the ceiling. Bass traps are not moved.";
+                    chosen: Planner.auto-treatment;
+                    why: Planner.auto-treatment-why;
+                    tip: "Let Auto-place move the acoustic panels in the plan to where they treat the strongest early reflections. Wall panels go on open wall, also those standing in the room, and ceiling panels stay on the ceiling. Pin a panel to keep it where it is. Bass traps are not moved.";
                     toggled => { Planner.auto-place-choice-changed(Planner.auto-speakers, Planner.auto-subs, Planner.auto-seat, !Planner.auto-treatment); }
                 }
             }
 
             auto-btn := Rectangle {
                 property <bool> ready: Planner.optimizing
-                    || Planner.auto-speakers || Planner.auto-subs || Planner.auto-seat || Planner.auto-treatment;
+                    || (Planner.auto-speakers && Planner.auto-speakers-why == "")
+                    || (Planner.auto-subs && Planner.auto-subs-why == "")
+                    || (Planner.auto-seat && Planner.auto-seat-why == "")
+                    || (Planner.auto-treatment && Planner.auto-treatment-why == "");
                 height: 38px;
                 border-radius: 9px;
                 opacity: self.ready ? 1.0 : 0.45;

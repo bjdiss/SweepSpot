@@ -69,11 +69,11 @@ fn a_second_run_changes_nothing() {
 }
 
 #[test]
-fn pinned_disabled_and_free_standing_panels_and_traps_stay() {
+fn pinned_and_disabled_panels_and_traps_stay() {
     let mut lay = stereo(room());
     let pinned = RoomObject { pinned: true, ..panel_at_the_back(lay.room, 0.5) };
     let disabled = RoomObject { disabled: true, ..panel_at_the_back(lay.room, 1.5) };
-    let free = RoomObject::sized(ObjectKind::Panel10, 1.0, 3.0, 0.1, 0.6);
+    let free = RoomObject { pinned: true, ..RoomObject::sized(ObjectKind::Panel10, 1.0, 3.0, 0.1, 0.6) };
     let trap = RoomObject::new(ObjectKind::Soffit, 0.21, 5.79);
     lay.objects = vec![pinned, disabled, free, trap];
     assert!(!anything_to_place(&lay, NONE, true));
@@ -84,6 +84,57 @@ fn pinned_disabled_and_free_standing_panels_and_traps_stay() {
     let found = place(&lay);
     assert_eq!(found.panels_moved, 1);
     assert_eq!(found.layout.objects[..4], lay.objects[..4]);
+}
+
+#[test]
+fn panels_standing_in_the_room_go_on_the_walls() {
+    let mut lay = stereo(room());
+    lay.objects = (0..4).map(|i| RoomObject::sized(ObjectKind::Panel10, 1.2 + 0.5 * i as f64, 2.9, 0.1, 0.6)).collect();
+    assert!(lay.objects.iter().all(|o| panel_off_the_wall(lay.room, o)));
+    assert!(anything_to_place(&lay, NONE, true));
+    let found = place(&lay);
+    assert_eq!(found.panels_moved, 4);
+    assert!(treated(&found.layout) >= 2, "{:?}", found.layout.objects);
+    for (k, o) in found.layout.objects.iter().enumerate() {
+        assert!(is_clear(&without(&found.layout, k), lay.room, o), "{o:?}");
+    }
+    assert_eq!(place(&found.layout).panels_moved, 0);
+    // One that already does its work stays; the others leave it its place.
+    let mut mixed = found.layout.clone();
+    mixed.objects[3] = lay.objects[3];
+    let again = place(&mixed);
+    assert_eq!(again.panels_moved, 1);
+    assert_eq!(again.layout.objects[..3], mixed.objects[..3]);
+}
+
+#[test]
+fn a_panel_standing_in_the_room_stays_if_no_wall_has_room_for_it() {
+    let mut lay = stereo(room());
+    let window = |x: f64, y: f64, w: f64, d: f64| RoomObject::sized(ObjectKind::Window, x, y, w, d);
+    // 0.7 m of the left wall is open: enough for one of the two.
+    lay.objects = vec![
+        window(0.0, 0.0, 0.1, 2.0),
+        window(0.0, 2.7, 0.1, 3.3),
+        window(4.4, 0.0, 0.1, 6.0),
+        window(0.0, 0.0, 4.5, 0.1),
+        window(0.0, 5.9, 4.5, 0.1),
+        RoomObject::sized(ObjectKind::Panel10, 1.5, 2.6, 0.1, 0.6),
+        RoomObject::sized(ObjectKind::Panel10, 3.0, 2.6, 0.1, 0.6),
+    ];
+    let found = place(&lay);
+    assert_eq!(found.panels_moved, 1, "{:?}", found.layout.objects);
+    assert_eq!(found.layout.objects.iter().filter(|o| panel_off_the_wall(lay.room, o)).count(), 1);
+}
+
+#[test]
+fn without_a_main_speaker_there_is_nothing_to_treat() {
+    let mut lay = stereo(room());
+    lay.objects = vec![panel_at_the_back(lay.room, 0.5)];
+    for s in &mut lay.speakers {
+        s.disabled = true;
+    }
+    assert!(!anything_to_place(&lay, NONE, true));
+    assert_eq!(place(&lay).layout, lay);
 }
 
 #[test]

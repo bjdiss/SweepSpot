@@ -301,8 +301,7 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
             }
             let choice = ctrl.borrow().auto_place;
             if !anything_to_place(&ctrl.borrow().layout, choice.what(), choice.treatment) {
-                let free = if choice.treatment { " Panels that stand free in the room are not moved." } else { "" };
-                let text = format!("Nothing to place: what is chosen is pinned, disabled or not in the plan.{free}");
+                let text = "Nothing to place: what is chosen is pinned, disabled or not in the plan.";
                 item_ops::show_toast(&ctrl, 0, text);
                 return;
             }

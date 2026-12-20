@@ -974,6 +974,11 @@ export global Planner {
     in property <bool> auto-subs: true;
     in property <bool> auto-seat: true;
     in property <bool> auto-treatment;
+    // Why there is nothing of it to move; empty if there is.
+    in property <string> auto-speakers-why;
+    in property <string> auto-subs-why;
+    in property <string> auto-seat-why;
+    in property <string> auto-treatment-why;
     callback auto-place-choice-changed(bool, bool, bool, bool);
     callback auto-place();
     callback cancel-auto-place();

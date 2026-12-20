@@ -1176,6 +1176,30 @@ fn the_choice_for_auto_place_is_remembered_and_the_usual_one_adds_nothing_to_the
 }
 
 #[test]
+fn auto_place_says_why_a_choice_has_nothing_to_move() {
+    let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    let why = |l: &Layout| auto_place_why(l);
+    assert_eq!(why(&lay), ["", "There is no subwoofer in the plan.", "", "There is no acoustic panel in the plan."]);
+    lay = Layout::preset(lay.room, LayoutPreset::StereoSub);
+    lay.objects = vec![RoomObject::sized(ObjectKind::Panel10, 2.0, 3.0, 0.1, 0.6)];
+    assert_eq!(why(&lay), [""; 4]);
+    lay.seat_pinned = true;
+    lay.objects[0].pinned = true;
+    for s in &mut lay.speakers {
+        s.pinned = true;
+    }
+    assert_eq!(
+        why(&lay),
+        [
+            "Every main speaker is pinned or disabled.",
+            "Every subwoofer is pinned or disabled.",
+            "The seat is pinned.",
+            "Every acoustic panel is pinned or disabled.",
+        ]
+    );
+}
+
+#[test]
 fn a_move_that_is_interrupted_is_finished_and_can_be_undone() {
     let start = sample_layout();
     let mut target = start.clone();

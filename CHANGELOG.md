@@ -8,8 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- **Choose what Auto-place moves**: Speakers, Sub, Seat and Treatment can be switched on and off above the button. It remembers your choice.
-- **Auto-place for acoustic panels**: with Treatment on, the panels in the plan go where they treat the strongest early reflections at the seat. Wall panels keep to open wall (clear of windows, doors, bass traps and tall furniture) and ceiling panels stay on the ceiling. Pin a panel to keep it where it is.
+- **Choose what Auto-place moves**: Speakers, Sub, Seat and Treatment can be switched on and off above the button. It remembers your choice. One with nothing to move, such as Sub without a subwoofer, is greyed out and says why.
+- **Auto-place for acoustic panels**: with Treatment on, the panels in the plan go where they treat the strongest early reflections at the seat. Wall panels, also those standing in the room, go on open wall (clear of windows, doors, bass traps and tall furniture) and ceiling panels stay on the ceiling. Pin a panel to keep it where it is.
 
 ## [0.3.0] - 2026-12-19
 

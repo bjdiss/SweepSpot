@@ -2,8 +2,9 @@
 //!
 //! The panels first go where the strongest early reflections bounce on their way to the listener,
 //! found as the 3D simulation finds them ([`crate::acoustics`]), one panel at a time. Panels left
-//! over go where they raise the score, or stay where they are. Wall panels stay on walls and
-//! ceiling panels on the ceiling; a panel keeps its size, height, air gap and type.
+//! over go where they raise the score, or stay where they are. Wall panels go on walls, also those
+//! that stand in the room, and ceiling panels stay on the ceiling; a panel keeps its size, height,
+//! air gap and type.
 //!
 //! A wall panel only goes on open wall: clear of windows, doors, bays, bass traps and other
 //! panels, and not behind or just in front of anything that reaches above its bottom edge.
@@ -41,21 +42,30 @@ pub struct Placement {
     pub reflections_drop_db: f64,
 }
 
-/// Whether Auto-place may move the object: an active 5/10/15 cm panel that is not pinned, on a
-/// wall or under the ceiling. A panel standing free in the room was put there on purpose.
-pub fn movable_panel(room: RoomDims, o: &RoomObject) -> bool {
-    !o.disabled && !o.pinned && (o.is_ceiling_panel() || backing_wall_coord(room, o).is_some())
+/// Whether Auto-place may move the object: an active 5/10/15 cm panel that is not pinned.
+pub fn movable_panel(o: &RoomObject) -> bool {
+    !o.disabled && !o.pinned && o.kind.is_wall_panel()
+}
+
+/// Whether `o` is a panel that Auto-place may move and that is not on a wall yet, nor under the
+/// ceiling: it goes on a wall wherever there is room for it.
+pub fn panel_off_the_wall(room: RoomDims, o: &RoomObject) -> bool {
+    movable_panel(o) && !o.is_ceiling_panel() && backing_wall_coord(safe_room(room), o).is_none()
 }
 
 /// Whether `layout` has anything that [`auto_place`] may move with these choices.
 pub fn anything_to_place(layout: &Layout, what: OptimizeWhat, treatment: bool) -> bool {
     let speakers = |sub: bool| layout.speakers.iter().any(|s| !s.pinned && !s.disabled && s.role.is_sub() == sub);
-    let room = safe_room(layout.room);
     !layout.speakers.is_empty()
         && ((what.seat && !layout.seat_pinned)
             || (what.mains && speakers(false))
             || (what.subs && speakers(true))
-            || (treatment && layout.objects.iter().any(|o| movable_panel(room, o))))
+            || (treatment && has_mains(layout) && layout.objects.iter().any(movable_panel)))
+}
+
+/// Whether a main speaker plays: without one there are no reflections to treat.
+fn has_mains(layout: &Layout) -> bool {
+    layout.speakers.iter().any(|s| !s.disabled && !s.role.is_sub())
 }
 
 /// [`optimize`] the seat and speakers in `what`, then, with `treatment`, place the panels for
@@ -73,7 +83,7 @@ pub fn auto_place(layout: &Layout, what: OptimizeWhat, treatment: bool, cancel: 
     // The panels will move to suit the new positions, so they must not hold the search back.
     let room = safe_room(layout.room);
     let mut without = layout.clone();
-    for o in without.objects.iter_mut().filter(|o| movable_panel(room, o)) {
+    for o in without.objects.iter_mut().filter(|o| movable_panel(o)) {
         o.disabled = true;
     }
     let with_panels = |found: Layout| Layout { objects: layout.objects.clone(), ..found };
@@ -134,10 +144,11 @@ fn try_to_place(
     let is_free = |plan: &Layout, o: &RoomObject| is_free(plan, room, o, people_moved);
     let unmoved = Placement { layout: layout.clone(), panels_moved: 0, reflections_drop_db: 0.0 };
     let movable: Vec<usize> =
-        (0..layout.objects.len()).filter(|k| !fixed.contains(k) && movable_panel(room, &layout.objects[*k])).collect();
-    if movable.is_empty() || !layout.speakers.iter().any(|s| !s.role.is_sub()) {
+        (0..layout.objects.len()).filter(|k| !fixed.contains(k) && movable_panel(&layout.objects[*k])).collect();
+    if movable.is_empty() || !has_mains(layout) {
         return Some(Ok(unmoved));
     }
+    let off_the_wall = |k: usize| panel_off_the_wall(room, &layout.objects[k]);
     let ears = Ears::new(layout, room);
     // The plan without them; a panel comes back once it has its place.
     let mut plan = layout.clone();
@@ -166,6 +177,7 @@ fn try_to_place(
             let mut spots: Vec<(f64, usize, RoomObject)> = kind
                 .left
                 .iter()
+                .filter(|&&k| !off_the_wall(k))
                 .map(|&k| (0.0, k, RoomObject { disabled: false, ..layout.objects[k] }))
                 .filter(|(_, _, o)| is_free(&plan, o))
                 .collect();
@@ -182,34 +194,55 @@ fn try_to_place(
             }
         }
         let Some((_, i, k, spot)) = best else { break };
-        // Of the panels of this kind, the nearest one goes there.
+        // Of the panels of this kind, the nearest one goes there, first of those that have to move.
         let distance = |&k: &usize| {
             let (a, b) = (layout.objects[k].centre(), spot.centre());
             (a.0 - b.0).hypot(a.1 - b.1)
         };
         let stays = same_place(&layout.objects[k], &spot);
         let left = &mut kinds[i].left;
-        let goes = if stays { k } else { *left.iter().min_by(|a, b| distance(a).total_cmp(&distance(b)))? };
+        let goes = if stays {
+            k
+        } else {
+            *left
+                .iter()
+                .min_by(|a, b| off_the_wall(**b).cmp(&off_the_wall(**a)).then(distance(a).total_cmp(&distance(b))))?
+        };
         left.retain(|&other| other != goes);
         plan.objects[goes] = take_place(&layout.objects[goes], &spot);
     }
 
-    // 2. The others where they raise the score, if that is worth a move.
-    for k in kinds.into_iter().flat_map(|kind| kind.left) {
+    // 2. The others where they raise the score, if that is worth a move. Those that have to move
+    // come last, so that they do not take the place of one that can stay.
+    let mut left: Vec<usize> = kinds.into_iter().flat_map(|kind| kind.left).collect();
+    left.sort_by_key(|&k| off_the_wall(k));
+    for k in left {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         let here = RoomObject { disabled: false, ..layout.objects[k] };
         let score = |o: RoomObject| quick_score(&with(&plan, k, o), room);
-        let mut best = (if is_free(&plan, &here) { score(here) + MIN_POINTS } else { f64::NEG_INFINITY }, here);
+        let stays = !off_the_wall(k) && is_free(&plan, &here);
+        let mut best = (if stays { score(here) + MIN_POINTS } else { f64::NEG_INFINITY }, here);
+        let mut scored = Vec::new();
         for spot in spare_spots(&plan, room, &here) {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
             let points = score(spot);
+            scored.push((points, spot));
             if points > best.0 {
                 best = (points, spot);
             }
+        }
+        if off_the_wall(k) {
+            // It has to go somewhere: to the nearest of the spots that are about as good.
+            let away = |o: &RoomObject| {
+                let (a, b) = (here.centre(), o.centre());
+                (a.0 - b.0).hypot(a.1 - b.1)
+            };
+            let good = scored.into_iter().filter(|s| s.0 >= best.0 - MIN_POINTS);
+            best = good.min_by(|a, b| away(&a.1).total_cmp(&away(&b.1))).unwrap_or(best);
         }
         if best.0 == f64::NEG_INFINITY && is_free(&without(layout, k), &here) {
             return Some(Err(k));
@@ -225,9 +258,10 @@ fn try_to_place(
     let (before, after) = (energy(layout), energy(&plan));
     let worth_it = before - after >= MIN_GAIN
         || (after - before < MIN_GAIN && quick_score(&plan, room) > quick_score(layout, room) + MIN_POINTS)
-        // Something else is where a panel was.
+        // A panel was not on a wall, or something else is where it was.
         || movable.iter().any(|&k| {
-            !same_place(&layout.objects[k], &plan.objects[k]) && !is_free(&without(layout, k), &layout.objects[k])
+            !same_place(&layout.objects[k], &plan.objects[k])
+                && (off_the_wall(k) || !is_free(&without(layout, k), &layout.objects[k]))
         });
     if !worth_it {
         return Some(Ok(unmoved));
