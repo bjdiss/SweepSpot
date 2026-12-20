@@ -500,6 +500,7 @@ impl Layout {
                 &self.objects,
                 &self.panel_types,
                 &obstacles,
+                false,
             );
             let (seats, n_seats) = layout_points(room, self);
             return crate::treatment::new_treatment_object(

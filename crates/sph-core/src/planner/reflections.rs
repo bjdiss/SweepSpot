@@ -394,7 +394,9 @@ fn wall_panel_bounce(
     Some((point, behind, Point3::new(image[0], image[1], image[2]).dist(&seat)))
 }
 
-/// First-order side-wall reflections for every non-subwoofer speaker.
+/// First-order side-wall reflections for every non-subwoofer speaker; with `ends`, those off the
+/// wall the listener faces and the wall behind them instead, and, from a speaker in front, any
+/// bounce behind the listener (off the two walls behind them when they face a corner).
 ///
 /// The mirror image of the seat in each wall segment gives the exact bounce point; bounces whose
 /// ray leaves the room (L/U cutouts), rises above a sloped/gable/attic roof envelope (low eaves),
@@ -407,6 +409,7 @@ fn wall_panel_bounce(
 /// The level of a reflection that a treatment piece takes is worked out with that piece's own
 /// material ([`taker_material`], with the panel types `types`), and the reflection is treated
 /// only if that material absorbs enough there ([`crate::acoustics::treats_reflection`]).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_reflections(
     room: RoomDims,
     seat: Point3,
@@ -415,6 +418,7 @@ pub(super) fn compute_reflections(
     objects: &[RoomObject],
     types: &[crate::panel_type::PanelType],
     obstacles: &[DirectObstacle],
+    ends: bool,
 ) -> Vec<Reflection> {
     let mut out = Vec::new();
     let facing = listener_facing(seat, speakers);
@@ -437,7 +441,8 @@ pub(super) fn compute_reflections(
         let mut faces_used: Vec<usize> = Vec::new();
         for seg in &walls {
             // The wall the listener faces and the one behind are not side walls.
-            if (seg.normal[0] * axis.0 + seg.normal[1] * axis.1).abs() > 0.9 {
+            let end_wall = (seg.normal[0] * axis.0 + seg.normal[1] * axis.1).abs() > 0.9;
+            if end_wall && !ends {
                 continue;
             }
             let ds = seg.signed_dist(s.x, s.y);
@@ -473,9 +478,10 @@ pub(super) fn compute_reflections(
             if room.segment_blocked_2d(s.x, s.y, x, y) || room.segment_blocked_2d(x, y, seat.x, seat.y) {
                 continue;
             }
-            // From a speaker in front, a bounce well behind the listener is not a first
-            // reflection worth treating.
-            if in_front && (x - seat.x) * facing.0 + (y - seat.y) * facing.1 < -0.3 {
+            // From a speaker in front, a bounce well behind the listener is not a side-wall
+            // reflection worth treating: it is shown with those off the wall behind them.
+            let behind = in_front && (x - seat.x) * facing.0 + (y - seat.y) * facing.1 < -0.3;
+            if (end_wall || behind) != ends {
                 continue;
             }
             let bounce = Point3::new(x, y, s.z + t * (seat.z - s.z));

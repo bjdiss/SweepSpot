@@ -159,6 +159,21 @@ component PlanLayers inherits HorizontalLayout {
             Planner.options-changed();
         }
     }
+
+    HudPillBtn {
+        text: "Front/back";
+        active: Planner.show-reflections && Planner.show-end-reflections;
+        enabled: Planner.show-reflections;
+        tip: !Planner.show-reflections
+            ? "Turn on Rays to show the reflections off the front and back walls"
+            : Planner.show-end-reflections
+                ? "Hide the reflections off the wall in front of you and the wall behind you"
+                : "Show the reflections off the wall in front of you and the wall behind you too";
+        clicked => {
+            Planner.show-end-reflections = !Planner.show-end-reflections;
+            Planner.options-changed();
+        }
+    }
 }
 
 export component CanvasLayersBar inherits CanvasFloat {

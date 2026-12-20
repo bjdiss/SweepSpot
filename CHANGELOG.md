@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Front and back wall reflections in Rays**: the plan now also draws the first reflections off the wall in front of you and the wall behind you, with clickable markers like the side walls. The new **Front/back** button next to Rays hides them. They are shown only and do not change the score.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

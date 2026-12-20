@@ -21,6 +21,9 @@ pub struct SavedPlanner {
     pub head_distance_lock: bool,
     pub show_reflections: bool,
     pub show_ceiling: bool,
+    /// Rays without the reflections off the walls in front of and behind the listener.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_end_reflections: bool,
     pub area_index: i32,
     pub eq_index: i32,
     pub show_intro: bool,
@@ -44,6 +47,7 @@ impl Default for SavedPlanner {
             head_distance_lock: false,
             show_reflections: true,
             show_ceiling: true,
+            hide_end_reflections: false,
             show_intro: true,
             map_modes_version: 1,
             last_bay: None,

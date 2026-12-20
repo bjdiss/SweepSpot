@@ -43,6 +43,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         head_distance_lock: saved.head_distance_lock,
         show_reflections: saved.show_reflections,
         show_ceiling: saved.show_ceiling,
+        show_end_reflections: !saved.hide_end_reflections,
         show_intro: saved.show_intro,
         last_bay: saved.last_bay,
         last_bays: initial_last_bays,
@@ -116,7 +117,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         p.set_properties_show_all(false);
         p.set_heatmap(empty_image());
 
-        let (patch, mirror_lock, lr_lock, head_lock, show_reflections, show_ceiling) = {
+        let (patch, mirror_lock, lr_lock, head_lock, show_reflections, show_ceiling, show_ends) = {
             let mut c = ctrl.borrow_mut();
             let mut patch = prepare_full_patch(&mut c, true);
             patch.items_update = None; // already set above
@@ -131,13 +132,22 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
             patch.sync_map = Some((c.map_mode, c.map_freq as f32));
             patch.sync_wave = Some(false);
             patch.sync_intro = Some(c.show_intro);
-            (patch, c.mirror_lock, c.lr_distance_lock, c.head_distance_lock, c.show_reflections, c.show_ceiling)
+            (
+                patch,
+                c.mirror_lock,
+                c.lr_distance_lock,
+                c.head_distance_lock,
+                c.show_reflections,
+                c.show_ceiling,
+                c.show_end_reflections,
+            )
         };
         p.set_mirror_lock(mirror_lock);
         p.set_lr_distance_lock(lr_lock);
         p.set_head_distance_lock(head_lock);
         p.set_show_reflections(show_reflections);
         p.set_show_ceiling(show_ceiling);
+        p.set_show_end_reflections(show_ends);
         p.set_bass_shelf_index(shelf);
         patch.apply(ui);
     }

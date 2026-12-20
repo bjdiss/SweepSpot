@@ -194,7 +194,7 @@ fn a_reflection_off_a_panel_face_is_marked_once_in_the_plan() {
     let (guides, markers) = build_acoustic_guides(&lay, &a);
     assert!(markers.iter().any(|m| m.kind == 5 && at_face(m.x, m.y)), "the simulation draws it");
     let (kept_guides, kept_markers) =
-        without_marked_panel_reflections(&lay, &analysis, guides.clone(), markers.clone());
+        without_marked_panel_reflections(&lay, &analysis, false, guides.clone(), markers.clone());
     // Only that marker and its two legs go: the plan's own wall marker is at the same point.
     assert!(!kept_markers.iter().any(|m| at_face(m.x, m.y)));
     assert_eq!(kept_markers.len() + 1, markers.len());
@@ -202,7 +202,7 @@ fn a_reflection_off_a_panel_face_is_marked_once_in_the_plan() {
 
     // With no reflection off a panel face, nothing is taken out.
     let bare = analyze(&sample_layout());
-    let (g, m) = without_marked_panel_reflections(&lay, &bare, guides.clone(), markers.clone());
+    let (g, m) = without_marked_panel_reflections(&lay, &bare, false, guides.clone(), markers.clone());
     assert_eq!((g.len(), m.len()), (guides.len(), markers.len()));
 }
 

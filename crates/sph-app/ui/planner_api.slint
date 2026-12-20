@@ -704,6 +704,8 @@ export global Planner {
     in property <string> stereo-angle-text;
     in property <bool> stereo-angle-good: true;
     in-out property <bool> show-reflections: true;
+    // With Rays: the reflections off the walls in front of and behind the listener too.
+    in-out property <bool> show-end-reflections: true;
     in-out property <bool> show-ceiling: true; // ceiling slope contours, arrows & height tags on the plan
     in-out property <int> area-index: 1; // listening area: 0 seat, 1 three seats, 2 five
     // Multi-seat bass weight preset: 0 Equal, 1 Center-weighted (50/25/25 or 40/20/10), 2 Sweet-spot (60/20/20 or 50/15/10), 3 Custom.

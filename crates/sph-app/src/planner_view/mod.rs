@@ -425,6 +425,8 @@ pub(super) struct Controller {
     pub(super) head_distance_lock: bool,
     pub(super) show_reflections: bool,
     pub(super) show_ceiling: bool,
+    /// With Rays: the reflections off the walls in front of and behind the listener too.
+    pub(super) show_end_reflections: bool,
     pub(super) show_intro: bool,
     /// The bay last taken away (saved), which turning the bay on brings back.
     pub(super) last_bay: Option<Bay>,
@@ -521,6 +523,7 @@ impl Controller {
             head_distance_lock: self.head_distance_lock,
             show_reflections: self.show_reflections,
             show_ceiling: self.show_ceiling,
+            hide_end_reflections: !self.show_end_reflections,
             area_index: self.layout.area as i32,
             eq_index: self.layout.eq.index(),
             show_intro: self.show_intro,

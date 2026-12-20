@@ -110,6 +110,17 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
         &layout.objects,
         &layout.panel_types,
         &obstacles,
+        false,
+    );
+    let end_reflections = compute_reflections(
+        room,
+        seat,
+        &layout.speakers,
+        &layout.panels,
+        &layout.objects,
+        &layout.panel_types,
+        &obstacles,
+        true,
     );
     let floor_reflections =
         compute_floor_reflections(room, seat, &layout.speakers, &layout.objects, layout.floor_covering);
@@ -208,6 +219,7 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
         stereo_angle_deg,
         distance_diff_m,
         reflections,
+        end_reflections,
         floor_reflections,
         ceiling_reflections,
         occluded,
