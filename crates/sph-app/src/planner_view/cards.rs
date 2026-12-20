@@ -447,6 +447,9 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
             },
             disableable: true,
             disabled: o.disabled,
+            // Auto-place moves no other objects.
+            pinnable: o.kind.is_wall_panel(),
+            pinned: o.kind.is_wall_panel() && o.pinned,
             // A door only rotates in a corner, to the other wall of it.
             rotatable: o.kind != ObjectKind::Door || sph_core::openings::door_in_corner(layout.room, &o),
             lock_x,

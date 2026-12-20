@@ -2,7 +2,7 @@
 
 use super::{default_layout, living_room_dims, MAP_OFF};
 use serde::{Deserialize, Serialize};
-use sph_core::planner::{Layout, SET_ASIDE_MAX};
+use sph_core::planner::{Layout, OptimizeWhat, SET_ASIDE_MAX};
 use sph_core::room::{Bay, Ceiling, Point3, RoomDims};
 use sph_core::score::EqPlan;
 use sph_core::sub_config::clamp_crossover_hz;
@@ -28,6 +28,37 @@ pub struct SavedPlanner {
     pub map_modes_version: u32,
     /// The bay last taken away, which turning the bay on brings back.
     pub last_bay: Option<Bay>,
+    /// What Auto-place moves. Saved only when it is not the usual choice.
+    #[serde(default, skip_serializing_if = "AutoPlaceChoice::is_usual")]
+    pub auto_place: AutoPlaceChoice,
+}
+
+/// What the Auto-place button moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoPlaceChoice {
+    pub speakers: bool,
+    pub subs: bool,
+    pub seat: bool,
+    /// The acoustic panels.
+    pub treatment: bool,
+}
+
+impl Default for AutoPlaceChoice {
+    fn default() -> Self {
+        Self { speakers: true, subs: true, seat: true, treatment: false }
+    }
+}
+
+impl AutoPlaceChoice {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The choice of the seat and speakers as the search takes it.
+    pub(super) fn what(self) -> OptimizeWhat {
+        OptimizeWhat { seat: self.seat, mains: self.speakers, subs: self.subs }
+    }
 }
 
 impl Default for SavedPlanner {
@@ -47,6 +78,7 @@ impl Default for SavedPlanner {
             show_intro: true,
             map_modes_version: 1,
             last_bay: None,
+            auto_place: AutoPlaceChoice::default(),
         }
     }
 }

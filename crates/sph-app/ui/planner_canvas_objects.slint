@@ -2,7 +2,7 @@
 
 import { Theme } from "widgets.slint";
 import { Planner, RoomView } from "planner_api.slint";
-import { PlannerFmt } from "planner_utils.slint";
+import { PinMark, PlannerFmt } from "planner_utils.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 
 export component PlannerCanvasObjectsLayer inherits Rectangle {
@@ -434,6 +434,11 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+
+                if it.pinned: PinMark {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                 }
 
                 obj-touch := TouchArea {

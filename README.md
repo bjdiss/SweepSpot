@@ -68,7 +68,7 @@ Checksums, earlier versions, and release notes are on the [Releases page](https:
 - **Live placement score** with its parts: bass smoothness, stereo image, wall and floor bounce.
 - **Bass at your seat** with the room's resonances, how long each rings, and first-reflection points.
 - **Room acoustics in 3D**: rays traced past your bed, desk, sofa and rugs give reverberation time per octave, C50/C80 and the strongest reflections.
-- **Auto-place** searches for a better layout and animates everything there. Undo/redo; the plan saves itself.
+- **Auto-place** searches for a better layout and animates everything there. Choose what it moves: speakers, sub, seat and acoustic panels. Undo/redo; the plan saves itself.
 
 ### Measure and compare
 
@@ -118,8 +118,8 @@ Checksums, earlier versions, and release notes are on the [Releases page](https:
   the floor, a side wall), shadows when furniture stands between a speaker and your ears, and
   what a rug, sofa or panels would change. A **Clarity** map shows how clear (C50) the sound
   would be wherever you sat, furniture shadows included.
-- **Auto-place** searches for a better layout and animates everything there; undo/redo;
-  the plan is saved automatically.
+- **Auto-place** searches for better places for what you choose (speakers, sub, seat, acoustic
+  panels) and animates everything there; undo/redo; the plan is saved automatically.
 
 **Measurement**
 - Log-sweep measurement of every selected speaker in **one run** (synchronized swept sine),

@@ -14,6 +14,40 @@ import { PlannerTreatmentPicker } from "planner_treatment_picker.slint";
 import { SeatWeightsCard } from "planner_seat_weights.slint";
 import { PlannerListeningSection } from "planner_listening_section.slint";
 
+// One of the choices above Auto-place: on (filled) or off.
+component AutoChoice inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    in property <string> tip;
+    callback toggled();
+
+    height: 24px;
+    min-width: name.preferred-width + 10px;
+    horizontal-stretch: 1;
+    border-radius: 6px;
+    background: root.on ? Theme.accent-soft
+        : touch.pressed ? Theme.line-strong
+        : touch.has-hover ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.on ? Theme.accent.with-alpha(0.75) : touch.has-hover ? Theme.line-strong : Theme.line;
+    animate background, border-color { duration: 100ms; }
+
+    name := Text {
+        text: root.label;
+        font-size: 10.5px;
+        font-weight: root.on ? 750 : 600;
+        color: root.on ? Theme.accent : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TipArea {
+        enabled: !Planner.optimizing;
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
 export component PlannerControls inherits Rectangle {
     in property <length> panel-width: 256px;
     private property <bool> room-collapsed: false;
@@ -530,10 +564,42 @@ export component PlannerControls inherits Rectangle {
                 }
             }
 
+            // What Auto-place moves.
+            HorizontalLayout {
+                spacing: 4px;
+                AutoChoice {
+                    label: "Speakers";
+                    on: Planner.auto-speakers;
+                    tip: "Let Auto-place move the main speakers.";
+                    toggled => { Planner.auto-place-choice-changed(!Planner.auto-speakers, Planner.auto-subs, Planner.auto-seat, Planner.auto-treatment); }
+                }
+                AutoChoice {
+                    label: "Sub";
+                    on: Planner.auto-subs;
+                    tip: "Let Auto-place move the subwoofers.";
+                    toggled => { Planner.auto-place-choice-changed(Planner.auto-speakers, !Planner.auto-subs, Planner.auto-seat, Planner.auto-treatment); }
+                }
+                AutoChoice {
+                    label: "Seat";
+                    on: Planner.auto-seat;
+                    tip: "Let Auto-place move the listening seat.";
+                    toggled => { Planner.auto-place-choice-changed(Planner.auto-speakers, Planner.auto-subs, !Planner.auto-seat, Planner.auto-treatment); }
+                }
+                AutoChoice {
+                    label: "Treatment";
+                    on: Planner.auto-treatment;
+                    tip: "Let Auto-place move the acoustic panels in the plan to where they treat the strongest early reflections. Wall panels go on open wall and ceiling panels stay on the ceiling. Bass traps are not moved.";
+                    toggled => { Planner.auto-place-choice-changed(Planner.auto-speakers, Planner.auto-subs, Planner.auto-seat, !Planner.auto-treatment); }
+                }
+            }
+
             auto-btn := Rectangle {
+                property <bool> ready: Planner.optimizing
+                    || Planner.auto-speakers || Planner.auto-subs || Planner.auto-seat || Planner.auto-treatment;
                 height: 38px;
                 border-radius: 9px;
-                background: Planner.optimizing
+                opacity: self.ready ? 1.0 : 0.45;
+                background: !self.ready ? Theme.muted : Planner.optimizing
                     ? (auto-touch.pressed
                         ? Theme.amber.darker(0.18)
                         : auto-touch.has-hover ? Theme.amber : Theme.accent-fill.with-alpha(0.82))
@@ -579,12 +645,14 @@ export component PlannerControls inherits Rectangle {
                 auto-touch := TipArea {
                     tip: Planner.optimizing
                         ? "Click (or press Esc) to cancel Auto-place"
-                        : "Search for the highest-scoring seat, speaker and subwoofer positions. Pinned items stay put.";
-                    mouse-cursor: pointer;
+                        : auto-btn.ready
+                        ? "Search for better places for what is chosen above. Pinned items stay put."
+                        : "Choose above what Auto-place may move.";
+                    mouse-cursor: auto-btn.ready ? pointer : default;
                     clicked => {
                         if (Planner.optimizing) {
                             Planner.cancel-auto-place();
-                        } else {
+                        } else if (auto-btn.ready) {
                             Planner.auto-place();
                         }
                     }

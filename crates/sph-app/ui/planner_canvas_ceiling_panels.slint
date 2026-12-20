@@ -7,7 +7,7 @@
 
 import { Theme } from "widgets.slint";
 import { Planner, RoomView } from "planner_api.slint";
-import { PlannerFmt } from "planner_utils.slint";
+import { PinMark, PlannerFmt } from "planner_utils.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 
 export component PlannerCanvasCeilingPanels inherits Rectangle {
@@ -97,6 +97,8 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                     }
                 }
             }
+
+            if root.visuals && it.pinned: PinMark { x: 0px; y: 0px; }
 
             if !root.visuals: TouchArea {
                 mouse-cursor: cp.is-dragging || RoomView.plan-panning ? grabbing : grab;

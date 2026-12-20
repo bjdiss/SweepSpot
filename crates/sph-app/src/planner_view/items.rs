@@ -8,13 +8,21 @@ pub(super) fn ease_out_cubic(t: f64) -> f64 {
     1.0 - u * u * u
 }
 
-/// Linearly interpolate seat and speaker positions between two layouts with matching speakers.
+/// Linearly interpolate the positions of the seat, the speakers and the objects between two layouts
+/// with the same speakers and objects.
 pub(super) fn lerp_layout(from: &Layout, to: &Layout, t: f64) -> Layout {
     let mut out = to.clone();
     let mix = |a: f64, b: f64| a + (b - a) * t;
     out.seat = Point3::new(mix(from.seat.x, to.seat.x), mix(from.seat.y, to.seat.y), mix(from.seat.z, to.seat.z));
     for (sp, (a, b)) in out.speakers.iter_mut().zip(from.speakers.iter().zip(&to.speakers)) {
         sp.pos = Point3::new(mix(a.pos.x, b.pos.x), mix(a.pos.y, b.pos.y), mix(a.pos.z, b.pos.z));
+    }
+    // Panels that Auto-place moves; one that goes to another wall turns at once.
+    for (o, (a, b)) in out.objects.iter_mut().zip(from.objects.iter().zip(&to.objects)) {
+        let ((ax, ay), (bx, by)) = (a.centre(), b.centre());
+        if (ax, ay) != (bx, by) {
+            (o.x, o.y) = (mix(ax, bx) - 0.5 * o.w, mix(ay, by) - 0.5 * o.d);
+        }
     }
     out
 }
@@ -297,7 +305,7 @@ pub(super) fn build_items_with_locks(
             angle,
             selected: selection.contains(idx),
             mirrored: false,
-            pinned: false,
+            pinned: o.pinned && o.kind.is_wall_panel(),
             depth: o.d as f32,
             width: o.w as f32,
             gap_x: gap_x as f32,

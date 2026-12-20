@@ -288,12 +288,29 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
         let weak = Rc::downgrade(ctrl);
         p.on_auto_place(move || {
             let Some(ctrl) = weak.upgrade() else { return };
+            // A move that is still shown ends first, so that the search starts from its target.
+            let ended = {
+                let mut c = ctrl.borrow_mut();
+                c.stop_move_animation().then(|| (c.ui.upgrade(), prepare_full_patch(&mut c, false)))
+            };
+            if let Some((ui, patch)) = ended {
+                if let Some(ui) = ui {
+                    patch.apply(&ui);
+                }
+                schedule_save(&ctrl);
+            }
+            let choice = ctrl.borrow().auto_place;
+            if !anything_to_place(&ctrl.borrow().layout, choice.what(), choice.treatment) {
+                let free = if choice.treatment { " Panels that stand free in the room are not moved." } else { "" };
+                let text = format!("Nothing to place: what is chosen is pinned, disabled or not in the plan.{free}");
+                item_ops::show_toast(&ctrl, 0, text);
+                return;
+            }
             let (ui_weak, start_layout, old_score, opt_gen, cancel) = {
                 let mut c = ctrl.borrow_mut();
                 if c.optimizing {
                     return;
                 }
-                c.stop_move_animation();
                 c.optimizing = true;
                 c.opt_gen = c.opt_gen.wrapping_add(1);
                 let cancel = Arc::new(AtomicBool::new(false));
@@ -308,10 +325,10 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
 
             std::thread::spawn(move || {
                 sph_core::threads::lower_current_thread_priority();
-                let what = OptimizeWhat { seat: true, mains: true, subs: true };
                 let old_score = old_score.unwrap_or_else(|| analyze(&start_layout).scores.overall);
-                let result = optimize(&start_layout, what, &cancel).map(|best| {
-                    let score = analyze(&best).scores.overall;
+                let found = auto_place(&start_layout, choice.what(), choice.treatment, &cancel);
+                let result = found.map(|best| {
+                    let score = analyze(&best.layout).scores.overall;
                     (best, score)
                 });
                 let _ = ui_weak.upgrade_in_event_loop(move |ui| {
@@ -320,6 +337,24 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
                     });
                 });
             });
+        });
+    }
+
+    // ---- auto-place-choice-changed ----
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_auto_place_choice_changed(move |speakers, subs, seat, treatment| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let choice = AutoPlaceChoice { speakers, subs, seat, treatment };
+            let ui = {
+                let mut c = ctrl.borrow_mut();
+                c.auto_place = choice;
+                c.ui.upgrade()
+            };
+            if let Some(ui) = ui {
+                push_auto_place_choice(&ui, choice);
+            }
+            schedule_save(&ctrl);
         });
     }
 

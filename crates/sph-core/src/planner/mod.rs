@@ -25,6 +25,7 @@ mod layout;
 mod layout_spots;
 mod optimize;
 mod optimize_search;
+mod optimize_treatment;
 mod planner_bass;
 mod planner_bass_components;
 mod planner_mount;
@@ -51,8 +52,9 @@ pub(crate) use bass_eval::is_front_main;
 pub use bass_eval::{resolve_planner_bass_band, SEAT_PITCH_M};
 pub use frame::{listener_facing, snap8, Anchor, Dir};
 pub use heatmap::{heatmap, MapMask};
-pub use optimize::blocked_by_objects;
+pub use optimize::{blocked_by_objects, chosen_blocked_by_objects};
 pub use optimize_search::optimize;
+pub use optimize_treatment::{anything_to_place, auto_place, movable_panel, Placement};
 pub use planner_bass::{PlannerBassComponent, PlannerBassContext, SeatSpread};
 pub use planner_mount::{
     BOOKSHELF_BELOW_TWEETER_M, DEFAULT_DESKTOP_STAND_M, DEFAULT_FLOOR_STAND_M, MAIN_ABOVE_TWEETER_M,

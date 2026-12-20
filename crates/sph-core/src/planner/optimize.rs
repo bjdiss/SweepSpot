@@ -134,7 +134,12 @@ pub(super) fn movable_clear_of_objects(layout: &Layout, room: RoomDims, what: Op
 /// or too close to a bed, desk, cabinet or door. [`optimize`] moves it off even if that costs
 /// points.
 pub fn blocked_by_objects(layout: &Layout) -> bool {
-    let what = OptimizeWhat { seat: !layout.seat_pinned, mains: true, subs: true };
+    chosen_blocked_by_objects(layout, OptimizeWhat { seat: true, mains: true, subs: true })
+}
+
+/// [`blocked_by_objects`] for what is chosen in `what` only.
+pub fn chosen_blocked_by_objects(layout: &Layout, what: OptimizeWhat) -> bool {
+    let what = OptimizeWhat { seat: what.seat && !layout.seat_pinned, ..what };
     !movable_clear_of_objects(layout, safe_room(layout.room), what)
 }
 

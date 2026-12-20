@@ -531,13 +531,31 @@ pub(super) fn start_move_animation(
 // ------------------------------------------------------------------------------------------
 // Setup & callback wiring
 
+/// What Auto-place did when it moved acoustic panels.
+pub(super) fn panels_moved_text(
+    panels: usize,
+    others_too: bool,
+    drop_db: f64,
+    old_score: f64,
+    new_score: f64,
+) -> String {
+    let others = if others_too { "seat or speakers and " } else { "" };
+    let what = if panels == 1 { format!("{others}1 panel") } else { format!("{others}{panels} panels") };
+    let score = format!("score {old_score:.0} → {new_score:.0}");
+    if drop_db >= 0.5 {
+        format!("Auto-place moved {what}: early reflections at the seat {drop_db:.1} dB weaker, {score}.")
+    } else {
+        format!("Auto-place moved {what}: {score}.")
+    }
+}
+
 pub(super) fn on_optimize_finished(
     ui: &AppWindow,
     ctrl: &Rc<RefCell<Controller>>,
     opt_gen: u64,
     start_layout: Layout,
     old_score: f64,
-    result: Option<(Layout, f64)>,
+    result: Option<(Placement, f64)>,
 ) {
     let outcome = {
         let mut c = ctrl.borrow_mut();
@@ -546,9 +564,13 @@ pub(super) fn on_optimize_finished(
         }
         c.optimizing = false;
         // Moving the seat or a speaker off a bed or desk is worth it even if it costs points.
-        let freed = |best: &Layout| blocked_by_objects(&start_layout) && !blocked_by_objects(best);
+        let choice = c.auto_place;
+        let blocked = |l: &Layout| chosen_blocked_by_objects(l, choice.what());
+        let freed = |best: &Layout| blocked(&start_layout) && !blocked(best);
         match result {
-            Some((best, new_score)) if best != start_layout && (new_score > old_score + 0.25 || freed(&best)) => {
+            Some((Placement { layout: best, panels_moved, reflections_drop_db }, new_score))
+                if best != start_layout && (panels_moved > 0 || new_score > old_score + 0.25 || freed(&best)) =>
+            {
                 let freed_lower = freed(&best) && new_score < old_score;
                 let tip = PlannerTip {
                     kind: if freed_lower { 0 } else { 1 },
@@ -564,6 +586,9 @@ pub(super) fn on_optimize_finished(
                         } else {
                             format!("Auto-place moved things off the furniture and raised the score to {new_score:.0}.")
                         }
+                    } else if panels_moved > 0 {
+                        let others_too = best.seat != start_layout.seat || best.speakers != start_layout.speakers;
+                        panels_moved_text(panels_moved, others_too, reflections_drop_db, old_score, new_score)
                     } else if new_score.round() > old_score.round() {
                         format!("Auto-place raised the score from {old_score:.0} to {new_score:.0}.")
                     } else {
@@ -574,12 +599,14 @@ pub(super) fn on_optimize_finished(
                 Ok((best, tip))
             }
             Some(_) => {
-                let everything_pinned = c.layout.seat_pinned && c.layout.speakers.iter().all(|sp| sp.pinned);
-                let any_pinned = c.layout.seat_pinned || c.layout.speakers.iter().any(|sp| sp.pinned);
-                let text = if everything_pinned {
-                    "Everything is pinned. Unpin the seat or a speaker for Auto-place to move it."
-                } else if any_pinned {
+                let chosen = |sub: bool| if sub { choice.subs } else { choice.speakers };
+                let any_pinned = (choice.seat && c.layout.seat_pinned)
+                    || c.layout.speakers.iter().any(|sp| sp.pinned && chosen(sp.role.is_sub()))
+                    || (choice.treatment && c.layout.objects.iter().any(|o| o.pinned && o.kind.is_wall_panel()));
+                let text = if any_pinned {
                     "Already the best layout the model finds with these pins."
+                } else if !(choice.speakers && choice.subs && choice.seat) {
+                    "Already the best places the model finds for what is chosen."
                 } else {
                     "Already the best layout the model finds."
                 };
@@ -607,11 +634,11 @@ pub(super) fn on_optimize_finished(
 pub(super) fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) {
     let (ui, patch) = {
         let mut c = ctrl.borrow_mut();
+        c.stop_move_animation();
         let current = c.layout.clone();
         let restored = if is_undo { c.undo.undo(current) } else { c.undo.redo(current) };
         let Some(next) = restored else { return };
         let opt_stopped = c.cancel_optimize();
-        c.stop_move_animation();
         c.ghost_timer.stop();
         c.ghost_curve.clear();
         c.banner_tip = None;

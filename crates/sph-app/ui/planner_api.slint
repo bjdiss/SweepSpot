@@ -624,7 +624,7 @@ export global Planner {
     in property <string> selected-z;
     in property <string> selected-depth;
     // Labels and hover tips of the card's four fields (from left, from front, height / width,
-    // depth), and whether it can be pinned (not objects: Auto-place never moves them).
+    // depth), and whether it can be pinned (of the objects only acoustic panels: Auto-place never moves others).
     in property <[string]> selected-field-labels;
     in property <[string]> selected-field-tips;
     in property <bool> selected-pinnable;
@@ -969,6 +969,12 @@ export global Planner {
     callback selected-sub-phase-text-entered(string);
     callback selected-sub-invert-toggled(bool);
     callback selected-sub-reset();
+    // What Auto-place moves: main speakers, subwoofers, seat, acoustic panels.
+    in property <bool> auto-speakers: true;
+    in property <bool> auto-subs: true;
+    in property <bool> auto-seat: true;
+    in property <bool> auto-treatment;
+    callback auto-place-choice-changed(bool, bool, bool, bool);
     callback auto-place();
     callback cancel-auto-place();
     callback reset-room();

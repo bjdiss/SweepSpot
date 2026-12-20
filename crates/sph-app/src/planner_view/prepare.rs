@@ -47,7 +47,9 @@ pub(super) fn prepare_analysis_patch(c: &Controller) -> AnalysisPatch {
 }
 
 pub(super) fn format_constraints_summary(layout: &Layout) -> String {
-    let pinned = usize::from(layout.seat_pinned) + layout.speakers.iter().filter(|s| s.pinned).count();
+    let pinned = usize::from(layout.seat_pinned)
+        + layout.speakers.iter().filter(|s| s.pinned).count()
+        + layout.objects.iter().filter(|o| o.pinned && o.kind.is_wall_panel()).count();
     let disabled =
         layout.speakers.iter().filter(|s| s.disabled).count() + layout.objects.iter().filter(|o| o.disabled).count();
     match (pinned, disabled) {

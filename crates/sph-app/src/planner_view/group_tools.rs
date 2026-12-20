@@ -322,12 +322,15 @@ pub(super) fn item_place(layout: &Layout, idx: usize) -> Option<(f64, f64)> {
     }
 }
 
-/// Whether item `idx` of `layout` is a pinned seat or speaker.
+/// Whether item `idx` of `layout` is a pinned seat, speaker or acoustic panel.
 fn is_pinned(layout: &Layout, idx: usize) -> bool {
     if idx == 0 {
         return layout.seat_pinned;
     }
-    object_index(layout, idx).is_none() && layout.speakers.get(idx - 1).is_some_and(|sp| sp.pinned)
+    match object_index(layout, idx) {
+        Some(k) => layout.objects[k].pinned && layout.objects[k].kind.is_wall_panel(),
+        None => layout.speakers.get(idx - 1).is_some_and(|sp| sp.pinned),
+    }
 }
 
 /// Whether item `idx`, one of the items `items` of `layout`, stays where it is when they move
@@ -363,7 +366,7 @@ pub(super) fn move_dragged(c: &mut Controller, idx: usize, x: f64, y: f64) {
 /// The part of the move `(dx, dy)`, m, that the objects among the items `items` of `layout` can
 /// make together before one of them is at a wall ([`shared_offset_held`]). An object with a
 /// locked axis does not move on it, so it does not stop the others on it; the dragged item
-/// `dragged` moves on both.
+/// `dragged` moves on both. A pinned panel does not move at all ([`stays_pinned`]).
 pub(super) fn group_offset(
     layout: &Layout,
     items: &[usize],
@@ -372,7 +375,7 @@ pub(super) fn group_offset(
     dy: f64,
     axis_locks: &HashMap<usize, (bool, bool)>,
 ) -> (f64, f64) {
-    let objects = items.iter().filter_map(|&i| {
+    let objects = items.iter().filter(|&&i| !stays_pinned(layout, items, dragged, i)).filter_map(|&i| {
         let held = if dragged == Some(i) { (false, false) } else { item_locks(axis_locks, i) };
         object_index(layout, i).map(|k| (&layout.objects[k], held))
     });
