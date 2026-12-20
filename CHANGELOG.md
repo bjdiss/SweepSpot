@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Windows and drapes in the Early reflections score**: a first reflection that lands on a window or on a bay's glass now uses that glass and its drapes, as the 3D simulation does. Closing drapes at a reflection point lowers the reflection on the plan's marker and raises the score. Before, it counted as bare wall.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

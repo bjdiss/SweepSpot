@@ -5,6 +5,58 @@ use crate::channels::Role;
 use crate::room::{Point3, RoomDims};
 use crate::score::{angle_quality, ramp, weighted};
 
+/// The glass of a window in a wall, with its drapes, as the 3D simulation has it
+/// ([`crate::acoustics`]): the wall it is in, the box of its glass and what that is made of.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct WindowGlass {
+    wall: Wall,
+    lo: [f64; 3],
+    hi: [f64; 3],
+    mat: &'static crate::acoustics::Material,
+}
+
+/// The glass of every active window in a wall of `room`.
+pub(super) fn window_glass(room: RoomDims, objects: &[RoomObject]) -> Vec<WindowGlass> {
+    objects
+        .iter()
+        .filter(|o| o.kind == ObjectKind::Window && !o.disabled)
+        .filter_map(|o| {
+            let wall = crate::openings::window_wall(room, o)?;
+            let (lo, hi) = crate::openings::window_box(room, o)?;
+            Some(WindowGlass { wall, lo, hi, mat: crate::openings::window_material(&o.window) })
+        })
+        .collect()
+}
+
+/// What a reflection at `p` on the wall `seg` bounces off where no panel takes it, as the 3D
+/// simulation has it: the glass of a window (with its drapes), which stands in front of the wall
+/// or of a bay's pane, else the glass of a bay pane, else the wall.
+pub(super) fn wall_material_at(
+    room: RoomDims,
+    glass: &[WindowGlass],
+    seg: &WallSegment,
+    p: Point3,
+) -> &'static crate::acoustics::Material {
+    if seg.is_axis() {
+        let wall = wall_from_side(seg.side);
+        // Across the wall the glass may stand a little off it, as a window flush with the wall can.
+        let across = if seg.is_constant_x() { 0 } else { 1 };
+        let near = crate::treatment::WALL_FLUSH_M + 0.025;
+        let q = [p.x, p.y, p.z];
+        let on = |g: &&WindowGlass| {
+            g.wall == wall
+                && (0..3).all(|i| {
+                    let slack = if i == across { near } else { 1e-3 };
+                    q[i] >= g.lo[i] - slack && q[i] <= g.hi[i] + slack
+                })
+        };
+        if let Some(g) = glass.iter().find(on) {
+            return g.mat;
+        }
+    }
+    crate::openings::bay_glass_at(room, *seg, [p.x, p.y, p.z]).unwrap_or(&crate::acoustics::WALLS)
+}
+
 /// Level of a first reflection off a surface of the material `mat` relative to the direct sound
 /// (see [`Reflection::level_db`]).
 pub(super) fn reflection_level_db(
@@ -420,6 +472,7 @@ pub(super) fn compute_reflections(
     let facing = listener_facing(seat, speakers);
     let axis = snap8(facing);
     let walls = room.wall_segments();
+    let glass = window_glass(room, objects);
     // The wall each wall panel is mounted on and where that wall is, worked out the first time
     // it is asked for: the objects stay as they are for every speaker and wall.
     let backings: Vec<std::cell::OnceCell<Option<(Wall, f64)>>> = objects.iter().map(|_| Default::default()).collect();
@@ -572,7 +625,7 @@ pub(super) fn compute_reflections(
             let mat = match taker {
                 Some(k) => taker_material(room, &objects[k], types),
                 None if covered => crate::acoustics::PANELS,
-                None => crate::acoustics::WALLS,
+                None => *wall_material_at(room, &glass, seg, bounce),
             };
             let treated = covered && crate::acoustics::treats_reflection(mat.alpha);
             let extra_m = (path - direct).max(0.0);
