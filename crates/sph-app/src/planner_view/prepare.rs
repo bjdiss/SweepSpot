@@ -99,6 +99,7 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
         &c.analysis,
         c.selection.primary(),
         c.show_reflections,
+        c.show_end_reflections,
         active.as_ref(),
         c.distance_locks(),
     );
@@ -106,7 +107,7 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
     if c.show_reflections && c.acoustics_for.as_ref() == Some(&c.layout) {
         if let Some(a) = &c.acoustics {
             let (g, m) = build_acoustic_guides(&c.layout, a);
-            let (g, m) = without_marked_panel_reflections(&c.layout, &c.analysis, g, m);
+            let (g, m) = without_marked_panel_reflections(&c.layout, &c.analysis, c.show_end_reflections, g, m);
             let red = color_rgb(QUALITY_LO);
             // Skip duplicate red shadow lines on segments already marked blocked by the stereo triangle.
             for guide in g {
@@ -137,16 +138,19 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
 }
 
 /// The simulation's guides and markers without the reflections off a wall panel's front face that
-/// the plan's own wall marker already shows at the same point ([`Reflection::panel`]).
+/// the plan's own wall marker already shows at the same point ([`Reflection::panel`]); with
+/// `ends`, those off the walls in front of and behind the listener too.
 pub(super) fn without_marked_panel_reflections(
     layout: &Layout,
     analysis: &Analysis,
+    ends: bool,
     guides: Vec<PlannerGuide>,
     markers: Vec<PlannerMarker>,
 ) -> (Vec<PlannerGuide>, Vec<PlannerMarker>) {
     let on_panel: Vec<(f32, f32, Color)> = analysis
         .reflections
         .iter()
+        .chain(if ends { &analysis.end_reflections[..] } else { &[] })
         .filter(|r| r.panel.is_some())
         .map(|r| (r.x as f32, r.y as f32, speaker_color(&layout.speakers, r.speaker)))
         .collect();

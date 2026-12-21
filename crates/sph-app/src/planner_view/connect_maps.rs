@@ -157,6 +157,7 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
             let mirror_lock = pg.get_mirror_lock();
             let show_reflections = pg.get_show_reflections();
             let show_ceiling = pg.get_show_ceiling();
+            let show_ends = pg.get_show_end_reflections();
             let area = pg.get_area_index().clamp(0, 2) as u8;
             let seat_style = SeatStyle::from_index(pg.get_seat_style_index());
             let eq = EqPlan::from_index(pg.get_eq_index().clamp(0, 2));
@@ -178,6 +179,7 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
                 c.mirror_lock = mirror_lock;
                 c.show_reflections = show_reflections;
                 c.show_ceiling = show_ceiling;
+                c.show_end_reflections = show_ends;
                 c.layout.area = area;
                 c.layout.seat_style = seat_style;
                 c.layout.eq = eq;

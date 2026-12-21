@@ -266,7 +266,7 @@ fn guides_cards_and_old_saved_json_backward_compat() {
     let lay = stereo_layout();
     let a = analyze(&lay);
     let locks = DistanceLocks { lr: true, head: false };
-    let (guides, _, _) = build_guides_and_markers_with_locks(&lay, &a, Some(1), false, None, locks);
+    let (guides, _, _) = build_guides_and_markers_with_locks(&lay, &a, Some(1), false, false, None, locks);
     let lr_guide = guides.iter().find(|g| g.edit_kind == 1).expect("L-R guide");
     assert!(lr_guide.locked);
     assert!(lr_guide.label.contains('·'), "L-R guide should show distance and angle");

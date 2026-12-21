@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Choose what Auto-place moves**: Speakers, Sub, Seat and Treatment can be switched on and off above the button. It remembers your choice. One with nothing to move, such as Sub without a subwoofer, is greyed out and says why.
 - **Auto-place for acoustic panels**: with Treatment on, the panels in the plan go where they treat the strongest early reflections at the seat. Wall panels, also those standing in the room, go on open wall (clear of windows, doors, bass traps and tall furniture) and ceiling panels stay on the ceiling. Pin a panel to keep it where it is.
+- **Front and back wall reflections in Rays**: the plan now also draws the first reflections off the wall in front of you and the wall behind you (and, when you face a corner, off the two walls behind you), with clickable markers like the side walls. The new **Front/back** button next to Rays hides them. They are shown only and do not change the score.
 
 ### Fixed
 

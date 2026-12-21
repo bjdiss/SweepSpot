@@ -624,6 +624,10 @@ pub struct Analysis {
     /// |distance(L, seat) − distance(R, seat)|, m.
     pub distance_diff_m: Option<f64>,
     pub reflections: Vec<Reflection>,
+    /// The first reflections off the wall the listener faces and the wall behind them, and any
+    /// other bounce behind the listener (off the two walls behind them when they face a corner),
+    /// as [`Analysis::reflections`] has them for the side walls. Only shown: no score counts them.
+    pub end_reflections: Vec<Reflection>,
     /// One per non-sub speaker with an unblocked floor path.
     pub floor_reflections: Vec<FloorReflection>,
     /// One per non-sub speaker and ceiling facet its sound reaches the seat by.

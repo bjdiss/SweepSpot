@@ -135,6 +135,7 @@ pub(super) fn build_guides_and_markers(
         analysis,
         selected,
         show_reflections,
+        false,
         active_map,
         DistanceLocks::default(),
     )
@@ -145,6 +146,7 @@ pub(super) fn build_guides_and_markers_with_locks(
     analysis: &Analysis,
     selected: Option<usize>,
     show_reflections: bool,
+    show_end_reflections: bool,
     active_map: Option<&Heatmap>,
     locks: DistanceLocks,
 ) -> (Vec<PlannerGuide>, Vec<PlannerMarker>, Vec<MarkerAction>) {
@@ -153,7 +155,8 @@ pub(super) fn build_guides_and_markers_with_locks(
     let mut actions = Vec::new();
 
     add_stereo_triangle_guides(layout, analysis, locks, &mut guides);
-    add_stereo_and_reflection_guides(layout, analysis, show_reflections, &mut guides, &mut markers, &mut actions);
+    let ends = show_reflections && show_end_reflections;
+    add_stereo_and_reflection_guides(layout, analysis, show_reflections, ends, &mut guides, &mut markers, &mut actions);
     add_selected_and_map_guides(layout, selected, active_map, &mut guides, &mut markers, &mut actions);
     set_ceiling_marker_neighbours(&mut markers);
     (guides, markers, actions)
@@ -254,6 +257,7 @@ fn add_stereo_and_reflection_guides(
     layout: &Layout,
     analysis: &Analysis,
     show_reflections: bool,
+    show_end_reflections: bool,
     guides: &mut Vec<PlannerGuide>,
     markers: &mut Vec<PlannerMarker>,
     actions: &mut Vec<MarkerAction>,
@@ -284,10 +288,12 @@ fn add_stereo_and_reflection_guides(
         ));
     }
 
-    // 2. First-reflection paths (guide kind 2) and wall points (marker kind 0).
+    // 2. First-reflection paths (guide kind 2) and wall points (marker kind 0): off the side walls,
+    // and with `show_end_reflections` off the walls in front of and behind the listener.
     if show_reflections {
         let walls = layout.room.wall_segments();
-        for refl in &analysis.reflections {
+        let ends = if show_end_reflections { &analysis.end_reflections[..] } else { &[] };
+        for refl in analysis.reflections.iter().chain(ends) {
             let Some(sp) = layout.speakers.get(refl.speaker) else { continue };
             let col = speaker_color(&layout.speakers, refl.speaker);
             // The wall behind the bounce: the bounce itself is on a panel's front face where a

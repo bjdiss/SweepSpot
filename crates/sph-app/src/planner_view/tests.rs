@@ -462,6 +462,47 @@ fn parse_dims_keeps_untouched_fields_exact_and_layout_files_round_trip() {
 }
 
 #[test]
+fn rays_show_the_front_and_back_wall_reflections_unless_they_are_turned_off() {
+    let lay = sample_layout();
+    let a = analyze(&lay);
+    let fronts = a.end_reflections.iter().filter(|r| r.wall == Wall::Front).count();
+    let backs = a.end_reflections.iter().filter(|r| r.wall == Wall::Back).count();
+    let mains = lay.speakers.iter().filter(|s| !s.role.is_sub()).count();
+    assert_eq!((fronts, backs), (mains, mains), "{:?}", a.end_reflections);
+    let off_the_ends = |show_rays: bool, show_ends: bool| {
+        let (_, markers, actions) =
+            build_guides_and_markers_with_locks(&lay, &a, None, show_rays, show_ends, None, DistanceLocks::default());
+        assert_eq!(markers.len(), actions.len());
+        markers.iter().filter(|m| m.label.contains("front wall") || m.label.contains("back wall")).count()
+    };
+    assert_eq!(off_the_ends(true, true), 2 * mains);
+    assert_eq!(off_the_ends(true, false), 0);
+    assert_eq!(off_the_ends(false, true), 0);
+    // The Rays switch keeps its meaning in older files, and the new one is saved only when off.
+    let mut c = test_controller(lay);
+    assert!(!serde_json::to_string(&c.saved_state()).unwrap().contains("end_reflections"));
+    c.show_end_reflections = false;
+    let back: SavedPlanner = serde_json::from_str(&serde_json::to_string(&c.saved_state()).unwrap()).unwrap();
+    assert!(back.hide_end_reflections);
+}
+
+#[test]
+fn facing_a_corner_the_bounces_behind_the_listener_are_front_and_back_reflections() {
+    let mut lay = sample_layout();
+    lay.speakers.retain(|s| matches!(s.role, Role::Left | Role::Right));
+    // Left and Right, aimed with the seat into the front left corner.
+    lay.speakers[0].pos = Point3::new(0.6, 1.6, 1.0);
+    lay.speakers[1].pos = Point3::new(1.6, 0.6, 1.0);
+    lay.seat = Point3::new(2.6, 2.6, lay.seat.z);
+    let a = analyze(&lay);
+    // More than 0.3 m behind the listener, who faces the corner.
+    let behind = |x: &sph_core::planner::Reflection| (2.6 - x.x) + (2.6 - x.y) < -0.3 * 2f64.sqrt();
+    assert!(a.end_reflections.iter().any(|x| x.wall == Wall::Back), "{:?}", a.end_reflections);
+    assert!(a.end_reflections.iter().all(behind), "{:?}", a.end_reflections);
+    assert!(a.reflections.iter().all(|x| !behind(x)), "{:?}", a.reflections);
+}
+
+#[test]
 fn saved_planner_json_round_trip() {
     let orig = SavedPlanner {
         layout: sample_layout(),
@@ -472,6 +513,7 @@ fn saved_planner_json_round_trip() {
         head_distance_lock: true,
         show_reflections: true,
         show_ceiling: true,
+        hide_end_reflections: false,
         area_index: 2,
         eq_index: 1,
         show_intro: false,
@@ -662,6 +704,7 @@ fn atomic_save_to_disk_round_trip() {
         head_distance_lock: true,
         show_reflections: false,
         show_ceiling: false,
+        hide_end_reflections: false,
         area_index: 1,
         eq_index: 2,
         show_intro: false,
@@ -1028,6 +1071,7 @@ fn test_controller(layout: Layout) -> Controller {
         head_distance_lock: false,
         show_reflections: false,
         show_ceiling: false,
+        show_end_reflections: true,
         show_intro: false,
         last_bay: None,
         last_bays: [None; 4],
