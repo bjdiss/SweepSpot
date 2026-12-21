@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- **Front and back wall reflections in Rays**: the plan now also draws the first reflections off the wall in front of you and the wall behind you, with clickable markers like the side walls. The new **Front/back** button next to Rays hides them. They are shown only and do not change the score.
+- **Front and back wall reflections in Rays**: the plan now also draws the first reflections off the wall in front of you and the wall behind you (and, when you face a corner, off the two walls behind you), with clickable markers like the side walls. The new **Front/back** button next to Rays hides them. They are shown only and do not change the score.
 
 ## [0.3.0] - 2026-12-19
 
