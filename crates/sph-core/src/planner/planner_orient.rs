@@ -230,12 +230,13 @@ impl Layout {
     }
 }
 
-/// A centre or extra speaker this near the centre line counts as on it, so that a small move of
-/// Left or Right does not turn its toe angle to the other side, metres.
-const CENTRE_LINE_M: f64 = 0.3;
+/// A centre or extra speaker counts as right of the centre line, and toes in to the left, only
+/// when it is more than this far right of both the middle of Left and Right and the seat (`seat`):
+/// a small move of Left, Right or the seat then leaves its toe angle on the same side, metres.
+const CENTRE_LINE_M: f64 = 0.05;
 
 /// Straight-ahead unit direction and inward-toe unit direction for a main speaker.
-fn main_toe_frame(frame: AimFrame, sp: &PlannedSpeaker) -> (Dir, Dir) {
+fn main_toe_frame(seat: Point3, frame: AimFrame, sp: &PlannedSpeaker) -> (Dir, Dir) {
     let axis = frame.mains;
     let lv = left_of(axis);
     let rv = (-lv.0, -lv.1);
@@ -247,8 +248,9 @@ fn main_toe_frame(frame: AimFrame, sp: &PlannedSpeaker) -> (Dir, Dir) {
         Role::RearLeft => (axis, rv),
         Role::RearRight => (axis, lv),
         Role::Center | Role::Other | Role::Sub => {
-            let side = (sp.pos.x - frame.centre.0) * rv.0 + (sp.pos.y - frame.centre.1) * rv.1;
-            ((-axis.0, -axis.1), if side > CENTRE_LINE_M { lv } else { rv })
+            let side = |c: (f64, f64)| (sp.pos.x - c.0) * rv.0 + (sp.pos.y - c.1) * rv.1;
+            let right = side(frame.centre) > CENTRE_LINE_M && side((seat.x, seat.y)) > CENTRE_LINE_M;
+            ((-axis.0, -axis.1), if right { lv } else { rv })
         }
     }
 }
@@ -394,7 +396,7 @@ pub fn speaker_dir_xy(room: RoomDims, seat: Point3, frame: AimFrame, sp: &Planne
     if sp.role.is_sub() {
         return sub_facing_wall(room, frame.listener, sp).dir();
     }
-    let (base, inward) = main_toe_frame(frame, sp);
+    let (base, inward) = main_toe_frame(seat, frame, sp);
     if let Some(deg) = sp.clamped_toe_deg() {
         let rad = deg.to_radians();
         let (s, c) = rad.sin_cos();
@@ -442,7 +444,7 @@ pub fn speaker_toe_deg(seat: Point3, frame: AimFrame, sp: &PlannedSpeaker) -> f6
     if let Some(deg) = sp.clamped_toe_deg() {
         return deg;
     }
-    let (base, inward) = main_toe_frame(frame, sp);
+    let (base, inward) = main_toe_frame(seat, frame, sp);
     let aim = unit(seat.x - sp.pos.x, seat.y - sp.pos.y).unwrap_or(base);
     let fwd = aim.0 * base.0 + aim.1 * base.1;
     let side = aim.0 * inward.0 + aim.1 * inward.1;
@@ -716,6 +718,20 @@ mod tests {
 
     fn same_dirs(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
         a.iter().zip(b).all(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1) < 1e-9)
+    }
+
+    #[test]
+    fn a_centre_speaker_off_the_centre_line_toes_in_towards_it() {
+        let mut lay = Layout::preset(living_room(), LayoutPreset::Surround51);
+        let ci = lay.speakers.iter().position(|s| s.role == Role::Center).unwrap();
+        let middle = 0.5 * (lay.speakers[0].pos.x + lay.speakers[1].pos.x);
+        lay.speakers[ci].toe_deg = Some(10.0);
+        // The listener faces the front wall (y = 0): their right is +x.
+        for off in [-0.2, 0.2] {
+            lay.speakers[ci].pos.x = middle + off;
+            let d = lay.speaker_dir_xy(ci);
+            assert!(d.0 * off < 0.0, "offset {off}: aims {d:?}");
+        }
     }
 
     #[test]
