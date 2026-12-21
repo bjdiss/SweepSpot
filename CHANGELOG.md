@@ -4,18 +4,33 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-21
 
 ### Added
 
-- **Choose what Auto-place moves**: Speakers, Sub, Seat and Treatment can be switched on and off above the button. It remembers your choice. One with nothing to move, such as Sub without a subwoofer, is greyed out and says why.
-- **Auto-place for acoustic panels**: with Treatment on, the panels in the plan go where they treat the strongest early reflections at the seat. Wall panels, also those standing in the room, go on open wall (clear of windows, doors, bass traps and tall furniture) and ceiling panels stay on the ceiling. Pin a panel to keep it where it is.
-- **Front and back wall reflections in Rays**: the plan now also draws the first reflections off the wall in front of you and the wall behind you (and, when you face a corner, off the two walls behind you), with clickable markers like the side walls. The new **Front/back** button next to Rays hides them. They are shown only and do not change the score.
+- **Sound Lab**: a new interactive learning tab with 40 hands-on acoustics labs covering standing waves, subwoofer placement, early reflections, floor bounce, EQ, diffusion, door and window leakage, panel air gaps, and more—complete with illustrated guides and direct links from Room Planner tips and item cards.
+- **Command palette (`Ctrl+K`)**: quick-jump overlay for switching tabs, running common actions, and opening any Sound Lab lesson.
+- **Choose what Auto-place moves & panel placement** (by Ben Diss, @bjdiss, #26): switch Speakers, Sub, Seat, and Treatment on or off above Auto-place (choices are remembered; unavailable options are greyed out and explain why). With Treatment on, acoustic panels already in the plan move onto open walls (clear of windows, doors, bass traps, and tall furniture) or stay on the ceiling to treat the strongest early reflections. Pin a panel to keep it where it is.
+- **Front and back wall reflections in Rays** (by Ben Diss, @bjdiss, #27): the floor plan now also draws first reflections off the wall in front of you and the wall behind you (and off the walls behind you when facing a corner), with clickable markers like the side walls and a new **Front/back** button next to Rays to hide them. They are shown only and do not change the score.
+- **Undo toast for Measure & EQ actions**: deleting a measurement position or resetting EQ shows a temporary toast with a one-click **Undo** button.
+- **Group selection actions**: rotate, center, pin, disable, or delete multiple selected items together from the quick selection bar and right-click menu.
+- **Side-view wall compass & all-wall cross-sections**: switch between Left, Right, Front, and Back walls from a floating mini room compass in Side view, with cross-section slices following sloped ceilings, L/U cutouts, and bay windows.
+
+### Changed
+
+- **L-shaped room wing editing**: view and edit L-shaped rooms as a main room plus a wing extension while keeping placed items anchored.
+- **Clearer plan labels & pill layout**: automatic collision avoidance keeps measurement, distance, and reflection pills readable on the floor plan, and speaker labels now show `Main L`, `Main R`, `Sub 1`, and `Sub 2`.
+- **Resizable & collapsible Measure rails**: drag to resize the Setup and Positions rails or collapse the Setup rail; layout preferences are remembered between sessions.
+- **Smart temperature unit defaults**: bare room temperature entries now default to °F in imperial mode and °C in metric mode.
+- **Title bar & workspace polish**: refreshed custom title bar, styling, and controls across the app, and isolated the compiled UI into its own crate for faster Rust rebuilds.
 
 ### Fixed
 
-- **Set toe-in angles stay put**: a speaker with a toe-in angle you set yourself no longer turns when the seat is moved far to one side or behind the speakers.
-- **Windows and drapes in the Early reflections score**: a first reflection that lands on a window or on a bay's glass now uses that glass and its drapes, as the 3D simulation does. Closing drapes at a reflection point lowers the reflection on the plan's marker and raises the score. Before, it counted as bare wall.
+- **Set toe-in angles stay put** (by Ben Diss, @bjdiss, #24): a speaker with a toe-in angle you set yourself no longer turns when the seat is moved far to one side or behind the speakers.
+- **Windows and drapes in the Early reflections score** (by Ben Diss, @bjdiss, #28): a first reflection that lands on a window or on a bay's glass now uses that glass and its drapes in both the score and the plan's reflection marker, matching the 3D simulation. Closing drapes at a reflection point lowers the marker level and raises the score.
+- **TV sizing & rotation edits**: moving or resizing a default flat-screen TV now works cleanly at thin depths (down to 3 cm), including after rotating it 90°.
+- **Ceiling clamping & multi-item vertical drags**: moving the seat or speakers under sloped ceilings keeps their heights inside the ceiling envelope, and vertical drags in Side and 3D views move multi-selected items rigidly without drifting.
+- **Bay reflection markers & colorblind palette refresh**: reflections hitting a flat bay pane are labeled as bay window reflections, and toggling the colorblind-friendly map palette immediately redraws 3D and Side views.
 
 ## [0.3.0] - 2026-12-19
 
