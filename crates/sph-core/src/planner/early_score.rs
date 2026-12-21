@@ -8,12 +8,14 @@
 //! Designed to be zero-allocation per cell so `analyze`, `optimize`, and all 2D/side heatmaps
 //! share the exact same objective and match to `< 1e-6`.
 
-use super::reflections::{objects_blocking_segment, taker_material, DirectObstacle};
+use super::reflections::{
+    objects_blocking_segment, taker_material, wall_material_at, window_glass, DirectObstacle, WindowGlass,
+};
 use super::{
     speaker_axis_3d, wall_from_side, AimFrame, ObjectKind, Panel, PlannedSpeaker, RoomObject, Wall,
     EARLY_REFLECTION_MS, SPEED_OF_SOUND,
 };
-use crate::acoustics::{Material, AIR_M, BANDS_HZ, CEILING, PANELS, WALLS};
+use crate::acoustics::{Material, AIR_M, BANDS_HZ, CEILING, PANELS};
 use crate::floor_covering::FloorCovering;
 use crate::panel_type::PanelType;
 use crate::room::{Point3, RoomDims, RoomPlane, WallSegment};
@@ -31,6 +33,8 @@ pub(super) struct ReflectionCache {
     pub(super) ceilings: Vec<RoomPlane>,
     pub(super) backing: Vec<Option<(Wall, f64)>>,
     pub(super) ceiling_faces: Vec<(usize, [f64; 4])>,
+    /// The glass of the windows, with their drapes.
+    pub(super) glass: Vec<WindowGlass>,
     pub(super) include: bool,
 }
 
@@ -52,7 +56,8 @@ impl ReflectionCache {
         };
         let ceiling_faces =
             if include { crate::treatment::ceiling_panel_faces(room, &layout.objects) } else { Vec::new() };
-        Self { room, walls, ceilings, backing, ceiling_faces, include }
+        let glass = if include { window_glass(room, &layout.objects) } else { Vec::new() };
+        Self { room, walls, ceilings, backing, ceiling_faces, glass, include }
     }
 
     pub(super) fn eval(
@@ -71,6 +76,7 @@ impl ReflectionCache {
             panel_types: &layout.panel_types,
             backing: &self.backing,
             ceiling_faces: &self.ceiling_faces,
+            glass: &self.glass,
             obstacles,
             floor_covering: layout.floor_covering,
             include: self.include,
@@ -89,6 +95,7 @@ pub(super) struct ReflectionEnv<'a> {
     pub(super) panel_types: &'a [PanelType],
     pub(super) backing: &'a [Option<(Wall, f64)>],
     pub(super) ceiling_faces: &'a [(usize, [f64; 4])],
+    pub(super) glass: &'a [WindowGlass],
     pub(super) obstacles: &'a [DirectObstacle],
     pub(super) floor_covering: FloorCovering,
     pub(super) include: bool,
@@ -298,7 +305,7 @@ pub(super) fn eval_speaker_early_reflections(
         } else if drawn {
             &PANELS
         } else {
-            &WALLS
+            wall_material_at(room, env.glass, seg, bounce)
         };
         let lv = reflection_broadband_db(s, sp_axis, seat, bounce, path, mat);
         acc.push(delay_ms, extra_m, lv);

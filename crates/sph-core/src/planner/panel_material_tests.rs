@@ -286,3 +286,114 @@ fn the_piece_over_a_wall_bounce_is_judged_before_a_panel_in_a_leg_of_the_path() 
     assert_eq!(weak.alpha, weak_type(1).octave_alpha().unwrap());
     assert!(close(r.level_db, level_with(&lay, &r, &weak)), "{r:?}");
 }
+
+/// `bare` with a 1.2 m wide window on each side wall where the nearer speaker's first reflection
+/// lands, with `drapes` (`closed` or open).
+fn with_windows(bare: &Layout, drapes: Drapes, closed: bool) -> Layout {
+    let mut lay = bare.clone();
+    for wall in [Wall::Left, Wall::Right] {
+        let r = analyze(bare)
+            .reflections
+            .into_iter()
+            .filter(|r| r.wall == wall)
+            .min_by(|a, b| a.delay_ms.total_cmp(&b.delay_ms))
+            .unwrap();
+        let x = if wall == Wall::Left { 0.0 } else { lay.room.width - 0.1 };
+        let mut o = RoomObject::sized(ObjectKind::Window, x, r.y - 0.6, 0.1, 1.2);
+        o.window.drapes = drapes;
+        o.window.drapes_closed = closed;
+        lay.objects.push(o);
+    }
+    lay
+}
+
+/// The plan's reflection off the side wall `wall` that the window there takes.
+fn off_window(lay: &Layout, wall: Wall) -> Reflection {
+    analyze(lay)
+        .reflections
+        .into_iter()
+        .filter(|r| r.wall == wall)
+        .min_by(|a, b| a.delay_ms.total_cmp(&b.delay_ms))
+        .unwrap()
+}
+
+#[test]
+fn a_reflection_off_a_window_follows_its_glass_and_drapes_as_in_the_simulation() {
+    let bare = stereo();
+    let states = [(Drapes::None, false), (Drapes::Light, true), (Drapes::Heavy, true)];
+    let wall_level = off_window(&bare, Wall::Right).level_db;
+    let mut last = f64::INFINITY;
+    for (drapes, closed) in states {
+        let lay = with_windows(&bare, drapes, closed);
+        let k = lay.objects.len() - 1;
+        let r = off_window(&lay, Wall::Right);
+        assert!(!r.covered && !r.treated, "{r:?}");
+        let e = off_object(&simulated(&lay, r.speaker), k, Point3::new(r.x, r.y, r.z));
+        let sim = e.level_db[3..].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        // The simulation bounces off the glass 2 cm in front of the wall: a little shorter path.
+        assert!((r.level_db - sim).abs() < 0.3, "{drapes:?}: plan {} simulation {sim}", r.level_db);
+        assert!(r.level_db < last, "{drapes:?}: {} after {last}", r.level_db);
+        last = r.level_db;
+    }
+    assert!(last < wall_level - 4.0, "heavy drapes {last} against the bare wall {wall_level}");
+}
+
+#[test]
+fn closed_drapes_raise_the_early_reflections_score() {
+    let bare = stereo();
+    let score = |lay: &Layout| analyze(lay).scores.reflections.unwrap();
+    let light = score(&with_windows(&bare, Drapes::Light, true));
+    let heavy = score(&with_windows(&bare, Drapes::Heavy, true));
+    let open = score(&with_windows(&bare, Drapes::Heavy, false));
+    assert!(heavy > light && light > score(&bare), "{} {light} {heavy}", score(&bare));
+    assert!(heavy > open, "{open} {heavy}");
+}
+
+#[test]
+fn a_window_away_from_the_bounce_or_disabled_changes_nothing() {
+    let bare = stereo();
+    let mut lay = with_windows(&bare, Drapes::Heavy, true);
+    for o in &mut lay.objects {
+        o.disabled = true;
+    }
+    assert_eq!(analyze(&lay).reflections, analyze(&bare).reflections);
+    assert_eq!(analyze(&lay).scores.reflections, analyze(&bare).scores.reflections);
+    let mut high = with_windows(&bare, Drapes::Heavy, true);
+    for o in &mut high.objects {
+        o.window.sill = 1.6; // the glass starts above the bounce
+    }
+    assert_eq!(analyze(&high).reflections, analyze(&bare).reflections);
+}
+
+#[test]
+fn a_reflection_off_bay_glass_follows_its_drapes() {
+    let mut bare = stereo();
+    bare.room = bare.room.with_bay(Some(crate::room::Bay::new(crate::room::SlopeWall::Right)));
+    let levels = |lay: &Layout| analyze(lay).reflections.iter().map(|r| r.level_db).collect::<Vec<_>>();
+    let mut heavy = bare.clone();
+    let mut bay = heavy.room.bay.unwrap();
+    bay.glass.drapes = Drapes::Heavy;
+    bay.glass.drapes_closed = true;
+    heavy.room = heavy.room.with_bay(Some(bay));
+    let (a, b) = (levels(&bare), levels(&heavy));
+    assert_eq!(a.len(), b.len());
+    assert!(a.iter().zip(&b).any(|(x, y)| y < &(x - 3.0)), "{a:?}\n{b:?}");
+}
+
+#[test]
+fn a_window_on_a_bay_pane_counts_before_the_bay_glass_behind_it() {
+    use super::reflections::{wall_material_at, window_glass};
+    let room = RoomDims::new(4.5, 6.0, 2.6).with_bay(Some(crate::room::Bay::new(crate::room::SlopeWall::Back)));
+    let seg = room.wall_segments().into_iter().find(|s| s.bay && s.is_axis()).unwrap();
+    let ((lo, hi), y) = (seg.span(), seg.coord());
+    let mut w = RoomObject::sized(ObjectKind::Window, 0.5 * (lo + hi) - 0.3, y - 0.1, 0.6, 0.1);
+    w.window.drapes = Drapes::Heavy;
+    w.window.drapes_closed = true;
+    let w = w.clamped(room);
+    assert!(crate::openings::window_wall(room, &w).is_some(), "{w:?}");
+    let p = Point3::new(0.5 * (lo + hi), y, 1.3);
+    let heavy = crate::openings::window_material(&w.window);
+    assert_eq!(wall_material_at(room, &window_glass(room, &[w]), &seg, p).alpha, heavy.alpha);
+    let bay_glass = crate::openings::bay_glass_at(room, seg, [p.x, p.y, p.z]).unwrap();
+    assert_eq!(wall_material_at(room, &[], &seg, p).alpha, bay_glass.alpha);
+}

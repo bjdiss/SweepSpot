@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - **Set toe-in angles stay put**: a speaker with a toe-in angle you set yourself no longer turns when the seat is moved far to one side or behind the speakers.
+- **Windows and drapes in the Early reflections score**: a first reflection that lands on a window or on a bay's glass now uses that glass and its drapes, as the 3D simulation does. Closing drapes at a reflection point lowers the reflection on the plan's marker and raises the score. Before, it counted as bare wall.
 
 ## [0.3.0] - 2026-12-19
 
