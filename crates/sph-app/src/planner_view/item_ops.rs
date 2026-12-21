@@ -168,6 +168,8 @@ pub(super) fn duplicate_objects_in_layout(layout: &mut Layout, sources: &[RoomOb
             Some((dx, dy)) => RoomObject { x: src.x + dx, y: src.y + dy, ..src },
             None => duplicate_object_in_layout(layout, src),
         };
+        // The copy has not been put anywhere by hand yet.
+        let copy = RoomObject { pinned: false, ..copy };
         added.push(layout.objects.len());
         layout.objects.push(copy);
     }

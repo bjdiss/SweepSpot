@@ -328,6 +328,47 @@ pub(super) fn first_reflections(
     out
 }
 
+/// Energy of the direct sound per band after `d_arr` m, at the angle `theta` off the speaker's axis.
+fn direct_sound(theta: f64, d_arr: f64, shadow_db: &Bands, norm_g: &Bands) -> Bands {
+    let g = dir_power(theta);
+    std::array::from_fn(|b| {
+        g[b] / norm_g[b] / (4.0 * PI * d_arr * d_arr) * (-AIR_M[b] * d_arr).exp() * 10f64.powf(-shadow_db[b] / 10.0)
+    })
+}
+
+/// The first reflections of every main speaker at each of `points`, as [`simulate`] finds them
+/// for the seat, without tracing any rays.
+pub(crate) fn first_reflections_at(layout: &Layout, points: &[Point3]) -> Vec<Vec<EarlyReflection>> {
+    static NORM_G: std::sync::OnceLock<Bands> = std::sync::OnceLock::new();
+    let norm_g = NORM_G.get_or_init(dir_mean);
+    let scene = Scene::new(layout);
+    let room = scene.dims;
+    let frame = layout.aim_frame();
+    let mains: Vec<(usize, PlannedSpeaker)> = (layout.speakers.iter().enumerate())
+        .filter(|(_, sp)| !sp.role.is_sub())
+        .map(|(i, sp)| (i, PlannedSpeaker { pos: room.clamp(sp.pos, 0.02), ..*sp }))
+        .collect();
+    let at = |point: &Point3| {
+        let seat = p3(room.clamp(*point, 0.05));
+        let of_speaker = |&(idx, ref sp): &(usize, PlannedSpeaker)| {
+            let s = p3(sp.pos);
+            let mut scene = scene.clone();
+            scene.make_room_for(s);
+            scene.make_room_for(seat);
+            // Every main speaker aims as it does at the seat of the layout.
+            let ax = speaker_axis_3d(room, room.clamp(layout.seat, 0.05), frame, sp);
+            let axis = [ax.0, ax.1, ax.2];
+            let theta = dot(unit3(sub(seat, s)), axis).clamp(-1.0, 1.0).acos();
+            let d_arr = dist(s, seat).max(0.05) + wall_detour_m(room, s, seat).unwrap_or(0.0);
+            let (shadow_db, _) = scene.shadow(s, seat);
+            let direct = direct_sound(theta, d_arr, &shadow_db, norm_g);
+            first_reflections(&scene, idx, s, axis, seat, d_arr, &direct, norm_g)
+        };
+        mains.iter().flat_map(of_speaker).collect()
+    };
+    points.iter().map(at).collect()
+}
+
 /// One speaker at the seat.
 #[allow(clippy::too_many_arguments)]
 fn simulate_speaker(
@@ -356,6 +397,7 @@ fn simulate_speaker(
     // Physical arrival distance (around an inner corner when wall-blocked, never through the wall).
     let d_arr = d + wall_detour.unwrap_or(0.0);
     let (shadow_db, blocked_obs) = scene.shadow(s, seat);
+    let direct = direct_sound(direct_theta, d_arr, &shadow_db, norm_g);
     let mut blocked_by: Vec<usize> = Vec::with_capacity(blocked_obs.len());
     let mut clear_below_m: Vec<f64> = Vec::with_capacity(blocked_obs.len());
     for &obs_idx in &blocked_obs {
@@ -371,13 +413,6 @@ fn simulate_speaker(
                 clear_below_m.push(clr);
             }
         }
-    }
-    let g = dir_power(direct_theta);
-    let mut direct = [0.0; NB];
-    for b in 0..NB {
-        direct[b] = g[b] / norm_g[b] / (4.0 * PI * d_arr * d_arr)
-            * (-AIR_M[b] * d_arr).exp()
-            * 10f64.powf(-shadow_db[b] / 10.0);
     }
     let reflections = first_reflections(&scene, idx, s, axis, seat, d_arr, &direct, norm_g);
     let seed = opts.seed ^ (idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);

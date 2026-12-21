@@ -514,7 +514,7 @@ export component CanvasContextMenu inherits Rectangle {
             clicked => { Planner.toggle-group-lock(); root.close(); }
         }
 
-        if root.item.kind < 3: CtxMenuRow {
+        if root.item.kind < 3 || root.item.kind == 7: CtxMenuRow {
             label: root.item.pinned ? "Unpin from Auto-place" : "Pin in place";
             clicked => { Planner.item-toggle-pin(root.item-index); root.close(); }
         }

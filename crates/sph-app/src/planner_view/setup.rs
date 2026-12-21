@@ -80,6 +80,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         ac_running: false,
         ac_cancel: Arc::new(AtomicBool::new(false)),
         ac_pending: None,
+        auto_place: saved.auto_place,
         optimizing: false,
         opt_gen: 0,
         opt_cancel: Arc::new(AtomicBool::new(false)),
@@ -114,6 +115,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         p.set_items(ModelRc::from(items_model));
         p.set_selected_cards(ModelRc::from(cards_model));
         p.set_properties_show_all(false);
+        push_auto_place_choice(ui, ctrl.borrow().auto_place);
         p.set_heatmap(empty_image());
 
         let (patch, mirror_lock, lr_lock, head_lock, show_reflections, show_ceiling) = {
@@ -169,6 +171,15 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
     }
 
     PlannerHandle { ctrl }
+}
+
+/// Show what Auto-place moves.
+pub(super) fn push_auto_place_choice(ui: &AppWindow, choice: AutoPlaceChoice) {
+    let p = ui.global::<Planner>();
+    p.set_auto_speakers(choice.speakers);
+    p.set_auto_subs(choice.subs);
+    p.set_auto_seat(choice.seat);
+    p.set_auto_treatment(choice.treatment);
 }
 
 /// The layout's part of [`commit_edit`]: run `edit`, and when it changed the layout, keep

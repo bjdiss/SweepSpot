@@ -3,7 +3,7 @@
 
 import { Theme, Icons } from "widgets.slint";
 import { Planner, PlannerItem, RoomView } from "planner_api.slint";
-import { PlannerFmt, PlannerSpinner } from "planner_utils.slint";
+import { PinMark, PlannerFmt, PlannerSpinner } from "planner_utils.slint";
 import { SpeakerIcon, SubwooferIcon, SeatIcon, HeadIcon } from "planner_canvas_icons.slint";
 import { CanvasState } from "planner_canvas_state.slint";
 
@@ -146,25 +146,7 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
         }
 
         // Pinned: Auto-place leaves it where it is.
-        if it.pinned: Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 15px;
-            height: 15px;
-            border-radius: 7.5px;
-            background: Theme.amber;
-            border-width: 1.2px;
-            border-color: Theme.card;
-
-            Path {
-                width: 9px;
-                height: 9px;
-                viewbox-width: 10;
-                viewbox-height: 10;
-                fill: white;
-                commands: "M 3 1 L 7 1 L 6.3 4.2 L 8 5.8 L 5.6 5.8 L 5 9.5 L 4.4 5.8 L 2 5.8 L 3.7 4.2 Z";
-            }
-        }
+        if it.pinned: PinMark { x: 0px; y: 0px; }
 
         // Tiny mirror-lock link indicator when mirrored & hovered/selected.
         if it.mirrored && Planner.mirror-lock && (item-box.is-selected || item-touch.has-hover): Rectangle {

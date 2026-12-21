@@ -477,6 +477,7 @@ fn saved_planner_json_round_trip() {
         show_intro: false,
         map_modes_version: 1,
         last_bay: None,
+        auto_place: AutoPlaceChoice::default(),
     };
     let json = serde_json::to_string_pretty(&orig).unwrap();
     let back: SavedPlanner = serde_json::from_str(&json).unwrap();
@@ -666,6 +667,7 @@ fn atomic_save_to_disk_round_trip() {
         show_intro: false,
         map_modes_version: 1,
         last_bay: None,
+        auto_place: AutoPlaceChoice::default(),
     };
     orig.save_to(&path).unwrap();
     let raw = std::fs::read_to_string(&path).unwrap();
@@ -1063,6 +1065,7 @@ fn test_controller(layout: Layout) -> Controller {
         ac_running: false,
         ac_cancel: Arc::new(AtomicBool::new(false)),
         ac_pending: None,
+        auto_place: Default::default(),
         optimizing: false,
         opt_gen: 0,
         opt_cancel: Arc::new(AtomicBool::new(false)),
@@ -1123,6 +1126,137 @@ fn run_analyze_leaves_solving_a_new_room_shape_to_a_worker_thread() {
     c.ensure_analysis();
     assert!(!c.modes_pending);
     assert_eq!(c.analysis, analyze(&c.layout));
+}
+
+#[test]
+fn acoustic_panels_can_be_pinned_and_other_objects_cannot() {
+    let mut lay = sample_layout();
+    lay.objects = vec![
+        RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.1, 0.6),
+        RoomObject::new(ObjectKind::Sofa, 2.0, 3.0),
+        RoomObject::new(ObjectKind::Soffit, 0.21, 0.21),
+    ];
+    let mut c = test_controller(lay);
+    let item = |c: &Controller, k: usize| object_item(&c.layout, k);
+    let (panel, sofa, trap) = (item(&c, 0), item(&c, 1), item(&c, 2));
+    let card = |c: &Controller, i: usize| build_selection_card(&c.layout, &c.analysis, Some(i));
+    assert!(card(&c, panel).pinnable && !card(&c, sofa).pinnable && !card(&c, trap).pinnable);
+    assert!(selection_actions::apply_pin_for_item(&mut c, panel));
+    assert!(c.layout.objects[0].pinned && card(&c, panel).pinned);
+    assert!(build_items(&c.layout, None)[panel].pinned);
+    assert_eq!(format_constraints_summary(&c.layout), "1 pinned");
+    for other in [sofa, trap] {
+        assert!(!selection_actions::apply_pin_for_item(&mut c, other));
+    }
+    assert!(!c.layout.objects[1].pinned && !c.layout.objects[2].pinned);
+    // Moved together with others, a pinned panel stays; by itself it can be dragged.
+    assert!(group_tools::stays_pinned(&c.layout, &[panel, sofa], Some(sofa), panel));
+    assert!(!group_tools::stays_pinned(&c.layout, &[panel], Some(panel), panel));
+    // A copy is free to move.
+    let src = c.layout.objects[0];
+    let added = item_ops::duplicate_objects_in_layout(&mut c.layout, &[src]);
+    assert!(!c.layout.objects[added[0]].pinned);
+    assert!(selection_actions::apply_pin_for_item(&mut c, panel));
+    assert!(!c.layout.objects[0].pinned);
+}
+
+#[test]
+fn the_choice_for_auto_place_is_remembered_and_the_usual_one_adds_nothing_to_the_file() {
+    let usual = SavedPlanner::default();
+    let text = serde_json::to_string(&usual).unwrap();
+    assert!(!text.contains("auto_place"), "{text}");
+    let back: SavedPlanner = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.auto_place, AutoPlaceChoice { speakers: true, subs: true, seat: true, treatment: false });
+
+    let mut c = test_controller(sample_layout());
+    c.auto_place = AutoPlaceChoice { speakers: false, subs: false, seat: false, treatment: true };
+    let text = serde_json::to_string(&c.saved_state()).unwrap();
+    let back: SavedPlanner = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.auto_place, c.auto_place);
+}
+
+#[test]
+fn auto_place_says_why_a_choice_has_nothing_to_move() {
+    let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    let why = |l: &Layout| auto_place_why(l);
+    assert_eq!(why(&lay), ["", "There is no subwoofer in the plan.", "", "There is no acoustic panel in the plan."]);
+    lay = Layout::preset(lay.room, LayoutPreset::StereoSub);
+    lay.objects = vec![RoomObject::sized(ObjectKind::Panel10, 2.0, 3.0, 0.1, 0.6)];
+    assert_eq!(why(&lay), [""; 4]);
+    lay.seat_pinned = true;
+    lay.objects[0].pinned = true;
+    for s in &mut lay.speakers {
+        s.pinned = true;
+    }
+    assert_eq!(
+        why(&lay),
+        [
+            "Every main speaker is pinned or disabled.",
+            "Every subwoofer is pinned or disabled.",
+            "The seat is pinned.",
+            "Every acoustic panel is pinned or disabled.",
+        ]
+    );
+}
+
+#[test]
+fn a_move_that_is_interrupted_is_finished_and_can_be_undone() {
+    let start = sample_layout();
+    let mut target = start.clone();
+    target.seat.y += 0.5;
+    let mut c = test_controller(start.clone());
+    assert!(!c.stop_move_animation());
+    c.layout = lerp_layout(&start, &target, 0.5);
+    c.move_anim = Some(MoveAnimation {
+        start: start.clone(),
+        target: target.clone(),
+        started_at: Instant::now(),
+        duration: Duration::from_millis(700),
+        last_analyze: Instant::now(),
+        banner_on_finish: None,
+    });
+    assert!(c.stop_move_animation());
+    assert_eq!(c.layout, target);
+    assert_eq!(c.undo.undo(target), Some(start));
+}
+
+#[test]
+fn a_pinned_panel_at_a_wall_does_not_hold_back_what_moves_with_it() {
+    let mut lay = sample_layout();
+    let panel = RoomObject { pinned: true, ..RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.1, 0.6) };
+    lay.objects = vec![panel, RoomObject::new(ObjectKind::Sofa, 2.0, 3.0)];
+    let items = [object_item(&lay, 0), object_item(&lay, 1)];
+    let offset = |l: &Layout| group_tools::group_offset(l, &items, Some(items[1]), -0.5, 0.0, &HashMap::new());
+    assert_eq!(offset(&lay), (-0.5, 0.0));
+    lay.objects[0].pinned = false;
+    assert_eq!(offset(&lay), (0.0, 0.0));
+}
+
+#[test]
+fn moved_panels_glide_to_their_place() {
+    let mut from = sample_layout();
+    from.objects =
+        vec![RoomObject::sized(ObjectKind::Panel10, 1.0, 5.9, 0.6, 0.1), RoomObject::new(ObjectKind::Sofa, 2.0, 3.0)];
+    let mut to = from.clone();
+    to.objects[0] = RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.1, 0.6);
+    let half = lerp_layout(&from, &to, 0.5);
+    let (a, b, m) = (from.objects[0].centre(), to.objects[0].centre(), half.objects[0].centre());
+    assert!((m.0 - 0.5 * (a.0 + b.0)).abs() < 1e-9 && (m.1 - 0.5 * (a.1 + b.1)).abs() < 1e-9);
+    assert_eq!(half.objects[1], from.objects[1]);
+    assert_eq!(lerp_layout(&from, &to, 1.0).objects[1], to.objects[1]);
+}
+
+#[test]
+fn what_auto_place_did_with_the_panels_is_said_in_one_line() {
+    assert_eq!(
+        panels_moved_text(4, false, 1.83, 84.3, 85.9),
+        "Auto-place moved 4 panels: early reflections at the seat 1.8 dB weaker, score 84 → 86."
+    );
+    assert_eq!(panels_moved_text(1, false, 0.1, 80.0, 80.4), "Auto-place moved 1 panel: score 80 → 80.");
+    assert_eq!(
+        panels_moved_text(2, true, 0.1, 70.0, 85.0),
+        "Auto-place moved seat or speakers and 2 panels: score 70 → 85."
+    );
 }
 
 #[test]

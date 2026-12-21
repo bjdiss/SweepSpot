@@ -218,6 +218,25 @@ export component GlazingDrapes inherits VerticalLayout {
     }
 }
 
+// On a pinned item in the plan: Auto-place leaves it where it is.
+export component PinMark inherits Rectangle {
+    width: 15px;
+    height: 15px;
+    border-radius: 7.5px;
+    background: Theme.amber;
+    border-width: 1.2px;
+    border-color: Theme.card;
+
+    Path {
+        width: 9px;
+        height: 9px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        fill: white;
+        commands: "M 3 1 L 7 1 L 6.3 4.2 L 8 5.8 L 5.6 5.8 L 5 9.5 L 4.4 5.8 L 2 5.8 L 3.7 4.2 Z";
+    }
+}
+
 // Lightweight rotating arc spinner (only renders animation-tick when instantiated).
 export component PlannerSpinner inherits Rectangle {
     in property <length> size: 14px;

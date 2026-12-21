@@ -74,6 +74,7 @@ use prepare::*;
 use selection::{build_selected_cards, item_map_after_speaker_switch, SelectionState};
 use setup::*;
 use shape::*;
+use storage::AutoPlaceChoice;
 use workers::*;
 
 use crate::{
@@ -89,9 +90,10 @@ use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, 
 use sph_core::acoustics::{self, Acoustics, SimOptions, Surface, BAND_LABELS, NB};
 use sph_core::channels::Role;
 use sph_core::planner::{
-    analyze, analyze_drag, analyze_ready, blocked_by_objects, heatmap, optimize, prepare_analyze, Analysis, Anchor,
-    Boundary, Heatmap, Layout, LayoutPreset, Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, PlannedSpeaker,
-    RoomObject, SeatStyle, TipKind, Wall, SEAT_PITCH_M, TOE_MAX_DEG, TOE_MIN_DEG,
+    analyze, analyze_drag, analyze_ready, anything_to_place, auto_place, chosen_blocked_by_objects, heatmap,
+    movable_panel, panel_off_the_wall, prepare_analyze, Analysis, Anchor, Boundary, Heatmap, Layout, LayoutPreset,
+    Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, Placement, PlannedSpeaker, RoomObject, SeatStyle, TipKind,
+    Wall, SEAT_PITCH_M, TOE_MAX_DEG, TOE_MIN_DEG,
 };
 use sph_core::room::{
     ray_hit_walls_2d, Bay, Ceiling, CutoutCorner, Footprint, Point3, RoomDims, SlopeWall, WallNotch, WallSegment,
@@ -480,6 +482,8 @@ pub(super) struct Controller {
     pub(super) ac_cancel: Arc<AtomicBool>,
     pub(super) ac_pending: Option<Layout>,
 
+    /// What Auto-place moves.
+    pub(super) auto_place: storage::AutoPlaceChoice,
     // Auto-place background worker coordination.
     pub(super) optimizing: bool,
     pub(super) opt_gen: u64,
@@ -526,6 +530,7 @@ impl Controller {
             show_intro: self.show_intro,
             map_modes_version: 1,
             last_bay: self.last_bay,
+            auto_place: self.auto_place,
         }
     }
 
@@ -580,9 +585,16 @@ impl Controller {
         }
     }
 
-    pub(super) fn stop_move_animation(&mut self) {
+    /// End a move that is still shown, if there is one: everything is at its target at once, and
+    /// the move is an undo step as if it had been shown to the end. Returns whether there was one.
+    pub(super) fn stop_move_animation(&mut self) -> bool {
         self.move_timer.stop();
-        self.move_anim = None;
+        let Some(anim) = self.move_anim.take() else { return false };
+        self.layout = anim.target;
+        self.push_undo_step(anim.start);
+        self.save_dirty = true;
+        self.run_analyze();
+        true
     }
 
     pub(super) fn stop_wave_animation(&mut self) {

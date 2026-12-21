@@ -173,6 +173,12 @@ pub(super) fn apply_pin_for_item(c: &mut Controller, idx: usize) -> bool {
     match idx {
         0 => c.layout.seat_pinned = !c.layout.seat_pinned,
         i => {
+            if let Some(k) = object_index(&c.layout, i) {
+                // Auto-place never moves other objects, so there is nothing to pin.
+                let o = &mut c.layout.objects[k];
+                o.pinned = o.kind.is_wall_panel() && !o.pinned;
+                return o.kind.is_wall_panel();
+            }
             let Some(sp) = c.layout.speakers.get(i - 1) else { return false };
             let pin = !sp.pinned;
             let partner = c.layout.mirror_of(i - 1);

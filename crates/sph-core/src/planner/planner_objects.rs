@@ -260,6 +260,10 @@ pub struct RoomObject {
     /// but ignored by Auto-place, heatmaps, line-of-sight, reflections and 3D acoustics.
     #[serde(default)]
     pub disabled: bool,
+    /// Auto-place leaves an acoustic panel where it is. Ignored for every other kind: Auto-place
+    /// never moves those.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     /// A door stands open: its doorway is an opening into the next room instead of the leaf
     /// ([`crate::openings`]). Ignored for every other kind.
     #[serde(default)]
@@ -382,6 +386,7 @@ impl RoomObject {
             thickness: None,
             panel_type: None,
             disabled: false,
+            pinned: false,
             open: false,
             side_wall: false,
             double_door: false,
