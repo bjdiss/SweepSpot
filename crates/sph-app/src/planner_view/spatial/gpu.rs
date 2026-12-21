@@ -12,7 +12,7 @@ pub(super) struct DrawInput<'a> {
     pub mesh: &'a Mesh,
     pub horiz_map: &'a Image,
     pub vert_map: &'a Image,
-    /// 0 = no floor/side wall overlay, 1 = floor overlay, 2 = side wall overlay.
+    /// 0 = no floor/side wall overlay, 1 = floor overlay, 2 = side wall X-slice overlay, 3 = side wall Y-slice overlay.
     pub surface_map_mode: f32,
     pub volume: Option<(&'a VolumeData, f32)>,
     pub dark: bool,

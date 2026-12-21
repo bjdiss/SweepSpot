@@ -2,6 +2,7 @@
 
 import { Theme, Segmented, InfoTip, TipArea } from "widgets.slint";
 import { Planner, PlannerSeatWeight } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 
 component SeatPctBox inherits VerticalLayout {
     in property <PlannerSeatWeight> seat;
@@ -32,7 +33,7 @@ component SeatPctBox inherits VerticalLayout {
         }
         Text {
             text: root.seat.label;
-            font-size: 9px;
+            font-size: Theme.fs-xs;
             font-weight: root.seat.is-center ? 750 : 600;
             color: root.seat.is-center ? Theme.text : Theme.muted;
             horizontal-alignment: center;
@@ -100,7 +101,7 @@ component SeatPctBox inherits VerticalLayout {
 
             Text {
                 text: "%";
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 color: Theme.faint;
                 vertical-alignment: center;
             }
@@ -143,7 +144,7 @@ export component SeatWeightsCard inherits Rectangle {
             spacing: 5px;
             Text {
                 text: "SEAT WEIGHTS";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 800;
                 letter-spacing: 0.5px;
                 color: Theme.muted;
@@ -153,12 +154,13 @@ export component SeatWeightsCard inherits Rectangle {
                 alignment: center;
                 InfoTip {
                     text: "How strongly each seat counts in the averaged bass curve, Bass score, Seat consistency, heatmaps, Auto-place, and Bass Graphs.\n\nExample: 50/25/25 gives the main center seat 50% weight and each side seat 25%. Type any custom % (0–100) to prioritize one seat or match asymmetric seating.";
+                    lab-id: Learning.lab-one-seat-vs-couch;
                 }
             }
             Rectangle { horizontal-stretch: 1; }
             if Planner.seat-weight-preset == 3: Text {
                 text: "Custom";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 700;
                 color: Theme.accent;
                 vertical-alignment: center;

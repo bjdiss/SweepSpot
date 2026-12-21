@@ -97,6 +97,9 @@ pub(super) fn connect_ux_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>
             if let Some(ui) = ui {
                 ui.global::<Planner>().set_cvd_palette(on);
                 legend_patch.apply(&ui);
+                if ui.global::<crate::RoomView>().get_mode() != 0 {
+                    ui.window().request_redraw();
+                }
             }
             if has_map {
                 request_heatmap(&ctrl, false, true);

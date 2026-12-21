@@ -10,17 +10,15 @@ pub(super) use super::item_edits::{
 };
 use super::selection::prepare_cards_update;
 use super::{
-    apply_item_move_with_locks, build_selection_card_with_locks, commit_edit, distance_locks, group_tools, item_count,
-    item_locks, item_ops, object_index, orientation_of, prepare_full_patch, prepare_guides_and_markers,
-    prepare_items_update, request_heatmap, schedule_save, shift_axis_locks_removed, sub_controls, toe_controls,
-    Controller, UiPatch,
+    apply_item_move_with_locks, build_selection_card_with_locks, commit_edit, group_actions, item_count, item_locks,
+    item_ops, object_index, orientation_of, prepare_full_patch, prepare_guides_and_markers, prepare_items_update,
+    request_heatmap, schedule_save, shift_axis_locks_removed, sub_controls, toe_controls, Controller, UiPatch,
 };
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
 use sph_core::planner::{Drapes, ObjectKind, RoomObject, WindowSpec};
 use sph_core::sub_config::parse_phase_deg;
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Take the items `indices` out of the layout (the seat stays; repeats and indices that are
@@ -114,55 +112,18 @@ pub(super) fn nudge_selection(c: &mut Controller, dx: f64, dy: f64) -> bool {
     let mirror = c.mirror_lock;
     let locks = c.distance_locks();
     if c.selection.items().len() > 1 {
-        let selected: Vec<usize> = c.selection.items().to_vec();
-        let (dx, dy) = group_tools::group_offset(&before, &selected, None, dx, dy, &c.axis_locks);
-        if locks.lr || locks.head {
-            let object_items: Vec<usize> =
-                selected.iter().copied().filter(|&i| object_index(&before, i).is_some()).collect();
-            group_tools::shift_items(&mut c.layout, &before, &object_items, None, dx, dy, mirror, &c.axis_locks);
-            let mut moved_items = HashSet::new();
-            let seat_first = selected
-                .iter()
-                .copied()
-                .filter(|&i| i == 0)
-                .chain(selected.iter().copied().filter(|&i| i != 0 && object_index(&before, i).is_none()));
-            for idx in seat_first {
-                if moved_items.contains(&idx) || group_tools::stays_pinned(&before, &selected, None, idx) {
-                    continue;
-                }
-                let is_speaker = idx > 0;
-                let partner_selected =
-                    is_speaker && before.mirror_of(idx - 1).is_some_and(|partner| selected.contains(&(partner + 1)));
-                let eff_mirror = mirror && !partner_selected;
-                let coupled = distance_locks::coupled_move_items(&c.layout, idx, eff_mirror, locks);
-                if coupled.iter().any(|&m| group_tools::stays_pinned(&before, &selected, None, m)) {
-                    continue;
-                }
-                let (mut lx, mut ly) = (false, false);
-                for &m in &coupled {
-                    let (ml, my) = item_locks(&c.axis_locks, m);
-                    lx |= ml;
-                    ly |= my;
-                }
-                let (step_x, step_y) = (if lx { 0.0 } else { dx }, if ly { 0.0 } else { dy });
-                if step_x == 0.0 && step_y == 0.0 {
-                    continue;
-                }
-                let cur = if idx == 0 {
-                    Some((c.layout.seat.x, c.layout.seat.y))
-                } else {
-                    c.layout.speakers.get(idx - 1).map(|sp| (sp.pos.x, sp.pos.y))
-                };
-                let Some((cur_x, cur_y)) = cur else { continue };
-                for m in coupled {
-                    moved_items.insert(m);
-                }
-                apply_item_move_with_locks(&mut c.layout, idx, cur_x + step_x, cur_y + step_y, eff_mirror, locks);
-            }
-        } else {
-            let Controller { layout, selection, axis_locks, .. } = c;
-            group_tools::shift_items(layout, &before, selection.items(), None, dx, dy, mirror, axis_locks);
-        }
+        let Controller { layout, selection, axis_locks, .. } = c;
+        group_actions::shift_selection_with_locks(
+            layout,
+            &before,
+            selection.items(),
+            None,
+            dx,
+            dy,
+            mirror,
+            locks,
+            axis_locks,
+        );
     } else if let Some(&idx) = c.selection.items().first() {
         let (lx, ly) = item_locks(&c.axis_locks, idx);
         let step_x = if lx { 0.0 } else { dx };
@@ -586,7 +547,10 @@ fn connect_double_click_callback(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
             if let Some(ui) = ctrl.borrow().ui.upgrade() {
                 let p = ui.global::<Planner>();
                 p.set_inspector_open(true);
-                p.set_inspector_tab(1);
+                let logical_w = ui.window().size().width as f32 / ui.window().scale_factor().max(0.1);
+                if !(p.get_properties_pinned_split() && logical_w >= 1360.0) {
+                    p.set_inspector_tab(1);
+                }
             }
         }
     });

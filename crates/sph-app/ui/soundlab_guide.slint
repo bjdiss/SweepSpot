@@ -1,0 +1,244 @@
+// Visual & textual guide card beside the Sound lab stage.
+// Pairs a crisp 260×96 napkin-sketch SVG diagram with short everyday copy,
+// a color key matching the blueprint, a 2-second experiment, the rule to remember,
+// and an optional one-line "real physics" note so explanations stay simple without losing accuracy.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, TipArea } from "widgets.slint";
+import { Learning, LearningKeyItem } from "soundlab_api.slint";
+
+component KeySwatch inherits Rectangle {
+    in property <LearningKeyItem> item;
+
+    height: 18px;
+    HorizontalLayout {
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            width: 14px;
+            // 0 = solid dot
+            if root.item.kind == 0: Rectangle {
+                width: 9px;
+                height: 9px;
+                x: 2.5px;
+                border-radius: 4.5px;
+                background: root.item.tint;
+            }
+            // 1 = dashed line
+            if root.item.kind == 1: Path {
+                width: 14px;
+                height: 6px;
+                viewbox-width: 14;
+                viewbox-height: 6;
+                commands: "M 0 3 L 4 3 M 6 3 L 10 3 M 12 3 L 14 3";
+                stroke: root.item.tint;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+            }
+            // 2 = hollow ring (mirror / ghost)
+            if root.item.kind == 2: Rectangle {
+                width: 10px;
+                height: 10px;
+                x: 2px;
+                border-radius: 5px;
+                border-width: 1.6px;
+                border-color: root.item.tint;
+                background: root.item.tint.with-alpha(0.12);
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.item.label;
+            font-size: 11px;
+            color: Theme.text.with-alpha(0.88);
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component LearningGuidePanel inherits Card {
+    in property <bool> show-close: false;
+    callback close-clicked();
+
+    background: Theme.card;
+    clip: true;
+
+    sv := ScrollView {
+        width: 100%;
+        height: 100%;
+        content-width: self.visible-width;
+        content-height: body.preferred-height;
+
+        body := VerticalLayout {
+            width: sv.visible-width;
+            padding: 12px;
+            spacing: 9px;
+
+            // Header: analogy title + optional close button (narrow mode)
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: Learning.guide-headline;
+                        font-size: 13.5px;
+                        font-weight: 750;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.show-close: VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 5px;
+                        background: ct.has-hover ? Theme.card-hover : transparent;
+                        Path {
+                            width: 12px;
+                            height: 12px;
+                            x: 5px;
+                            y: 5px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            commands: Icons.close;
+                            stroke: Theme.muted;
+                            stroke-width: 1.8px;
+                            stroke-line-cap: round;
+                        }
+                        ct := TipArea {
+                            tip: "Hide guide";
+                            mouse-cursor: pointer;
+                            clicked => { root.close-clicked(); }
+                        }
+                    }
+                }
+            }
+
+            // Crisp 260×96 napkin-sketch visual ELI5 diagram
+            sketch := Rectangle {
+                height: 96px;
+                border-radius: 8px;
+                background: Theme.dark ? #11161f : #f4f7fc;
+                border-width: 1px;
+                border-color: Theme.line;
+                clip: true;
+
+                for layer in Learning.guide-layers: Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 260;
+                    viewbox-height: 96;
+                    commands: layer.commands;
+                    stroke: layer.stroke;
+                    stroke-width: layer.stroke-width * 1px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    fill: layer.fill;
+                    opacity: layer.opacity;
+                }
+
+                for cap in Learning.guide-captions: Text {
+                    width: self.preferred-width;
+                    x: Math.max(4px, Math.min(sketch.width - self.width - 4px, cap.nx * sketch.width - self.width / 2));
+                    y: Math.max(2px, Math.min(sketch.height - self.height - 2px, cap.ny * sketch.height - self.height / 2));
+                    text: cap.text;
+                    font-size: 10.5px;
+                    font-weight: cap.bold ? 750 : 600;
+                    color: cap.tint;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // Concise explanation
+            Text {
+                text: Learning.guide-body;
+                font-size: 11.5px;
+                color: Theme.text.with-alpha(0.92);
+                wrap: word-wrap;
+            }
+
+            // Visual key matching the live blueprint colors
+            if Learning.guide-keys.length > 0: VerticalLayout {
+                spacing: 3px;
+                Rectangle { height: 1px; background: Theme.line; }
+                Overline {
+                    text: "HOW TO READ IT";
+                    color: Theme.faint;
+                }
+                for key in Learning.guide-keys: KeySwatch {
+                    item: key;
+                }
+            }
+
+            // Quick 2-second experiment
+            if Learning.guide-try-it != "": Rectangle {
+                border-radius: 7px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: Theme.line;
+                HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 6px;
+                    Text {
+                        text: "Try:";
+                        font-size: 11px;
+                        font-weight: 750;
+                        color: Theme.accent;
+                        vertical-alignment: top;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: Learning.guide-try-it;
+                        font-size: 11px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Key takeaway rule of thumb
+            if Learning.guide-rule != "": Rectangle {
+                border-radius: 7px;
+                background: Theme.green.with-alpha(Theme.dark ? 0.13 : 0.09);
+                border-width: 1px;
+                border-color: Theme.green.with-alpha(Theme.dark ? 0.35 : 0.28);
+                VerticalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    padding-top: 6px;
+                    padding-bottom: 7px;
+                    spacing: 2px;
+                    Overline {
+                        text: "REMEMBER";
+                        color: Theme.green;
+                    }
+                    Text {
+                        text: Learning.guide-rule;
+                        font-size: 11.2px;
+                        font-weight: 650;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Accurate physics footnote ("as simple as possible, not simpler")
+            if Learning.guide-physics != "": Text {
+                text: "Real physics: " + Learning.guide-physics;
+                font-size: 10.5px;
+                color: Theme.faint;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

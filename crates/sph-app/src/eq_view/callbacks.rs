@@ -131,6 +131,12 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     });
 
     on_eq!(on_reset_filters, |ui, c| {
+        c.undo_reset = c.result.clone().map(|result| super::EqResetSnapshot {
+            result,
+            applied_filter_ids: c.applied_filter_ids.clone(),
+            bypass: c.bypass,
+            highlighted_filter_id: c.highlighted_filter_id,
+        });
         c.bypass = false;
         c.applied_filter_ids.clear();
         c.highlighted_filter_id = -1;
@@ -149,6 +155,9 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
             }
             res.mimo_fir = None;
         });
+        if c.undo_reset.is_some() {
+            crate::app::show_undo_toast(&ui, "Cleared all EQ filters & trims.", crate::app::UndoTarget::EqReset);
+        }
     });
 
     on_eq!(on_mode_changed, |ui, c, m: i32| {

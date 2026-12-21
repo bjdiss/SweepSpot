@@ -99,7 +99,7 @@ export component SetupAudioSection inherits VerticalLayout {
                         }
                         Text {
                             text: MeasureUi.meter-active ? "LIVE INPUT" : "INPUT";
-                            font-size: 10px;
+                            font-size: Theme.fs-xs;
                             font-weight: 800;
                             letter-spacing: 0.8px;
                             color: Theme.muted;
@@ -115,6 +115,7 @@ export component SetupAudioSection inherits VerticalLayout {
                         GhostButton {
                             text: "SPL";
                             trailing-icon: MeasureUi.show-spl-options || MeasureUi.spl-editing ? Icons.chevron-up : Icons.chevron-down;
+                            tip: "Show/hide Z/A/C weighting and manual SPL calibration.";
                             clicked => { MeasureUi.show-spl-options = !MeasureUi.show-spl-options; }
                         }
                     }

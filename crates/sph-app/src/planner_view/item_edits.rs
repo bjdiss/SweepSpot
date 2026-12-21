@@ -70,6 +70,7 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
         let mut z_changed = false;
         for k in std::iter::once(idx - 1).chain(partner) {
             let sp = &mut c.layout.speakers[k];
+            let prev_support_z = sp.support_z();
             if nz != cur.z {
                 let dz = nz - sp.pos.z;
                 sp.pos.z = nz;
@@ -80,6 +81,12 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
             }
             if let Some(d) = new_depth.filter(|d| *d != cur_depth) {
                 sp.cabinet_m = d;
+                // Keep a subwoofer resting at its current elevation when only its cube size changes.
+                if sp.role.is_sub() && nz == cur.z {
+                    let ceil = room.ceiling_height_at(sp.pos.x, sp.pos.y);
+                    sp.lift_to(prev_support_z, ceil);
+                    z_changed = true;
+                }
             }
         }
         if new_depth.is_some() || z_changed {

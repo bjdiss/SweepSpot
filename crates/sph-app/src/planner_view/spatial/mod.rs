@@ -6,6 +6,7 @@ mod items;
 mod mesh;
 mod openings;
 mod side_map;
+mod side_slice;
 mod wave_vol;
 
 use super::*;
@@ -13,7 +14,8 @@ use crate::{RoomView, SceneTag};
 use glam::{vec2, Vec2, Vec3};
 use mesh::{point, rgb, Camera, Mesh, Projection};
 use slint::{GraphicsAPI, RenderingState};
-use sph_core::planner::side_slice_x;
+use sph_core::planner::{side_slice_x, SideAxis};
+use sph_core::room::SlopeWall;
 
 thread_local! {
     static ACTIVE_STATE: RefCell<std::rc::Weak<RefCell<State>>> = const { RefCell::new(std::rc::Weak::new()) };
@@ -100,6 +102,7 @@ struct Scene {
     dark: bool,
     imperial: bool,
     mode: i32,
+    side_wall: SlopeWall,
     layer: i32,
     size: Vec2,
     dpi: f32,
@@ -177,6 +180,8 @@ impl Scene {
     fn read(ui: &AppWindow, c: &Controller, state: &mut State) -> Self {
         let v = ui.global::<RoomView>();
         let mode = v.get_mode();
+        let side_wall = mesh::side_wall_from_ui(v.get_side_wall());
+        let side_axis = mesh::side_axis(side_wall);
         let kind = v.get_layer();
         let is_map = kind == v.get_map_layer();
         let layout = &c.layout;
@@ -197,11 +202,11 @@ impl Scene {
         if mode == 2 && is_map {
             state.horiz_map.deactivate();
             state.wave_vol.deactivate();
-            let slice = state.side_map.sync(ui, c, interacting);
+            let slice = state.side_map.sync(ui, c, side_axis, interacting);
             if slice.is_some() {
                 vert_map = state.side_map.image();
                 if vert_map.size().width > 1 {
-                    surface_map_mode = 2.0;
+                    surface_map_mode = if side_axis == SideAxis::Y { 3.0 } else { 2.0 };
                 }
             }
             side_slice = slice;
@@ -247,7 +252,8 @@ impl Scene {
                     let custom_x = (raw_x >= 0.0).then_some(raw_x.clamp(0.05, x_max));
                     let def_x = side_slice_x(layout, mk).clamp(0.05, x_max);
                     let eff_x = if v.get_slice_x_enabled() {
-                        let x_used = state.side_map.sync_at(ui, c, custom_x, true, interacting).unwrap_or(def_x);
+                        let x_used =
+                            state.side_map.sync_at(ui, c, SideAxis::X, custom_x, true, interacting).unwrap_or(def_x);
                         vert_map = state.side_map.image();
                         slice_x = Some(x_used);
                         x_used
@@ -303,6 +309,7 @@ impl Scene {
             dark: ui.get_is_dark(),
             imperial: units::imperial(),
             mode,
+            side_wall,
             layer: kind,
             camera: state.cameras[usize::from(mode == 2)],
             size: vec2(v.get_scene_width(), v.get_scene_height()),
@@ -324,7 +331,11 @@ impl Scene {
     /// The room, its floor covering and everything in it, before the markers, rays and tags.
     fn mesh(&self) -> Mesh {
         let l = &self.layout;
-        let projection = Projection::new(l.room, self.size, self.camera, self.mode == 2);
+        let projection = if self.mode == 2 {
+            Projection::new_side(l.room, self.size, self.camera, self.side_wall)
+        } else {
+            Projection::new(l.room, self.size, self.camera, false)
+        };
         let mut mesh = Mesh::new(l.room, projection);
         mesh.covering = l.floor_covering;
         interior::shell(&mut mesh, &l.objects, self.dark, self.side_slice);
@@ -404,7 +415,7 @@ impl Scene {
                 point(s.pos),
                 -25.,
                 (i + 1) as i32,
-                s.role.short().into(),
+                super::items::speaker_label(&l.speakers, i),
                 if s.disabled { 0x737781 } else { color(i + 1) },
             );
         }
@@ -531,6 +542,9 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
         previous = Some(scene);
     });
 }
+
+#[cfg(test)]
+pub(super) use input::apply_height_drag as apply_height_drag_for_test;
 
 #[cfg(test)]
 mod tests;

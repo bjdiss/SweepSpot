@@ -15,6 +15,7 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
     in property <length> ppm;
     in property <length> floor-x;
     in property <length> floor-y;
+    in property <bool> props-pinned: false;
     in property <bool> visuals: false;
     in property <bool> shift-held;
     in property <bool> alt-held;
@@ -89,7 +90,7 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                     }
                     if cp.pw >= 30 && cp.ph >= 26: Text {
                         text: it.disabled ? (it.label + " (off)") : it.label;
-                        font-size: 9px;
+                        font-size: Theme.fs-xs;
                         font-weight: 650;
                         color: cp.is-selected ? Theme.accent : it.disabled ? Theme.faint : Theme.green;
                         horizontal-alignment: center;
@@ -116,7 +117,9 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                     cp.was-double-clicked = true;
                     Planner.item-focus(i);
                     Planner.inspector-open = true;
-                    Planner.inspector-tab = 1;
+                    if (!root.props-pinned) {
+                        Planner.inspector-tab = 1;
+                    }
                 }
 
                 pointer-event(e) => {

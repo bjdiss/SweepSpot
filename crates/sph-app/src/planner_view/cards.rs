@@ -84,6 +84,18 @@ pub(super) fn field_labels(depth: bool, seat: bool) -> ([String; 4], [String; 4]
     )
 }
 
+fn sub_field_labels() -> ([String; 4], [String; 4]) {
+    (
+        ["FROM LEFT".into(), "FROM FRONT".into(), "DRIVER HEIGHT".into(), "CUBE SIZE".into()],
+        [
+            "Distance from the left wall to the centre of the subwoofer (Enter to apply)".into(),
+            "Distance from the front wall to the centre of the subwoofer (Enter to apply)".into(),
+            "Height of the driver's centre above the floor (= Elevation / Lift + half the cube size). Editing this also updates Lift (Enter to apply)".into(),
+            "Width, depth, and height of the subwoofer cabinet (modeled as a cube). Changing it keeps Lift the same and adjusts Driver height".into(),
+        ],
+    )
+}
+
 /// Whether the wall `seg` is an inner wall of an L or U room: not one of the main room's four
 /// outer walls and not a bay's pane. ([`WallSegment::is_inner`] is also set for the main room's
 /// wall on a bay's side, which is not on the bounding box's edge.)
@@ -266,13 +278,17 @@ fn build_seat_card(layout: &Layout, lock_x: bool, lock_y: bool) -> SelectionCard
     } else {
         format!("\nCeiling above ears: {}", units::len(room.ceiling_height_at(s.x, s.y)))
     };
-    let detail = format!(
+    let mut detail = format!(
             "{} from the front wall · {} from the {side_name} wall\n{} from the back wall ({pct:.0}% of room length)\n{seats} · faces the {}{ceiling_line}",
             units::len(sy),
             units::len(side_d),
             units::len(back_d),
             layout.anchor().name()
         );
+    if let Some(note) = inner_wall_note(room, s.x, s.y) {
+        detail.push('\n');
+        detail.push_str(&note);
+    }
     let (title, reference) = if layout.seat_style.is_head() {
         (
                 "Head position",
@@ -323,7 +339,7 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
                 }
                 ObjectKind::Rug => {
                     "Speakers and the seat can stand on it. Where it lies under a floor reflection (the round dots) it softens \
-                     the mids and treble; the bass doesn't change."
+                     the mids and treble; the bass doesn't change. For a wall-to-wall carpeted room, set Room → Floor instead."
                 }
                 ObjectKind::Sofa => "The seat can be on it; Auto-place keeps the speakers off it.",
                 ObjectKind::Door if sph_core::openings::standing_wall(layout.room, &o).is_none() => {
@@ -481,6 +497,9 @@ fn build_speaker_card(
         format!("{} from the front wall · {} from the {side_name} wall", units::len(spy), units::len(side_d)),
         format!("{} to your ears", units::len(dist_seat)),
     ];
+    if let Some(note) = inner_wall_note(room, sp.pos.x, sp.pos.y) {
+        lines.push(note);
+    }
     let orient = speaker_orient_card(layout, sp_idx, sp, &mut lines);
     let mount = mount_controls::speaker_mount_card(layout, sp_idx, sp, &mut lines);
     if let Some((gap, wall)) = cabinet_back_gap(layout, sp_idx) {
@@ -518,7 +537,9 @@ fn build_speaker_card(
         ));
     }
     let reference = if sp.role.is_sub() {
-        "Distances are to the centre of the subwoofer; height is the driver's centre.".to_string()
+        "Distances are to the centre of the subwoofer. It is modelled as a cube (Cube size = width, depth, and height); \
+         Driver height is the driver's centre (= Lift + ½ Cube size)."
+            .to_string()
     } else if sp.is_tower() {
         "Distances are to the middle of the front panel (the baffle); height is the tweeter's. The bass comes from \
          the woofers lower down."
@@ -530,6 +551,7 @@ fn build_speaker_card(
     let mirrored_locked = mirror_lock && layout.mirror_of(sp_idx).is_some();
     let maxis = layout.mirror_axis();
     let lr_facing = maxis.0.abs() > maxis.1.abs();
+    let (labels, tips) = if sp.role.is_sub() { sub_field_labels() } else { field_labels(true, false) };
     SelectionCard {
         title,
         detail: lines.join("\n"),
@@ -558,8 +580,8 @@ fn build_speaker_card(
         sub_facing_label: orient.sub_facing_label,
         is_speaker: true,
         mount,
-        labels: field_labels(true, false).0,
-        tips: field_labels(true, false).1,
+        labels,
+        tips,
         pinnable: true,
         height: String::new(),
         disableable: sp.role.is_sub(),

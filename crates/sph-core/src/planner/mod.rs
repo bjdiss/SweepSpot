@@ -37,6 +37,7 @@ mod planner_volume;
 mod reflections;
 mod speaker_set;
 mod tips;
+mod tips_room;
 
 #[cfg(test)]
 mod extra_tests;
@@ -70,7 +71,7 @@ pub use planner_orient::{
     BOOKSHELF_TILT_MAX_DEG, BOOKSHELF_TILT_MIN_DEG, MAIN_WIDTH_M, TOE_MAX_DEG, TOE_MIN_DEG, TOWER_TILT_MAX_DEG,
     TOWER_TILT_MIN_DEG,
 };
-pub use planner_side::{side_heatmap, side_heatmap_at, side_slice_x};
+pub use planner_side::{side_heatmap, side_heatmap_at, side_heatmap_on_axis, side_slice_pos, side_slice_x, SideAxis};
 pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 pub use planner_volume::{wave_volume, WaveVolume};
 pub use speaker_set::{SetAsideSpeaker, SET_ASIDE_MAX};
@@ -565,6 +566,31 @@ pub enum TipKind {
     Warn,
 }
 
+/// UI-agnostic Sound lab topic linked from a [`Tip`]'s `(i)` icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabTopic {
+    GhostSpeakers,
+    StandingWaves,
+    TwoSubsVsOne,
+    BackWallSofaTrap,
+    RoomRatios,
+    PortWallGap,
+    FloorBounce,
+    WhyRugsMissBass,
+    StereoArrivalRace,
+    SweetSpot,
+    EarlyReflections,
+    FastLateEcho,
+    BassVsObjects,
+    CutVsBoostEq,
+    PanelAirGap,
+    DeskConsoleBounce,
+    DoorsGlassDrapes,
+    AsymmetricWalls,
+    HouseCurveVolume,
+    AbsorptionVsDiffusion,
+}
+
 /// A short, actionable hint ("Seat 0.30 m from the back wall. Move it at least 1.00 m out.")
 /// and, separately, why: the UI shows `text` and puts `detail` behind an (i) tooltip.
 #[derive(Clone, Debug, PartialEq)]
@@ -574,11 +600,18 @@ pub struct Tip {
     pub text: String,
     /// The reasoning and the numbers behind it ("" for none).
     pub detail: String,
+    /// Related Sound lab topic, if any (UI maps this to its catalog index).
+    pub topic: Option<LabTopic>,
 }
 
 impl Tip {
     pub fn new(kind: TipKind, text: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self { kind, text: text.into(), detail: detail.into() }
+        Self { kind, text: text.into(), detail: detail.into(), topic: None }
+    }
+
+    pub const fn with_topic(mut self, topic: LabTopic) -> Self {
+        self.topic = Some(topic);
+        self
     }
 
     /// `text` and `detail` together (for searching and tests).

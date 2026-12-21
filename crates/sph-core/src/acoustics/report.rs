@@ -4,7 +4,7 @@ use super::{
     barrier_loss_db, db, dir_mean, dist, dot, mid, p3, safe_room, sub, unit3, Acoustics, Bands, EarlyReflection, Scene,
     Surface, WallDetour, AIR_M, B2K, B4K, BANDS_HZ, C, FLOOR, MID, PANELS, PANEL_Z_M, RUG, SOFA, V3, WALLS,
 };
-use crate::planner::{speaker_axis_3d, Layout, ObjectKind, PlannedSpeaker, Tip, TipKind, Wall};
+use crate::planner::{speaker_axis_3d, LabTopic, Layout, ObjectKind, PlannedSpeaker, Tip, TipKind, Wall};
 use crate::sim::directivity;
 use crate::units::len;
 use std::f64::consts::PI;
@@ -114,17 +114,40 @@ pub fn clarity_side_map(
     zs: &[f64],
     cancel: &AtomicBool,
 ) -> Option<(Vec<f64>, f64)> {
+    clarity_side_map_axis(layout, x, false, ys, zs, cancel)
+}
+
+/// Vertical cross-section clarity C50 map (dB) at fixed `y` across `(xs[i], zs[j])` (row-major).
+pub fn clarity_side_map_y(
+    layout: &Layout,
+    y: f64,
+    xs: &[f64],
+    zs: &[f64],
+    cancel: &AtomicBool,
+) -> Option<(Vec<f64>, f64)> {
+    clarity_side_map_axis(layout, y, true, xs, zs, cancel)
+}
+
+fn clarity_side_map_axis(
+    layout: &Layout,
+    fixed: f64,
+    fixed_y: bool,
+    us: &[f64],
+    zs: &[f64],
+    cancel: &AtomicBool,
+) -> Option<(Vec<f64>, f64)> {
     let model = ClarityModel::new(layout);
     let room = safe_room(layout.room);
     let seat = room.clamp(layout.seat, 0.05);
-    let mut values = vec![f64::NAN; ys.len() * zs.len()];
+    let mut values = vec![f64::NAN; us.len() * zs.len()];
     for (j, &z) in zs.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        for (i, &y) in ys.iter().enumerate() {
+        for (i, &u) in us.iter().enumerate() {
+            let (x, y) = if fixed_y { (u, fixed) } else { (fixed, u) };
             if room.contains_xy(x, y) && z > 0.0 && room.fits_under_ceiling(x, y, z, 0.02) {
-                values[j * ys.len() + i] = model.c50_at([x, y, z]);
+                values[j * us.len() + i] = model.c50_at([x, y, z]);
             }
         }
     }
@@ -239,7 +262,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                     ),
                     "There is no direct path around the room corner. Midrange and treble diffract around it weakly, \
                      dulling the sound and collapsing the stereo image.",
-                ),
+                )
+                .with_topic(LabTopic::BassVsObjects),
             ));
         }
         for (j, &k) in s.blocked_by.iter().enumerate() {
@@ -269,7 +293,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                          which dulls the sound and blurs the image.",
                         if hung { "hangs" } else { "stands" }
                     ),
-                ),
+                )
+                .with_topic(LabTopic::BassVsObjects),
             ));
         }
     }
@@ -309,7 +334,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                 ),
                 "A reflection this strong and this early adds a comb filter: regularly spaced peaks and dips that \
                  colour the treble.",
-            ),
+            )
+            .with_topic(LabTopic::DeskConsoleBounce),
         ));
     }
     let rt = a.rt_mid();
@@ -344,7 +370,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                     "A long decay smears detail and speech. Predicted mid-band reverberation time with: {}.",
                     ideas.join("; ")
                 ),
-            ),
+            )
+            .with_topic(LabTopic::WhyRugsMissBass),
         ));
     } else if rt < lo {
         items.push((
@@ -354,7 +381,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                 format!("The room is dry: {rt:.2} s in the mids, target {lo:.2}–{hi:.2} s. Remove some absorption."),
                 "A very dry room sounds flat and closed-in. Bookshelves or diffusers keep reflections without adding \
                  absorption.",
-            ),
+            )
+            .with_topic(LabTopic::AbsorptionVsDiffusion),
         ));
     } else {
         items.push((
@@ -363,7 +391,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                 TipKind::Good,
                 format!("Reverberation {rt:.2} s in the mids: on target ({lo:.2}–{hi:.2} s)."),
                 format!("Clarity C50 at the seat: {:+.0} dB.", mid(&a.c50)),
-            ),
+            )
+            .with_topic(LabTopic::FastLateEcho),
         ));
     }
     let bass = a.rt60[0];
@@ -378,7 +407,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                 ),
                 "Thin absorbers (rugs, curtains) don't work this low. Thick porous or membrane traps in the corners, \
                  where every mode has a pressure maximum, do.",
-            ),
+            )
+            .with_topic(LabTopic::WhyRugsMissBass),
         ));
     } else if a.rt60[B4K] < 0.6 * rt && rt > 0.0 {
         items.push((
@@ -388,7 +418,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                 format!("The treble decays much faster than the mids ({:.2} s at 4 kHz vs {rt:.2} s).", a.rt60[B4K]),
                 "Many thin absorbers take out only the treble, which makes a room sound dull. Thicker panels or \
                  diffusers absorb more evenly.",
-            ),
+            )
+            .with_topic(LabTopic::AbsorptionVsDiffusion),
         ));
     }
     items.sort_by(|a, b| b.0.total_cmp(&a.0));

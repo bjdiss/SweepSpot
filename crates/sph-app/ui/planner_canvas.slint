@@ -28,6 +28,9 @@ export component PlannerCanvas inherits Rectangle {
     in-out property <bool> shift-held: false;
     in-out property <bool> alt-held: false;
     in-out property <bool> ctrl-held: false;
+    // Right edge of CanvasViewBar (rendered by RoomPlanner) so the bottom legend centers cleanly between it and layers-bar.
+    in property <length> view-bar-right: 132px;
+    in property <bool> props-pinned: false;
     // Mid-drag axis override toggled by X/Y hotkeys: 0 none, 1 horizontal (X only), 2 vertical (Y only).
     in-out property <int> drag-axis-override: 0;
     out property <bool> is-dragging: CanvasState.drag-pressed;
@@ -68,8 +71,13 @@ export component PlannerCanvas inherits Rectangle {
     property <length> wall-t: 9px;
     property <length> pad-top: map-bar.y + map-bar.height + self.wall-t + 41px;
     property <bool> split-layers: root.width < 660px;
-    property <bool> raised-legend: root.width < 1040px;
-    property <length> pad-bottom: self.split-layers || (self.raised-legend && Planner.map-mode != 4) ? 102px : 68px;
+    property <bool> stack-legend: self.split-layers && (root.width - layers-bar.width - 36px < 220px);
+    property <length> legend-slot-x: root.view-bar-right;
+    property <length> legend-slot-w: Math.max(0px, zoom-bar.x - layers-bar.width - 8px - root.view-bar-right);
+    property <bool> raised-legend: self.split-layers || self.legend-slot-w < 330px;
+    property <length> pad-bottom: self.stack-legend && Planner.map-mode != 4
+        ? 142px
+        : (self.split-layers || (self.raised-legend && Planner.map-mode != 4) ? 102px : 68px);
     property <length> pad-left: 58px;
     property <length> pad-right: 40px;
 
@@ -77,6 +85,8 @@ export component PlannerCanvas inherits Rectangle {
     property <length> avail-h: Math.max(120px, root.height - root.pad-top - root.pad-bottom);
     property <length> base-ppm: Math.max(12px, Math.min(root.avail-w / root.rw, root.avail-h / root.rl));
     property <length> ppm: root.base-ppm * root.zoom;
+    init => { Planner.canvas-ppm-changed(root.ppm / 1px); }
+    changed ppm => { Planner.canvas-ppm-changed(self.ppm / 1px); }
     property <length> floor-w: root.rw * root.ppm;
     property <length> floor-h: root.rl * root.ppm;
     property <length> floor-x: root.pad-left + (root.avail-w - root.floor-w) / 2 + RoomView.plan-pan-x;
@@ -338,6 +348,7 @@ export component PlannerCanvas inherits Rectangle {
             ppm: root.ppm;
             floor-x: root.floor-x;
             floor-y: root.floor-y;
+            props-pinned: root.props-pinned;
             shift-held: root.shift-held;
             alt-held: root.alt-held;
             ctrl-held: root.ctrl-held;
@@ -370,6 +381,7 @@ export component PlannerCanvas inherits Rectangle {
             ppm: root.ppm;
             floor-x: root.floor-x;
             floor-y: root.floor-y;
+            props-pinned: root.props-pinned;
             shift-held: root.shift-held;
             alt-held: root.alt-held;
             ctrl-held: root.ctrl-held;
@@ -430,18 +442,28 @@ export component PlannerCanvas inherits Rectangle {
 
     if Planner.map-mode != 4
         && (Planner.map-caption != "" || Planner.map-lo-label != "" || Planner.map-hi-label != ""): FloatingLegend {
-        max-w: root.split-layers
-            ? Math.max(120px, root.width - 276px)
-            : root.raised-legend ? root.width - 24px : Math.max(220px, root.width - 740px);
-        x: root.split-layers ? 12px : (root.width - self.width) / 2;
-        y: root.height - self.height - (root.raised-legend ? 52px : 12px);
+        bar-w: (root.stack-legend || root.raised-legend) ? 108px : Math.max(68px, Math.min(108px, root.legend-slot-w - 262px));
+        max-w: root.stack-legend
+            ? Math.max(120px, root.width - 24px)
+            : root.split-layers
+                ? Math.max(120px, root.width - layers-bar.width - 36px)
+                : root.raised-legend ? root.width - 24px : Math.max(220px, root.legend-slot-w - 20px);
+        x: root.stack-legend
+            ? (root.width - self.width) / 2
+            : root.split-layers
+                ? 12px
+                : root.raised-legend
+                    ? (root.width - self.width) / 2
+                    : root.legend-slot-x + (root.legend-slot-w - self.width) / 2;
+        y: root.height - self.height - (root.stack-legend ? 92px : (root.raised-legend ? 52px : 12px));
     }
 
     // ---- Quick contextual selection bar when editing while viewing Analysis ----
     // Stays top-left when wide enough to clear FloatingMapBar; tucks neatly beneath it on narrower screens.
     if map-bar.x >= 162px && Planner.selected-count > 0
-        && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !Planner.properties-pinned-split)): quick-sel := CanvasQuickSelectionBar {
+        && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned)): quick-sel := CanvasQuickSelectionBar {
         compact: map-bar.x < 260px;
+        props-pinned: root.props-pinned;
         property <bool> fits-beside: 14px + self.width + 10px <= map-bar.x;
         x: self.fits-beside ? 14px : (root.width - self.width) / 2;
         y: self.fits-beside ? 12px : map-bar.y + map-bar.height + 8px;
@@ -483,7 +505,7 @@ export component PlannerCanvas inherits Rectangle {
     }
 
     // ---- Bottom-right Zoom & Editing Constraints HUD (visually distinct pills) ----
-    CanvasLayersBar {
+    layers-bar := CanvasLayersBar {
         x: root.split-layers ? (root.width - self.width - 12px) : (zoom-bar.x - self.width - 8px);
         y: root.height - self.height - (root.split-layers ? 52px : 12px);
     }
@@ -513,6 +535,7 @@ export component PlannerCanvas inherits Rectangle {
         anchor-y: CanvasState.ctx-y;
         canvas-w: root.width;
         canvas-h: root.height;
+        props-pinned: root.props-pinned;
         close => { CanvasState.ctx-open = false; }
     }
 

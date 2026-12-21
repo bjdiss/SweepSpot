@@ -1,7 +1,26 @@
 use glam::{vec2, vec3, Mat4, Vec2, Vec3};
 use sph_core::floor_covering::FloorCovering;
-use sph_core::room::{Point3, RoomDims};
+use sph_core::planner::SideAxis;
+use sph_core::room::{Point3, RoomDims, SlopeWall};
 use std::f32::consts::FRAC_PI_2;
+
+/// Convert `RoomView.side-wall` UI index (`0` Left, `1` Right, `2` Front, `3` Back) to the room wall shown.
+pub fn side_wall_from_ui(i: i32) -> SlopeWall {
+    match i {
+        0 => SlopeWall::Left,
+        2 => SlopeWall::Front,
+        3 => SlopeWall::Back,
+        _ => SlopeWall::Right,
+    }
+}
+
+/// Which world coordinate is held constant for the vertical cross-section map when viewing `wall`.
+pub fn side_axis(wall: SlopeWall) -> SideAxis {
+    match wall {
+        SlopeWall::Left | SlopeWall::Right => SideAxis::X,
+        SlopeWall::Front | SlopeWall::Back => SideAxis::Y,
+    }
+}
 
 pub type Vertex = [f32; 9];
 
@@ -59,11 +78,29 @@ pub struct Projection {
     pub toward: Vec3,
     pub ppm: f32,
     pub side: bool,
+    pub side_wall: SlopeWall,
 }
 
 impl Projection {
     pub fn new(room: RoomDims, size: Vec2, camera: Camera, side: bool) -> Self {
-        let (s, c) = if side { (-1., 0.) } else { camera.yaw.sin_cos() };
+        Self::build(room, size, camera, side, SlopeWall::Right)
+    }
+
+    pub fn new_side(room: RoomDims, size: Vec2, camera: Camera, side_wall: SlopeWall) -> Self {
+        Self::build(room, size, camera, true, side_wall)
+    }
+
+    fn build(room: RoomDims, size: Vec2, camera: Camera, side: bool, side_wall: SlopeWall) -> Self {
+        let (s, c) = if side {
+            match side_wall {
+                SlopeWall::Left => (1., 0.),
+                SlopeWall::Right => (-1., 0.),
+                SlopeWall::Front => (0., 1.),
+                SlopeWall::Back => (0., -1.),
+            }
+        } else {
+            camera.yaw.sin_cos()
+        };
         let (st, ct) = if side { (0., 1.) } else { camera.tilt.clamp(0.18, FRAC_PI_2 - 0.03).sin_cos() };
         let right = vec3(c, -s, 0.);
         let up = vec3(-s * st, -c * st, ct);
@@ -84,7 +121,7 @@ impl Projection {
             glam::Vec4::W,
         )
         .transpose();
-        Self { matrix, size, right, up, toward, ppm, side }
+        Self { matrix, size, right, up, toward, ppm, side, side_wall }
     }
 
     pub fn screen(&self, p: Vec3) -> Vec3 {
@@ -94,7 +131,7 @@ impl Projection {
 
     pub fn delta(&self, pixels: Vec2, vertical: bool) -> Vec3 {
         if self.side {
-            return vec3(0., pixels.x, -pixels.y) / self.ppm;
+            return (self.right * pixels.x - Vec3::Z * pixels.y) / self.ppm;
         }
         if vertical {
             return -Vec3::Z * pixels.y / (self.ppm * self.up.z.max(0.15));

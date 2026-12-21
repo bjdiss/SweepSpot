@@ -48,6 +48,12 @@ export component RoomPlanner inherits Rectangle {
     // Clamped widths guarantee the canvas always keeps generous room at every window size.
     property <length> eff-left-w: Planner.eff-left-width(root.width);
     property <length> eff-right-w: Planner.eff-right-width(root.width);
+    property <length> eff-split-w: Planner.eff-split-width(root.width);
+    changed show-pinned-split => {
+        if (self.show-pinned-split && Planner.inspector-tab == 1) {
+            Planner.inspector-tab = 0;
+        }
+    }
 
     // Root FocusScope so planner shortcuts work consistently (TextInputs naturally intercept while editing).
     planner-focus := FocusScope {
@@ -72,6 +78,16 @@ export component RoomPlanner inherits Rectangle {
 
             if (event.text == Key.Shift || event.text == Key.Alt || event.text == Key.Control) {
                 return reject;
+            }
+
+            // Keep plan shortcuts blocked if the confirmation pop-up is open and lost focus.
+            if (Planner.confirm-title != "") {
+                if (event.text == Key.Escape) {
+                    Planner.confirm-chosen(false);
+                } else if (event.text == Key.Return && !Planner.confirm-danger) {
+                    Planner.confirm-chosen(true);
+                }
+                return accept;
             }
 
             // The panel-type editor is on top: Esc closes it, and only undo and redo reach the plan.
@@ -219,6 +235,7 @@ export component RoomPlanner inherits Rectangle {
             PlannerControls {
                 horizontal-stretch: 0;
                 panel-width: root.eff-left-w;
+                props-pinned: root.show-pinned-split;
             }
 
             VerticalSplitter {
@@ -235,12 +252,16 @@ export component RoomPlanner inherits Rectangle {
                 clip: true;
                 canvas := PlannerCanvas {
                     visible: RoomView.mode == 0;
+                    view-bar-right: view-bar.x + view-bar.width;
+                    props-pinned: root.show-pinned-split;
                     request-focus => { planner-focus.focus(); }
                 }
                 if RoomView.mode != 0: SpatialCanvas {
+                    props-pinned: root.show-pinned-split;
                     request-focus => { planner-focus.focus(); }
                 }
-                if !canvas.context-menu-open || RoomView.mode != 0: CanvasViewBar {
+                view-bar := CanvasViewBar {
+                    visible: !canvas.context-menu-open || RoomView.mode != 0;
                     compact: parent.width < 500px;
                     x: 12px;
                     y: parent.height - self.height - 12px;
@@ -258,7 +279,7 @@ export component RoomPlanner inherits Rectangle {
             if root.show-pinned-split: PlannerPropertiesPanel {
                 horizontal-stretch: 0;
                 embedded: false;
-                width: Planner.split-props-w;
+                width: root.eff-split-w;
             }
 
             VerticalSplitter {

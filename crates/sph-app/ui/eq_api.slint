@@ -68,8 +68,12 @@ export global EqStudio {
     // 0 info, 1 ok (green), 2 warn (amber), 3 err (red)
     in property <int> status-kind: 0;
 
-    // ---- 3-Zone Rail Visibility ----
+    // ---- 3-Zone Rail Visibility & Sizes ----
+    in-out property <bool> left-rail-open: true;
+    in-out property <length> left-rail-width: 312px;
     in-out property <bool> right-rail-open: true;
+    in-out property <length> right-rail-width: 344px;
+    in-out property <bool> target-details-expanded: false;
 
     // ---- SOTA Engine & Simple Controls ----
     // 0 Auto PEQ, 1 Multi-Sub MSO, 2 MIMO ART, 3 Mixed-Phase

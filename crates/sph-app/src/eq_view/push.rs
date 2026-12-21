@@ -34,10 +34,10 @@ struct OrderedFilter<'a> {
 
 pub fn push_mode_description(studio: &EqStudio<'_>, mode_idx: i32) {
     let text = match mode_idx {
-        0 => "Toole-safe Auto PEQ: FDW + complex smoothing + CAPZ spatial guard prevents boosting room nulls.",
-        1 => "Multi-Sub MSO: jointly solves per-sub delay, gain, all-pass & PEQ to crush seat-to-seat bass variance.",
-        2 => "MIMO Active Room Treatment: cooperating speakers actively cancel room modes and collapse bass decay.",
-        _ => "Mixed-Phase: minimum-phase IIR fixes tonal balance while regularized FIR linearizes excess phase.",
+        0 => "Smooths room-mode peaks safely without over-boosting cancellation dips.",
+        1 => "Optimizes delay, level, phase & EQ across all subs for even bass at every seat.",
+        2 => "Uses cooperating speakers to actively cancel bass resonances and shorten ringing.",
+        _ => "Balances tonal response and tightens timing across the main listening area.",
     };
     studio.set_mode_description(SharedString::from(text));
 }
@@ -296,14 +296,14 @@ fn push_plots(
             let p = build_eq_decay_plot(res, opts.bypass, opts.dark);
             let cap = match (opts.bypass, m.worst_ring_before, m.worst_ring_after) {
                 (true, Some(b), _) => format!(
-                    "Modal ringing (T20) vs Fazenda (2015) threshold (Bypassed) · Worst: {:.0} ms @ {:.0} Hz ({:.1}×)",
+                    "Bass ringing (T20) vs audibility threshold (Bypassed) · Worst: {:.0} ms @ {:.0} Hz ({:.1}×)",
                     b.decay_ms, b.freq_hz, m.fazenda_ratio_before
                 ),
                 (false, Some(b), Some(a)) => format!(
-                    "Modal ringing (T20) vs Fazenda (2015) threshold · Worst: {:.0} ms @ {:.0} Hz ({:.1}×) → {:.0} ms @ {:.0} Hz ({:.1}×)",
+                    "Bass ringing (T20) vs audibility threshold · Worst: {:.0} ms @ {:.0} Hz ({:.1}×) → {:.0} ms @ {:.0} Hz ({:.1}×)",
                     b.decay_ms, b.freq_hz, m.fazenda_ratio_before, a.decay_ms, a.freq_hz, m.fazenda_ratio_after
                 ),
-                _ => "Modal ringing (T20 ms) vs Fazenda et al. (2015, JASA) audibility threshold".into(),
+                _ => "Bass ringing (T20 ms) vs audibility threshold".into(),
             };
             apply_sub_plot(studio, p, cap);
         }

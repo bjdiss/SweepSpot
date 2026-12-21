@@ -2,6 +2,7 @@
 
 import { Theme, Segmented, InfoTip } from "widgets.slint";
 import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { PlannerToggle, GlazingDrapes } from "planner_utils.slint";
 import { DimField } from "planner_control_parts.slint";
 
@@ -30,7 +31,7 @@ export component PlannerBaySection inherits Rectangle {
             spacing: 5px;
             Text {
                 text: Planner.bay-count > 1 ? ("BAY WINDOWS (" + Planner.bay-count + ")") : "BAY WINDOW";
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 800;
                 letter-spacing: 0.5px;
                 color: Theme.muted;
@@ -40,6 +41,7 @@ export component PlannerBaySection inherits Rectangle {
                 alignment: center;
                 InfoTip {
                     text: "Bay windows: the room reaches out through any wall (up to one per wall), closed by two angled side panes and a front pane, all glass from the sill to a gap under the ceiling.\n\nThe room's width and length above are the main room's; turning a bay on adds its depth outside them, so the main room keeps its size.\n\nPick any wall (Front, Back, Left, Right) and toggle a bay on it. Opening: width where it meets the room. Front: width of the front pane (as wide as the opening for a box bay). Depth: how far it reaches out. Offset: its centre along the wall from the wall's centre.\n\nThe bass is solved on a floor mesh that follows the angled panes in small steps; the glass soaks up some bass (single glazing more than double), and drapes soak up the mids and treble.";
+                    lab-id: Learning.lab-doors-glass-drapes;
                 }
             }
             Rectangle { horizontal-stretch: 1; }

@@ -71,8 +71,6 @@ component RoomItemChip inherits Rectangle {
 
 export component PlannerPropertiesPanel inherits Rectangle {
     in property <bool> embedded: true;
-    private property <bool> picker-collapsed: false;
-    private property <bool> all-collapsed: false;
 
     background: Theme.panel;
     clip: true;
@@ -105,7 +103,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
                     border-color: Theme.accent.with-alpha(0.45);
                     cnt-lbl := Text {
                         text: "" + Planner.selected-count;
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         color: Theme.accent;
                         horizontal-alignment: center;
@@ -193,16 +191,16 @@ export component PlannerPropertiesPanel inherits Rectangle {
                         stroke-width: 1.5px;
                         stroke-line-cap: round;
                         stroke-line-join: round;
-                        commands: root.all-collapsed
+                        commands: Planner.all-cards-collapsed
                             ? "M 3 5 L 7 2 L 11 5 M 3 9 L 7 12 L 11 9"
                             : "M 3 3 L 7 6 L 11 3 M 3 11 L 7 8 L 11 11";
                     }
                     fold-touch := TipArea {
-                        tip: root.all-collapsed ? "Expand all cards" : "Collapse all cards";
+                        tip: Planner.all-cards-collapsed ? "Expand all cards" : "Collapse all cards";
                         mouse-cursor: pointer;
                         clicked => {
-                            root.all-collapsed = !root.all-collapsed;
-                            Planner.cards-collapse-all(root.all-collapsed);
+                            Planner.all-cards-collapsed = !Planner.all-cards-collapsed;
+                            Planner.cards-collapse-all(Planner.all-cards-collapsed);
                         }
                     }
                 }
@@ -247,20 +245,20 @@ export component PlannerPropertiesPanel inherits Rectangle {
                                 stroke-width: 1.6px;
                                 stroke-line-cap: round;
                                 stroke-line-join: round;
-                                commands: root.picker-collapsed
+                                commands: Planner.picker-collapsed
                                     ? "M 3.5 2 L 7 5 L 3.5 8"
                                     : "M 2 3.5 L 5 7 L 8 3.5";
                             }
                             pick-chev := TipArea {
-                                tip: root.picker-collapsed ? "Show room items picker" : "Collapse room items picker";
+                                tip: Planner.picker-collapsed ? "Show room items picker" : "Collapse room items picker";
                                 mouse-cursor: pointer;
-                                clicked => { root.picker-collapsed = !root.picker-collapsed; }
+                                clicked => { Planner.picker-collapsed = !Planner.picker-collapsed; }
                             }
                         }
 
                         Text {
                             text: "ROOM ITEMS";
-                            font-size: 10px;
+                            font-size: Theme.fs-xs;
                             font-weight: 800;
                             letter-spacing: 0.6px;
                             color: Theme.muted;
@@ -285,7 +283,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
                         }
                     }
 
-                    if !root.picker-collapsed && Planner.items.length > 0: chip-grid := Rectangle {
+                    if !Planner.picker-collapsed && Planner.items.length > 0: chip-grid := Rectangle {
                         property <int> cols: self.width >= 270px ? 3 : 2;
                         property <length> gap: 4px;
                         property <length> row-h: 24px;

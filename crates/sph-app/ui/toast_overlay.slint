@@ -1,0 +1,87 @@
+// Transient bottom-center undo / confirmation toast overlay.
+
+import { Theme, Icons } from "widgets.slint";
+
+export component ToastOverlay inherits Rectangle {
+    in property <string> message;
+    in property <string> action-label;
+    in property <length> width-limit: 640px;
+    callback action-clicked();
+    callback dismiss();
+
+    height: 40px;
+    width: Math.min(root.width-limit, pill-row.preferred-width + 2px);
+    border-radius: 10px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.dark ? #00000090 : #0f172a2e;
+
+    TouchArea {}
+
+    pill-row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 10px;
+        alignment: center;
+
+        Text {
+            text: root.message;
+            font-size: 12px;
+            font-weight: 550;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.action-label != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 26px;
+                width: act-lbl.preferred-width + 18px;
+                border-radius: 6px;
+                background: act-ta.pressed
+                    ? Theme.accent-fill.darker(0.12)
+                    : act-ta.has-hover ? Theme.accent-fill.brighter(0.08) : Theme.accent-fill;
+                act-lbl := Text {
+                    text: root.action-label;
+                    font-size: 11.5px;
+                    font-weight: 700;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                act-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.action-clicked(); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: close-ta.has-hover ? Theme.line : transparent;
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: close-ta.has-hover ? Theme.text : Theme.muted;
+                    stroke-width: 1.7px;
+                    stroke-line-cap: round;
+                    commands: Icons.close;
+                }
+                close-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.dismiss(); }
+                }
+            }
+        }
+    }
+}

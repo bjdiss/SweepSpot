@@ -1,0 +1,16 @@
+[package]
+name = "sph-ui"
+description = "Compiled Slint UI module for SweepSpot (isolated so Rust edits never recompile generated UI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+slint = { workspace = true, features = ["raw-window-handle-06", "renderer-femtovg-wgpu", "unstable-wgpu-30"] }
+
+[build-dependencies]
+slint-build.workspace = true

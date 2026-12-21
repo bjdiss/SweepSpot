@@ -298,7 +298,7 @@ export component PositionRow inherits Rectangle {
                     : (cmp-touch.has-hover ? Theme.violet.with-alpha(0.22) : transparent);
                 Text {
                     text: "VS";
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 800;
                     color: root.item.is-compared ? white : (cmp-touch.has-hover ? Theme.violet : Theme.muted);
                     horizontal-alignment: center;
@@ -347,7 +347,7 @@ export component PositionRow inherits Rectangle {
                 animate width { duration: 110ms; }
                 if root.confirm-delete: Text {
                     text: "Delete?";
-                    font-size: 10px;
+                    font-size: Theme.fs-xs;
                     font-weight: 800;
                     color: white;
                     horizontal-alignment: center;

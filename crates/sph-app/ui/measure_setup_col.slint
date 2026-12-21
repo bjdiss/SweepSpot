@@ -99,6 +99,7 @@ export component SetupColumn inherits Rectangle {
             mouse-cursor: pointer;
             clicked => {
                 MeasureUi.setup-rail-open = true;
+                MeasureUi.rail-layout-changed();
                 root.request-focus();
             }
         }
@@ -159,6 +160,7 @@ export component SetupColumn inherits Rectangle {
                             mouse-cursor: pointer;
                             clicked => {
                                 MeasureUi.setup-rail-open = false;
+                                MeasureUi.rail-layout-changed();
                                 root.request-focus();
                             }
                         }
@@ -558,10 +560,12 @@ export component SetupColumn inherits Rectangle {
                         }
                         if MeasureUi.mic-points-index > 0: OptionRow {
                             label: "Point spacing";
-                            tip: "How far the extra mic points are from the seat: 30 cm suits a single seat; 45 cm a sofa.";
+                            tip: MeasureUi.imperial
+                                ? "How far the extra mic points are from the seat: 12″ suits a single seat; 18″ a sofa."
+                                : "How far the extra mic points are from the seat: 30 cm suits a single seat; 45 cm a sofa.";
                             ComboBox {
                                 width: 112px;
-                                model: ["20 cm", "30 cm", "45 cm"];
+                                model: MeasureUi.imperial ? ["8″", "12″", "18″"] : ["20 cm", "30 cm", "45 cm"];
                                 current-index <=> MeasureUi.mic-spacing-index;
                                 enabled: !MeasureUi.busy;
                                 selected => {
@@ -572,11 +576,13 @@ export component SetupColumn inherits Rectangle {
                         }
                         OptionRow {
                             label: "Room temperature";
-                            tip: "Sound travels 0.6 m/s faster per °C (20 °C if empty). Only affects absolute distances to a few mm, not comparing positions measured the same day.";
+                            tip: MeasureUi.imperial
+                                ? "Sound travels 0.34 m/s faster per °F (68 °F if empty). Only affects absolute distances to a few mm, not comparing positions measured the same day."
+                                : "Sound travels 0.6 m/s faster per °C (20 °C if empty). Only affects absolute distances to a few mm, not comparing positions measured the same day.";
                             LineEdit {
                                 width: 68px;
                                 text <=> MeasureUi.temperature;
-                                placeholder-text: "20";
+                                placeholder-text: MeasureUi.imperial ? "68" : "20";
                                 enabled: !MeasureUi.busy;
                                 edited(t) => { MeasureUi.temperature-edited(t); }
                                 accepted(t) => {
@@ -585,7 +591,7 @@ export component SetupColumn inherits Rectangle {
                                 }
                             }
                             Text {
-                                text: "°C";
+                                text: MeasureUi.imperial ? "°F" : "°C";
                                 font-size: 12px;
                                 color: Theme.muted;
                                 vertical-alignment: center;

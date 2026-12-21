@@ -199,7 +199,7 @@ export component PlannerCanvasCeilingLayer inherits Rectangle {
                     ? Math.max(6px, Math.min(parent.height - self.height - 6px, c.y1 * root.ppm - self.height / 2))
                     : 26px;
                 width: clbl.preferred-width + 8px;
-                height: 15px;
+                height: 16px;
                 border-radius: 4px;
                 background: Theme.card.with-alpha(0.88);
                 border-width: 1px;
@@ -207,7 +207,7 @@ export component PlannerCanvasCeilingLayer inherits Rectangle {
     
                 clbl := Text {
                     text: c.label;
-                    font-size: 8.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 700;
                     color: c.low-headroom ? Theme.amber : Theme.muted;
                     horizontal-alignment: center;
@@ -358,7 +358,7 @@ export component PlannerCanvasCeilingLayer inherits Rectangle {
                     }
                     Text {
                         text: Planner.ceiling-flat-label;
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 750;
                         color: Theme.accent;
                         vertical-alignment: center;
@@ -389,7 +389,7 @@ export component PlannerCanvasCeilingLayer inherits Rectangle {
                     }
                     Text {
                         text: "WALL " + Planner.ceiling-low-label;
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 750;
                         color: Theme.amber;
                         vertical-alignment: center;
@@ -472,7 +472,7 @@ export component PlannerCanvasCeilingLayer inherits Rectangle {
                 }
                 Text {
                     text: "LOW " + Planner.ceiling-low-label;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 750;
                     color: Theme.amber;
                     vertical-alignment: center;
@@ -511,7 +511,7 @@ export component PlannerCanvasCeilingLayer inherits Rectangle {
                 }
                 Text {
                     text: "HIGH " + Planner.ceiling-high-label;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 750;
                     color: Theme.accent;
                     vertical-alignment: center;
@@ -547,7 +547,7 @@ export component PlannerCanvasCeilingLayer inherits Rectangle {
                 }
                 Text {
                     text: "PEAK " + Planner.ceiling-high-label;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 750;
                     color: Theme.accent;
                     vertical-alignment: center;
@@ -582,7 +582,7 @@ export component PlannerCanvasCeilingLayer inherits Rectangle {
                 }
                 Text {
                     text: "WALL " + Planner.ceiling-low-label;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 750;
                     color: Theme.amber;
                     vertical-alignment: center;

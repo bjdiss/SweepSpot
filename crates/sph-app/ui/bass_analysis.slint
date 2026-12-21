@@ -4,17 +4,52 @@
 import { ComboBox, ScrollView } from "std-widgets.slint";
 import { ResponsePlot } from "plot.slint";
 import { BassStudio } from "bass_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { SubCrossoverControl, SubTunePanel } from "sub_controls.slint";
 import { BassTogglePill, BassComponentCard } from "bass_component_card.slint";
 import { Theme, Icons, Card, Overline, Segmented, GhostButton, InfoTip, TipArea } from "widgets.slint";
 import { BassAnalysisWorkspace } from "bass_analysis_workspace.slint";
 
+component PositionStepBtn inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 24px;
+    height: 28px;
+    border-radius: 6px;
+    background: !root.enabled
+        ? Theme.sunken
+        : ta.pressed ? Theme.line-strong : ta.has-hover ? Theme.line : Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line;
+    opacity: root.enabled ? 1.0 : 0.4;
+
+    Path {
+        width: 12px;
+        height: 12px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: Theme.text;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component BassAnalysis inherits Rectangle {
     background: Theme.window;
     property <bool> compact: root.width < 1220px;
-    private property <bool> rail-open: true;
-    private property <length> rail-width: 332px;
-    private property <length> eff-rail-w: Math.max(268px, Math.min(440px, root.compact ? Math.min(root.rail-width, 304px) : root.rail-width));
+    private property <length> eff-rail-w: Math.max(268px, Math.min(440px, root.compact ? Math.min(BassStudio.rail-width, 304px) : BassStudio.rail-width));
 
     init => { bass-focus.focus(); }
 
@@ -22,9 +57,30 @@ export component BassAnalysis inherits Rectangle {
         width: parent.width;
         height: parent.height;
         key-pressed(ev) => {
-            if (!ev.modifiers.control && !ev.modifiers.alt && ev.text == "[") {
-                root.rail-open = !root.rail-open;
-                return accept;
+            if (!ev.modifiers.control && !ev.modifiers.alt && !ev.modifiers.meta) {
+                if (ev.text == "[") {
+                    BassStudio.rail-open = !BassStudio.rail-open;
+                    return accept;
+                }
+                if (ev.text == Key.Escape && BassStudio.focused-index >= 0) {
+                    BassStudio.focus-component(-1);
+                    return accept;
+                }
+                if (BassStudio.source-mode == 1 && BassStudio.has-measured && BassStudio.measured-positions.length > 1) {
+                    if (ev.text == Key.UpArrow || ev.text == "k" || ev.text == "K") {
+                        if (BassStudio.measured-position-index > 0) {
+                            BassStudio.measured-position-index -= 1;
+                            BassStudio.measured-position-changed(BassStudio.measured-position-index);
+                        }
+                        return accept;
+                    } else if (ev.text == Key.DownArrow || ev.text == "j" || ev.text == "J") {
+                        if (BassStudio.measured-position-index + 1 < BassStudio.measured-positions.length) {
+                            BassStudio.measured-position-index += 1;
+                            BassStudio.measured-position-changed(BassStudio.measured-position-index);
+                        }
+                        return accept;
+                    }
+                }
             }
             return reject;
         }
@@ -32,12 +88,12 @@ export component BassAnalysis inherits Rectangle {
     HorizontalLayout {
         // ===================== Left controls & speakers rail =====================
         Rectangle {
-            width: root.rail-open ? root.eff-rail-w : 32px;
+            width: BassStudio.rail-open ? root.eff-rail-w : 32px;
             horizontal-stretch: 0;
             background: Theme.panel;
             clip: true;
 
-            if !root.rail-open: Rectangle {
+            if !BassStudio.rail-open: Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: expand-ta.has-hover ? Theme.card-hover : Theme.panel;
@@ -77,11 +133,11 @@ export component BassAnalysis inherits Rectangle {
                 expand-ta := TipArea {
                     tip: "Expand Bass controls rail (Hotkey: [)";
                     mouse-cursor: pointer;
-                    clicked => { root.rail-open = true; }
+                    clicked => { BassStudio.rail-open = true; }
                 }
             }
 
-            if root.rail-open: rail-scroll := ScrollView {
+            if BassStudio.rail-open: rail-scroll := ScrollView {
                 width: parent.width;
                 height: parent.height;
                 content-width: self.visible-width;
@@ -130,7 +186,7 @@ export component BassAnalysis inherits Rectangle {
                                 fold-ta := TipArea {
                                     tip: "Collapse controls rail to widen plots (Hotkey: [)";
                                     mouse-cursor: pointer;
-                                    clicked => { root.rail-open = false; }
+                                    clicked => { BassStudio.rail-open = false; }
                                 }
                             }
                         }
@@ -199,21 +255,41 @@ export component BassAnalysis inherits Rectangle {
                             }
                         }
 
-                        if BassStudio.source-mode == 1 && BassStudio.has-measured: HorizontalLayout {
-                            spacing: 8px;
+                        if BassStudio.source-mode == 1 && BassStudio.has-measured: VerticalLayout {
+                            spacing: 5px;
                             Text {
                                 text: "Position";
                                 font-size: 11.5px;
                                 color: Theme.muted;
-                                vertical-alignment: center;
                             }
-                            Rectangle { horizontal-stretch: 1; }
-                            ComboBox {
-                                height: 28px;
-                                width: root.compact ? 152px : 172px;
-                                model: BassStudio.measured-positions;
-                                current-index <=> BassStudio.measured-position-index;
-                                selected => { BassStudio.measured-position-changed(self.current-index); }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                if BassStudio.measured-positions.length > 1: PositionStepBtn {
+                                    icon: Icons.chevron-left;
+                                    enabled: BassStudio.measured-position-index > 0;
+                                    tip: "Previous measured position";
+                                    clicked => {
+                                        BassStudio.measured-position-index = Math.max(0, BassStudio.measured-position-index - 1);
+                                        BassStudio.measured-position-changed(BassStudio.measured-position-index);
+                                    }
+                                }
+                                ComboBox {
+                                    height: 28px;
+                                    horizontal-stretch: 1;
+                                    min-width: 96px;
+                                    model: BassStudio.measured-positions;
+                                    current-index <=> BassStudio.measured-position-index;
+                                    selected => { BassStudio.measured-position-changed(self.current-index); }
+                                }
+                                if BassStudio.measured-positions.length > 1: PositionStepBtn {
+                                    icon: Icons.chevron-right;
+                                    enabled: BassStudio.measured-position-index + 1 < BassStudio.measured-positions.length;
+                                    tip: "Next measured position";
+                                    clicked => {
+                                        BassStudio.measured-position-index = Math.min(BassStudio.measured-positions.length - 1, BassStudio.measured-position-index + 1);
+                                        BassStudio.measured-position-changed(BassStudio.measured-position-index);
+                                    }
+                                }
                             }
                         }
 
@@ -450,6 +526,7 @@ export component BassAnalysis inherits Rectangle {
                                 alignment: center;
                                 InfoTip {
                                     text: "Crosshairs, pinned frequencies, and drag-averaged bands stay synchronized across all plots.\n\n• Impact: Δ dB each speaker adds.\n• Interference: Coherent sum minus Power sum.\n• Phase: Relative angle vs the rest of the system.";
+                                    lab-id: Learning.lab-sub-timing-phase;
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }
@@ -562,20 +639,20 @@ export component BassAnalysis inherits Rectangle {
 
         // ---- Draggable vertical splitter ----
         Rectangle {
-            width: root.rail-open ? 5px : 1px;
+            width: BassStudio.rail-open ? 5px : 1px;
             background: transparent;
             horizontal-stretch: 0;
             Rectangle {
                 x: parent.width / 2 - 0.5px;
-                width: (split-ta.has-hover || split-ta.pressed) && root.rail-open ? 2px : 1px;
-                background: (split-ta.has-hover || split-ta.pressed) && root.rail-open ? Theme.accent : Theme.line;
+                width: (split-ta.has-hover || split-ta.pressed) && BassStudio.rail-open ? 2px : 1px;
+                background: (split-ta.has-hover || split-ta.pressed) && BassStudio.rail-open ? Theme.accent : Theme.line;
             }
             split-ta := TouchArea {
-                enabled: root.rail-open;
-                mouse-cursor: root.rail-open ? col-resize : default;
+                enabled: BassStudio.rail-open;
+                mouse-cursor: BassStudio.rail-open ? col-resize : default;
                 moved => {
                     if (self.pressed) {
-                        root.rail-width = Math.max(268px, Math.min(440px, root.rail-width + self.mouse-x - self.pressed-x));
+                        BassStudio.rail-width = Math.max(268px, Math.min(440px, BassStudio.rail-width + self.mouse-x - self.pressed-x));
                     }
                 }
             }

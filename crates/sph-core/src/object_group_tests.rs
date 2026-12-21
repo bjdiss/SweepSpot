@@ -462,3 +462,22 @@ fn a_layout_saved_before_groups_loads_and_saves_unchanged() {
     assert!(!loaded.set_group_panel_type(&[0, 1], None));
     assert_eq!(serde_json::to_string(&loaded).unwrap(), saved);
 }
+
+#[test]
+fn tv_allows_thin_depth_and_width_resize() {
+    let tv = RoomObject::new(ObjectKind::Tv, 1.5, 0.2);
+    assert!(near(tv.d, 0.08));
+    let (min, _, _) = size_limits(room(), &tv);
+    assert!(near(min, 0.02), "unexpected TV min dim: {min}");
+
+    let wider = resized(room(), &tv, Some(1.9), Some(tv.d));
+    assert!(near(wider.w, 1.9) && near(wider.d, 0.08), "{wider:?}");
+
+    let thinner = resized(room(), &tv, None, Some(0.03));
+    assert!(near(thinner.d, 0.03), "{thinner:?}");
+
+    // Rotated TV keeps its thin dimension on width.
+    let rot = RoomObject { w: tv.d, d: tv.w, facing: 1, ..tv };
+    let taller = resized(room(), &rot, Some(rot.w), Some(1.8));
+    assert!(near(taller.w, 0.08) && near(taller.d, 1.8), "{taller:?}");
+}

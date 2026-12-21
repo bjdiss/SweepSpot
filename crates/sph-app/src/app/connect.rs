@@ -74,38 +74,16 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             crate::eq_view::refresh_with_state(&ui, &st);
         }
         crate::planner_view::refresh_theme(&ui, dark);
+        crate::soundlab::refresh_theme(&ui, dark);
         view::maybe_compute_room(&ui, sh);
     });
 
     on_win_shared!(ui, shared, on_units_changed, |ui, sh, imperial: bool| {
-        let prev_ref_m = {
-            let st = sh.lock().unwrap();
-            parse_ref_distance(&st.settings.ref_distance)
-        };
-        sph_core::units::set_imperial(imperial);
-        {
-            let mut st = sh.lock().unwrap();
-            st.settings.imperial = imperial;
-            if let Some(m) = prev_ref_m {
-                let formatted = sph_core::units::field(m);
-                st.settings.ref_distance = formatted.clone();
-                ui.set_ref_distance(formatted.into());
-            }
-            st.settings.save();
-        }
-        ui.global::<crate::Planner>().set_imperial(imperial);
-        crate::planner_view::refresh_units(&ui);
-        let st = sh.lock().unwrap();
-        push_speakers(&ui, &st);
-        view::push_positions(&ui, &st);
-        view::push_results(&ui, &st);
-        view::push_room(&ui, &st);
-        crate::bass_view::refresh_with_state(&ui, &st);
-        crate::eq_view::refresh_with_state(&ui, &st);
+        ui_extras::handle_units_changed(&ui, sh, imperial);
     });
 
     on_win_shared!(ui, shared, on_app_mode_changed, |ui, shared, mode: i32| {
-        let mode = mode.clamp(0, 3);
+        let mode = mode.clamp(0, 4);
         let (prev_mode, synced) = {
             let mut st = shared.lock().unwrap();
             let prev = st.settings.app_mode;
@@ -122,6 +100,7 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             (prev, s)
         };
         crate::planner_view::on_app_mode_changed(&ui, mode == 0);
+        crate::soundlab::on_app_mode_changed(&ui, mode == 4);
         setup::sync_meter_timer(&ui, shared);
         if mode == 1 {
             ui.invoke_focus_measure_shortcuts();
@@ -610,21 +589,7 @@ fn connect_level_and_view(ui: &AppWindow, shared: &Shared) {
     });
 
     on_measure_shared!(ui, shared, on_temperature_accepted, |ui, shared, text: SharedString| {
-        let changed = {
-            let mut st = shared.lock().unwrap();
-            let before = st.settings.temperature_c();
-            if let Some(c) = crate::settings::parse_temperature_c(&text) {
-                let formatted =
-                    if (c - c.round()).abs() < 0.05 { format!("{:.0}", c.round()) } else { format!("{c:.1}") };
-                st.settings.temperature = formatted.clone();
-                ui.set_temperature(formatted.into());
-            } else if text.trim().is_empty() {
-                st.settings.temperature.clear();
-            }
-            st.settings.save();
-            before != st.settings.temperature_c()
-        };
-        if changed {
+        if ui_extras::handle_temperature_accepted(&ui, shared, text) {
             options_changed(&ui, shared);
         }
     });

@@ -349,11 +349,15 @@ pub(super) fn apply_item_move_with_locks(
         let (nx, ny) = clamp_xy(layout.room, x, y);
         layout.seat.x = nx;
         layout.seat.y = ny;
+        clamp_z_to_ceiling(layout.room, &mut layout.seat);
         let frame = layout.aim_frame();
         let room = layout.room;
         let seat = layout.seat;
         for sp in &mut layout.speakers {
-            sp.pos = clamp_speaker_pos(room, seat, frame, sp, 0.0);
+            let clamped = clamp_speaker_pos(room, seat, frame, sp, 0.0);
+            sp.pos.x = clamped.x;
+            sp.pos.y = clamped.y;
+            clamp_speaker_z_to_ceiling(room, sp);
         }
         return;
     }
@@ -392,6 +396,7 @@ pub(super) fn apply_item_move_with_locks(
     let mirrored = layout.mirror_point(clamped);
     layout.speakers[sp_idx].pos.x = clamped.x;
     layout.speakers[sp_idx].pos.y = clamped.y;
+    clamp_speaker_z_to_ceiling(layout.room, &mut layout.speakers[sp_idx]);
     if let Some(partner) = partner {
         let mut partner_probe = layout.speakers[partner];
         partner_probe.pos.x = mirrored.x;
@@ -399,5 +404,6 @@ pub(super) fn apply_item_move_with_locks(
         let mc = clamp_speaker_pos(layout.room, layout.seat, frame, &partner_probe, 0.0);
         layout.speakers[partner].pos.x = mc.x;
         layout.speakers[partner].pos.y = mc.y;
+        clamp_speaker_z_to_ceiling(layout.room, &mut layout.speakers[partner]);
     }
 }

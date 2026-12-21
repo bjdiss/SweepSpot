@@ -28,7 +28,7 @@ export component PlannerCanvasRulers inherits Rectangle {
         y: root.floor-y - root.wall-t - 34px;
         width: root.floor-w;
         text: "FRONT WALL";
-        font-size: 9.5px;
+        font-size: Theme.fs-xs;
         font-weight: 800;
         letter-spacing: 1.5px;
         color: Theme.faint;
@@ -53,7 +53,7 @@ export component PlannerCanvasRulers inherits Rectangle {
             y: 0;
             width: parent.width;
             text: parent.i == 0 ? "0" : (Planner.imperial ? parent.i + root.unit-suffix : (parent.i * 100) + root.unit-suffix);
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 500;
             color: Theme.faint;
             horizontal-alignment: center;
@@ -74,7 +74,7 @@ export component PlannerCanvasRulers inherits Rectangle {
         y: root.floor-y - root.wall-t - 18px;
         width: 56px;
         text: Planner.imperial ? Planner.room-w-text : Planner.room-w-text + " cm";
-        font-size: 9.5px;
+        font-size: Theme.fs-xs;
         font-weight: 600;
         color: Theme.muted;
         horizontal-alignment: center;
@@ -99,7 +99,7 @@ export component PlannerCanvasRulers inherits Rectangle {
             width: 40px;
             height: parent.height;
             text: parent.i == 0 ? "0" : (Planner.imperial ? parent.i + root.unit-suffix : (parent.i * 100) + root.unit-suffix);
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 500;
             color: Theme.faint;
             horizontal-alignment: right;
@@ -120,7 +120,7 @@ export component PlannerCanvasRulers inherits Rectangle {
         y: root.floor-y + Planner.main-y1 * root.ppm - 7px;
         width: 48px;
         text: Planner.imperial ? Planner.room-l-text : Planner.room-l-text + " cm";
-        font-size: 9.5px;
+        font-size: Theme.fs-xs;
         font-weight: 600;
         color: Theme.muted;
         horizontal-alignment: right;
@@ -208,12 +208,14 @@ export component PlannerCanvasCutoutsAndBays inherits Rectangle {
             }
 
             // Subtle dimension label inside the cutout void.
-            if parent.width > 56px && parent.height > 30px: Text {
-                text: Planner.shape-kind == 1 ? "Cutout" : "Notch";
-                font-size: 9.5px;
+            if parent.width > 56px && parent.height > 24px: Text {
+                text: cut.label != "" && parent.width > 96px
+                    ? cut.label
+                    : (Planner.shape-kind == 1 ? "Cutout" : "Notch");
+                font-size: Theme.fs-xs;
                 font-weight: 700;
-                letter-spacing: 0.6px;
-                color: Theme.faint.with-alpha(0.75);
+                letter-spacing: 0.4px;
+                color: Theme.faint.with-alpha(0.85);
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -382,19 +384,20 @@ export component PlannerCanvasScaleAndHud inherits Rectangle {
             ? (root.ppm > 200px ? 0.3048 : 0.9144)
             : (root.ppm > 200px ? 0.5 : 1.0);
         property <length> bar-w: self.meters * root.ppm;
+        property <length> bar-x: (self.width - self.bar-w) / 2;
         x: root.width - self.width - 16px;
         y: 20px;
         width: Math.max(40px, self.bar-w);
         height: 20px;
 
         Text {
-            x: 0;
+            x: parent.bar-x;
             y: 0;
             width: parent.bar-w;
             text: Planner.imperial
                 ? (parent.meters < 0.5 ? "1 ft" : "3 ft")
                 : (parent.meters == 0.5 ? "50 cm" : "100 cm");
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 650;
             color: Theme.faint;
             horizontal-alignment: center;
@@ -402,21 +405,21 @@ export component PlannerCanvasScaleAndHud inherits Rectangle {
 
         // Bracket bar: left tick, bottom bar, right tick.
         Rectangle {
-            x: 0px;
+            x: parent.bar-x;
             y: 13px;
             width: 1.5px;
             height: 6px;
             background: Theme.muted;
         }
         Rectangle {
-            x: 0px;
+            x: parent.bar-x;
             y: 17.5px;
             width: parent.bar-w;
             height: 1.5px;
             background: Theme.muted;
         }
         Rectangle {
-            x: parent.bar-w - 1.5px;
+            x: parent.bar-x + parent.bar-w - 1.5px;
             y: 13px;
             width: 1.5px;
             height: 6px;

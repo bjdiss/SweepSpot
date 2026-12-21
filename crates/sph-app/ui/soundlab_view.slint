@@ -1,0 +1,687 @@
+// Sound lab workspace: interactive acoustic labs sharing SweepSpot's clean blueprint visual style.
+// - Left rail: grouped vertical picker listing all labs with icons & 1-line "aha" subtitles.
+// - Right stage: header + interactive blueprint (field image + crisp SVG layers + draggable handles
+//   + floating pills) + reusable `Real + Other = Sum` ribbon & live chart + contextual controls bar.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, GhostButton, ProSlider, Tip, TipArea } from "widgets.slint";
+import { Learning } from "soundlab_api.slint";
+import { BlueprintNode, StagePillChip, DragHandle, LabRow } from "soundlab_widgets.slint";
+import { LearningGuidePanel } from "soundlab_guide.slint";
+
+export component LearningView inherits Rectangle {
+    background: Theme.window;
+    // 0 = auto (show side guide on wide windows >= 1200px), 1 = force open, 2 = force hidden
+    property <int> guide-pref: 0;
+    property <bool> guide-wide: root.width >= 1200px;
+    property <bool> guide-open: root.guide-pref == 1 || (root.guide-pref == 0 && root.guide-wide);
+    property <int> last-scroll-req: 0;
+
+    // Scrolls the left picker rail to bring a deep-linked lab into view after layout.
+    scroll-timer := Timer {
+        interval: 16ms;
+        running: root.last-scroll-req != Learning.scroll-request;
+        triggered => {
+            root.last-scroll-req = Learning.scroll-request;
+            let idx = Learning.selected-lab;
+            let groups-before = (idx >= 8 ? 28px : 0px)
+                + (idx >= 13 ? 28px : 0px)
+                + (idx >= 17 ? 28px : 0px)
+                + (idx >= 22 ? 28px : 0px)
+                + (idx >= 26 ? 28px : 0px)
+                + (idx >= 30 ? 28px : 0px)
+                + (idx >= 34 ? 28px : 0px);
+            let row-y = 20px + idx * 53px + groups-before;
+            let max-scroll = Math.max(0px, picker-list.preferred-height - picker-sv.visible-height);
+            let target = row-y - picker-sv.visible-height / 2 + 25px;
+            picker-sv.content-y = -Math.max(0px, Math.min(max-scroll, target));
+        }
+    }
+
+    init => {
+        focus-scope.focus();
+    }
+
+    focus-scope := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape && Learning.return-label != "") {
+                Tip.dismiss();
+                Learning.go-back();
+                return accept;
+            }
+            if (ev.text == " ") {
+                Learning.toggle-play();
+                return accept;
+            }
+            if (ev.text == Key.UpArrow && Learning.selected-lab > 0) {
+                Learning.select-lab(Learning.selected-lab - 1);
+                return accept;
+            }
+            if (ev.text == Key.DownArrow && Learning.selected-lab + 1 < Learning.labs.length) {
+                Learning.select-lab(Learning.selected-lab + 1);
+                return accept;
+            }
+            return reject;
+        }
+
+        HorizontalLayout {
+            // ---- Left visualization picker rail ----
+            Rectangle {
+                width: 280px;
+                background: Theme.panel;
+
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    height: parent.height;
+                    background: Theme.line-strong;
+                }
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+
+                    // Rail header
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            spacing: 1px;
+                            horizontal-stretch: 1;
+                            Overline { text: "SOUND LAB"; }
+                            Text {
+                                text: "Acoustic intuition";
+                                font-size: 15px;
+                                font-weight: 750;
+                                color: Theme.text;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Badge {
+                                text: Learning.labs.length + " LABS";
+                                tint: Theme.accent;
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.line; }
+
+                    // Scrollable lab picker list
+                    picker-sv := ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+                        content-height: picker-list.preferred-height;
+
+                        picker-list := VerticalLayout {
+                            width: picker-sv.visible-width;
+                            spacing: 3px;
+                            padding-right: 4px;
+
+                            for lab in Learning.labs: VerticalLayout {
+                                spacing: 3px;
+                                if lab.group != "": HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-top: lab.id == 0 ? 2px : 10px;
+                                    padding-bottom: 2px;
+                                    Overline {
+                                        text: lab.group;
+                                        color: Theme.faint;
+                                    }
+                                }
+                                LabRow {
+                                    item: lab;
+                                    selected: lab.id == Learning.selected-lab;
+                                    clicked => { Learning.select-lab(lab.id); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Compact footer tip
+                    Rectangle {
+                        border-radius: 7px;
+                        background: Theme.sunken;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+                            Text {
+                                text: "Drag directly inside each blueprint. Space pauses, ↑/↓ switches labs.";
+                                font-size: 11px;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Right main interactive lab workspace ----
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 16px;
+                spacing: 12px;
+
+                // Header bar: Title + takeaway + live verdict pill + Play/Pause & Reset
+                HorizontalLayout {
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text {
+                                text: Learning.lab-title;
+                                font-size: 18px;
+                                font-weight: 750;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            if Learning.verdict-text != "": VerticalLayout {
+                                alignment: center;
+                                Badge {
+                                    text: Learning.verdict-text;
+                                    tint: Learning.verdict-color;
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Text {
+                            text: Learning.lab-subtitle;
+                            font-size: 12px;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            if Learning.return-label != "": GhostButton {
+                                text: Learning.return-label;
+                                leading-icon: Icons.chevron-left;
+                                tint: Theme.accent;
+                                tip: "Return to where you opened this lab (Esc)";
+                                clicked => {
+                                    Tip.dismiss();
+                                    Learning.go-back();
+                                }
+                            }
+                            GhostButton {
+                                text: root.guide-open ? "Hide guide" : "Explain";
+                                tint: root.guide-open ? Theme.accent : Theme.muted;
+                                tip: "Show or hide the visual guide";
+                                clicked => { root.guide-pref = root.guide-open ? 2 : 1; }
+                            }
+                            GhostButton {
+                                text: Learning.playing ? "Pause" : "Play";
+                                tint: Theme.text;
+                                tip: "Pause or resume the wave animation (Space)";
+                                clicked => { Learning.toggle-play(); }
+                            }
+                            GhostButton {
+                                text: "Reset";
+                                tint: Theme.muted;
+                                tip: "Reset this lab to its starting scenario";
+                                clicked => { Learning.reset-lab(); }
+                            }
+                        }
+                    }
+                }
+
+                // Stage row: interactive blueprint + visual guide card
+                stage-row := HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 12px;
+
+                    // Main Blueprint Stage Card (keeps crisp 760:440 aspect ratio at any window size)
+                    stage-card := Card {
+                        horizontal-stretch: 1;
+                        min-height: 220px;
+                        background: Theme.dark ? #11161f : #f6f8fc;
+                        clip: true;
+
+                    property <float> asp: 760.0 / 440.0;
+                    property <length> sw: Math.max(120px, Math.min(self.width - 16px, (self.height - 16px) * self.asp));
+                    property <length> sh: self.sw / self.asp;
+
+                    stage := Rectangle {
+                        x: (parent.width - stage-card.sw) / 2;
+                        y: (parent.height - stage-card.sh) / 2;
+                        width: stage-card.sw;
+                        height: stage-card.sh;
+                        border-radius: 6px;
+                        clip: true;
+
+                        // Smooth continuous 2D physics field underneath (optional per lab)
+                        if Learning.show-stage-field: Image {
+                            width: 100%;
+                            height: 100%;
+                            source: Learning.stage-field;
+                            image-fit: fill;
+                            image-rendering: smooth;
+                        }
+
+                        // Layered crisp SVG paths (grid, walls, hatches, wave rings, rays, ribbons)
+                        for layer in Learning.stage-layers: Path {
+                            width: 100%;
+                            height: 100%;
+                            viewbox-x: 0;
+                            viewbox-y: 0;
+                            viewbox-width: 760;
+                            viewbox-height: 440;
+                            commands: layer.commands;
+                            stroke: layer.stroke;
+                            stroke-width: layer.stroke-width * 1px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            fill: layer.fill;
+                            opacity: layer.opacity;
+                        }
+
+                        // Reusable semantic nodes (Real speaker, Ghost twin, Seat, Beacon, Obstacle, Sub)
+                        for node in Learning.stage-nodes: BlueprintNode {
+                            node: node;
+                            stage-w: stage.width;
+                            stage-h: stage.height;
+                        }
+
+                        // Crisp architectural edge labels
+                        if Learning.stage-top-label != "": Text {
+                            x: stage.width - 180px;
+                            y: 8px;
+                            width: 168px;
+                            text: Learning.stage-top-label;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            letter-spacing: 0.6px;
+                            color: Theme.faint;
+                            horizontal-alignment: right;
+                        }
+                        if Learning.stage-corner-note != "": Text {
+                            x: 10px;
+                            y: 8px;
+                            text: Learning.stage-corner-note;
+                            font-size: 10.5px;
+                            font-weight: 600;
+                            color: Theme.faint;
+                        }
+                        if Learning.stage-left-label != "": Text {
+                            x: 10px;
+                            y: stage.height - 20px;
+                            text: Learning.stage-left-label;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            letter-spacing: 0.6px;
+                            color: Theme.faint;
+                        }
+
+                        // Floating crisp pills (distances, Δ ms, λ, frequencies)
+                        for pill in Learning.stage-pills: StagePillChip {
+                            pill: pill;
+                            stage-w: stage.width;
+                            stage-h: stage.height;
+                        }
+
+                        // Draggable interaction targets (always on top for instant mouse response)
+                        for h in Learning.stage-handles: DragHandle {
+                            handle: h;
+                            stage-w: stage.width;
+                            stage-h: stage.height;
+                            dragged(id, nx, ny) => { Learning.handle-dragged(id, nx, ny); }
+                            released(id) => { Learning.handle-released(id); }
+                        }
+                    }
+
+                    // Tiny top-right badge & bottom-right drag hint pill
+                    if Learning.stage-badge != "": Rectangle {
+                        x: parent.width - self.width - 12px;
+                        y: 10px;
+                        height: 22px;
+                        width: sb-txt.preferred-width + 16px;
+                        border-radius: 11px;
+                        background: Theme.card.with-alpha(0.90);
+                        border-width: 1px;
+                        border-color: Theme.line-strong;
+                        sb-txt := Text {
+                            text: Learning.stage-badge;
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if Learning.drag-hint != "": Rectangle {
+                        x: parent.width - self.width - 12px;
+                        y: parent.height - self.height - 10px;
+                        height: 22px;
+                        width: dh-txt.preferred-width + 16px;
+                        border-radius: 11px;
+                        background: Theme.card.with-alpha(0.90);
+                        border-width: 1px;
+                        border-color: Theme.line;
+                            dh-txt := Text {
+                                text: Learning.drag-hint;
+                                font-size: 11px;
+                                color: Theme.muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        // Narrow-window overlay drawer when user taps "Explain"
+                        if root.guide-open && !root.guide-wide: LearningGuidePanel {
+                            x: Math.max(8px, parent.width - 304px);
+                            y: 8px;
+                            width: Math.min(296px, parent.width - 16px);
+                            height: Math.max(120px, parent.height - 16px);
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: #00000044;
+                            show-close: true;
+                            close-clicked => { root.guide-pref = 2; }
+                        }
+                    }
+
+                    // Wide-window docked side-by-side visual guide card
+                    if root.guide-open && root.guide-wide: LearningGuidePanel {
+                        width: 300px;
+                        show-close: false;
+                    }
+                }
+
+                // Bottom Analytics Strip: Reusable `Real + Other = Sum` ribbon + Live Chart
+                HorizontalLayout {
+                    height: 158px;
+                    spacing: 12px;
+
+                    // Left: Reusable `Real + Other = Sum` wave ribbon
+                    Card {
+                        horizontal-stretch: 1;
+                        background: Theme.dark ? #11161f : #f6f8fc;
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 4px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                for lg in Learning.sum-legend: HorizontalLayout {
+                                    spacing: 5px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 7px;
+                                            height: 7px;
+                                            border-radius: 3.5px;
+                                            background: lg.tint;
+                                        }
+                                    }
+                                    Text {
+                                        text: lg.label;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                if Learning.sum-badge != "": Badge {
+                                    text: Learning.sum-badge;
+                                    tint: Learning.sum-badge-color;
+                                }
+                                if Learning.sum-readout != "": Text {
+                                    text: Learning.sum-readout;
+                                    font-size: 11.5px;
+                                    font-weight: 750;
+                                    color: Learning.sum-readout-color;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                vertical-stretch: 1;
+                                clip: true;
+                                for layer in Learning.sum-layers: Path {
+                                    width: 100%;
+                                    height: 100%;
+                                    viewbox-x: 0;
+                                    viewbox-y: 0;
+                                    viewbox-width: 440;
+                                    viewbox-height: 120;
+                                    commands: layer.commands;
+                                    stroke: layer.stroke;
+                                    stroke-width: layer.stroke-width * 1px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    fill: layer.fill;
+                                    opacity: layer.opacity;
+                                }
+                            }
+                        }
+                    }
+
+                    // Right: Lab-specific response / decay chart
+                    Card {
+                        horizontal-stretch: 1;
+                        background: Theme.dark ? #11161f : #f6f8fc;
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            padding-bottom: 6px;
+                            spacing: 4px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: Learning.chart-title;
+                                    font-size: 11.5px;
+                                    font-weight: 700;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                if Learning.chart-track-shown: GhostButton {
+                                    text: "Track dip";
+                                    tint: Theme.accent;
+                                    clicked => { Learning.chart-track-clicked(); }
+                                }
+                                if Learning.chart-badge != "": Badge {
+                                    text: Learning.chart-badge;
+                                    tint: Learning.chart-badge-color;
+                                }
+                            }
+
+                            chart-area := Rectangle {
+                                vertical-stretch: 1;
+                                clip: true;
+
+                                for layer in Learning.chart-layers: Path {
+                                    width: 100%;
+                                    height: 100%;
+                                    viewbox-x: 0;
+                                    viewbox-y: 0;
+                                    viewbox-width: 440;
+                                    viewbox-height: 120;
+                                    commands: layer.commands;
+                                    stroke: layer.stroke;
+                                    stroke-width: layer.stroke-width * 1px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    fill: layer.fill;
+                                    opacity: layer.opacity;
+                                }
+
+                                for yt in Learning.chart-y-ticks: Text {
+                                    x: 0px;
+                                    y: yt.pos * parent.height - 7px;
+                                    width: 28px;
+                                    text: yt.label;
+                                    font-size: Theme.fs-xs;
+                                    color: Theme.faint;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+
+                                for xt in Learning.chart-x-ticks: Text {
+                                    x: xt.pos * parent.width - 24px;
+                                    y: parent.height - 14px;
+                                    width: 48px;
+                                    text: xt.label;
+                                    font-size: Theme.fs-xs;
+                                    color: Theme.faint;
+                                    horizontal-alignment: center;
+                                }
+
+                                if Learning.chart-scrubbable: TouchArea {
+                                    mouse-cursor: crosshair;
+                                    property <bool> scrubbing: false;
+                                    pointer-event(ev) => {
+                                        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                                            self.scrubbing = true;
+                                            let u = Math.max(0.0, Math.min(1.0, (self.mouse-x - 32px) / Math.max(1px, parent.width - 42px)));
+                                            Learning.chart-scrubbed(u);
+                                        } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                                            self.scrubbing = false;
+                                        }
+                                    }
+                                    moved => {
+                                        if (self.scrubbing) {
+                                            let u = Math.max(0.0, Math.min(1.0, (self.mouse-x - 32px) / Math.max(1px, parent.width - 42px)));
+                                            Learning.chart-scrubbed(u);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Contextual Controls Bar
+                Card {
+                    background: Theme.card;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 12px;
+                        alignment: start;
+
+                        // Presets pill group
+                        if Learning.presets.length > 0: Rectangle {
+                            height: 30px;
+                            border-radius: 7px;
+                            background: Theme.sunken;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            HorizontalLayout {
+                                padding: 2px;
+                                spacing: 2px;
+                                for pr[idx] in Learning.presets: Rectangle {
+                                    border-radius: 5px;
+                                    background: pr.active ? Theme.card : (pt.has-hover ? Theme.line : transparent);
+                                    drop-shadow-blur: pr.active ? 3px : 0px;
+                                    drop-shadow-color: #0000001f;
+                                    width: pl.preferred-width + 18px;
+                                    pl := Text {
+                                        text: pr.label;
+                                        font-size: 11.5px;
+                                        font-weight: pr.active ? 700 : 500;
+                                        color: pr.active ? Theme.text : Theme.muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    pt := TipArea {
+                                        tip: pr.tip;
+                                        mouse-cursor: pointer;
+                                        clicked => { Learning.preset-clicked(idx); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Contextual sliders
+                        for sl in Learning.sliders: HorizontalLayout {
+                            spacing: 6px;
+                            width: 162px;
+                            Text {
+                                text: sl.label;
+                                font-size: 11.5px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                ProSlider {
+                                    minimum: sl.min-val;
+                                    maximum: sl.max-val;
+                                    step: sl.step;
+                                    value: sl.value;
+                                    bipolar: sl.bipolar;
+                                    has-reset: true;
+                                    reset-value: sl.reset-val;
+                                    changed(v) => { Learning.slider-changed(sl.id, v); }
+                                }
+                            }
+                            Text {
+                                text: sl.value-text;
+                                font-size: 11.5px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                min-width: 48px;
+                                horizontal-alignment: right;
+                            }
+                        }
+
+                        // Contextual toggle buttons
+                        for tg in Learning.toggles: Rectangle {
+                            height: 30px;
+                            width: tgl.preferred-width + 20px;
+                            border-radius: 7px;
+                            background: tg.active ? tg.tint.with-alpha(Theme.dark ? 0.22 : 0.12) : Theme.sunken;
+                            border-width: 1px;
+                            border-color: tg.active ? tg.tint.with-alpha(0.65) : Theme.line-strong;
+                            tgl := Text {
+                                text: tg.label;
+                                font-size: 11.5px;
+                                font-weight: tg.active ? 700 : 500;
+                                color: tg.active ? tg.tint : Theme.text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TipArea {
+                                tip: tg.tip;
+                                mouse-cursor: pointer;
+                                clicked => { Learning.toggle-clicked(tg.id); }
+                            }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        if Learning.footer-readout != "": Text {
+                            text: Learning.footer-readout;
+                            font-size: 11.5px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -6,6 +6,7 @@ import { Theme, Icons, Card, Overline, Segmented, GhostButton, InfoTip, TipArea,
 import { CompareDeltaChip, RoomPlaceChip, PartItem } from "app_types.slint";
 import { CheckToggle } from "measure_widgets.slint";
 import { MeasurementRoomView } from "measure_room_view.slint";
+import { Learning } from "soundlab_api.slint";
 
 export component WhyScore inherits VerticalLayout {
     in property <[PartItem]> parts;
@@ -59,6 +60,7 @@ export component GraphViewControls inherits HorizontalLayout {
         alignment: center;
         InfoTip {
             text: "Fractional-octave smoothing: each point is averaged over a band this wide around its frequency. 1/3 octave shows the tonal balance; 1/12–1/24 octave shows narrow peaks and dips. Scores use their own fixed smoothing.";
+            lab-id: Learning.lab-smoothing-raw-sweeps;
         }
     }
 }

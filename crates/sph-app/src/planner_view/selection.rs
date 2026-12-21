@@ -1,6 +1,7 @@
 //! Multi-selection state and docked Properties-panel card projection for the Room planner.
 
 use super::ceiling_tools::has_ceiling_panels;
+use super::group_actions::{selection_flags, SelectionFlags};
 use super::group_tools::{apply_group_card, build_group_card, GroupCard};
 use super::{
     build_selection_card_with_locks, item_count, object_index, seat_color, speaker_color, sub_controls, Controller,
@@ -23,13 +24,19 @@ pub(super) struct CardsHead {
     sel_count: i32,
     has_ceiling_panels: bool,
     group: GroupCard,
+    flags: SelectionFlags,
 }
 
 pub(super) fn prepare_cards_update(c: &mut Controller) -> (CardsHead, CardsUpdate) {
     let mut group = build_group_card(&c.layout, &c.selection);
     let rows = visible_cards(c, &mut group.group);
-    let sel_count =
-        CardsHead { sel_count: c.selection.len() as i32, has_ceiling_panels: has_ceiling_panels(&c.layout), group };
+    let flags = selection_flags(&c.layout, &c.selection, &c.axis_locks);
+    let sel_count = CardsHead {
+        sel_count: c.selection.len() as i32,
+        has_ceiling_panels: has_ceiling_panels(&c.layout),
+        group,
+        flags,
+    };
     let same_keys = rows.len() == c.cards_model.row_count()
         && rows.iter().enumerate().all(|(i, r)| {
             c.cards_model.row_data(i).is_some_and(|old| old.item_index == r.item_index && old.kind == r.kind)
@@ -59,6 +66,14 @@ pub(super) fn visible_cards(c: &mut Controller, group: &mut PlannerGroup) -> Vec
 
 pub(super) fn apply_cards_update(p: &Planner, head: CardsHead, upd: CardsUpdate) {
     p.set_selected_count(head.sel_count);
+    p.set_selected_rotatable(head.flags.can_rotate);
+    p.set_selected_all_locked_x(head.flags.all_locked_x);
+    p.set_selected_all_locked_y(head.flags.all_locked_y);
+    p.set_selected_any_pinnable(head.flags.any_pinnable);
+    p.set_selected_all_pinned(head.flags.all_pinned);
+    p.set_selected_any_disableable(head.flags.any_disableable);
+    p.set_selected_all_disabled(head.flags.all_disabled);
+    p.set_selected_any_removable(head.flags.any_removable);
     p.set_has_ceiling_panels(head.has_ceiling_panels);
     apply_group_card(p, head.group);
     match upd {
@@ -442,6 +457,7 @@ pub(super) fn build_selected_cards(
             subtitle: item_subtitle(layout, idx).into(),
             detail: full_detail.into(),
             reference: card.reference.into(),
+            lab_id: super::bass_panel::item_lab_id(layout, idx),
             color,
             collapsed: selection.is_collapsed(idx),
             selected: selection.contains(idx),

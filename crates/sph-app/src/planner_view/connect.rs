@@ -426,7 +426,7 @@ fn connect_room_resize_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                     None => {
                         // Restore valid room dims to the UI if input was invalid.
                         let mut patch = UiPatch::empty();
-                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                         (c.ui.upgrade(), patch, false)
                     }
                     Some(dims)
@@ -437,7 +437,7 @@ fn connect_room_resize_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                             && dims.footprint == c.layout.room.footprint =>
                     {
                         let mut patch = UiPatch::empty();
-                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                         (c.ui.upgrade(), patch, false)
                     }
                     Some(dims) => {
@@ -491,12 +491,12 @@ fn connect_ceiling_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
                 match parsed {
                     None => {
                         let mut patch = UiPatch::empty();
-                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                         (c.ui.upgrade(), patch, false)
                     }
                     Some(dims) if dims == c.layout.room => {
                         let mut patch = UiPatch::empty();
-                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                         (c.ui.upgrade(), patch, false)
                     }
                     Some(dims) => {
@@ -539,12 +539,12 @@ fn connect_ceiling_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
                 match parsed {
                     None => {
                         let mut patch = UiPatch::empty();
-                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                         (c.ui.upgrade(), patch, false)
                     }
                     Some(dims) if dims == c.layout.room => {
                         let mut patch = UiPatch::empty();
-                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                         (c.ui.upgrade(), patch, false)
                     }
                     Some(dims) => {
@@ -591,12 +591,12 @@ fn connect_ceiling_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
                 match parsed {
                     None => {
                         let mut patch = UiPatch::empty();
-                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                         (c.ui.upgrade(), patch, false)
                     }
                     Some(dims) if dims == c.layout.room => {
                         let mut patch = UiPatch::empty();
-                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                         (c.ui.upgrade(), patch, false)
                     }
                     Some(dims) => {

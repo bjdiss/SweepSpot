@@ -36,7 +36,7 @@ pub(super) fn sync_model<T: Clone + PartialEq + 'static>(
 }
 
 pub(super) struct UiPatch {
-    pub(super) room: Option<(RoomDims, SlopeWall, SlopeWall)>,
+    pub(super) room: Option<(RoomDims, SlopeWall, SlopeWall, bool)>,
     pub(super) items_update: Option<ItemsUpdate>,
     pub(super) orientation: Option<Orientation>,
     pub(super) selected: Option<i32>,
@@ -133,8 +133,8 @@ impl UiPatch {
 
     pub(super) fn apply(self, ui: &AppWindow) {
         let p = ui.global::<Planner>();
-        if let Some((r, active_notch_wall, active_bay_wall)) = self.room {
-            apply_room_patch(&p, r, active_notch_wall, active_bay_wall, self.bay_add_tip);
+        if let Some((r, active_notch_wall, active_bay_wall, l_ext_mode)) = self.room {
+            apply_room_patch(&p, r, active_notch_wall, active_bay_wall, l_ext_mode, self.bay_add_tip);
         }
         if let Some(upd) = self.items_update {
             match upd {
@@ -163,36 +163,6 @@ impl UiPatch {
         }
         if let Some(card) = self.selection_card {
             p.set_selected_title(card.title.into());
-            p.set_selected_detail(card.detail.into());
-            p.set_selected_removable(card.removable);
-            p.set_selected_reference(card.reference.into());
-            p.set_selected_pinned(card.pinned);
-            p.set_selected_x(card.x.into());
-            p.set_selected_y(card.y.into());
-            p.set_selected_z(card.z.into());
-            p.set_selected_depth(card.depth.into());
-            p.set_selected_kind_editable(card.kind_editable);
-            p.set_selected_kind_index(i32::from(card.tower));
-            p.set_selected_woofer(card.woofer.into());
-            p.set_selected_height(card.height.into());
-            p.set_selected_disableable(card.disableable);
-            p.set_selected_disabled(card.disabled);
-            p.set_selected_rotatable(card.rotatable);
-            p.set_selected_lock_x(card.lock_x);
-            p.set_selected_lock_y(card.lock_y);
-            p.set_selected_can_center_x(card.can_center_x);
-            p.set_selected_can_center_y(card.can_center_y);
-            sync_model(
-                p.get_selected_field_labels(),
-                |m| p.set_selected_field_labels(m),
-                card.labels.map(SharedString::from).to_vec(),
-            );
-            sync_model(
-                p.get_selected_field_tips(),
-                |m| p.set_selected_field_tips(m),
-                card.tips.map(SharedString::from).to_vec(),
-            );
-            p.set_selected_pinnable(card.pinnable);
         }
         if let Some((head, upd)) = self.cards_update {
             selection::apply_cards_update(&p, head, upd);
@@ -309,12 +279,13 @@ fn apply_room_patch(
     r: RoomDims,
     active_notch_wall: SlopeWall,
     active_bay_wall: SlopeWall,
+    l_ext_mode: bool,
     bay_add_tip: Option<String>,
 ) {
     let (ckind, cdir, chigh) = ceiling_ui_state(r);
     let (crun, cflat_frac, cflat_label) = ceiling_run_state(r);
     let (skind, sorient, cw, cl, coff) = shape_ui_state_for(r, active_notch_wall);
-    let (area_label, shape_hint) = shape_area_and_hint(r);
+    let (area_label, shape_hint) = shape_area_and_hint(r, l_ext_mode);
     let all_notches = r.all_notches();
     let notch_count = all_notches.iter().filter(|n| n.is_some()).count();
     let notch_walls: Vec<bool> = all_notches.iter().map(Option::is_some).collect();
@@ -350,6 +321,7 @@ fn apply_room_patch(
     p.set_cut_offset_text(if active_notch_enabled { units::field(coff).into() } else { SharedString::default() });
     p.set_shape_area_label(area_label.into());
     p.set_shape_hint(shape_hint.into());
+    push_l_shape_props(p, r, l_ext_mode);
     bay::push_bay(p, r, active_bay_wall);
     if let Some(tip) = bay_add_tip {
         p.set_bay_add_tip(tip.into());
@@ -369,6 +341,7 @@ fn apply_room_patch(
             pad_r: x1 >= mx1 - 0.001,
             pad_t: y0 <= my0 + 0.001,
             pad_b: y1 >= my1 - 0.001,
+            label: cutout_rect_label(r, [x0, y0, x1, y1]).into(),
         })
         .collect();
     let diagram_cutouts: Vec<BayRect> = raw_cuts
@@ -382,6 +355,7 @@ fn apply_room_patch(
             pad_r: false,
             pad_t: false,
             pad_b: false,
+            label: SharedString::default(),
         })
         .collect();
     p.set_has_cutout(!cutout_rects.is_empty());

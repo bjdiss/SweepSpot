@@ -4,15 +4,44 @@ mod speaker;
 use super::*;
 use speaker::side_heatmap_speaker;
 
+/// Which world axis is held fixed for a vertical cross-section heatmap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum SideAxis {
+    /// Fixed `x`, plotting `(Y, Z)` — Left / Right wall views and 3D X cutting plane.
+    #[default]
+    X,
+    /// Fixed `y`, plotting `(X, Z)` — Front / Back wall views.
+    Y,
+}
+
+impl SideAxis {
+    #[inline]
+    pub(crate) fn xy(self, slice: f64, u: f64) -> (f64, f64) {
+        match self {
+            SideAxis::X => (slice, u),
+            SideAxis::Y => (u, slice),
+        }
+    }
+}
+
+/// Fixed coordinate (m) along `axis` of the vertical cross-section shown for `kind` in Side view.
+pub fn side_slice_pos(layout: &Layout, kind: MapKind, axis: SideAxis) -> f64 {
+    let room = safe_room(layout.room);
+    let p = match kind {
+        MapKind::Speaker { index, .. } => {
+            layout.speakers.get(index).map_or_else(|| room.clamp(layout.seat, 0.05), |sp| room.clamp(sp.pos, 0.05))
+        }
+        MapKind::Seat | MapKind::Frequency { .. } | MapKind::Clarity => room.clamp(layout.seat, 0.05),
+    };
+    match axis {
+        SideAxis::X => p.x,
+        SideAxis::Y => p.y,
+    }
+}
+
 /// X coordinate (m) of the vertical `(Y, Z)` slice shown for `kind` in Side view.
 pub fn side_slice_x(layout: &Layout, kind: MapKind) -> f64 {
-    let room = safe_room(layout.room);
-    match kind {
-        MapKind::Speaker { index, .. } => {
-            layout.speakers.get(index).map_or_else(|| room.clamp(layout.seat, 0.05).x, |sp| room.clamp(sp.pos, 0.05).x)
-        }
-        MapKind::Seat | MapKind::Frequency { .. } | MapKind::Clarity => room.clamp(layout.seat, 0.05).x,
-    }
+    side_slice_pos(layout, kind, SideAxis::X)
 }
 
 /// Compute a vertical `(Y, Z)` cross-section heatmap at [`side_slice_x`].
@@ -33,30 +62,53 @@ pub fn side_heatmap_at(
     cells_per_m: f64,
     cancel: &AtomicBool,
 ) -> Option<Heatmap> {
+    side_heatmap_on_axis(layout, kind, SideAxis::X, x_slice, cells_per_m, cancel)
+}
+
+/// Compute a vertical cross-section heatmap holding `axis` fixed at `slice_pos` (m):
+/// - [`SideAxis::X`]: columns run along `Y` (`0..room.length`), rows top-to-bottom along `Z`.
+/// - [`SideAxis::Y`]: columns run along `X` (`0..room.width`), rows top-to-bottom along `Z`.
+///
+/// Cells outside the room cross-section (cutouts or above a sloped ceiling) are `NaN`.
+pub fn side_heatmap_on_axis(
+    layout: &Layout,
+    kind: MapKind,
+    axis: SideAxis,
+    slice_pos: f64,
+    cells_per_m: f64,
+    cancel: &AtomicBool,
+) -> Option<Heatmap> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
     let room = safe_room(layout.room);
     let res = if cells_per_m.is_finite() && cells_per_m > 0.0 { cells_per_m } else { 4.0 };
+    let (span, fixed_max) = match axis {
+        SideAxis::X => (room.length, room.width),
+        SideAxis::Y => (room.width, room.length),
+    };
     let max_h = room.max_height();
-    let nx = ((room.length * res).round() as usize).clamp(4, 96);
+    let nx = ((span * res).round() as usize).clamp(4, 96);
     let ny = ((max_h * res).round() as usize).clamp(4, 96);
-    let ys: Vec<f64> = (0..nx).map(|i| (i as f64 + 0.5) * room.length / nx as f64).collect();
+    let us: Vec<f64> = (0..nx).map(|i| (i as f64 + 0.5) * span / nx as f64).collect();
     let zs: Vec<f64> = (0..ny).map(|j| max_h - (j as f64 + 0.5) * max_h / ny as f64).collect();
-    let x_slice = if x_slice.is_finite() {
-        x_slice.clamp(0.02, (room.width - 0.02).max(0.02))
+    let slice = if slice_pos.is_finite() {
+        slice_pos.clamp(0.02, (fixed_max - 0.02).max(0.02))
     } else {
-        side_slice_x(layout, kind)
+        side_slice_pos(layout, kind, axis)
     };
 
     match kind {
-        MapKind::Seat => side_heatmap_seat(layout, room, x_slice, &ys, &zs, cancel),
+        MapKind::Seat => side_heatmap_seat(layout, room, axis, slice, &us, &zs, cancel),
         MapKind::Speaker { index, mirror } => {
-            side_heatmap_speaker(layout, room, x_slice, index, mirror, &ys, &zs, cancel)
+            side_heatmap_speaker(layout, room, axis, slice, index, mirror, &us, &zs, cancel)
         }
-        MapKind::Frequency { hz } => side_heatmap_frequency(layout, room, x_slice, hz, &ys, &zs, cancel),
+        MapKind::Frequency { hz } => side_heatmap_frequency(layout, room, axis, slice, hz, &us, &zs, cancel),
         MapKind::Clarity => {
-            let (values, at_seat) = crate::acoustics::clarity_side_map(layout, x_slice, &ys, &zs, cancel)?;
+            let (values, at_seat) = match axis {
+                SideAxis::X => crate::acoustics::clarity_side_map(layout, slice, &us, &zs, cancel)?,
+                SideAxis::Y => crate::acoustics::clarity_side_map_y(layout, slice, &us, &zs, cancel)?,
+            };
             Some(Heatmap { kind, nx, ny, values, phase: None, best: None, current: Some(at_seat) })
         }
     }
@@ -69,12 +121,13 @@ fn in_side_slice(room: RoomDims, x: f64, y: f64, z: f64) -> bool {
 fn side_heatmap_seat(
     layout: &Layout,
     room: RoomDims,
-    x_slice: f64,
-    ys: &[f64],
+    axis: SideAxis,
+    slice: f64,
+    us: &[f64],
     zs: &[f64],
     cancel: &AtomicBool,
 ) -> Option<Heatmap> {
-    let nx = ys.len();
+    let nx = us.len();
     let ny = zs.len();
     let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
@@ -136,16 +189,17 @@ fn side_heatmap_seat(
                     }
                     let z = zs[j_start + local_j];
                     let row = &mut chunk[local_j * nx..(local_j + 1) * nx];
-                    for (i, &y) in ys.iter().enumerate() {
-                        if !in_side_slice(room, x_slice, y, z) {
+                    for (i, &u) in us.iter().enumerate() {
+                        let (x, y) = axis.xy(slice, u);
+                        if !in_side_slice(room, x, y, z) {
                             continue;
                         }
                         if !has_speakers {
                             row[i] = 0.0;
                             continue;
                         }
-                        let ceil = room.ceiling_height_at(x_slice, y);
-                        let cell = Point3::new(x_slice, y, z.clamp(0.02, (ceil - 0.02).max(0.02)));
+                        let ceil = room.ceiling_height_at(x, y);
+                        let cell = Point3::new(x, y, z.clamp(0.02, (ceil - 0.02).max(0.02)));
                         let (pts_arr, np) =
                             listening_points(room, cell, layout.area, snap8(listener_facing(cell, &layout.speakers)));
                         let align_dt = if both_groups && layout.sub_use_delay {
@@ -201,24 +255,27 @@ fn side_heatmap_seat(
     Some(Heatmap { kind: MapKind::Seat, nx, ny, values, phase: None, best: None, current })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn side_heatmap_frequency(
     layout: &Layout,
     room: RoomDims,
-    x_slice: f64,
+    axis: SideAxis,
+    slice: f64,
     hz: f64,
-    ys: &[f64],
+    us: &[f64],
     zs: &[f64],
     cancel: &AtomicBool,
 ) -> Option<Heatmap> {
-    let nx = ys.len();
+    let nx = us.len();
     let ny = zs.len();
     let kind = MapKind::Frequency { hz };
     if layout.speakers.is_empty() {
         let mut values = vec![f64::NAN; nx * ny];
         let mut phase = vec![f64::NAN; nx * ny];
         for (j, &z) in zs.iter().enumerate() {
-            for (i, &y) in ys.iter().enumerate() {
-                if in_side_slice(room, x_slice, y, z) {
+            for (i, &u) in us.iter().enumerate() {
+                let (x, y) = axis.xy(slice, u);
+                if in_side_slice(room, x, y, z) {
                     values[j * nx + i] = 0.0;
                     phase[j * nx + i] = 0.0;
                 }
@@ -283,13 +340,14 @@ fn side_heatmap_frequency(
                     let z = zs[j_start + local_j];
                     let v_row = &mut v_chunk[local_j * nx..(local_j + 1) * nx];
                     let p_row = &mut p_chunk[local_j * nx..(local_j + 1) * nx];
-                    for (i, &y) in ys.iter().enumerate() {
-                        if !in_side_slice(room, x_slice, y, z) {
+                    for (i, &u) in us.iter().enumerate() {
+                        let (x, y) = axis.xy(slice, u);
+                        if !in_side_slice(room, x, y, z) {
                             continue;
                         }
-                        let ceil = room.ceiling_height_at(x_slice, y);
+                        let ceil = room.ceiling_height_at(x, y);
                         let zc = z.clamp(0.01, (ceil - 0.01).max(0.01));
-                        model_ref.shapes_into(&Point3::new(x_slice, y, zc), &mut buf);
+                        model_ref.shapes_into(&Point3::new(x, y, zc), &mut buf);
                         let (mut pr, mut pi) = (0.0, 0.0);
                         for k in 0..n_modes {
                             pr += buf[k] * c_re_ref[k];
@@ -382,5 +440,64 @@ mod tests {
         let mid_y = s.nx / 4;
         let low_z = s.ny - 2;
         assert!(s.values[low_z * s.nx + mid_y].is_finite());
+    }
+
+    #[test]
+    fn side_heatmap_y_axis_matches_floor_heatmap_along_shared_line() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mut layout = Layout::preset(room, LayoutPreset::StereoSub);
+        // Align seat.y, L.y, and seat.z to exact grid cell centres at 2 cells/m:
+        // nx_floor = 9 (dx = 0.5), ny_floor = 12 (dy = 0.5, row 7 = 3.75, row 1 = 0.75),
+        // nz_side = 5 (dz = 0.52, row 2 = 1.30).
+        layout.seat = Point3::new(2.25, 3.75, 1.30);
+        layout.speakers[0].pos = Point3::new(1.25, 0.75, 1.30);
+        layout.speakers[1].pos = Point3::new(3.25, 0.75, 1.30);
+        let cancel = AtomicBool::new(false);
+
+        for kind in [MapKind::Seat, MapKind::Speaker { index: 0, mirror: true }, MapKind::Clarity] {
+            let floor = heatmap(&layout, kind, 2.0, &cancel).unwrap();
+            let y_slice = side_slice_pos(&layout, kind, SideAxis::Y);
+            let side = side_heatmap_on_axis(&layout, kind, SideAxis::Y, y_slice, 2.0, &cancel).unwrap();
+            assert_eq!(side.nx, floor.nx);
+            let y_row = match kind {
+                MapKind::Speaker { .. } => 1, // (1 + 0.5) * 0.5 = 0.75
+                _ => 7,                       // (7 + 0.5) * 0.5 = 3.75
+            };
+            let z_row = 2;
+            for xi in 0..side.nx {
+                let fv = floor.values[y_row * floor.nx + xi];
+                let sv = side.values[z_row * side.nx + xi];
+                assert!((fv - sv).abs() < 1e-6, "kind={kind:?} xi={xi}: floor={fv} vs side_y={sv}");
+            }
+        }
+    }
+
+    #[test]
+    fn side_heatmap_y_axis_shows_vertical_mode_variation_and_masks_sloped_and_cutout_rooms() {
+        let flat = RoomDims::new(4.5, 6.0, 2.6);
+        let layout = Layout::preset(flat, LayoutPreset::StereoSub);
+        let cancel = AtomicBool::new(false);
+        let y_slice = side_slice_pos(&layout, MapKind::Frequency { hz: 66.0 }, SideAxis::Y);
+        let hm =
+            side_heatmap_on_axis(&layout, MapKind::Frequency { hz: 66.0 }, SideAxis::Y, y_slice, 4.0, &cancel).unwrap();
+        let top = hm.values[hm.nx / 2];
+        let mid = hm.values[(hm.ny / 2) * hm.nx + hm.nx / 2];
+        let bot = hm.values[(hm.ny - 1) * hm.nx + hm.nx / 2];
+        assert!(top.is_finite() && mid.is_finite() && bot.is_finite());
+        assert!(top > mid + 3.0 && bot > mid + 3.0, "top={top} mid={mid} bot={bot}");
+
+        let shaped = RoomDims {
+            footprint: Footprint::LShape { corner: CutoutCorner::BackRight, cut_width: 2.0, cut_length: 2.0 },
+            ..RoomDims::slanted(5.0, 6.0, 2.0, 3.4, SlopeWall::Right)
+        };
+        let mut l = Layout::preset(shaped, LayoutPreset::Stereo);
+        l.seat = Point3::new(2.0, 4.5, 1.1); // y = 4.5 cuts into BackRight cutout (x > 3)
+        let s = side_heatmap_on_axis(&l, MapKind::Seat, SideAxis::Y, l.seat.y, 4.0, &cancel).unwrap();
+        // Top-left cell (x≈0, z≈3.4) is above the 2.0 m left ceiling -> NaN.
+        assert!(s.values[0].is_nan());
+        // Right-bottom cell (x≈5, z≈0) at y=4.5 is in the BackRight cutout -> NaN.
+        assert!(s.values[(s.ny - 1) * s.nx + (s.nx - 1)].is_nan());
+        // Left-bottom cell (x≈1.25, z≈0.5) is inside the room -> finite.
+        assert!(s.values[(s.ny - 2) * s.nx + (s.nx / 4)].is_finite());
     }
 }

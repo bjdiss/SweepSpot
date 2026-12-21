@@ -43,7 +43,7 @@ export component BassProbeCard inherits Rectangle {
                 text: root.range-active
                     ? PlotProbe.fmt-range(root.range-f0, root.range-f1)
                     : Math.round(root.probe-f) + " Hz";
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 750;
                 color: Theme.text;
                 vertical-alignment: center;
@@ -57,7 +57,7 @@ export component BassProbeCard inherits Rectangle {
                     background: Theme.accent-soft;
                     p-avg := Text {
                         text: "avg";
-                        font-size: 9px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         color: Theme.accent;
                         horizontal-alignment: center;
@@ -77,7 +77,7 @@ export component BassProbeCard inherits Rectangle {
 
                 pd-txt := Text {
                     text: "Δ " + PlotProbe.fmt-delta(root.delta-db);
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 750;
                     color: Math.abs(root.delta-db) <= 3.0
                         ? Theme.green
@@ -95,7 +95,7 @@ export component BassProbeCard inherits Rectangle {
                 background: clr-ta.has-hover ? Theme.accent.with-alpha(0.24) : Theme.accent-soft;
                 Text {
                     text: "×";
-                    font-size: 10px;
+                    font-size: Theme.fs-xs;
                     font-weight: 700;
                     color: Theme.accent;
                     horizontal-alignment: center;
@@ -111,7 +111,7 @@ export component BassProbeCard inherits Rectangle {
             }
             if !root.locked && !root.range-active && root.area-width >= 195px: Text {
                 text: "click / drag";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 color: Theme.faint;
                 vertical-alignment: center;
             }
@@ -121,14 +121,14 @@ export component BassProbeCard inherits Rectangle {
             spacing: 5px;
             Text {
                 text: Planner.curve-label + " " + PlannerFmt.fmt-db(root.sim-val);
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 650;
                 color: root.primary-color;
                 vertical-alignment: center;
             }
             if root.has-tgt: Text {
                 text: "· Ref " + PlannerFmt.fmt-db(root.tgt-val);
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 550;
                 color: Theme.muted;
                 vertical-alignment: center;
@@ -161,14 +161,14 @@ export component BassAxisPill inherits Rectangle {
             text: root.range-active
                 ? PlotProbe.fmt-range(root.range-f0, root.range-f1)
                 : Math.round(root.probe-f) + " Hz";
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 700;
             color: (root.locked || root.range-active) ? #ffffff : Theme.text;
             vertical-alignment: center;
         }
         if root.locked: Text {
             text: "×";
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 700;
             color: #ffffff.with-alpha(0.85);
             vertical-alignment: center;

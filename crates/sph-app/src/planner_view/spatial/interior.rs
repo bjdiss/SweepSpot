@@ -1,5 +1,5 @@
 pub(super) use super::items::{driver_clearances, populate};
-use super::mesh::{pile, rgb, Block, Mesh, MAT_FLAT, MAT_SIDE_SLICE, MAT_WALL};
+use super::mesh::{pile, rgb, Block, Mesh, MAT_FLAT, MAT_WALL};
 use super::openings;
 use glam::{vec2, vec3, Vec2, Vec3};
 use sph_core::floor_covering::FloorCovering;
@@ -155,78 +155,8 @@ pub fn shell(m: &mut Mesh, objects: &[RoomObject], dark: bool, side_slice: Optio
     for [a, b] in seams {
         m.stroke(a, b, 1.5, outline, false);
     }
-    if let Some(x_slice) = side_slice.filter(|_| m.projection.side) {
-        side_slice_mesh(m, x_slice, wall * 0.95, outline);
-    }
-}
-
-fn side_slice_mesh(m: &mut Mesh, x_slice: f64, paint: Vec3, outline: Vec3) {
-    let r = m.room;
-    let rects = r.maximal_rects();
-    let planes = openings::main_ceiling_planes(r);
-    let mut cuts = vec![0.0_f64, r.length];
-    for rect in &rects {
-        cuts.push(rect[1]);
-        cuts.push(rect[3]);
-    }
-    openings::push_bay_vert_cuts(r, x_slice, &mut cuts);
-    // Include bay outline Y vertices so side-wall bay transitions don't interpolate diagonally across solid wall.
-    for (_, q) in r.bay_outlines() {
-        for [_, by] in q {
-            if by > 1e-5 && by < r.length - 1e-5 {
-                cuts.push(by);
-            }
-        }
-    }
-    for i in 0..planes.len() {
-        for j in (i + 1)..planes.len() {
-            let (p, q) = (&planes[i], &planes[j]);
-            let a = p.normal[1] / p.normal[2] - q.normal[1] / q.normal[2];
-            if a.abs() > 1e-9 {
-                let b =
-                    (p.normal[0] * x_slice + p.offset) / p.normal[2] - (q.normal[0] * x_slice + q.offset) / q.normal[2];
-                let y = -b / a;
-                if y > 1e-5 && y < r.length - 1e-5 {
-                    cuts.push(y);
-                }
-            }
-        }
-    }
-    cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
-    let max_x_at = |y: f64| -> f64 {
-        let mut xw = rects
-            .iter()
-            .filter(|rect| y >= rect[1] - 1e-6 && y <= rect[3] + 1e-6)
-            .map(|rect| rect[2])
-            .fold(0.0_f64, f64::max);
-        if let Some(bx) = openings::bay_max_x_at_y(r, y) {
-            xw = xw.max(bx);
-        }
-        xw
-    };
-    for pair in cuts.windows(2) {
-        let (y0, y1) = (pair[0], pair[1]);
-        let ym = 0.5 * (y0 + y1);
-        if !r.contains_xy(x_slice, ym) {
-            continue;
-        }
-        let eps = 1e-5_f64.min(0.25 * (y1 - y0));
-        let xw0 = max_x_at(y0 + eps);
-        let xw1 = max_x_at(y1 - eps);
-        if xw0 <= 0.0 || xw1 <= 0.0 {
-            continue;
-        }
-        let x0 = (xw0 as f32) - 0.004;
-        let x1 = (xw1 as f32) - 0.004;
-        let z0 = r.ceiling_height_at(x_slice, y0 + eps) as f32;
-        let z1 = r.ceiling_height_at(x_slice, y1 - eps) as f32;
-        let a = vec3(x0, y0 as f32, 0.);
-        let b = vec3(x1, y1 as f32, 0.);
-        let c = vec3(x1, y1 as f32, z1);
-        let d = vec3(x0, y0 as f32, z0);
-        m.face([a, b, c, d], paint, MAT_SIDE_SLICE);
-        m.stroke(d, c, 1.1, outline, false);
+    if let Some(slice_pos) = side_slice.filter(|_| m.projection.side) {
+        super::side_slice::side_slice_mesh(m, slice_pos, wall * 0.95, outline);
     }
 }
 

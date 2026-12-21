@@ -199,7 +199,7 @@ export component PlannerBassChart inherits Rectangle {
         );
         y: root.height - root.pad-bottom + 4px;
         text: tick.label;
-        font-size: 9.5px;
+        font-size: Theme.fs-xs;
         color: Theme.faint;
     }
 
@@ -610,7 +610,7 @@ export component PlannerBassChart inherits Rectangle {
         width: root.pad-left - 6px;
         y: root.pad-top + tick.pos * area.height - self.height / 2;
         text: tick.label;
-        font-size: 9.5px;
+        font-size: Theme.fs-xs;
         font-weight: tick.label == "0" ? 700 : 500;
         color: root.y-modified ? Theme.accent : (tick.label == "0" ? Theme.muted : Theme.faint);
         opacity: root.y-modified ? 0.9 : 1.0;

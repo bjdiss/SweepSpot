@@ -8,6 +8,9 @@ mod ceiling_panels;
 #[path = "ceiling_tools_tests.rs"]
 mod ceiling_tools_tests;
 
+#[path = "feedback_tests.rs"]
+mod feedback_tests;
+
 #[path = "floor_covering_tests.rs"]
 mod floor_covering;
 
@@ -1077,6 +1080,8 @@ fn test_controller(layout: Layout) -> Controller {
         last_bays: [None; 4],
         active_notch_wall: SlopeWall::Back,
         active_bay_wall: SlopeWall::Back,
+        l_ext_mode: false,
+        canvas_ppm: 0.0,
         items_model: Rc::new(VecModel::default()),
         cards_model: Rc::new(VecModel::default()),
         properties_show_all: true,

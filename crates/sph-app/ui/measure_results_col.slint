@@ -86,7 +86,9 @@ export component ResultsColumn inherits Rectangle {
                             Rectangle { horizontal-stretch: 1; }
                         }
                         Text {
-                            text: "Measure, move a speaker 10–30 cm, measure again. The best placement is marked.";
+                            text: MeasureUi.imperial
+                                ? "Measure, move a speaker 4–12 in, measure again. The best placement is marked."
+                                : "Measure, move a speaker 10–30 cm, measure again. The best placement is marked.";
                             font-size: 13px;
                             wrap: word-wrap;
                             color: Theme.muted;

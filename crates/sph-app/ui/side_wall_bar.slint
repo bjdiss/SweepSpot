@@ -1,0 +1,254 @@
+// Floating Side-view wall selector (Left, Right, Front, Back) with an interactive mini room
+// compass, plus subtle edge orientation labels showing which walls sit left and right on screen.
+
+import { Theme, Segmented, TipArea } from "widgets.slint";
+import { RoomView } from "planner_api.slint";
+import { CanvasFloat } from "planner_canvas_hud.slint";
+
+component RoomCompass inherits Rectangle {
+    callback wall-picked(int);
+
+    property <int> wall: RoomView.side-wall;
+    // Subtle hover preview color when pointing directly at one wall of the mini plan.
+    property <color> left-col: root.wall == 0 ? Theme.accent : (left-ta.has-hover ? Theme.text : Theme.line-strong);
+    property <color> right-col: root.wall == 1 ? Theme.accent : (right-ta.has-hover ? Theme.text : Theme.line-strong);
+    property <color> front-col: root.wall == 2 ? Theme.accent : (front-ta.has-hover ? Theme.text : Theme.line-strong);
+    property <color> back-col: root.wall == 3 ? Theme.accent : (back-ta.has-hover ? Theme.text : Theme.line-strong);
+
+    width: 36px;
+    height: 26px;
+    border-radius: 5px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    // Room floor tint matching the top-down Plan orientation (top = Front, bottom = Back).
+    Rectangle {
+        x: 6px;
+        y: 4px;
+        width: 24px;
+        height: 18px;
+        background: Theme.card.with-alpha(Theme.dark ? 0.5 : 0.7);
+    }
+
+    // Two tiny dots along the top (Front) edge indicating the front speaker wall.
+    Rectangle {
+        x: 11px;
+        y: 6.5px;
+        width: 2.5px;
+        height: 2px;
+        border-radius: 1px;
+        background: root.wall == 2 ? Theme.accent : Theme.muted.with-alpha(0.65);
+    }
+    Rectangle {
+        x: 22.5px;
+        y: 6.5px;
+        width: 2.5px;
+        height: 2px;
+        border-radius: 1px;
+        background: root.wall == 2 ? Theme.accent : Theme.muted.with-alpha(0.65);
+    }
+
+    // Four room walls; the viewed wall is bold and highlighted in accent.
+    Rectangle {
+        x: 5px;
+        y: 3px;
+        width: 26px;
+        height: root.wall == 2 ? 2.5px : 1.5px;
+        border-radius: 1px;
+        background: root.front-col;
+    }
+    Rectangle {
+        x: 5px;
+        y: root.wall == 3 ? 20.5px : 21.5px;
+        width: 26px;
+        height: root.wall == 3 ? 2.5px : 1.5px;
+        border-radius: 1px;
+        background: root.back-col;
+    }
+    Rectangle {
+        x: 5px;
+        y: 3px;
+        width: root.wall == 0 ? 2.5px : 1.5px;
+        height: 20px;
+        border-radius: 1px;
+        background: root.left-col;
+    }
+    Rectangle {
+        x: root.wall == 1 ? 28.5px : 29.5px;
+        y: 3px;
+        width: root.wall == 1 ? 2.5px : 1.5px;
+        height: 20px;
+        border-radius: 1px;
+        background: root.right-col;
+    }
+
+    // Directional gaze arrow inside the room pointing directly toward the wall you see.
+    Path {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        viewbox-width: 36;
+        viewbox-height: 26;
+        fit: fill;
+        stroke: Theme.accent;
+        stroke-width: 1.7px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.wall == 0
+            ? "M 23 13 L 11 13 M 14.5 9.8 L 10.6 13 L 14.5 16.2"
+            : root.wall == 1
+                ? "M 13 13 L 25 13 M 21.5 9.8 L 25.4 13 L 21.5 16.2"
+                : root.wall == 2
+                    ? "M 18 18.2 L 18 9.2 M 14.8 12.2 L 18 8.7 L 21.2 12.2"
+                    : "M 18 7.8 L 18 16.8 M 14.8 13.8 L 18 17.3 L 21.2 13.8";
+    }
+
+    // Non-overlapping hit regions matching the four walls of the room plan.
+    front-ta := TipArea {
+        x: 9px;
+        y: 0px;
+        width: 18px;
+        height: 9px;
+        tip: "View Front wall (speakers)";
+        mouse-cursor: pointer;
+        clicked => { root.wall-picked(2); }
+    }
+    back-ta := TipArea {
+        x: 9px;
+        y: 17px;
+        width: 18px;
+        height: 9px;
+        tip: "View Back wall";
+        mouse-cursor: pointer;
+        clicked => { root.wall-picked(3); }
+    }
+    left-ta := TipArea {
+        x: 0px;
+        y: 6px;
+        width: 9px;
+        height: 14px;
+        tip: "View Left wall";
+        mouse-cursor: pointer;
+        clicked => { root.wall-picked(0); }
+    }
+    right-ta := TipArea {
+        x: 27px;
+        y: 6px;
+        width: 9px;
+        height: 14px;
+        tip: "View Right wall";
+        mouse-cursor: pointer;
+        clicked => { root.wall-picked(1); }
+    }
+}
+
+export component SideWallBar inherits CanvasFloat {
+    in property <length> max-w;
+    callback request-focus();
+
+    height: 36px;
+    width: Math.min(root.max-w, row.preferred-width);
+
+    row := HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 6px;
+        alignment: center;
+
+        if root.max-w >= 310px: VerticalLayout {
+            alignment: center;
+            RoomCompass {
+                wall-picked(w) => {
+                    root.request-focus();
+                    if RoomView.side-wall != w {
+                        RoomView.side-wall = w;
+                        RoomView.side-wall-changed();
+                    }
+                }
+            }
+        }
+
+        if root.max-w >= 340px: Text {
+            text: "Wall";
+            font-size: 11px;
+            font-weight: 600;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Segmented {
+                small: true;
+                controlled: true;
+                items: ["Left", "Right", "Front", "Back"];
+                tips: [
+                    "See the Left wall (Back on left · Front on right)",
+                    "See the Right wall (Front on left · Back on right)",
+                    "See the Front wall (Left on left · Right on right)",
+                    "See the Back wall (Right on left · Left on right)",
+                ];
+                current: RoomView.side-wall;
+                changed(i) => {
+                    root.request-focus();
+                    RoomView.side-wall = i;
+                    RoomView.side-wall-changed();
+                }
+            }
+        }
+    }
+}
+
+// Non-interactive left/right edge orientation tags rendered inside the Side-view stage margin.
+export component SideOrientationChips inherits Rectangle {
+    property <string> left-label: RoomView.side-wall == 0 ? "← Back"
+        : RoomView.side-wall == 1 ? "← Front"
+        : RoomView.side-wall == 2 ? "← Left"
+        : "← Right";
+    property <string> right-label: RoomView.side-wall == 0 ? "Front →"
+        : RoomView.side-wall == 1 ? "Back →"
+        : RoomView.side-wall == 2 ? "Right →"
+        : "Left →";
+
+    if root.width >= 220px: Rectangle {
+        x: 10px;
+        y: 4px;
+        width: lt.preferred-width + 12px;
+        height: 18px;
+        border-radius: 5px;
+        background: Theme.card.with-alpha(Theme.dark ? 0.62 : 0.72);
+        border-width: 1px;
+        border-color: Theme.line.with-alpha(0.7);
+        lt := Text {
+            text: root.left-label;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.width >= 220px: Rectangle {
+        x: parent.width - self.width - 10px;
+        y: 4px;
+        width: rt.preferred-width + 12px;
+        height: 18px;
+        border-radius: 5px;
+        background: Theme.card.with-alpha(Theme.dark ? 0.62 : 0.72);
+        border-width: 1px;
+        border-color: Theme.line.with-alpha(0.7);
+        rt := Text {
+            text: root.right-label;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

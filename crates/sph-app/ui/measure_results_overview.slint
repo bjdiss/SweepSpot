@@ -80,7 +80,9 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 NoteField {
                     focus-request: MeasureUi.note-focus-request;
                     text <=> MeasureUi.current-note;
-                    placeholder: "Describe this placement, e.g. \"both 30 cm further from the front wall, toe-in 10°\"";
+                    placeholder: MeasureUi.imperial
+                        ? "Describe this placement, e.g. \"both 12 in further from the front wall, toe-in 10°\""
+                        : "Describe this placement, e.g. \"both 30 cm further from the front wall, toe-in 10°\"";
                     edited(t) => { MeasureUi.note-edited(t); }
                     blurred => { root.request-focus(); }
                 }

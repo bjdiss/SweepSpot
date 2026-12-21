@@ -5,6 +5,7 @@ use super::*;
 pub(super) fn connect_shape_and_selection(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
     connect_shape_and_cutout_callbacks(&p, ctrl);
+    connect_l_ext_callbacks(&p, ctrl);
     connect_selection_and_preset_callbacks(&p, ctrl);
     connect_io_and_arrange_callbacks(&p, ctrl);
     connect_rating_limits_callbacks(&p, ui);
@@ -58,7 +59,7 @@ fn connect_shape_and_cutout_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Control
                 let mut c = ctrl.borrow_mut();
                 c.active_notch_wall = wall;
                 let mut patch = UiPatch::empty();
-                patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                 (c.ui.upgrade(), patch)
             };
             if let Some(ui) = ui {
@@ -189,10 +190,14 @@ fn connect_selection_and_preset_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Con
                 c.banner_tip = None;
                 c.ghost_curve.clear();
                 let prev = std::mem::replace(&mut c.layout, next);
-                c.axis_locks.clear();
-                // Objects move to new item indices when the speaker count changes; keep the
-                // same things selected.
+                // Speakers and objects move to new item indices when the speaker count changes;
+                // keep the same things selected and their axis locks intact.
                 let map = item_map_after_speaker_switch(&prev, &c.layout);
+                c.axis_locks = c
+                    .axis_locks
+                    .drain()
+                    .filter_map(|(old, lock)| map.get(old).copied().flatten().map(|new_idx| (new_idx, lock)))
+                    .collect();
                 c.selection.remap(&map);
                 c.push_undo_step(prev);
                 c.run_analyze();
@@ -210,66 +215,19 @@ fn connect_selection_and_preset_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Con
         });
     }
 
-    // ---- primary-selection compatibility & multi-select keyboard shortcuts ----
-    {
-        let weak = Rc::downgrade(ctrl);
-        p.on_selected_position_entered(move |x, y, z, depth| {
-            let Some(ctrl) = weak.upgrade() else { return };
-            commit_edit(&ctrl, None, move |c| {
-                c.selection
-                    .primary()
-                    .is_some_and(|idx| selection_actions::apply_position_for_item(c, idx, &x, &y, &z, &depth))
-            });
-        });
-    }
-    {
-        let weak = Rc::downgrade(ctrl);
-        p.on_selected_kind_chosen(move |tower| {
-            let Some(ctrl) = weak.upgrade() else { return };
-            commit_edit(&ctrl, None, move |c| {
-                c.selection.primary().is_some_and(|idx| selection_actions::apply_kind_for_item(c, idx, tower))
-            });
-        });
-    }
-    {
-        let weak = Rc::downgrade(ctrl);
-        p.on_selected_woofer_entered(move |text| {
-            let Some(ctrl) = weak.upgrade() else { return };
-            commit_edit(&ctrl, None, move |c| {
-                c.selection.primary().is_some_and(|idx| selection_actions::apply_woofer_for_item(c, idx, &text))
-            });
-        });
-    }
-    {
-        let weak = Rc::downgrade(ctrl);
-        p.on_selected_height_entered(move |text| {
-            let Some(ctrl) = weak.upgrade() else { return };
-            commit_edit(&ctrl, None, move |c| {
-                c.selection.primary().is_some_and(|idx| selection_actions::apply_height_for_item(c, idx, &text))
-            });
-        });
-    }
+    // ---- multi-select actions & keyboard shortcuts ----
     {
         let weak = Rc::downgrade(ctrl);
         p.on_center_selected(move |axis| {
             let Some(ctrl) = weak.upgrade() else { return };
-            commit_edit(&ctrl, None, move |c| {
-                c.selection.primary().is_some_and(|idx| selection_actions::apply_center_for_item(c, idx, axis))
-            });
+            commit_edit(&ctrl, None, move |c| group_actions::center_selected(c, axis));
         });
     }
     {
         let weak = Rc::downgrade(ctrl);
         p.on_rotate_selected(move || {
             let Some(ctrl) = weak.upgrade() else { return };
-            commit_edit(&ctrl, None, |c| {
-                let ids: Vec<usize> = c.selection.items().to_vec();
-                let mut any = false;
-                for idx in ids {
-                    any |= selection_actions::apply_rotate_for_item(c, idx);
-                }
-                any
-            });
+            commit_edit(&ctrl, None, group_actions::rotate_selected);
         });
     }
     {
@@ -368,9 +326,7 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
         let weak = Rc::downgrade(ctrl);
         p.on_pin_toggled(move || {
             let Some(ctrl) = weak.upgrade() else { return };
-            commit_edit(&ctrl, None, |c| {
-                c.selection.primary().is_some_and(|idx| selection_actions::apply_pin_for_item(c, idx))
-            });
+            commit_edit(&ctrl, None, group_actions::toggle_pin_selected);
         });
     }
 
@@ -397,11 +353,13 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                             kind: 1,
                             text: format!("Room layout exported to {}.", path.display()).into(),
                             detail: "".into(),
+                            lab_id: -1,
                         },
                         Err(e) => PlannerTip {
                             kind: 2,
                             text: format!("Could not export the room layout: {e}").into(),
                             detail: "".into(),
+                            lab_id: -1,
                         },
                     };
                     show_banner(&ctrl, tip);
@@ -431,6 +389,7 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                                 kind: 1,
                                 text: format!("Imported {name}: {}.", room_summary(imported.room)).into(),
                                 detail: "".into(),
+                                lab_id: -1,
                             };
                             confirm::request_import(&ctrl, imported, &name, tip);
                         }
@@ -440,6 +399,7 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                                 kind: 2,
                                 text: format!("Could not import that file: {e}").into(),
                                 detail: "".into(),
+                                lab_id: -1,
                             },
                         ),
                     }
@@ -478,6 +438,7 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                 kind: 1,
                 text: what.into(),
                 detail: "Auto-place can fine-tune the positions from here.".into(),
+                lab_id: -1,
             };
             start_move_animation(&ctrl, target, AUTO_PLACE_ANIM_MS, Some(tip));
         });

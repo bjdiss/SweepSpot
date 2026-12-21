@@ -4564,9 +4564,9 @@ dependencies = [
  "serde",
  "serde_json",
  "slint",
- "slint-build",
  "sph-audio",
  "sph-core",
+ "sph-ui",
 ]
 
 [[package]]
@@ -4590,6 +4590,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sph-ui"
+version = "0.3.0"
+dependencies = [
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

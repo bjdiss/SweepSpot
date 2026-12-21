@@ -14,7 +14,7 @@ export struct PlannerItem {
     // 7 acoustic wall panel (5/10/15 cm), 8 window, 9 TV. Objects (3..9) are drawn under everything else;
     // their x, y is their centre. A panel under the ceiling is kind 7 with `ceiling` set.
     kind: int,
-    // Short label drawn on the icon: "L", "R", "C", "Sub", "SL"… (seat: "").
+    // Short label drawn on the icon: "Main L", "Main R", "C", "Sub 1", "Sub 2", "SL"… (seat: "").
     label: string,
     // Long name: "Left speaker", "Subwoofer", "Listening seat".
     name: string,
@@ -96,6 +96,7 @@ export struct BayRect {
     pad-r: bool,
     pad-t: bool,
     pad-b: bool,
+    label: string,
 }
 
 export struct BayLine {
@@ -143,6 +144,9 @@ export struct PlannerGuide {
     edit-value: string,
     edit-item: int,
     locked: bool,
+    // Pixel offset from the segment midpoint applied to avoid overlapping other pills.
+    label-dx: float,
+    label-dy: float,
 }
 
 // A point marker on the plan.
@@ -168,6 +172,9 @@ export struct PlannerMarker {
     // Kind 6: distance to the nearest wall, floor or furniture reflection marker, m; negative
     // with none. It is drawn beside one it would hide.
     neighbour: float,
+    // Kinds 1 and 2: pixel offset applied to the label pill to avoid overlapping other pills.
+    label-dx: float,
+    label-dy: float,
 }
 
 // A part score (0..100) in the score panel.
@@ -179,6 +186,8 @@ export struct PlannerScore {
     detail: string,
     // Longer explanation on hover.
     tip: string,
+    // Optional Sound lab index (`Learning.lab-*`, or -1 for none).
+    lab-id: int,
 }
 
 // A short hint (one line: what and what to do). kind: 0 info, 1 good, 2 warning.
@@ -187,6 +196,8 @@ export struct PlannerTip {
     text: string,
     // Why, with the numbers: shown in an (i) tooltip ("" for none).
     detail: string,
+    // Optional Sound lab index (`Learning.lab-*`, or -1 for none).
+    lab-id: int,
 }
 
 // One octave band of the 3D acoustic simulation at the seat.
@@ -333,6 +344,7 @@ export struct PlannerSelectedCard {
     subtitle: string,
     detail: string,
     reference: string,
+    lab-id: int,
     color: color,
     collapsed: bool,
     selected: bool,
@@ -451,6 +463,19 @@ export global Planner {
     in property <string> cut-l-text;
     in property <string> shape-area-label;
     in property <string> shape-hint;
+    // L-shape entry mode: false = subtractive Cutout (Overall W×L), true = additive Wing (Main W×L + Wing).
+    in property <bool> l-ext-mode: false;
+    // Where the L-shape wing sticks out: 0 Front-left, 1 Front-right, 2 Back-left, 3 Back-right.
+    in property <int> l-wing-orient: 1;
+    in property <string> l-main-w-text;
+    in property <string> l-ext-w-text;
+    in property <string> l-ext-l-text;
+    in property <string> l-outer-w-text;
+    in property <string> l-outer-l-text;
+    in property <string> l-rem-w-text;
+    in property <string> l-rem-l-text;
+    in property <string> l-cut-w-dim;
+    in property <string> l-cut-l-dim;
     // The main room without a bay, in metres (the whole room when there is none).
     in property <float> main-x0: 0;
     in property <float> main-y0: 0;
@@ -567,13 +592,29 @@ export global Planner {
         return Math.max(272px, Math.min(440px, Math.min(root.right-rail-w, total-w * 0.30)));
     }
 
+    public pure function eff-split-width(total-w: length) -> length {
+        return Math.max(
+            248px,
+            Math.min(
+                360px,
+                Math.min(
+                    root.split-props-w,
+                    total-w
+                        - (root.controls-open ? root.eff-left-width(total-w) + 5px : 33px)
+                        - (root.inspector-open ? root.eff-right-width(total-w) + 5px : 33px)
+                        - 325px
+                )
+            )
+        );
+    }
+
     public pure function canvas-center-x(total-w: length) -> length {
         return (root.controls-open ? root.eff-left-width(total-w) + 5px : 33px)
             + Math.max(
                 320px,
                 total-w
                     - (root.controls-open ? root.eff-left-width(total-w) + 5px : 33px)
-                    - ((total-w >= 1360px && root.properties-pinned-split) ? root.split-props-w + 5px : 0px)
+                    - ((total-w >= 1360px && root.properties-pinned-split) ? root.eff-split-width(total-w) + 5px : 0px)
                     - (root.inspector-open ? root.eff-right-width(total-w) + 5px : 33px)
             ) / 2;
     }
@@ -581,6 +622,21 @@ export global Planner {
     in-out property <int> inspector-tab: 0;
     in-out property <bool> properties-pinned-split: false;
     in-out property <bool> properties-show-all: false;
+    // Collapsible tool/section states kept on the global so switching tabs preserves them.
+    in-out property <bool> room-collapsed: false;
+    in-out property <bool> layout-collapsed: false;
+    in-out property <bool> add-collapsed: false;
+    in-out property <bool> listening-collapsed: true;
+    in-out property <bool> sub-collapsed: true;
+    in-out property <bool> score-collapsed: false;
+    in-out property <bool> bass-collapsed: false;
+    in-out property <bool> tips-collapsed: false;
+    in-out property <bool> acoustics-collapsed: false;
+    in-out property <bool> modes-collapsed: false;
+    in-out property <bool> picker-collapsed: false;
+    in-out property <bool> all-cards-collapsed: false;
+    in-out property <bool> geometry-collapsed: false;
+    in-out property <bool> mount-aim-open: false;
     in property <string> constraints-summary: "";
     in property <[PlannerGuide]> guides;
     in property <[PlannerMarker]> markers;
@@ -609,41 +665,17 @@ export global Planner {
     in property <string> mixed-text;
     // The Arrange as grid pop-up is shown.
     in-out property <bool> grid-popup-open: false;
-    // Card for the selected item: "Left speaker", "0.62 m from front wall · 0.85 m from left
-    // wall", "Boundary dip ≈ 138 Hz". Empty when nothing is selected.
+    // Title of the primary selected item (shown in CanvasQuickSelectionBar). Empty when nothing is selected.
     in property <string> selected-title;
-    in property <string> selected-detail;
-    in property <bool> selected-removable;
-    // What the selected item's distances are measured to (ears, front baffle, centre).
-    in property <string> selected-reference;
-    in property <bool> selected-pinned;
-    // Its position in the current units: from the left wall, from the front wall, height; and
-    // cabinet depth ("" for the seat).
-    in property <string> selected-x;
-    in property <string> selected-y;
-    in property <string> selected-z;
-    in property <string> selected-depth;
-    // Labels and hover tips of the card's four fields (from left, from front, height / width,
-    // depth), and whether it can be pinned (of the objects only acoustic panels: Auto-place never moves others).
-    in property <[string]> selected-field-labels;
-    in property <[string]> selected-field-tips;
-    in property <bool> selected-pinnable;
-    // A main speaker (not the seat or a sub): stand-mount or tower, and a tower's woofer height
-    // ("" unless a tower).
-    in property <bool> selected-kind-editable;
-    in-out property <int> selected-kind-index; // 0 stand-mount, 1 tower
-    in property <string> selected-woofer;
-    // Furniture: its height in the current units ("" for the rest, a rug or a door).
-    in property <string> selected-height;
-    // Furniture/objects: can be temporarily disabled or rotated 90°.
-    in property <bool> selected-disableable;
-    in property <bool> selected-disabled;
     in property <bool> selected-rotatable;
-    // Editing helpers for the selected item: axis locks and center-in-room buttons.
-    in property <bool> selected-lock-x;
-    in property <bool> selected-lock-y;
-    in property <bool> selected-can-center-x;
-    in property <bool> selected-can-center-y;
+    // Aggregate flags across the whole selection (used by context menu and quick selection bar).
+    in property <bool> selected-all-locked-x;
+    in property <bool> selected-all-locked-y;
+    in property <bool> selected-any-pinnable;
+    in property <bool> selected-all-pinned;
+    in property <bool> selected-any-disableable;
+    in property <bool> selected-all-disabled;
+    in property <bool> selected-any-removable;
     // Selected subwoofer tuning controls (shown inside SelectionCard when a subwoofer is selected).
     in property <bool> selected-is-sub: false;
     in-out property <float> selected-sub-delay-ms: 0;
@@ -823,6 +855,7 @@ export global Planner {
     // wall panel with an air gap is drawn off its wall, away from where it is stored.
     callback drag-place(int, float, float) -> PlannerPoint;
     callback background-clicked(); // deselect
+    callback canvas-ppm-changed(float); // current floor-plan scale (px/m) for pill de-overlapping
     callback marker-clicked(int); // index into markers (kind 2: move the selected item there)
     callback remove-selected();
     callback item-remove(int); // remove specific item from the room
@@ -903,15 +936,9 @@ export global Planner {
     callback item-sub-phase-text-entered(int, string);
     callback item-sub-invert-toggled(int, bool);
     callback item-sub-reset(int);
-    // Exact position typed in the selection card: from left wall, from front wall, height,
-    // cabinet depth (current units; "" depth for the seat).
-    callback selected-position-entered(string, string, string, string);
-    callback pin-toggled(); // pin / unpin the selected item (a mirrored pair together)
-    callback selected-kind-chosen(bool); // true: the selected main speaker is a tower
-    callback selected-woofer-entered(string); // a tower's woofer height (current units)
-    callback selected-height-entered(string); // a piece of furniture's height (current units)
+    callback pin-toggled(); // pin / unpin selected pinnable items (mirrored pairs together)
     callback center-selected(int); // 0 = center horizontally (X = W/2), 1 = center vertically (Y = L/2)
-    callback rotate-selected(); // swap width & depth of selected object around its centre
+    callback rotate-selected(); // rotate selected item in place, or whole group 90° CW around its centre
     callback toggle-disable-selected(); // disable / re-enable selected object
     callback toggle-axis-lock(int); // 0 = toggle X lock, 1 = toggle Y lock on selected item
     callback nudge-selected(float, float); // nudge selected item by (dx_m, dy_m)
@@ -933,6 +960,8 @@ export global Planner {
     callback room-resize-done();
     callback room-dims-entered(string, string, string); // typed W, L, H (current units)
     callback shape-changed(int, int, string, string); // (kind, orient, cut_w_text, cut_l_text)
+    callback l-ext-mode-changed(bool); // false = Cutout mode, true = Wing (extension) mode
+    callback l-ext-changed(int, string, string, string, string); // (wing_orient, main_w, main_l, ext_w, ext_l)
     callback notch-wall-selected(int); // 0 Front, 1 Back, 2 Left, 3 Right: pick wall to edit
     callback notch-wall-toggled(int, bool); // add / remove a wall notch on one wall independently
     callback notch-offset-entered(string); // typed signed notch offset along its wall
@@ -1008,6 +1037,8 @@ export struct SceneTag {
 export global RoomView {
     out property <int> map-layer: 4;
     in-out property <int> mode: 0;
+    // Side view (mode == 2): which wall the user sees — 0 Left, 1 Right (default), 2 Front, 3 Back.
+    in-out property <int> side-wall: 1;
     in-out property <int> layer: 1;
     in-out property <int> path-row: -1;
     // 3D Map presentation (mode == 1): 0 = Floor, 1 = 3D Cutting Planes, 2 = 3D Standing Waves (Waves map only).
@@ -1016,6 +1047,7 @@ export global RoomView {
     in-out property <float> slice-z: -1;
     in-out property <float> slice-x: -1;
     in-out property <bool> slice-x-enabled: true;
+    in-out property <bool> slice-sliders-open: false;
     in property <float> slice-z-display: 1.0;
     in property <float> slice-x-display: 2.25;
     in property <float> slice-z-max: 2.55;
@@ -1038,6 +1070,7 @@ export global RoomView {
     in property <string> coordinates;
     in property <float> zoom: 1;
     callback view-changed();
+    callback side-wall-changed();
     callback camera(float);
     callback pointer(int,float,float,int);
     callback inspect-path(int);

@@ -2,6 +2,7 @@ import { Theme, Segmented, TipArea, ProSlider } from "widgets.slint";
 import { Planner, RoomView } from "planner_api.slint";
 import { FloatingMapBar, FloatingLegend } from "planner_canvas.slint";
 import { CanvasFloat, CanvasQuickSelectionBar, CanvasToast, CanvasZoomBar } from "planner_canvas_hud.slint";
+import { SideWallBar, SideOrientationChips } from "side_wall_bar.slint";
 
 component Map3DControlsBar inherits CanvasFloat {
     in property <length> max-w;
@@ -11,8 +12,8 @@ component Map3DControlsBar inherits CanvasFloat {
     property <bool> has-custom-slice: RoomView.slice-z >= 0 || RoomView.slice-x >= 0;
     property <bool> wrap-sliders: root.max-w < 640px;
 
-    width: Math.min(root.max-w, col.preferred-width + 10px);
-    height: col.preferred-height + 8px;
+    width: Math.min(root.max-w, col.preferred-width);
+    height: col.preferred-height;
 
     col := VerticalLayout {
         padding: 4px;
@@ -265,18 +266,23 @@ component Map3DControlsBar inherits CanvasFloat {
 
 export component SpatialCanvas inherits Rectangle {
     callback request-focus();
-    private property <bool> slice-sliders-open: false;
+    in property <bool> props-pinned: false;
     property <bool> map: RoomView.layer == RoomView.map-layer;
     property <bool> show-3d-map-bar: RoomView.supported && RoomView.mode == 1 && self.map && Planner.map-mode != 4;
+    property <bool> show-side-wall-bar: RoomView.supported && RoomView.mode == 2;
     property <bool> slices-active: RoomView.map-3d-style == 1 || (Planner.map-mode != 2 && RoomView.map-3d-style == 2);
     property <length> map-bar-y: 52px;
     property <length> map-bar-h: Planner.map-mode == 2 ? 76px : 39px;
-    property <length> bar-3d-extra: self.show-3d-map-bar
-        ? (self.slices-active && self.slice-sliders-open
-            ? (self.width < 656px && RoomView.slice-x-enabled ? 104px : 74px)
-            : 40px)
-        : 0px;
-    property <length> top: self.map ? (self.map-bar-y + self.map-bar-h + self.bar-3d-extra + 6px) : 52px;
+    property <length> bar-extra: self.show-side-wall-bar
+        ? 42px
+        : self.show-3d-map-bar
+            ? (self.slices-active && RoomView.slice-sliders-open
+                ? (self.width < 656px && RoomView.slice-x-enabled ? 104px : 74px)
+                : 40px)
+            : 0px;
+    property <length> top: self.map
+        ? (self.map-bar-y + self.map-bar-h + self.bar-extra + 6px)
+        : (52px + (self.show-side-wall-bar ? 42px : 0px));
     property <bool> has-ray: RoomView.layer != 0 && !root.map;
     property <bool> stacked: self.width < 750px;
     property <length> bottom: self.stacked && (self.has-ray || self.map) ? 102px : 62px;
@@ -303,6 +309,10 @@ export component SpatialCanvas inherits Rectangle {
             RoomView.scene-height = self.height / 1px;
         }
         Image { source: RoomView.frame; width: parent.width; height: parent.height; image-fit: fill; }
+        if RoomView.supported && RoomView.mode == 2: SideOrientationChips {
+            width: parent.width;
+            height: parent.height;
+        }
         for tag in RoomView.tags: Rectangle {
             x: Math.max(2px, Math.min(parent.width - self.width - 2px, tag.x * 1px - self.width / 2));
             y: Math.max(1px, Math.min(parent.height - self.height - 1px, tag.y * 1px - self.height / 2));
@@ -387,8 +397,13 @@ export component SpatialCanvas inherits Rectangle {
     }
     if root.show-3d-map-bar: Map3DControlsBar {
         max-w: parent.width - 16px;
-        sliders-open <=> root.slice-sliders-open;
+        sliders-open <=> RoomView.slice-sliders-open;
         y: root.map-bar-y + root.map-bar-h + 6px;
+    }
+    if root.show-side-wall-bar: SideWallBar {
+        max-w: parent.width - 16px;
+        y: root.map ? (root.map-bar-y + root.map-bar-h + 6px) : 52px;
+        request-focus => { root.request-focus(); }
     }
     if root.map && Planner.map-mode != 4 && RoomView.coordinates == "": FloatingLegend {
         max-w: root.stacked ? parent.width - 24px : parent.width - 320px;
@@ -419,8 +434,9 @@ export component SpatialCanvas inherits Rectangle {
         reset-view => { RoomView.camera(0); }
     }
     if RoomView.supported && layer-float.x >= 162px && Planner.selected-count > 0
-        && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !Planner.properties-pinned-split)): CanvasQuickSelectionBar {
+        && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned)): CanvasQuickSelectionBar {
         compact: layer-float.x < 260px;
+        props-pinned: root.props-pinned;
         x: 12px;
         y: 12px;
     }
@@ -449,10 +465,12 @@ export component SpatialCanvas inherits Rectangle {
             }
         }
         TipArea {
-            tip: RoomView.path-title + "\n" + RoomView.path-detail
-                + "\nBlue dashed line = direct sound. Orange = reflection. Red = obstructed.\n"
+            tip: (RoomView.coordinates != ""
+                ? (RoomView.coordinates + "\n")
+                : (RoomView.path-title + "\n" + RoomView.path-detail
+                    + "\nBlue dashed line = direct sound. Orange = reflection. Red = obstructed.\n"))
                 + (RoomView.mode == 2
-                    ? "Drag items to move depth and height. Drag background to pan. Scroll to zoom."
+                    ? "Drag items along the wall and vertically. Drag background to pan. Scroll to zoom."
                     : "Drag to orbit. Right-drag to pan. Scroll to zoom. Shift-drag a speaker or seat to change its height.");
         }
     }

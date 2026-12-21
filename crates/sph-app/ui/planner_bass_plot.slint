@@ -5,6 +5,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Card, Overline, InfoTip, TipArea } from "widgets.slint";
 import { Planner, PlannerBassComp } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { CollapsibleHeader } from "planner_utils.slint";
 import { PlotViewReset } from "plot_probe.slint";
 import { PlannerBassChart } from "planner_bass_chart.slint";
@@ -78,6 +79,7 @@ export component PlannerBassCard inherits Card {
                 horizontal-stretch: 1;
                 title: "BASS AT SEAT";
                 info-tip: "Predicted bass response (20–250 Hz) from room modes, boundaries, and treatment, scored against your Harman preference curve (±3 dB).\n\nClick to pin a frequency, drag horizontally to average a band, scroll Y-axis to zoom.";
+                info-lab-id: Learning.lab-ghost-speakers;
                 badge: root.collapsed ? Planner.target-curve-label : "";
                 badge-color: Theme.green;
                 collapsed <=> root.collapsed;
@@ -93,7 +95,7 @@ export component PlannerBassCard inherits Card {
                     border-color: Theme.green.with-alpha(0.35);
                     tc-lbl := Text {
                         text: Planner.target-curve-label;
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         color: Theme.green;
                         horizontal-alignment: center;
@@ -185,7 +187,7 @@ export component PlannerBassCard inherits Card {
                     }
                     Text {
                         text: "before";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         color: Theme.faint;
                         vertical-alignment: center;
                     }
@@ -196,7 +198,7 @@ export component PlannerBassCard inherits Card {
                 spacing: 6px;
                 if Planner.bass-area-badge != "": Text {
                     text: Planner.bass-area-badge;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 600;
                     color: Theme.faint;
                     horizontal-stretch: 1;
@@ -220,7 +222,7 @@ export component PlannerBassCard inherits Card {
                         }
                         Text {
                             text: "rating " + Planner.rating-limit-label;
-                            font-size: 9.5px;
+                            font-size: Theme.fs-xs;
                             font-weight: 600;
                             color: #f59e0b;
                             vertical-alignment: center;
@@ -243,7 +245,7 @@ export component PlannerBassCard inherits Card {
                     }
                     Text {
                         text: "sum";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         color: Theme.faint;
                         vertical-alignment: center;
                     }

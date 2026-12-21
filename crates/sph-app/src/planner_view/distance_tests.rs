@@ -312,3 +312,34 @@ fn guides_cards_and_old_saved_json_backward_compat() {
         assert!(sp.pos.z <= sloped.ceiling_height_at(sp.pos.x, sp.pos.y) - WALL_MARGIN_M + 1e-6);
     }
 }
+
+#[test]
+fn free_drag_under_sloped_ceiling_clamps_seat_speaker_and_woofer_height() {
+    let sloped = RoomDims::slanted(4.5, 6.0, 0.85, 2.8, SlopeWall::Back);
+    let mut lay = Layout::preset(sloped, LayoutPreset::Stereo);
+    let no_locks = DistanceLocks::default();
+
+    // Seat free drag toward low front wall clamps seat.z under local ceiling.
+    lay.seat = Point3::new(2.25, 4.5, 1.20);
+    apply_item_move_with_locks(&mut lay, 0, 2.25, 0.30, false, no_locks);
+    assert!(
+        lay.seat.z <= sloped.ceiling_height_at(lay.seat.x, lay.seat.y) - WALL_MARGIN_M + 1e-6,
+        "seat.z={} ceil={}",
+        lay.seat.z,
+        sloped.ceiling_height_at(lay.seat.x, lay.seat.y)
+    );
+
+    // Tower speaker free drag (with mirror partner) toward low front wall clamps pos.z and woofer_z.
+    lay.seat = Point3::new(2.25, 4.5, 1.0);
+    for sp in &mut lay.speakers {
+        sp.kind = sph_core::planner::SpeakerKind::Tower;
+        sp.pos.z = 1.20;
+        sp.woofer_z = 0.65;
+    }
+    apply_item_move_with_locks(&mut lay, 1, 1.2, 0.25, true, no_locks);
+    for sp in &lay.speakers {
+        let ceil = sloped.ceiling_height_at(sp.pos.x, sp.pos.y);
+        assert!(sp.pos.z <= ceil - WALL_MARGIN_M + 1e-6, "sp.pos.z={} ceil={ceil}", sp.pos.z);
+        assert!(sp.woofer_z <= sp.pos.z + 1e-6 && sp.woofer_z >= WALL_MARGIN_M - 1e-6);
+    }
+}

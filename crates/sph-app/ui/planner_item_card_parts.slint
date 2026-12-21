@@ -2,6 +2,7 @@
 
 import { Theme, Icons, Tip, TipArea, InfoTip, ProSlider } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 
 export component PropField inherits VerticalLayout {
     in property <string> label;
@@ -103,7 +104,7 @@ export component PropField inherits VerticalLayout {
         lbl := Text {
             width: parent.width;
             text: root.label;
-            font-size: 10px;
+            font-size: Theme.fs-xs;
             font-weight: 700;
             letter-spacing: 0.3px;
             color: (edit.has-focus || root.scrubbing || scrub-ta.has-hover) ? Theme.accent : Theme.faint;
@@ -235,7 +236,7 @@ export component PropField inherits VerticalLayout {
 
                 if root.unit != "": Text {
                     text: root.unit;
-                    font-size: 10px;
+                    font-size: Theme.fs-xs;
                     color: Theme.faint;
                     vertical-alignment: center;
                 }
@@ -296,7 +297,7 @@ export component PropChip inherits Rectangle {
         alignment: center;
         Text {
             text: root.label;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: root.active ? 700 : 600;
             color: root.active ? Theme.accent : Theme.text;
             horizontal-alignment: center;
@@ -340,7 +341,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
             spacing: 4px;
             Text {
                 text: "TOE-IN";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 700;
                 letter-spacing: 0.3px;
                 color: Theme.faint;
@@ -349,7 +350,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
             Rectangle { horizontal-stretch: 1; }
             Text {
                 text: root.card.toe-label;
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 600;
                 color: root.card.toe-auto ? Theme.muted : Theme.accent;
                 vertical-alignment: center;
@@ -358,6 +359,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
                 alignment: center;
                 InfoTip {
                     text: "Horizontal speaker aiming.\n• Auto: aims directly at the listening seat.\n• 0°: straight ahead, parallel to the room walls.\n• Positive (+°): toe-in toward the centre line; negative (−°): toe-out.\nAffects mid/treble directivity, first-reflection levels, Clarity C50, and corner clearance (bass below 200 Hz is omnidirectional).";
+                    lab-id: Learning.lab-toe-in-beaming;
                 }
             }
         }
@@ -413,7 +415,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
             spacing: 4px;
             Text {
                 text: "TILT";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 700;
                 letter-spacing: 0.3px;
                 color: Theme.faint;
@@ -422,7 +424,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
             Rectangle { horizontal-stretch: 1; }
             Text {
                 text: root.card.tilt-label;
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 600;
                 color: root.card.tilt-auto ? Theme.muted : Theme.accent;
                 vertical-alignment: center;
@@ -433,6 +435,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
                     text: root.card.kind-index == 1
                         ? "Vertical speaker tilt (Tower: −" + Math.round(Math.abs(root.card.tilt-min)) + "° to +" + Math.round(root.card.tilt-max) + "°).\n• Auto: aims toward ear height within the tower's floor-spike rake limit.\n• 0°: upright / level.\n• Positive (+°): tilt up; negative (−°): tilt down.\nFloor-standing towers allow half the tilt range of stand-mount bookshelves. Affects directivity, floor/ceiling/desk reflections, and Clarity C50."
                         : "Vertical speaker tilt (Stand-mount: −" + Math.round(Math.abs(root.card.tilt-min)) + "° to +" + Math.round(root.card.tilt-max) + "°).\n• Auto: aims toward ear height within the stand/wedge tilt limit.\n• 0°: upright / level.\n• Positive (+°): tilt up; negative (−°): tilt down.\nBookshelf speakers on wedges, stands, or brackets tilt twice as far as towers. Affects directivity, floor/ceiling/desk reflections, and Clarity C50.";
+                    lab-id: Learning.lab-tweeter-ear-level;
                 }
             }
         }
@@ -490,7 +493,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
             spacing: 4px;
             Text {
                 text: "FACING";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 700;
                 letter-spacing: 0.3px;
                 color: Theme.faint;
@@ -499,7 +502,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
             Rectangle { horizontal-stretch: 1; }
             Text {
                 text: root.card.sub-facing-label;
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 600;
                 color: root.card.sub-facing-auto ? Theme.muted : Theme.accent;
                 vertical-alignment: center;
@@ -508,6 +511,7 @@ export component SpeakerOrientSection inherits VerticalLayout {
                 alignment: center;
                 InfoTip {
                     text: "Subwoofer cabinet orientation.\nSubwoofers are omnidirectional below 120 Hz and sit parallel to the walls rather than aimed at the seat. Auto aligns with the nearest wall facing into the room; Rotate 90° picks another face.";
+                    lab-id: Learning.lab-toe-in-beaming;
                 }
             }
         }

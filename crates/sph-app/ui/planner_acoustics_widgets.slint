@@ -51,7 +51,7 @@ export component RtBars inherits Rectangle {
             width: parent.width;
             horizontal-alignment: center;
             text: b.text;
-            font-size: 9px;
+            font-size: Theme.fs-xs;
             color: Theme.muted;
         }
 
@@ -60,7 +60,7 @@ export component RtBars inherits Rectangle {
             width: parent.width;
             horizontal-alignment: center;
             text: b.label;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             color: Theme.faint;
         }
     }
@@ -87,7 +87,7 @@ export component EchoPlot inherits Rectangle {
         width: root.pad-left - 6px;
         y: root.pad-top + tick.frac * area.height - self.height / 2;
         text: tick.label;
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         color: Theme.faint;
         horizontal-alignment: right;
     }
@@ -101,7 +101,7 @@ export component EchoPlot inherits Rectangle {
         x: Math.max(root.pad-left - 4px, Math.min(root.width - self.width - 4px, root.pad-left + tick.frac * area.width - self.width / 2));
         y: root.height - root.pad-bottom + 3px;
         text: tick.label;
-        font-size: 9.5px;
+        font-size: Theme.fs-xs;
         color: Theme.faint;
     }
 
@@ -155,7 +155,7 @@ export component ReflectionRow inherits Rectangle {
                 background: root.item.color.with-alpha(0.20);
                 Text {
                     text: root.item.speaker;
-                    font-size: 8.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 800;
                     color: root.item.color;
                     horizontal-alignment: center;
@@ -190,7 +190,7 @@ export component ReflectionRow inherits Rectangle {
                 spacing: 6px;
                 Text {
                     text: root.item.delay;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     color: Theme.faint;
                     horizontal-stretch: 1;
                     overflow: elide;

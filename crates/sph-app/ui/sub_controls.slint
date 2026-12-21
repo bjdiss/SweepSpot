@@ -2,6 +2,7 @@
 
 import { Theme, Segmented, GhostButton, InfoTip, TipArea, ElideText, ProSlider } from "widgets.slint";
 import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { SubCrossoverControl, SubModePill, SubStepBtn } from "sub_crossover.slint";
 
 export { SubCrossoverControl }
@@ -273,7 +274,7 @@ export component SubTunePanel inherits Rectangle {
                     background: self.badge-tint.with-alpha(Theme.dark ? 0.20 : 0.14);
                     mode-lbl := Text {
                         text: !root.is-sub ? "PREVIEW" : (root.is-auto ? "AUTO" : "MANUAL");
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         letter-spacing: 0.4px;
                         color: parent.badge-tint;
@@ -408,6 +409,7 @@ export component SubTunePanel inherits Rectangle {
                     alignment: center;
                     InfoTip {
                         text: "Hardware translation for this delay:\n• AVR distance: positive delay (+ms) means entering a SHORTER subwoofer distance; negative delay (−ms) means a LONGER distance.\n• DSP delay (when shown): total delay relative to mains including geometric alignment.\n• Phase @ crossover: equivalent phase shift at the active crossover frequency.";
+                        lab-id: Learning.lab-sub-delay-distance;
                     }
                 }
             }

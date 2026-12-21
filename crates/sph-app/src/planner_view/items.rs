@@ -48,6 +48,20 @@ pub(super) fn object_item(layout: &Layout, k: usize) -> usize {
     1 + layout.speakers.len() + k
 }
 
+/// Short label for the room-items list, plan view, and 3D view: "Main L", "Main R", "Sub 1", "Sub 2", …
+pub(super) fn speaker_label(speakers: &[PlannedSpeaker], index: usize) -> String {
+    let Some(sp) = speakers.get(index) else { return String::new() };
+    match sp.role {
+        Role::Left => "Main L".to_string(),
+        Role::Right => "Main R".to_string(),
+        Role::Sub => {
+            let ord = speakers[..index].iter().filter(|s| s.role.is_sub()).count() + 1;
+            format!("Sub {ord}")
+        }
+        other => other.short().to_string(),
+    }
+}
+
 /// Move item `item_idx` (0 = seat, >= 1 = speaker) to `(x, y)` and mirror its partner when
 /// enabled (about the mirror axis as it was before the move: through the seat along the way it
 /// faces, so a pair dragged behind or level with the seat stays symmetric).
@@ -244,7 +258,7 @@ pub(super) fn build_items_with_locks(
         let dir = layout.speaker_dir_xy(i);
         items.push(PlannerItem {
             kind: if sp.role.is_sub() { 2 } else { 1 },
-            label: sp.role.short().into(),
+            label: speaker_label(&layout.speakers, i).into(),
             name: speaker_name(&layout.speakers, i).into(),
             color: speaker_color(&layout.speakers, i),
             x: sp.pos.x as f32,
@@ -406,6 +420,7 @@ pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerS
         available: bass_available,
         detail: bass_detail.into(),
         tip: bass_tip.into(),
+        lab_id: bass_panel::lab_id_for_topic(sph_core::planner::LabTopic::StandingWaves),
     });
 
     if layout.area > 0 {
@@ -430,6 +445,7 @@ pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerS
             available: sc.consistency.is_some(),
             detail: detail.into(),
             tip: "How much the bass differs from seat to seat: the spread of the response across the seats (Welti & Devantier's mean spatial variance). Higher is more even.".into(),
+            lab_id: bass_panel::lab_id_for_topic(sph_core::planner::LabTopic::TwoSubsVsOne),
         });
     }
 
@@ -483,6 +499,7 @@ pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerS
         tip: "Stereo angle at the seat (60° ideal, ITU-R BS.775), equal distances to the ears (±1 cm ideal), equal \
               side-wall gaps, and clear line of sight to both speakers."
             .into(),
+        lab_id: bass_panel::lab_id_for_topic(sph_core::planner::LabTopic::SweetSpot),
     });
 
     let boundary_detail = match pick_worst_boundary(&analysis.boundaries) {
@@ -501,6 +518,7 @@ pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerS
         available: sc.boundary_available,
         detail: boundary_detail.into(),
         tip: "Speaker-boundary interference (Allison effect): the floor and the two nearest walls reflect each woofer's output back at it and cancel it at some frequencies. Similar distances to the three stack the cancellations into one deep dip; different distances spread it out. The floor bounce on the way to your ears counts for a quarter.".into(),
+        lab_id: bass_panel::lab_id_for_topic(sph_core::planner::LabTopic::GhostSpeakers),
     });
 
     rows.push(reflections_score_row(layout, analysis));
@@ -535,5 +553,6 @@ fn reflections_score_row(layout: &Layout, analysis: &Analysis) -> PlannerScore {
               ceiling arriving within 15 ms (1–4 kHz), scored on the same scale as Measure. Pulling speakers and \
               seat away from nearby walls, adding a rug, or placing acoustic panels improves it."
             .into(),
+        lab_id: bass_panel::lab_id_for_topic(sph_core::planner::LabTopic::EarlyReflections),
     }
 }

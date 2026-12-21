@@ -157,16 +157,80 @@ fn duplicate_object_in_layout(layout: &Layout, src: RoomObject) -> RoomObject {
     RoomObject { x: src.x + dx, y: src.y + dy, ..src }.clamped(room)
 }
 
+fn best_shared_step(room: RoomDims, objs: &[&RoomObject], candidates: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let shifts: Vec<(f64, f64)> = candidates
+        .iter()
+        .map(|&(dx, dy)| sph_core::object_group::shared_offset(room, objs.iter().copied(), dx, dy))
+        .collect();
+    candidates
+        .iter()
+        .zip(&shifts)
+        .find(|&(want, &got)| (got.0 - want.0).abs() < 1e-9 && (got.1 - want.1).abs() < 1e-9)
+        .map(|(_, &got)| got)
+        .or_else(|| {
+            let mut best: Option<(f64, f64)> = None;
+            for got in shifts {
+                let d = got.0.hypot(got.1);
+                if d > 1e-6 && best.is_none_or(|b| d > b.0.hypot(b.1) + 1e-9) {
+                    best = Some(got);
+                }
+            }
+            best
+        })
+}
+
+/// Shared offset for copying two or more non-treatment objects together so they keep their
+/// relative positions instead of stepping independently away from different walls.
+fn free_copy_step(layout: &Layout, sources: &[RoomObject]) -> Option<(f64, f64)> {
+    let free: Vec<&RoomObject> = sources.iter().filter(|o| !o.kind.is_treatment()).collect();
+    if free.len() < 2 {
+        return None;
+    }
+    let step = 0.25;
+    best_shared_step(layout.room, &free, &[(step, step), (-step, step), (step, -step), (-step, -step)])
+}
+
+/// Shared along-wall offset when duplicating two or more wall panels that all sit on side walls
+/// or all sit on front/back walls, keeping them flush on their walls and spaced as selected.
+fn wall_panel_copy_step(layout: &Layout, sources: &[RoomObject]) -> Option<(f64, f64)> {
+    let panels: Vec<&RoomObject> = sources.iter().filter(|o| o.is_wall_panel()).collect();
+    if panels.len() < 2 {
+        return None;
+    }
+    let room = layout.room;
+    let all_side =
+        panels.iter().all(|p| matches!(sph_core::mounting::backing_wall(room, p), Some(Wall::Left | Wall::Right)));
+    let all_end =
+        panels.iter().all(|p| matches!(sph_core::mounting::backing_wall(room, p), Some(Wall::Front | Wall::Back)));
+    let step = 0.25;
+    if all_side {
+        best_shared_step(room, &panels, &[(0.0, step), (0.0, -step)])
+    } else if all_end {
+        best_shared_step(room, &panels, &[(step, 0.0), (-step, 0.0)])
+    } else {
+        None
+    }
+}
+
 /// Add a copy of each of `sources` to `layout`; returns where the copies are in
 /// [`Layout::objects`], in the order of `sources`. Copies of ceiling panels go together to a
-/// place clear of the ceiling panels there are ([`ceiling_copy_step`]) when there is one.
+/// place clear of the ceiling panels there are ([`ceiling_copy_step`]) when there is one,
+/// copies of wall panels on matching wall axes slide together ([`wall_panel_copy_step`]), and
+/// copies of two or more non-treatment objects step together ([`free_copy_step`]).
 pub(super) fn duplicate_objects_in_layout(layout: &mut Layout, sources: &[RoomObject]) -> Vec<usize> {
     let ceiling_step = ceiling_copy_step(layout, sources);
+    let wall_step = wall_panel_copy_step(layout, sources);
+    let free_step = free_copy_step(layout, sources);
     let mut added = Vec::with_capacity(sources.len());
     for &src in sources {
-        let copy = match ceiling_step.filter(|_| src.is_ceiling_panel()) {
-            Some((dx, dy)) => RoomObject { x: src.x + dx, y: src.y + dy, ..src },
-            None => duplicate_object_in_layout(layout, src),
+        let copy = if let Some((dx, dy)) = ceiling_step.filter(|_| src.is_ceiling_panel()) {
+            RoomObject { x: src.x + dx, y: src.y + dy, ..src }
+        } else if let Some((dx, dy)) = wall_step.filter(|_| src.is_wall_panel()) {
+            RoomObject { x: src.x + dx, y: src.y + dy, ..src }.clamped(layout.room)
+        } else if let Some((dx, dy)) = free_step.filter(|_| !src.kind.is_treatment()) {
+            RoomObject { x: src.x + dx, y: src.y + dy, ..src }.clamped(layout.room)
+        } else {
+            duplicate_object_in_layout(layout, src)
         };
         // The copy has not been put anywhere by hand yet.
         let copy = RoomObject { pinned: false, ..copy };

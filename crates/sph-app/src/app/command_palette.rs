@@ -1,0 +1,283 @@
+//! Global `Ctrl+K` command and Sound lab quick-jump palette controller.
+
+use std::rc::Rc;
+
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use super::Shared;
+use crate::{AppWindow, CommandItem, Learning, MeasureUi};
+
+struct PaletteEntry {
+    id: &'static str,
+    dyn_id: Option<String>,
+    category: &'static str,
+    title: String,
+    detail: String,
+    shortcut: &'static str,
+    accent: Color,
+}
+
+impl PaletteEntry {
+    fn key(&self) -> String {
+        self.dyn_id.clone().unwrap_or_else(|| self.id.to_string())
+    }
+
+    fn matches(&self, terms: &[&str]) -> bool {
+        if terms.is_empty() {
+            return true;
+        }
+        let hay = format!("{} {} {}", self.category, self.title, self.detail).to_lowercase();
+        terms.iter().all(|t| hay.contains(t))
+    }
+
+    fn to_ui(&self) -> CommandItem {
+        CommandItem {
+            id: self.key().into(),
+            category: self.category.into(),
+            title: self.title.clone().into(),
+            detail: self.detail.clone().into(),
+            shortcut: self.shortcut.into(),
+            accent: self.accent,
+        }
+    }
+}
+
+fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
+    let blue = Color::from_rgb_u8(59, 130, 246);
+    let green = Color::from_rgb_u8(34, 197, 94);
+    let amber = Color::from_rgb_u8(245, 158, 11);
+    let violet = Color::from_rgb_u8(139, 92, 246);
+    let slate = Color::from_rgb_u8(100, 116, 139);
+    let imperial = ui.get_imperial();
+
+    let mut out = vec![
+        PaletteEntry {
+            id: "nav:0",
+            dyn_id: None,
+            category: "NAVIGATE",
+            title: "Room planner".into(),
+            detail: "Floor plan layout and predicted acoustics".into(),
+            shortcut: "Ctrl+1",
+            accent: blue,
+        },
+        PaletteEntry {
+            id: "nav:1",
+            dyn_id: None,
+            category: "NAVIGATE",
+            title: "Measure".into(),
+            detail: "Record microphone sweeps and compare positions".into(),
+            shortcut: "Ctrl+2",
+            accent: green,
+        },
+        PaletteEntry {
+            id: "nav:2",
+            dyn_id: None,
+            category: "NAVIGATE",
+            title: "Bass graphs".into(),
+            detail: "Multi-speaker & subwoofer bass summation plots".into(),
+            shortcut: "Ctrl+3",
+            accent: amber,
+        },
+        PaletteEntry {
+            id: "nav:3",
+            dyn_id: None,
+            category: "NAVIGATE",
+            title: "Equalisation".into(),
+            detail: "Auto PEQ, multi-sub MSO, MIMO ART & DSP export".into(),
+            shortcut: "Ctrl+4",
+            accent: violet,
+        },
+        PaletteEntry {
+            id: "nav:4",
+            dyn_id: None,
+            category: "NAVIGATE",
+            title: "Sound lab".into(),
+            detail: "40 interactive acoustic visualisations".into(),
+            shortcut: "Ctrl+5",
+            accent: blue,
+        },
+        PaletteEntry {
+            id: "action:measure",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Start measurement".into(),
+            detail: "Switch to Measure and begin a sweep when ready".into(),
+            shortcut: "Space",
+            accent: green,
+        },
+        PaletteEntry {
+            id: "action:units",
+            dyn_id: None,
+            category: "PREFERENCE",
+            title: if imperial {
+                "Switch units to Metric (cm, °C)".into()
+            } else {
+                "Switch units to Imperial (ft · in, °F)".into()
+            },
+            detail: "Update all distances, room dimensions and temperature".into(),
+            shortcut: "",
+            accent: amber,
+        },
+        PaletteEntry {
+            id: "action:theme:0",
+            dyn_id: None,
+            category: "APPEARANCE",
+            title: "Theme: Follow system".into(),
+            detail: "Match the operating system appearance".into(),
+            shortcut: "",
+            accent: slate,
+        },
+        PaletteEntry {
+            id: "action:theme:1",
+            dyn_id: None,
+            category: "APPEARANCE",
+            title: "Theme: Light".into(),
+            detail: "Bright room / daytime palette".into(),
+            shortcut: "",
+            accent: amber,
+        },
+        PaletteEntry {
+            id: "action:theme:2",
+            dyn_id: None,
+            category: "APPEARANCE",
+            title: "Theme: Dark".into(),
+            detail: "Dim room / night palette".into(),
+            shortcut: "",
+            accent: violet,
+        },
+        PaletteEntry {
+            id: "action:shortcuts",
+            dyn_id: None,
+            category: "HELP",
+            title: "Keyboard shortcuts & gestures".into(),
+            detail: "Show the full hotkey reference overlay".into(),
+            shortcut: "?",
+            accent: slate,
+        },
+        PaletteEntry {
+            id: "action:about",
+            dyn_id: None,
+            category: "HELP",
+            title: "About SweepSpot".into(),
+            detail: "Version info, data folder and links".into(),
+            shortcut: "",
+            accent: slate,
+        },
+        PaletteEntry {
+            id: "action:debug",
+            dyn_id: None,
+            category: "HELP",
+            title: "Export debug snapshot (JSON)".into(),
+            detail: "Save an anonymized diagnostic file".into(),
+            shortcut: "Ctrl+Shift+D",
+            accent: slate,
+        },
+        PaletteEntry {
+            id: "action:folder",
+            dyn_id: None,
+            category: "HELP",
+            title: "Open data folder".into(),
+            detail: "Reveal settings and saved sessions on disk".into(),
+            shortcut: "",
+            accent: slate,
+        },
+    ];
+
+    let labs = ui.global::<Learning>().get_labs();
+    for lab in labs.iter() {
+        out.push(PaletteEntry {
+            id: "lab",
+            dyn_id: Some(format!("lab:{}", lab.id)),
+            category: "SOUND LAB",
+            title: lab.title.to_string(),
+            detail: format!("{} · {}", lab.group, lab.subtitle),
+            shortcut: "",
+            accent: lab.accent,
+        });
+    }
+    out
+}
+
+fn push_filtered(ui: &AppWindow, query: &str) {
+    let q = query.to_lowercase();
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    let filtered: Vec<CommandItem> =
+        build_entries(ui).into_iter().filter(|e| e.matches(&terms)).map(|e| e.to_ui()).collect();
+    ui.set_command_items(ModelRc::from(Rc::new(VecModel::from(filtered))));
+}
+
+fn run_command(ui: &AppWindow, id: &str) {
+    ui.set_show_command_palette(false);
+    ui.set_command_query("".into());
+    if let Some(mode_str) = id.strip_prefix("nav:") {
+        if let Ok(mode) = mode_str.parse::<i32>() {
+            ui.set_app_mode(mode);
+            ui.invoke_app_mode_changed(mode);
+        }
+        return;
+    }
+    if let Some(lab_str) = id.strip_prefix("lab:") {
+        if let Ok(lab_id) = lab_str.parse::<i32>() {
+            ui.global::<Learning>().invoke_open_lab(lab_id);
+        }
+        return;
+    }
+    if let Some(theme_str) = id.strip_prefix("action:theme:") {
+        if let Ok(mode) = theme_str.parse::<i32>() {
+            ui.set_theme_mode(mode);
+            ui.invoke_theme_changed(mode);
+        }
+        return;
+    }
+    match id {
+        "action:units" => {
+            let next = !ui.get_imperial();
+            ui.set_imperial(next);
+            ui.invoke_units_changed(next);
+        }
+        "action:measure" => {
+            if ui.get_app_mode() != 1 {
+                ui.set_app_mode(1);
+                ui.invoke_app_mode_changed(1);
+            }
+            let m = ui.global::<MeasureUi>();
+            if !m.get_busy() && !m.get_noise_playing() {
+                m.invoke_measure();
+            }
+        }
+        "action:shortcuts" => ui.set_show_shortcuts_flag(true),
+        "action:about" => ui.set_show_about_flag(true),
+        "action:debug" => ui.invoke_export_debug_snapshot(),
+        "action:folder" => ui.invoke_open_data_folder(),
+        _ => {}
+    }
+}
+
+/// Wire the `Ctrl+K` command palette callbacks.
+pub(super) fn connect(ui: &AppWindow, _shared: &Shared) {
+    {
+        let weak = ui.as_weak();
+        ui.on_open_command_palette(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_command_query("".into());
+            push_filtered(&ui, "");
+            ui.set_show_command_palette(true);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_command_query_changed(move |q: SharedString| {
+            if let Some(ui) = weak.upgrade() {
+                push_filtered(&ui, &q);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_run_command(move |id: SharedString| {
+            if let Some(ui) = weak.upgrade() {
+                run_command(&ui, &id);
+            }
+        });
+    }
+}

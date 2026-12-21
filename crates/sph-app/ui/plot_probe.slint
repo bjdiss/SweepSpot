@@ -208,7 +208,7 @@ export component ProbeCard inherits Rectangle {
                     background: Theme.accent-soft;
                     avg-lbl := Text {
                         text: "avg";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         color: Theme.accent;
                         horizontal-alignment: center;
@@ -241,7 +241,7 @@ export component ProbeCard inherits Rectangle {
                     alignment: center;
                     Text {
                         text: root.range-pinned ? "range" : "pinned";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 650;
                         color: Theme.accent;
                         vertical-alignment: center;
@@ -266,7 +266,7 @@ export component ProbeCard inherits Rectangle {
 
             if !root.is-locked && !root.range-active && root.area-width >= 300px: Text {
                 text: "click / drag";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 color: Palette.foreground.with-alpha(0.45);
                 vertical-alignment: center;
             }
@@ -338,7 +338,7 @@ export component ProbeCard inherits Rectangle {
 
                         d-txt := Text {
                             text: "Δ " + PlotProbe.fmt-delta(dval) + (c.delta-ref != "" ? " vs " + c.delta-ref : "");
-                            font-size: 10px;
+                            font-size: Theme.fs-xs;
                             font-weight: 700;
                             color: Math.abs(dval) <= 3.0
                                 ? Theme.green
@@ -379,7 +379,7 @@ export component PlotViewReset inherits Rectangle {
         padding-right: 5px;
         if root.modified: Text {
             text: Math.round(root.span-db) + " " + root.y-unit;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 700;
             color: Theme.accent;
             vertical-alignment: center;

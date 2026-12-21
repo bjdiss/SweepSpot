@@ -293,6 +293,10 @@ export global MeasureUi {
     callback export-csv();
     callback launch-demo();
     in-out property <bool> setup-rail-open: true;
+    in-out property <float> setup-rail-width: 318;
+    in-out property <float> positions-rail-width: 296;
+    callback rail-layout-changed();
+    in-out property <int> stash-confirm-reset: 0;
     in-out property <float> results-split: 0.5;
     callback results-split-changed();
     in-out property <int> chip-max;

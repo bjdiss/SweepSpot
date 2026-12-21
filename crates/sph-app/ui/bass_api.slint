@@ -42,6 +42,10 @@ export global BassStudio {
     in property <[string]> measured-positions: [];
     in-out property <int> measured-position-index: 0;
 
+    // ---- Persistent rail layout ----
+    in-out property <bool> rail-open: true;
+    in-out property <length> rail-width: 332px;
+
     // ---- Controls ----
     in property <bool> has-subs: false;
     in property <bool> can-align: false;

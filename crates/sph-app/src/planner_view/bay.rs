@@ -296,6 +296,7 @@ fn bay_shapes(r: RoomDims) -> (Vec<BayPoly>, Vec<BayRect>, Vec<BayLine>) {
                 pad_r: pad[1],
                 pad_t: pad[2],
                 pad_b: pad[3],
+                label: SharedString::default(),
             }
         };
         covers.push(rect(0.0, 0.0, m, e, &[start_pad]));
@@ -787,6 +788,31 @@ mod tests {
             }
         }
         assert!(angled >= 1 && clickable >= 2, "{angled} {clickable}");
+    }
+
+    #[test]
+    fn a_reflection_off_a_flat_bay_pane_takes_no_panel() {
+        use super::super::{analyze, build_guides_and_markers, MarkerAction};
+        use sph_core::planner::{Layout, LayoutPreset};
+        // Wide shallow bay on the left wall so Left speaker's left-wall bounce hits the flat bay pane.
+        let bay = Bay { opening: 4.0, front: 3.6, depth: 0.6, offset: 0.0, ..Bay::new(SlopeWall::Left) };
+        let room = RoomDims::new(5.1, 6.0, 2.5).with_bay(Some(bay)).normalized();
+        let lay = Layout::preset(room, LayoutPreset::Stereo);
+        let walls = room.wall_segments();
+        let on_flat_bay = |x: f32, y: f32| {
+            walls.iter().any(|s| s.bay && s.is_axis() && s.contains_xy(f64::from(x), f64::from(y), 0.03))
+        };
+        let a = analyze(&lay);
+        let (_, markers, actions) = build_guides_and_markers(&lay, &a, None, true, None);
+        let mut flat_bay_hits = 0;
+        for (m, action) in markers.iter().zip(&actions) {
+            if on_flat_bay(m.x, m.y) {
+                assert!(m.kind == 4 && matches!(action, MarkerAction::None), "{}", m.label);
+                assert!(m.label.ends_with("reflection off the bay window"), "{}", m.label);
+                flat_bay_hits += 1;
+            }
+        }
+        assert!(flat_bay_hits >= 1, "expected at least one reflection on the flat bay pane");
     }
 
     #[test]

@@ -133,6 +133,8 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
             }
         }
     }
+    let ppm = pill_layout::effective_ppm(c.canvas_ppm, c.layout.room);
+    pill_layout::layout_pills(&mut guides, &mut markers, ppm, c.layout.room, c.show_reflections);
     c.marker_actions = actions;
     (guides, markers)
 }
@@ -223,6 +225,8 @@ pub(super) fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<Plan
                 covered: false,
                 on_rug: false,
                 neighbour: -1.0,
+                label_dx: 0.0,
+                label_dy: 0.0,
             });
         }
     }
@@ -352,6 +356,7 @@ pub(super) fn build_acoustics_patch(layout: &Layout, a: &Acoustics) -> Acoustics
                 kind: tip_kind_index(t.kind),
                 text: t.text.clone().into(),
                 detail: t.detail.clone().into(),
+                lab_id: t.topic.map_or(-1, bass_panel::lab_id_for_topic),
             })
             .collect(),
         note: format!(
@@ -439,7 +444,7 @@ pub(super) fn build_panels(layout: &Layout) -> Vec<PlannerPanel> {
 /// analysis, inspector cards, guides, heatmaps, and 3D acoustics run once on pointer release.
 pub(super) fn prepare_resize_preview_patch(c: &mut Controller) -> UiPatch {
     let mut patch = UiPatch::empty();
-    patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+    patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
     patch.bay_add_tip = Some(bay::bay_add_tip(c.layout.room, c.last_bay));
     patch.items_update = Some(prepare_items_update(c));
     patch.orientation = Some(orientation_of(&c.layout));
@@ -451,7 +456,7 @@ pub(super) fn prepare_resize_preview_patch(c: &mut Controller) -> UiPatch {
 pub(super) fn prepare_full_patch(c: &mut Controller, include_room: bool) -> UiPatch {
     let mut patch = UiPatch::empty();
     if include_room {
-        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
         patch.bay_add_tip = Some(bay::bay_add_tip(c.layout.room, c.last_bay));
     }
     patch.items_update = Some(prepare_items_update(c));

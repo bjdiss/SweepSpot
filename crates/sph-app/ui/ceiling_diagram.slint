@@ -326,7 +326,7 @@ export component CeilingDiagram inherits Rectangle {
 
         lo-val := Text {
             text: root.low-label;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 750;
             color: root.highlight == 1 ? Theme.on-amber : Theme.amber;
             horizontal-alignment: center;
@@ -347,7 +347,7 @@ export component CeilingDiagram inherits Rectangle {
 
         hi-val := Text {
             text: root.high-label;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 750;
             color: root.highlight == 2 ? white : Theme.accent;
             horizontal-alignment: center;
@@ -371,7 +371,7 @@ export component CeilingDiagram inherits Rectangle {
 
         ang-val := Text {
             text: root.angle-label;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 750;
             color: root.highlight == 3 ? Theme.on-green : Theme.green;
             horizontal-alignment: center;
@@ -383,7 +383,7 @@ export component CeilingDiagram inherits Rectangle {
         x: 6px;
         y: root.y-floor * 1px + 4px;
         text: root.left-wall-tag;
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 800;
         letter-spacing: 0.4px;
         color: Theme.muted;
@@ -393,7 +393,7 @@ export component CeilingDiagram inherits Rectangle {
         x: (root.width - self.preferred-width) / 2;
         y: root.y-floor * 1px + 4px;
         text: "← " + root.span-label + " →";
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 600;
         color: Theme.faint;
     }
@@ -402,7 +402,7 @@ export component CeilingDiagram inherits Rectangle {
         x: root.width - self.preferred-width - 6px;
         y: root.y-floor * 1px + 4px;
         text: root.right-wall-tag;
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 800;
         letter-spacing: 0.4px;
         color: Theme.muted;

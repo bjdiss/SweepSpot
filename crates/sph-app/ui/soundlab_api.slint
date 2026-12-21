@@ -1,0 +1,212 @@
+// Sound lab tab contract between the Slint view (`soundlab_view.slint`) and Rust (`src/soundlab/`).
+// All 40 interactive labs share the same blueprint visual language:
+//   1. Real solid source vs. dashed mirror ghost / listener / obstacle (`LearningNode`)
+//   2. Layered crisp SVG wave/ray/wall paths (`LearningLayer`, 760×440 stage viewbox)
+//   3. Reusable bottom-left wave comparison ribbon (440×120 viewbox)
+//   4. Bottom-right live response / decay curve (440×120 viewbox) + floating `LearningPill` markers
+//   5. Side ELI5 guide card with napkin-sketch diagram (260×96 viewbox), plain copy, and key
+
+export struct LearningLabItem {
+    id: int,
+    group: string,
+    title: string,
+    subtitle: string,
+    icon: string,
+    accent: color,
+}
+
+export struct LearningLayer {
+    commands: string,
+    stroke: color,
+    fill: color,
+    stroke-width: float,
+    opacity: float,
+}
+
+export struct LearningNode {
+    // 0 = main speaker (solid rounded), 1 = ghost mirror twin (hollow dashed),
+    // 2 = listening seat (concentric mic dot), 3 = glowing beacon / phantom center,
+    // 4 = rectangular obstacle (sofa / thin wall / panel), 5 = subwoofer cabinet.
+    kind: int,
+    nx: float,
+    ny: float,
+    nw: float,
+    nh: float,
+    label: string,
+    tint: color,
+    pulse: float,
+    opacity: float,
+}
+
+export struct LearningPill {
+    nx: float,
+    ny: float,
+    text: string,
+    tint: color,
+    // 0 = stage overlay, 1 = sum ribbon, 2 = curve plot
+    align-right: bool,
+}
+
+export struct LearningHandle {
+    id: int,
+    nx: float,
+    ny: float,
+    radius: float,
+    tip: string,
+}
+
+export struct LearningTick {
+    pos: float,
+    label: string,
+}
+
+export struct LearningLegend {
+    label: string,
+    tint: color,
+}
+
+export struct LearningKeyItem {
+    // 0 = solid dot, 1 = dashed swatch, 2 = hollow ring (mirror / ghost)
+    kind: int,
+    label: string,
+    tint: color,
+}
+
+export struct LearningCaption {
+    nx: float,
+    ny: float,
+    text: string,
+    tint: color,
+    bold: bool,
+}
+
+export struct LearningPreset {
+    label: string,
+    active: bool,
+    tip: string,
+}
+
+export struct LearningSlider {
+    id: int,
+    label: string,
+    value-text: string,
+    min-val: float,
+    max-val: float,
+    step: float,
+    value: float,
+    bipolar: bool,
+    reset-val: float,
+    tip: string,
+}
+
+export struct LearningToggle {
+    id: int,
+    label: string,
+    active: bool,
+    tint: color,
+    tip: string,
+}
+
+export global Learning {
+    // Deep-link navigation constants (verified against `catalog::LABS` in unit tests).
+    out property <int> lab-ghost-speakers: 0;
+    out property <int> lab-standing-waves: 1;
+    out property <int> lab-room-ratios: 4;
+    out property <int> lab-floor-bounce: 8;
+    out property <int> lab-room-flip-point: 9;
+    out property <int> lab-tweeter-ear-level: 10;
+    out property <int> lab-why-rugs-miss-bass: 11;
+    out property <int> lab-sub-timing-phase: 13;
+    out property <int> lab-sweet-spot: 15;
+    out property <int> lab-toe-in-beaming: 16;
+    out property <int> lab-early-reflections: 17;
+    out property <int> lab-fast-late-echo: 18;
+    out property <int> lab-bass-vs-objects: 19;
+    out property <int> lab-one-seat-vs-couch: 20;
+    out property <int> lab-cut-vs-boost-eq: 21;
+    out property <int> lab-panel-air-gap: 22;
+    out property <int> lab-desk-console-bounce: 23;
+    out property <int> lab-lifting-a-sub: 24;
+    out property <int> lab-doors-glass-drapes: 25;
+    out property <int> lab-sub-delay-distance: 26;
+    out property <int> lab-house-curve-volume: 28;
+    out property <int> lab-crossover-slopes: 29;
+    out property <int> lab-smoothing-raw-sweeps: 38;
+
+    // Deep-link state
+    in property <string> return-label: "";
+    in-out property <int> scroll-request: 0;
+
+    // Left picker list
+    in property <[LearningLabItem]> labs: [];
+    in-out property <int> selected-lab: 0;
+
+    // Header & status
+    in property <string> lab-title: "";
+    in property <string> lab-subtitle: "";
+    in property <string> lab-takeaway: "";
+    in property <string> verdict-text: "";
+    in property <color> verdict-color: #4ade80;
+    in property <string> drag-hint: "";
+    in property <string> stage-badge: "";
+    in-out property <bool> playing: true;
+
+    // Stage blueprint (760 × 440 viewbox + optional smooth 2D field image underneath)
+    in property <image> stage-field;
+    in property <bool> show-stage-field: false;
+    in property <[LearningLayer]> stage-layers: [];
+    in property <[LearningNode]> stage-nodes: [];
+    in property <[LearningPill]> stage-pills: [];
+    in property <[LearningHandle]> stage-handles: [];
+    in property <string> stage-top-label: "";
+    in property <string> stage-left-label: "";
+    in property <string> stage-corner-note: "";
+
+    // Bottom-left reusable `Real + Other = Sum` ribbon (440 × 120 viewbox)
+    in property <[LearningLayer]> sum-layers: [];
+    in property <[LearningLegend]> sum-legend: [];
+    in property <string> sum-badge: "";
+    in property <color> sum-badge-color: #6aa8ff;
+    in property <string> sum-readout: "";
+    in property <color> sum-readout-color: #4ade80;
+
+    // Bottom-right live curve / decay chart (440 × 120 viewbox)
+    in property <string> chart-title: "";
+    in property <string> chart-badge: "";
+    in property <color> chart-badge-color: #6aa8ff;
+    in property <[LearningLayer]> chart-layers: [];
+    in property <[LearningTick]> chart-x-ticks: [];
+    in property <[LearningTick]> chart-y-ticks: [];
+    in property <bool> chart-scrubbable: false;
+    in property <bool> chart-track-shown: false;
+
+    // Bottom contextual controls
+    in property <[LearningPreset]> presets: [];
+    in property <[LearningSlider]> sliders: [];
+    in property <[LearningToggle]> toggles: [];
+    in property <string> footer-readout: "";
+
+    // Right-hand visual guide card
+    in property <string> guide-headline: "";
+    in property <string> guide-body: "";
+    in property <string> guide-try-it: "";
+    in property <string> guide-rule: "";
+    in property <string> guide-physics: "";
+    in property <[LearningLayer]> guide-layers: [];
+    in property <[LearningCaption]> guide-captions: [];
+    in property <[LearningKeyItem]> guide-keys: [];
+
+    // Callbacks into Rust controller (`src/soundlab/mod.rs`)
+    callback select-lab(int);
+    callback open-lab(int);
+    callback go-back();
+    callback toggle-play();
+    callback reset-lab();
+    callback handle-dragged(int /* handle_id */, float /* nx */, float /* ny */);
+    callback handle-released(int /* handle_id */);
+    callback chart-scrubbed(float /* u in 0..1 */);
+    callback chart-track-clicked();
+    callback preset-clicked(int);
+    callback slider-changed(int /* slider_id */, float /* val */);
+    callback toggle-clicked(int /* toggle_id */);
+}

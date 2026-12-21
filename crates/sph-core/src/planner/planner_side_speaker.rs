@@ -1,4 +1,4 @@
-//! Vertical `(Y, Z)` cross-section heatmap for moving a speaker (and optional mirror partner).
+//! Vertical cross-section heatmap for moving a speaker (and optional mirror partner).
 
 use super::in_side_slice;
 use crate::planner::heatmap_speaker::add_weighted_loaded;
@@ -20,7 +20,8 @@ struct SideSpeakerCtx<'a> {
     kernel: &'a RoomKernel,
     grid: &'a BassGrid,
     seat: Point3,
-    x_slice: f64,
+    axis: SideAxis,
+    slice: f64,
     index: usize,
     sp: PlannedSpeaker,
     partner: Option<usize>,
@@ -140,14 +141,15 @@ fn eval_side_speaker_cell(
     ctx: &SideSpeakerCtx<'_>,
     pre: &ClassPrecomp,
     seat_w: &[f64; 5],
-    y: f64,
+    u: f64,
     z: f64,
     sc: &mut CellScratch,
 ) -> f64 {
     if ctx.n_mains == 0 && !ctx.has_sub {
         return 0.0;
     }
-    let p_new = Point3::new(ctx.x_slice, y, z);
+    let (x, y) = ctx.axis.xy(ctx.slice, u);
+    let p_new = Point3::new(x, y, z);
     let probe = ctx.sp.at_pos(p_new);
     let sp_bz = probe.bass_z();
     let p_mir = ctx.mir_sp.map(|_| reflect(ctx.mseat, ctx.maxis, p_new));
@@ -160,7 +162,7 @@ fn eval_side_speaker_cell(
             .then(|| std::array::from_fn(|fi| sub_wall_loading_factor(ctx.grid.fine[fi], probe.depth(), gap)));
         (pos, load)
     } else {
-        (Point3::new(ctx.x_slice, y, sp_bz), None)
+        (Point3::new(x, y, sp_bz), None)
     };
 
     let align_dt = if ctx.both_groups && ctx.layout.sub_use_delay {
@@ -302,14 +304,15 @@ fn eval_side_speaker_cell(
 pub(super) fn side_heatmap_speaker(
     layout: &Layout,
     room: RoomDims,
-    x_slice: f64,
+    axis: SideAxis,
+    slice: f64,
     index: usize,
     mirror: bool,
-    ys: &[f64],
+    us: &[f64],
     zs: &[f64],
     cancel: &AtomicBool,
 ) -> Option<Heatmap> {
-    let nx = ys.len();
+    let nx = us.len();
     let ny = zs.len();
     let kind = MapKind::Speaker { index, mirror };
     let Some(&sp) = layout.speakers.get(index) else {
@@ -355,11 +358,12 @@ pub(super) fn side_heatmap_speaker(
     let g_mir = partner.map_or(g_zero, |p| sp_filter(mir_bass, p));
 
     let mut col_class = vec![u8::MAX; nx];
-    for (i, &y) in ys.iter().enumerate() {
-        if !room.contains_xy(x_slice, y) {
+    for (i, &u) in us.iter().enumerate() {
+        let (x, y) = axis.xy(slice, u);
+        if !room.contains_xy(x, y) {
             continue;
         }
-        let p_new = Point3::new(x_slice, y, sp.pos.z);
+        let p_new = Point3::new(x, y, sp.pos.z);
         let p_mir = reflect(mseat, maxis, p_new);
         let face = listener_facing_by(seat, &layout.speakers, |k| {
             if k == index {
@@ -397,7 +401,8 @@ pub(super) fn side_heatmap_speaker(
         kernel: &kernel,
         grid: &grid,
         seat,
-        x_slice,
+        axis,
+        slice,
         index,
         sp,
         partner,
@@ -451,11 +456,12 @@ pub(super) fn side_heatmap_speaker(
                         }
                         let z = zs[j_start + local_j];
                         let row = &mut chunk[local_j * nx..(local_j + 1) * nx];
-                        for (i, &y) in ys.iter().enumerate() {
-                            if col_class_ref[i] != cls || !in_side_slice(room, x_slice, y, z) {
+                        for (i, &u) in us.iter().enumerate() {
+                            let (x, y) = axis.xy(slice, u);
+                            if col_class_ref[i] != cls || !in_side_slice(room, x, y, z) {
                                 continue;
                             }
-                            row[i] = eval_side_speaker_cell(ctx_ref, pre_ref, &seat_w, y, z, &mut sc);
+                            row[i] = eval_side_speaker_cell(ctx_ref, pre_ref, &seat_w, u, z, &mut sc);
                         }
                     }
                 });

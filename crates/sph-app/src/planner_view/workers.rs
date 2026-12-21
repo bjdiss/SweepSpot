@@ -179,7 +179,7 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
         patch.apply(&ui);
     }
     if let Some((req, generation, cancel)) = launch {
-        spawn_heatmap_thread(ui_weak, req, generation, cancel, dark);
+        spawn_heatmap_thread(ui_weak, req, generation, cancel, (dark, render::CVD_PALETTE.load(Ordering::Relaxed)));
     }
     // Skip 3D ray-tracing during coarse live drags/scrubs; release/discrete edits trigger full refresh.
     if !is_coarse {
@@ -192,7 +192,7 @@ pub(super) fn spawn_heatmap_thread(
     req: HeatmapJobRequest,
     generation: u64,
     cancel: Arc<AtomicBool>,
-    dark: bool,
+    (dark, cvd): (bool, bool),
 ) {
     std::thread::spawn(move || {
         sph_core::threads::lower_current_thread_priority();
@@ -209,7 +209,7 @@ pub(super) fn spawn_heatmap_thread(
         });
         let _ = ui_weak.upgrade_in_event_loop(move |ui| {
             with_active(|ctrl| {
-                on_heatmap_finished(&ui, &ctrl, generation, req, dark, elapsed, rendered);
+                on_heatmap_finished(&ui, &ctrl, generation, req, (dark, cvd), elapsed, rendered);
             });
         });
     });
@@ -220,12 +220,13 @@ pub(super) fn on_heatmap_finished(
     ctrl: &Rc<RefCell<Controller>>,
     generation: u64,
     req: HeatmapJobRequest,
-    job_dark: bool,
+    (job_dark, job_cvd): (bool, bool),
     elapsed: Duration,
     result: Option<(Heatmap, RenderedHeatmap)>,
 ) {
     let was_coarse = req.is_coarse;
     let dark = ui.get_is_dark();
+    let cvd = render::CVD_PALETTE.load(Ordering::Relaxed);
     let (patch, next_launch, start_wave) = {
         let mut c = ctrl.borrow_mut();
         c.heatmap_running = false;
@@ -239,7 +240,7 @@ pub(super) fn on_heatmap_finished(
         // Publish only if this job's generation is still current (never show stale maps).
         if generation == c.heatmap_gen {
             if let Some((hm, rendered)) = result {
-                let rendered = if dark != job_dark { render_heatmap(&hm, dark) } else { rendered };
+                let rendered = if dark != job_dark || cvd != job_cvd { render_heatmap(&hm, dark) } else { rendered };
                 let is_freq = matches!(hm.kind, MapKind::Frequency { .. });
                 c.cached_ramp = Some(rendered.ramp);
                 c.cached_wave = rendered.wave.clone();
@@ -301,7 +302,8 @@ pub(super) fn on_heatmap_finished(
     }
     if let Some((req, next_gen, cancel)) = next_launch {
         if ui.get_app_mode() == 0 {
-            spawn_heatmap_thread(ui.as_weak(), req, next_gen, cancel, dark);
+            let pal = (dark, cvd);
+            spawn_heatmap_thread(ui.as_weak(), req, next_gen, cancel, pal);
         } else {
             let mut c = ctrl.borrow_mut();
             c.heatmap_running = false;
@@ -574,6 +576,7 @@ pub(super) fn on_optimize_finished(
                 let freed_lower = freed(&best) && new_score < old_score;
                 let tip = PlannerTip {
                     kind: if freed_lower { 0 } else { 1 },
+                    lab_id: -1,
                     detail: if freed_lower {
                         "The best spots were under furniture. Pin what must stay, or move the furniture, to compare."
                             .into()
@@ -613,7 +616,7 @@ pub(super) fn on_optimize_finished(
                 } else {
                     "Already the best layout the model finds."
                 };
-                c.banner_tip = Some(PlannerTip { kind: 0, text: text.into(), detail: "".into() });
+                c.banner_tip = Some(PlannerTip { kind: 0, text: text.into(), detail: "".into(), lab_id: -1 });
                 Err((build_tips(&c.analysis, c.banner_tip.as_ref()), Some((0, text.to_string()))))
             }
             None => Err((build_tips(&c.analysis, c.banner_tip.as_ref()), None)),

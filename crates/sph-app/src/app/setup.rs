@@ -156,6 +156,7 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         autosave_due: None,
         session_path: None,
         demo_session: demo_runs.is_some(),
+        deleted_undo: None,
     };
     let shared: Shared = Arc::new(Mutex::new(state));
 
@@ -174,7 +175,7 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         sph_core::units::set_imperial(s.imperial);
         ui.set_imperial(s.imperial);
         ui.global::<crate::Planner>().set_imperial(s.imperial);
-        ui.set_app_mode(s.app_mode.clamp(0, 3));
+        ui.set_app_mode(s.app_mode.clamp(0, 4));
         ui.set_graph_tab(s.graph_tab.clamp(0, 3));
         ui.set_target_mode(s.target_mode.clamp(0, 2));
         let shelf = s.bass_shelf_db.clamp(0, 10);
@@ -195,6 +196,7 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         ui.set_countdown_index(s.countdown_index.clamp(0, 2));
         ui.set_setup_collapsed(s.setup_collapsed);
         ui.set_show_advanced_results(s.show_advanced_results);
+        ui_extras::sync_rail_layout(ui, &st);
         ui.set_role_names(model(Role::ALL.iter().map(|r| SharedString::from(r.name())).collect()));
         refresh_devices(ui, &mut st);
         push_calibration(ui, &st);
@@ -205,6 +207,8 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         }
     }
     connect(ui, &shared);
+    ui_extras::connect(ui, &shared);
+    command_palette::connect(ui, &shared);
     crate::measure_sub::wire_callbacks(ui, &shared);
 
     let meter_timer = Rc::new(slint::Timer::default());

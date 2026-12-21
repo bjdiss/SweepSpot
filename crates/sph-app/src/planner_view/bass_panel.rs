@@ -402,6 +402,61 @@ pub(super) fn treatment_selection_note(room: RoomDims, o: &RoomObject, gap: f64)
     }
 }
 
+/// Sound lab catalog index (`soundlab::catalog::LABS`) corresponding to a core [`LabTopic`].
+pub(crate) fn lab_id_for_topic(topic: sph_core::planner::LabTopic) -> i32 {
+    use sph_core::planner::LabTopic::*;
+    match topic {
+        GhostSpeakers => 0,
+        StandingWaves => 1,
+        TwoSubsVsOne => 2,
+        BackWallSofaTrap => 3,
+        RoomRatios => 4,
+        PortWallGap => 5,
+        FloorBounce => 8,
+        WhyRugsMissBass => 11,
+        StereoArrivalRace => 14,
+        SweetSpot => 15,
+        EarlyReflections => 17,
+        FastLateEcho => 18,
+        BassVsObjects => 19,
+        CutVsBoostEq => 21,
+        PanelAirGap => 22,
+        DeskConsoleBounce => 23,
+        DoorsGlassDrapes => 25,
+        AsymmetricWalls => 27,
+        HouseCurveVolume => 28,
+        AbsorptionVsDiffusion => 35,
+    }
+}
+
+/// Sound lab catalog index for a room item card's header `(i)` button, or `-1` if none.
+pub(super) fn item_lab_id(layout: &Layout, idx: usize) -> i32 {
+    if idx == 0 {
+        return lab_id_for_topic(sph_core::planner::LabTopic::StandingWaves);
+    }
+    if let Some(k) = super::object_index(layout, idx) {
+        let o = &layout.objects[k];
+        return match o.kind {
+            ObjectKind::Panel5 | ObjectKind::Panel10 | ObjectKind::Panel15 => {
+                lab_id_for_topic(sph_core::planner::LabTopic::PanelAirGap)
+            }
+            ObjectKind::Soffit | ObjectKind::Rug => lab_id_for_topic(sph_core::planner::LabTopic::WhyRugsMissBass),
+            ObjectKind::Door | ObjectKind::Window => lab_id_for_topic(sph_core::planner::LabTopic::DoorsGlassDrapes),
+            ObjectKind::Desk | ObjectKind::TvConsole | ObjectKind::Tv => {
+                lab_id_for_topic(sph_core::planner::LabTopic::DeskConsoleBounce)
+            }
+            ObjectKind::Bed | ObjectKind::Sofa | ObjectKind::Cabinet => {
+                lab_id_for_topic(sph_core::planner::LabTopic::BassVsObjects)
+            }
+        };
+    }
+    match layout.speakers.get(idx - 1) {
+        Some(sp) if sp.role.is_sub() => 24, // Lifting a Sub
+        Some(_) => lab_id_for_topic(sph_core::planner::LabTopic::GhostSpeakers),
+        None => -1,
+    }
+}
+
 pub(super) fn build_tips(analysis: &Analysis, banner: Option<&PlannerTip>) -> Vec<PlannerTip> {
     let mut out = Vec::with_capacity(analysis.tips.len() + usize::from(banner.is_some()));
     if let Some(b) = banner {
@@ -413,7 +468,8 @@ pub(super) fn build_tips(analysis: &Analysis, banner: Option<&PlannerTip>) -> Ve
             TipKind::Good => 1,
             TipKind::Warn => 2,
         };
-        out.push(PlannerTip { kind, text: t.text.clone().into(), detail: t.detail.clone().into() });
+        let lab_id = t.topic.map_or(-1, lab_id_for_topic);
+        out.push(PlannerTip { kind, text: t.text.clone().into(), detail: t.detail.clone().into(), lab_id });
     }
     out
 }

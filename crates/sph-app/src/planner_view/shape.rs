@@ -204,18 +204,25 @@ pub(super) fn apply_notch_offset_edit(current: RoomDims, wall: SlopeWall, text: 
 /// bay added to, moved to, resized on or taken off the front or left wall), everything in it moves
 /// with it, so it keeps its place relative to the main room's walls.
 pub(super) fn commit_room(ctrl: &Rc<RefCell<Controller>>, parsed: Option<RoomDims>) {
+    commit_room_with_shift(ctrl, parsed.map(|d| (d, 0.0)));
+}
+
+/// Like [`commit_room`], plus an extra horizontal shift (`shift_dx`, m) so additive Wing edits
+/// keep room contents anchored to the main listening rectangle when a left-side wing changes.
+pub(super) fn commit_room_with_shift(ctrl: &Rc<RefCell<Controller>>, parsed: Option<(RoomDims, f64)>) {
     let (ui, patch, changed) = {
         let mut c = ctrl.borrow_mut();
         match parsed {
-            Some(dims) if dims != c.layout.room => {
+            Some((dims, shift_dx)) if dims != c.layout.room => {
                 let opt_stopped = c.cancel_optimize();
                 c.stop_move_animation();
                 c.banner_tip = None;
                 c.ghost_curve.clear();
                 let prev = c.layout.clone();
                 let ([ox, oy, ..], [nx, ny, ..]) = (prev.room.main_box(), dims.main_box());
-                if (nx - ox).abs() > 1e-9 || (ny - oy).abs() > 1e-9 {
-                    c.layout.shift_contents(prev.room, nx - ox, ny - oy);
+                let (dx, dy) = ((nx - ox) + shift_dx, ny - oy);
+                if dx.abs() > 1e-9 || dy.abs() > 1e-9 {
+                    c.layout.shift_contents(prev.room, dx, dy);
                 }
                 c.layout.room = dims;
                 c.layout.clamp_into_room();
@@ -229,7 +236,7 @@ pub(super) fn commit_room(ctrl: &Rc<RefCell<Controller>>, parsed: Option<RoomDim
             }
             _ => {
                 let mut patch = UiPatch::empty();
-                patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall));
+                patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
                 (c.ui.upgrade(), patch, false)
             }
         }
@@ -307,26 +314,8 @@ pub(super) fn active_cutout_rect_for(r: RoomDims, active_notch_wall: SlopeWall) 
     }
 }
 
-pub(super) fn shape_area_and_hint(r: RoomDims) -> (String, String) {
+pub(super) fn shape_area_and_hint(r: RoomDims, l_ext_mode: bool) -> (String, String) {
     let area = r.floor_area();
     let area_label = if units::imperial() { format!("{:.0} sq ft", area * 10.76391) } else { format!("{area:.1} m²") };
-    let notch_names: Vec<&str> =
-        SlopeWall::ALL.into_iter().filter(|&w| r.notch_on(w).is_some()).map(|w| w.name()).collect();
-    let hint = match r.footprint {
-        Footprint::Rectangle if notch_names.is_empty() => String::new(),
-        Footprint::LShape { corner, .. } => {
-            let cname = match corner {
-                CutoutCorner::FrontLeft => "Front-left",
-                CutoutCorner::FrontRight => "Front-right",
-                CutoutCorner::BackLeft => "Back-left",
-                CutoutCorner::BackRight => "Back-right",
-            };
-            format!("{cname} cutout · click a corner above or drag the amber corner on the plan.")
-        }
-        _ => {
-            let walls = notch_names.join(" + ");
-            format!("{walls} notch(es) · toggle any wall, type Offset, or drag the notch handles on the plan.")
-        }
-    };
-    (area_label, hint)
+    (area_label, shape_hint_for(r, l_ext_mode))
 }

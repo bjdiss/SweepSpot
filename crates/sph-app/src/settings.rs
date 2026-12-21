@@ -98,9 +98,18 @@ pub struct Settings {
     /// Optional rating lower frequency limit, Hz (`None` = Auto from speaker extension).
     #[serde(default)]
     pub rating_min_hz: Option<f64>,
-    /// Optional rating upper frequency limit, Hz (`None` = Auto metric defaults).
+    /// Rating upper frequency limit, Hz (`None` = Auto metric defaults).
     #[serde(default)]
     pub rating_max_hz: Option<f64>,
+    /// Whether the Measure Setup left rail is expanded.
+    #[serde(default = "default_true")]
+    pub measure_setup_rail_open: bool,
+    /// Saved width (logical px) of the Measure Setup left rail.
+    #[serde(default = "default_measure_setup_width")]
+    pub measure_setup_width: f32,
+    /// Saved width (logical px) of the Measure Positions middle rail.
+    #[serde(default = "default_measure_positions_width")]
+    pub measure_positions_width: f32,
 }
 
 impl Default for Settings {
@@ -148,8 +157,19 @@ impl Default for Settings {
             sweep_max_hz: DEFAULT_SWEEP_MAX_HZ,
             rating_min_hz: None,
             rating_max_hz: None,
+            measure_setup_rail_open: true,
+            measure_setup_width: default_measure_setup_width(),
+            measure_positions_width: default_measure_positions_width(),
         }
     }
+}
+
+fn default_measure_setup_width() -> f32 {
+    318.0
+}
+
+fn default_measure_positions_width() -> f32 {
+    296.0
 }
 
 fn default_sweep_min_hz() -> f64 {
@@ -296,8 +316,9 @@ impl Settings {
 
     /// Room temperature, °C, if a sensible one was typed. Supports math expressions (e.g.
     /// `"20 + 2"`, `"(72 - 32) * 5 / 9"`) and explicit Fahrenheit (`"72 F"`, `"72°F"`).
+    /// A bare number is interpreted as °F when `imperial` is true, °C otherwise.
     pub fn temperature_c(&self) -> Option<f64> {
-        parse_temperature_c(&self.temperature)
+        parse_temperature_c_default(&self.temperature, self.imperial)
     }
 
     fn path() -> Option<PathBuf> {
@@ -436,8 +457,15 @@ pub fn flush_saves() {
 }
 
 /// Parse a typed room temperature into °C (`-10..=45 °C`). Supports arithmetic expressions and
-/// optional `°C`/`C` or `°F`/`F` suffixes.
+/// optional `°C`/`C` or `°F`/`F` suffixes. Bare numbers default to °C.
+#[cfg(test)]
 pub fn parse_temperature_c(text: &str) -> Option<f64> {
+    parse_temperature_c_default(text, false)
+}
+
+/// Parse a typed room temperature into °C (`-10..=45 °C`), interpreting bare numbers as °F when
+/// `default_fahrenheit` is true.
+pub fn parse_temperature_c_default(text: &str, default_fahrenheit: bool) -> Option<f64> {
     let raw = text.trim();
     if raw.is_empty() {
         return None;
@@ -448,11 +476,22 @@ pub fn parse_temperature_c(text: &str) -> Option<f64> {
     } else if let Some(rest) = lower.strip_suffix("°c").or_else(|| lower.strip_suffix('c')) {
         (rest.trim(), false)
     } else {
-        (lower.trim_end_matches('°').trim(), false)
+        (lower.trim_end_matches('°').trim(), default_fahrenheit)
     };
     let v = sph_core::units::eval_number(expr)?;
     let c = if is_f { (v - 32.0) * 5.0 / 9.0 } else { v };
     (-10.0..=45.0).contains(&c).then_some(c)
+}
+
+/// Format a Celsius temperature for the room-temperature field in °C or °F.
+pub fn format_temperature(c: f64, imperial: bool) -> String {
+    if imperial {
+        format!("{:.0}", (c * 9.0 / 5.0 + 32.0).round())
+    } else if (c - c.round()).abs() < 0.05 {
+        format!("{:.0}", c.round())
+    } else {
+        format!("{c:.1}")
+    }
 }
 
 #[cfg(test)]
@@ -584,5 +623,29 @@ mod tests {
         .unwrap();
         assert!(bad.sweep_limits().validate().is_ok());
         assert!(bad.rating_limits().validate().is_ok());
+    }
+
+    #[test]
+    fn round_trips_and_defaults_measure_rail_layout_and_temperature() {
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.measure_setup_rail_open);
+        assert_eq!(legacy.measure_setup_width, 318.0);
+        assert_eq!(legacy.measure_positions_width, 296.0);
+
+        let custom = Settings {
+            measure_setup_rail_open: false,
+            measure_setup_width: 350.0,
+            measure_positions_width: 260.0,
+            imperial: true,
+            temperature: "68".into(),
+            ..Default::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert!(!back.measure_setup_rail_open);
+        assert_eq!(back.measure_setup_width, 350.0);
+        assert_eq!(back.measure_positions_width, 260.0);
+        assert!((back.temperature_c().unwrap() - 20.0).abs() < 0.05);
+        assert_eq!(format_temperature(20.0, true), "68");
+        assert_eq!(format_temperature(20.0, false), "20");
     }
 }

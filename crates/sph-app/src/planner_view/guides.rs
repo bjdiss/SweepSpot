@@ -119,6 +119,8 @@ pub(super) fn plain_guide(
         edit_value: SharedString::default(),
         edit_item: -1,
         locked: false,
+        label_dx: 0.0,
+        label_dy: 0.0,
     }
 }
 
@@ -222,6 +224,8 @@ fn add_stereo_triangle_guides(
         edit_value: units::field(lr_m).into(),
         edit_item: -1,
         locked: locks.lr,
+        label_dx: 0.0,
+        label_dy: 0.0,
     });
     let l_dist = units::len(l_m);
     guides.push(PlannerGuide {
@@ -236,6 +240,8 @@ fn add_stereo_triangle_guides(
         edit_value: units::field(l_m).into(),
         edit_item: (1 + li) as i32,
         locked: locks.head,
+        label_dx: 0.0,
+        label_dy: 0.0,
     });
     let r_dist = units::len(r_m);
     guides.push(PlannerGuide {
@@ -250,6 +256,8 @@ fn add_stereo_triangle_guides(
         edit_value: units::field(r_m).into(),
         edit_item: (1 + ri) as i32,
         locked: locks.head,
+        label_dx: 0.0,
+        label_dy: 0.0,
     });
 }
 
@@ -299,8 +307,8 @@ fn add_stereo_and_reflection_guides(
             // The wall behind the bounce: the bounce itself is on a panel's front face where a
             // wall panel takes the reflection.
             let seg = reflection_segment(&walls, refl.wall, refl.wall_x, refl.wall_y);
-            // A panel cannot go on a bay's angled pane: that marker only shows the point.
-            let angled = seg.is_some_and(|s| !s.is_axis());
+            // A panel cannot go on a bay window's glass pane (flat or angled): only show the point.
+            let no_panel = seg.is_some_and(|s| s.bay || !s.is_axis());
             let off = if seg.is_some_and(|s| s.bay) {
                 "bay window".to_string()
             } else {
@@ -311,15 +319,17 @@ fn add_stereo_and_reflection_guides(
             markers.push(PlannerMarker {
                 x: refl.x as f32,
                 y: refl.y as f32,
-                kind: if angled { 4 } else { 0 },
+                kind: if no_panel { 4 } else { 0 },
                 label: format!("{} reflection off the {off}", sp.role.short()).into(),
                 color: col,
                 treated: refl.treated,
                 covered: refl.covered,
                 on_rug: false,
                 neighbour: -1.0,
+                label_dx: 0.0,
+                label_dy: 0.0,
             });
-            if angled {
+            if no_panel {
                 actions.push(MarkerAction::None);
                 continue;
             }
@@ -356,6 +366,8 @@ fn add_stereo_and_reflection_guides(
                     // names the carpet: a rug on it adds next to nothing there.
                     on_rug: f.on_rug && !layout.floor_covering.treats_floor_reflection(),
                     neighbour: -1.0,
+                    label_dx: 0.0,
+                    label_dy: 0.0,
                 });
                 actions.push(MarkerAction::None);
             }
@@ -373,6 +385,8 @@ fn add_stereo_and_reflection_guides(
                 covered: r.covered,
                 on_rug: false,
                 neighbour: -1.0,
+                label_dx: 0.0,
+                label_dy: 0.0,
             });
             actions.push(MarkerAction::ToggleCeilingPanel(*r));
         }
@@ -441,6 +455,8 @@ fn add_selected_and_map_guides(
                     covered: false,
                     on_rug: false,
                     neighbour: -1.0,
+                    label_dx: 0.0,
+                    label_dy: 0.0,
                 });
                 actions.push(MarkerAction::MoveItem { item_idx, x: sx, y: sy });
                 suggestion_xy = Some((sx, sy));
@@ -466,6 +482,8 @@ fn add_selected_and_map_guides(
                     covered: false,
                     on_rug: false,
                     neighbour: -1.0,
+                    label_dx: 0.0,
+                    label_dy: 0.0,
                 });
                 actions.push(MarkerAction::MoveItem { item_idx, x: bx, y: by });
             }

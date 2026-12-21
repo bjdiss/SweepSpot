@@ -4,6 +4,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, TipArea, InfoTip, ElideText, GhostButton, Card } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { PropField, PropChip } from "planner_item_card_parts.slint";
 import { ChoiceRow } from "planner_utils.slint";
 
@@ -28,7 +29,7 @@ export component PanelTypeChooser inherits VerticalLayout {
 
     Text {
         text: "PANEL TYPE";
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 700;
         letter-spacing: 0.3px;
         color: Theme.faint;
@@ -152,7 +153,7 @@ component TypeRow inherits Rectangle {
         }
         ElideText {
             text: root.note;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             text-color: Theme.faint;
         }
     }
@@ -238,6 +239,7 @@ export component PanelTypeEditor inherits Rectangle {
                     alignment: center;
                     InfoTip {
                         text: "A panel type holds the absorption coefficients from a panel's test report, for the panel mounted flush on its backing surface. Give it to any wall panel, ceiling panel or soffit in the piece's Properties card (Panel type); every piece with the type follows when you change a value.\n\nA piece with a panel type takes all of its absorption from the type: its size and thickness then only say where it is and how much surface it covers. The one exception is a panel with an air gap, where the thickness also sets how far the gap moves the bass absorption down in frequency.";
+                        lab-id: Learning.lab-panel-air-gap;
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -361,7 +363,7 @@ export component PanelTypeEditor inherits Rectangle {
 
                     if root.has-type: Text {
                         text: "ABSORPTION COEFFICIENT PER THIRD-OCTAVE BAND  ·  * REQUIRED";
-                        font-size: 9px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         letter-spacing: 0.3px;
                         color: Theme.faint;

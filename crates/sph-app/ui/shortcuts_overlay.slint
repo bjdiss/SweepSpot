@@ -134,7 +134,8 @@ export component ShortcutsOverlay inherits Rectangle {
                             ShortcutGroup {
                                 title: "GLOBAL";
                                 items: [
-                                    { keys: "Ctrl + 1 / 2 / 3 / 4", desc: "Switch Planner / Measure / Bass / EQ" },
+                                    { keys: "Ctrl + K", desc: "Quick command & Sound lab jump palette" },
+                                    { keys: "Ctrl + 1–5", desc: "Switch Planner / Measure / Bass / EQ / Sound lab" },
                                     { keys: "Ctrl + Shift + D", desc: "Export anonymized debug snapshot (JSON)" },
                                     { keys: "?", desc: "Toggle this shortcuts guide" },
                                     { keys: "Esc", desc: "Close overlay / clear selection" },
@@ -164,7 +165,9 @@ export component ShortcutsOverlay inherits Rectangle {
                                 title: "BASS GRAPHS";
                                 active: root.app-mode == 2;
                                 items: [
+                                    { keys: "↑ / ↓ (or J / K)", desc: "Step measured positions" },
                                     { keys: "[", desc: "Toggle left controls rail" },
+                                    { keys: "Esc", desc: "Close speaker tuning card" },
                                     { keys: "Click card", desc: "Expand inline speaker / sub tuning" },
                                 ];
                             }
@@ -174,7 +177,18 @@ export component ShortcutsOverlay inherits Rectangle {
                                 active: root.app-mode == 3;
                                 items: [
                                     { keys: "Space", desc: "Instant A/B Bypass (Before vs After EQ)" },
-                                    { keys: "[", desc: "Toggle left controls rail" },
+                                    { keys: "[ / ]", desc: "Toggle left controls / right PEQ rail" },
+                                    { keys: "Esc", desc: "Clear highlighted PEQ band" },
+                                ];
+                            }
+
+                            ShortcutGroup {
+                                title: "SOUND LAB";
+                                active: root.app-mode == 4;
+                                items: [
+                                    { keys: "Space", desc: "Play / Pause wave animation" },
+                                    { keys: "↑ / ↓", desc: "Switch between interactive labs" },
+                                    { keys: "Esc", desc: "Return to previous tab (when opened from (i))" },
                                 ];
                             }
                         }

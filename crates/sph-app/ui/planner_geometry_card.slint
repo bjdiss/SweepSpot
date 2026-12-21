@@ -4,6 +4,7 @@
 
 import { Theme, TipArea, InfoTip } from "widgets.slint";
 import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { PropField } from "planner_item_card_parts.slint";
 
 component LockToggleBtn inherits Rectangle {
@@ -46,7 +47,6 @@ component LockToggleBtn inherits Rectangle {
 }
 
 export component PlannerGeometryCard inherits Rectangle {
-    private property <bool> collapsed: false;
     property <bool> any-locked: Planner.lr-distance-lock || Planner.head-distance-lock;
     property <bool> group-locked: Planner.has-lr-pair
         ? (Planner.lr-distance-lock && Planner.head-distance-lock)
@@ -87,21 +87,21 @@ export component PlannerGeometryCard inherits Rectangle {
                         stroke-width: 1.6px;
                         stroke-line-cap: round;
                         stroke-line-join: round;
-                        commands: root.collapsed
+                        commands: Planner.geometry-collapsed
                             ? "M 3.5 2 L 7 5 L 3.5 8"
                             : "M 2 3.5 L 5 7 L 8 3.5";
                     }
                     chev-ta := TipArea {
-                        tip: root.collapsed ? "Expand stereo geometry controls" : "Collapse stereo geometry controls";
+                        tip: Planner.geometry-collapsed ? "Expand stereo geometry controls" : "Collapse stereo geometry controls";
                         mouse-cursor: pointer;
-                        clicked => { root.collapsed = !root.collapsed; }
+                        clicked => { Planner.geometry-collapsed = !Planner.geometry-collapsed; }
                     }
                 }
             }
 
             Text {
                 text: Planner.has-lr-pair ? "STEREO GEOMETRY" : "LISTENING DISTANCE";
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 800;
                 letter-spacing: 0.55px;
                 color: root.any-locked ? Theme.accent : Theme.muted;
@@ -122,7 +122,7 @@ export component PlannerGeometryCard inherits Rectangle {
                     border-color: (Planner.stereo-angle-good ? Theme.green : Theme.amber).with-alpha(0.45);
                     ang-lbl := Text {
                         text: Planner.stereo-angle-text;
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 750;
                         color: Planner.stereo-angle-good ? Theme.green : Theme.amber;
                         horizontal-alignment: center;
@@ -139,11 +139,12 @@ export component PlannerGeometryCard inherits Rectangle {
                 alignment: center;
                 InfoTip {
                     text: "Enter tape-measure distances directly instead of wall offsets.\n• L ↔ R: sets spacing between Left & Right speakers.\n• Head ↔ Speakers: sets distance from your ears to the speakers while keeping L–R spacing.\n• Padlocks: lock L–R spacing, Head–Speaker distance, or both (G) to drag the whole stereo group across the room.";
+                    lab-id: Learning.lab-sweet-spot;
                 }
             }
         }
 
-        if !root.collapsed: VerticalLayout {
+        if !Planner.geometry-collapsed: VerticalLayout {
             spacing: 7px;
 
             Rectangle { height: 1px; background: Theme.line; }
@@ -206,7 +207,7 @@ export component PlannerGeometryCard inherits Rectangle {
 
                 if Planner.head-distance-note != "": Text {
                     text: "Asymmetric: " + Planner.head-distance-note + " (typing equalizes both)";
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     color: Theme.amber;
                     wrap: word-wrap;
                 }
@@ -253,7 +254,7 @@ export component PlannerGeometryCard inherits Rectangle {
                         text: root.group-locked
                             ? "Group locked · drag Seat, L, or R"
                             : "Lock whole group to drag (G)";
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: root.group-locked ? 700 : 600;
                         color: root.group-locked ? Theme.accent : Theme.text;
                         vertical-alignment: center;

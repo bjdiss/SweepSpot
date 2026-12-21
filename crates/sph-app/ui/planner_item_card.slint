@@ -13,7 +13,6 @@ import { SpeakerMountSection } from "planner_mount_section.slint";
 export component PlannerItemCard inherits Rectangle {
     in property <PlannerSelectedCard> card;
 
-    private property <bool> mount-aim-open: false;
     private property <int> req-x: 0;
     private property <int> req-y: 0;
     private property <int> req-z: 0;
@@ -21,6 +20,8 @@ export component PlannerItemCard inherits Rectangle {
     private property <int> req-head: 0;
     private property <int> req-woofer: 0;
     private property <int> req-height: 0;
+    private property <int> req-panel-bottom: 0;
+    private property <int> req-panel-gap: 0;
     private property <int> req-sill: 0;
     property <color> dot-tint: root.card.color == transparent ? Theme.accent : root.card.color;
     property <string> mount-aim-badge: root.card.is-sub
@@ -127,7 +128,7 @@ export component PlannerItemCard inherits Rectangle {
                     background: Theme.amber.with-alpha(Theme.dark ? 0.22 : 0.14);
                     off-lbl := Text {
                         text: "OFF";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         letter-spacing: 0.4px;
                         color: Theme.amber;
@@ -145,7 +146,7 @@ export component PlannerItemCard inherits Rectangle {
                     background: Theme.amber.with-alpha(Theme.dark ? 0.20 : 0.14);
                     pin-lbl := Text {
                         text: "PIN";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         letter-spacing: 0.3px;
                         color: Theme.amber;
@@ -154,9 +155,12 @@ export component PlannerItemCard inherits Rectangle {
                 }
             }
 
-            if root.card.detail != "": VerticalLayout {
+            if root.card.detail != "" || root.card.lab-id >= 0: VerticalLayout {
                 alignment: center;
-                InfoTip { text: root.card.detail; }
+                InfoTip {
+                    text: root.card.detail;
+                    lab-id: root.card.lab-id;
+                }
             }
 
             if root.card.selected: VerticalLayout {
@@ -351,7 +355,7 @@ export component PlannerItemCard inherits Rectangle {
                     horizontal-stretch: 3;
                     Text {
                         text: "TYPE";
-                        font-size: 9px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         letter-spacing: 0.3px;
                         color: Theme.faint;
@@ -408,14 +412,14 @@ export component PlannerItemCard inherits Rectangle {
                                     stroke-width: 1.6px;
                                     stroke-line-cap: round;
                                     stroke-line-join: round;
-                                    commands: root.mount-aim-open
+                                    commands: Planner.mount-aim-open
                                         ? "M 2 3.5 L 5 7 L 8 3.5"
                                         : "M 3.5 2 L 7 5 L 3.5 8";
                                 }
                             }
                             Text {
                                 text: root.card.is-sub ? "MOUNT & FACING" : "MOUNT & AIM";
-                                font-size: 10px;
+                                font-size: Theme.fs-xs;
                                 font-weight: 750;
                                 letter-spacing: 0.4px;
                                 color: ma-ta.has-hover ? Theme.text : Theme.muted;
@@ -427,7 +431,7 @@ export component PlannerItemCard inherits Rectangle {
                                 min-width: 0px;
                                 ElideText {
                                     text: root.mount-aim-badge;
-                                    font-size: 10px;
+                                    font-size: Theme.fs-xs;
                                     font-weight: 600;
                                     text-color: Theme.accent;
                                     horizontal-alignment: right;
@@ -435,19 +439,19 @@ export component PlannerItemCard inherits Rectangle {
                             }
                         }
                         ma-ta := TipArea {
-                            tip: root.mount-aim-open
+                            tip: Planner.mount-aim-open
                                 ? "Collapse mount, lift, and aiming controls"
                                 : "Expand stand mount, elevation/lift, toe-in, and vertical tilt controls";
                             mouse-cursor: pointer;
-                            clicked => { root.mount-aim-open = !root.mount-aim-open; }
+                            clicked => { Planner.mount-aim-open = !Planner.mount-aim-open; }
                         }
                     }
 
-                    if root.mount-aim-open: SpeakerMountSection {
+                    if Planner.mount-aim-open: SpeakerMountSection {
                         card: root.card;
                     }
 
-                    if root.mount-aim-open && (root.card.kind-editable || root.card.is-sub): SpeakerOrientSection {
+                    if Planner.mount-aim-open && (root.card.kind-editable || root.card.is-sub): SpeakerOrientSection {
                         card: root.card;
                     }
                 }
@@ -459,7 +463,7 @@ export component PlannerItemCard inherits Rectangle {
                 opacity: root.card.disabled ? 0.62 : 1.0;
                 Text {
                     text: "THICKNESS";
-                    font-size: 9px;
+                    font-size: Theme.fs-xs;
                     font-weight: 700;
                     letter-spacing: 0.3px;
                     color: Theme.faint;
@@ -535,7 +539,9 @@ export component PlannerItemCard inherits Rectangle {
                         dimmed: root.card.disabled;
                         focus-request: root.req-height;
                         has-tab-prev: root.card.depth-text != "";
+                        has-tab-next: true;
                         tab-prev => { root.req-d += 1; }
+                        tab-next => { root.req-panel-bottom += 1; }
                         commit => { Planner.item-height-entered(root.card.item-index, self.text); }
                     }
                     PropField {
@@ -544,6 +550,11 @@ export component PlannerItemCard inherits Rectangle {
                         tip: "Height of the panel's bottom edge above the floor (Enter to apply; supports math like 50cm or 20in)";
                         value: root.card.panel-bottom-text;
                         dimmed: root.card.disabled;
+                        focus-request: root.req-panel-bottom;
+                        has-tab-prev: true;
+                        has-tab-next: root.card.air-gap-enabled;
+                        tab-prev => { root.req-height += 1; }
+                        tab-next => { root.req-panel-gap += 1; }
                         commit => { Planner.item-panel-bottom-entered(root.card.item-index, self.text); }
                     }
                 }
@@ -562,6 +573,9 @@ export component PlannerItemCard inherits Rectangle {
                         value: root.card.air-gap-text;
                         dimmed: root.card.disabled || !root.card.air-gap-enabled;
                         enabled: root.card.air-gap-enabled;
+                        focus-request: root.req-panel-gap;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-panel-bottom += 1; }
                         commit => { Planner.item-air-gap-entered(root.card.item-index, self.text); }
                     }
                     // Beside the box of the field, under where its label is.
@@ -570,7 +584,7 @@ export component PlannerItemCard inherits Rectangle {
                         Text {
                             height: 24px;
                             text: root.card.air-gap-note;
-                            font-size: 9.5px;
+                            font-size: Theme.fs-xs;
                             color: Theme.faint;
                             vertical-alignment: center;
                             overflow: elide;
@@ -598,7 +612,7 @@ export component PlannerItemCard inherits Rectangle {
                 }
                 Text {
                     text: root.card.panel-top-text;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     color: Theme.faint;
                     overflow: elide;
                 }
@@ -638,7 +652,7 @@ export component PlannerItemCard inherits Rectangle {
                 }
                 Text {
                     text: root.card.air-gap-note;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     color: Theme.faint;
                     overflow: elide;
                 }
@@ -748,7 +762,7 @@ export component PlannerItemCard inherits Rectangle {
                     ElideText {
                         text: root.card.disabled ? "Ignored by acoustics & Auto-place" : "Ignore without deleting";
                         tip: "Temporarily disable this item to A/B test its effect without deleting or collapsing its properties (Hotkey: D).";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         text-color: root.card.disabled ? Theme.amber : Theme.faint;
                     }
                 }
@@ -845,7 +859,7 @@ export component PlannerItemCard inherits Rectangle {
                     ElideText {
                         text: "Auto-place won't move it";
                         tip: "Pin it so Auto-place moves only the other items (a mirrored pair is pinned together).";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         text-color: Theme.faint;
                     }
                 }

@@ -32,7 +32,7 @@ component KpiCard inherits Card {
             spacing: 5px;
             Text {
                 text: root.label;
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 700;
                 letter-spacing: 0.4px;
                 color: Theme.muted;
@@ -113,14 +113,14 @@ export component EqWorkspace inherits Rectangle {
                 tip: "RMS deviation from your preference target curve in the active correction band (Before → After). Lower is smoother.";
             }
             KpiCard {
-                label: "SEAT SPREAD (MSV)";
+                label: "SEAT SPREAD";
                 value: EqStudio.kpi-msv-val;
                 delta: EqStudio.kpi-msv-delta;
                 kind: EqStudio.kpi-msv-kind;
                 tip: "Mean seat-to-seat standard deviation across the listening area (Welti MSV). Multi-Sub MSO and MIMO ART minimize this.";
             }
             KpiCard {
-                label: "MODAL DECAY";
+                label: "BASS RINGING";
                 value: EqStudio.kpi-decay-val;
                 delta: EqStudio.kpi-decay-delta;
                 kind: EqStudio.kpi-decay-kind;
@@ -189,7 +189,7 @@ export component EqWorkspace inherits Rectangle {
             vertical-stretch: 56;
             min-height: 190px;
             sync-group: true;
-            sync-channel: 2;
+            sync-channel: 3;
             sync-id: 1;
             curves: EqStudio.main-curves;
             markers: EqStudio.main-markers;
@@ -216,7 +216,7 @@ export component EqWorkspace inherits Rectangle {
             Segmented {
                 small: true;
                 horizontal-stretch: 0;
-                items: ["Modal Decay (Fazenda)", "Group Delay", "Seat Spread"];
+                items: ["Bass Ringing", "Group Delay", "Seat Spread"];
                 tips: [
                     "Before vs After bass ringing (T20 ms) plotted against Fazenda et al. (2015, JASA) audibility thresholds.",
                     "Before vs After Total & Excess Group Delay (ms) with Blauert & Laws audibility guide.",
@@ -234,7 +234,7 @@ export component EqWorkspace inherits Rectangle {
             vertical-stretch: 44;
             min-height: 155px;
             sync-group: true;
-            sync-channel: 2;
+            sync-channel: 3;
             sync-id: 2;
             curves: EqStudio.sub-curves;
             grid-commands: EqStudio.sub-grid;
@@ -268,7 +268,7 @@ export component EqWorkspace inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     PrimaryButton {
-                        text: "CamillaDSP (.yml)";
+                        text: "CamillaDSP";
                         btn-height: 25px;
                         tip: "Export ready-to-run CamillaDSP v2/v3 YAML config (plus companion FIR .wav files in ART / Mixed-Phase modes).";
                         clicked => { EqStudio.export-camilla(); }
@@ -277,7 +277,7 @@ export component EqWorkspace inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     PrimaryButton {
-                        text: "EqualizerAPO (.txt)";
+                        text: "EqAPO";
                         subtle: true;
                         btn-height: 25px;
                         tip: "Export EqualizerAPO config.txt (Preamp, Channel delays, PEQ filters, or Convolution WAV).";
@@ -287,7 +287,7 @@ export component EqWorkspace inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     PrimaryButton {
-                        text: "miniDSP (.txt)";
+                        text: "miniDSP";
                         subtle: true;
                         btn-height: 25px;
                         tip: "Export miniDSP 2x4 HD / Flex / HTx Advanced Biquads with exact inverted a1/a2 sign convention.";
@@ -297,17 +297,17 @@ export component EqWorkspace inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     PrimaryButton {
-                        text: "REW PEQ (.txt)";
+                        text: "REW";
                         subtle: true;
                         btn-height: 25px;
-                        tip: "Export generic REW / AutoEQ parametric filter table.";
+                        tip: "Export generic REW / AutoEQ parametric filter table (.txt).";
                         clicked => { EqStudio.export-rew(); }
                     }
                 }
                 VerticalLayout {
                     alignment: center;
                     PrimaryButton {
-                        text: EqStudio.has-fir ? "FIR (.wav)" : "Impulse (.wav)";
+                        text: EqStudio.has-fir ? "FIR WAV" : "WAV";
                         subtle: true;
                         btn-height: 25px;
                         tip: EqStudio.has-fir

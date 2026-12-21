@@ -49,6 +49,8 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         last_bays: initial_last_bays,
         active_notch_wall: initial_notch_wall,
         active_bay_wall: initial_bay_wall,
+        l_ext_mode: false,
+        canvas_ppm: 0.0,
         items_model: items_model.clone(),
         cards_model: cards_model.clone(),
         properties_show_all: false,
@@ -167,6 +169,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
     confirm::connect_confirm_callbacks(ui, &ctrl);
     sub_controls::connect_sub_callbacks(ui, &ctrl);
     distance_ops::connect_distance_callbacks(ui, &ctrl);
+    pill_layout::connect_pill_layout_callbacks(ui, &ctrl);
     ux_helpers::connect_ux_callbacks(ui, &ctrl);
 
     if let Some(note) = unreadable {

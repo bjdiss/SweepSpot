@@ -12,6 +12,10 @@ component StashRow inherits Rectangle {
     callback restore();
     callback delete();
     private property <bool> confirm-delete: false;
+    property <int> reset-watch: MeasureUi.stash-confirm-reset;
+    changed reset-watch => {
+        root.confirm-delete = false;
+    }
 
     height: 40px;
     border-radius: 7px;
@@ -76,7 +80,7 @@ component StashRow inherits Rectangle {
                 animate width, background { duration: 110ms; }
                 if root.confirm-delete: Text {
                     text: "Delete?";
-                    font-size: 10px;
+                    font-size: Theme.fs-xs;
                     font-weight: 800;
                     color: white;
                     horizontal-alignment: center;

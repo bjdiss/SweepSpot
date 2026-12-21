@@ -21,7 +21,8 @@ fn tip_occlusions(layout: &Layout, occluded: &[OccludedSpeaker], items: &mut Vec
                 "There is no direct path from the speaker to your ears — the room wall sits in between. Midrange \
                  and treble only arrive by diffracting around the corner and bouncing off walls, which collapses \
                  the stereo image and dulls the sound.",
-            ),
+            )
+            .with_topic(LabTopic::BassVsObjects),
         ));
     }
     for occ in occluded.iter().filter(|o| o.by_object.is_some()) {
@@ -44,7 +45,8 @@ fn tip_occlusions(layout: &Layout, occluded: &[OccludedSpeaker], items: &mut Vec
                     "It {is_there} directly between the speaker and your ears. Bass bends around it, but midrange \
                      and treble are shadowed, dulling the sound and collapsing the stereo image."
                 ),
-            ),
+            )
+            .with_topic(LabTopic::BassVsObjects),
         ));
     }
 }
@@ -74,7 +76,8 @@ fn tip_seat_position(layout: &Layout, room: RoomDims, scores: &Scores, items: &m
                     len(1.0)
                 ),
                 format!("Bass builds up near a wall: every room mode has a pressure maximum there.{notch}"),
-            ),
+            )
+            .with_topic(LabTopic::BackWallSofaTrap),
         ));
     }
 
@@ -96,7 +99,8 @@ fn tip_seat_position(layout: &Layout, room: RoomDims, scores: &Scores, items: &m
                     "Odd-order axial modes (1st, 3rd, …) have a pressure null halfway between the front and back \
                      walls, so those frequencies go missing at the seat. About 38 % from either wall avoids the \
                      deepest nulls.",
-                ),
+                )
+                .with_topic(LabTopic::StandingWaves),
             ));
         }
     }
@@ -131,7 +135,8 @@ fn tip_stereo_geometry(
                 "Left is on your right. Swap the left and right speaker cables.",
                 "Facing the speakers from this seat, the channels are mirrored. Swap the cables, or turn the \
                  seat around.",
-            ),
+            )
+            .with_topic(LabTopic::StereoArrivalRace),
         ));
     }
 
@@ -149,7 +154,8 @@ fn tip_stereo_geometry(
                 ),
                 "1 cm of path difference is about 29 µs of arrival time; about 1 ms pulls the phantom image \
                  fully to the nearer speaker. Within 1–2 cm keeps the centre locked.",
-            ),
+            )
+            .with_topic(LabTopic::StereoArrivalRace),
         ));
     }
 
@@ -168,7 +174,8 @@ fn tip_stereo_geometry(
                     len(right_gap),
                     wall_name(right_wall)
                 ),
-            ),
+            )
+            .with_topic(LabTopic::AsymmetricWalls),
         ));
     }
 
@@ -182,7 +189,8 @@ fn tip_stereo_geometry(
                 if angle < 40.0 { TipKind::Warn } else { TipKind::Info },
                 format!("Stereo angle {angle:.0}°. Move the speakers apart (or the seat closer) toward 60°."),
                 angle_detail,
-            ),
+            )
+            .with_topic(LabTopic::SweetSpot),
         ));
     } else if angle > 70.0 {
         let prio = if angle > 78.0 { 74.0 } else { 60.0 };
@@ -192,7 +200,8 @@ fn tip_stereo_geometry(
                 if angle > 82.0 { TipKind::Warn } else { TipKind::Info },
                 format!("Stereo angle {angle:.0}°. Move the speakers closer together (or the seat back) toward 60°."),
                 angle_detail,
-            ),
+            )
+            .with_topic(LabTopic::SweetSpot),
         ));
     }
 
@@ -205,7 +214,8 @@ fn tip_stereo_geometry(
                 TipKind::Good,
                 format!("Stereo triangle on target: {angle:.0}°, distances equal within {}.", short(within / 100.0)),
                 "",
-            ),
+            )
+            .with_topic(LabTopic::SweetSpot),
         ));
     }
 }
@@ -278,7 +288,8 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
                     len(worst.side.1),
                     len(worst.floor_m),
                 ),
-            ),
+            )
+            .with_topic(LabTopic::GhostSpeakers),
         ));
     } else if !boundaries.is_empty() && boundaries.iter().all(|b| b.dip_db > -3.0) {
         items.push((
@@ -288,7 +299,8 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
                 format!("No deep boundary dip between {b_lo:.0} and {b_hi:.0} Hz."),
                 "The main speakers' distances to the walls and the floor differ enough that their reflections don't \
                  cancel together (Allison effect).",
-            ),
+            )
+            .with_topic(LabTopic::GhostSpeakers),
         ));
     }
 
@@ -311,7 +323,8 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
                 "The floor reflection travels further than the direct sound and cancels it where the difference is \
                  half a wavelength. Lower woofers (a tower's) or sitting further back push the notch higher; a rug \
                  is too thin to absorb this low.",
-            ),
+            )
+            .with_topic(LabTopic::FloorBounce),
         ));
     }
 }
@@ -347,7 +360,8 @@ fn tip_bass_curve_and_consistency(
                     ),
                     "A cancellation is missing energy relative to your preference curve: room EQ cannot fill it, and \
                      boosting only wastes amplifier power. Moving the seat or the speaker is the fix.",
-                ),
+                )
+                .with_topic(LabTopic::CutVsBoostEq),
             ));
         }
     }
@@ -363,7 +377,8 @@ fn tip_bass_curve_and_consistency(
                         ),
                         "A room resonance (mode) rising above your preference curve. Unlike a dip, a peak responds \
                          well to EQ cuts.",
-                    ),
+                    )
+                    .with_topic(LabTopic::CutVsBoostEq),
                 ));
             }
         }
@@ -387,162 +402,15 @@ fn tip_bass_curve_and_consistency(
             };
             items.push((
                 55.0,
-                Tip::new(TipKind::Info, format!("Bass varies across the seats ({c:.0}/100). {advice}"), detail),
+                Tip::new(TipKind::Info, format!("Bass varies across the seats ({c:.0}/100). {advice}"), detail)
+                    .with_topic(LabTopic::TwoSubsVsOne),
             ));
         } else if c >= 80.0 {
-            items.push((30.0, Tip::new(TipKind::Good, "Bass is consistent across the seats.", "")));
-        }
-    }
-}
-
-fn tip_reflections_and_room(
-    layout: &Layout,
-    room: RoomDims,
-    scores: &Scores,
-    reflections: &[Reflection],
-    floor_reflections: &[FloorReflection],
-    ceiling_reflections: &[CeilingReflection],
-    items: &mut Vec<(f64, Tip)>,
-) {
-    let early: Vec<&Reflection> = reflections.iter().filter(|r| r.delay_ms <= EARLY_REFLECTION_MS).collect();
-    let strong = |r: &Reflection| r.level_db > EARLY_REFLECTION_DB;
-    // A reflection a panel already covers gets no second panel, also when that panel absorbs
-    // too little to treat it.
-    if let Some(r) = early.iter().filter(|r| strong(r) && !r.covered).max_by(|a, b| a.level_db.total_cmp(&b.level_db)) {
-        let rel_phrase = if r.level_db <= -0.5 {
-            format!("{:.0} dB below the direct sound", -r.level_db)
-        } else if r.level_db >= 0.5 {
-            format!("{:.0} dB above the direct sound", r.level_db)
-        } else {
-            "as loud as the direct sound".to_string()
-        };
-        items.push((
-            if r.level_db > -5.0 && r.delay_ms < 5.0 { 52.0 } else { 34.0 },
-            Tip::new(
-                TipKind::Info,
-                format!(
-                    "The {} reflects the {} speaker {rel_phrase}, {:.1} ms late. A panel at its marker reduces it.",
-                    wall_name(r.wall),
-                    layout.speakers[r.speaker].role.name(),
-                    r.delay_ms,
-                ),
-                "ITU-R BS.1116 asks critical listening rooms for reflections within 15 ms to be at least 10 dB below \
-                 the direct sound. Absorbing it sharpens the image and centre; lateral reflections also widen the \
-                 apparent source, so treating it is optional. Most untreated rooms miss the criterion by a few dB.",
-            ),
-        ));
-    } else if !early.is_empty() && early.iter().any(|r| r.treated) && !early.iter().any(|r| strong(r)) {
-        items.push((
-            36.0,
-            Tip::new(
-                TipKind::Good,
-                "Early side-wall reflections are ≥ 10 dB below the direct sound (ITU-R BS.1116).",
-                "Panels sharpen the image and centre; the bass is unchanged.",
-            ),
-        ));
-    }
-
-    if layout.objects.iter().any(|o| !o.disabled && o.kind == ObjectKind::Rug) {
-        let front: Vec<&FloorReflection> =
-            floor_reflections.iter().filter(|f| is_front_main(layout.speakers[f.speaker].role)).collect();
-        // On a covering that softens them as a rug does, a rug adds next to nothing there.
-        let carpet_treats = layout.floor_covering.treats_floor_reflection();
-        if !front.is_empty() && front.iter().all(|f| f.on_rug) && !carpet_treats {
             items.push((
-                40.0,
-                Tip::new(
-                    TipKind::Good,
-                    "The rug covers the front speakers' floor reflections.",
-                    "It softens them in the mids and treble; the bass is unchanged.",
-                ),
-            ));
-        } else if let Some(off) = front.iter().find(|f| !f.treated) {
-            // Not on a carpet that softens them wherever they land.
-            items.push((
-                46.0,
-                Tip::new(
-                    TipKind::Info,
-                    format!(
-                        "The {}'s floor reflection is off the rug. Move the rug under its marker.",
-                        layout.speakers[off.speaker].role.name()
-                    ),
-                    format!(
-                        "It lands {} from the front wall, {} from the left wall. A rug there softens that reflection in \
-                         the mids and treble.",
-                        len(off.y - layout.room.main_box()[1]),
-                        len(off.x - layout.room.main_box()[0])
-                    ),
-                ),
+                30.0,
+                Tip::new(TipKind::Good, "Bass is consistent across the seats.", "").with_topic(LabTopic::TwoSubsVsOne),
             ));
         }
-    }
-
-    // Below every other tip: it is shown where there is room for it and never takes the place
-    // of another.
-    let bare = ceiling_reflections
-        .iter()
-        .filter(|c| !c.covered && c.delay_ms <= EARLY_REFLECTION_MS && is_front_main(layout.speakers[c.speaker].role))
-        .min_by(|a, b| a.delay_ms.total_cmp(&b.delay_ms));
-    if let Some(c) = bare {
-        items.push((
-            28.0,
-            Tip::new(
-                TipKind::Info,
-                format!(
-                    "The {}'s ceiling reflection is untreated, {:.1} ms late. A ceiling panel at its marker reduces it.",
-                    layout.speakers[c.speaker].role.name(),
-                    c.delay_ms,
-                ),
-                format!(
-                    "It lands {} from the front wall, {} from the left wall. A panel hung there absorbs that \
-                     reflection in the mids and treble; an air gap above the panel extends it lower.",
-                    len(c.y - layout.room.main_box()[1]),
-                    len(c.x - layout.room.main_box()[0])
-                ),
-            ),
-        ));
-    }
-
-    if crate::openings::any_open_door(layout.room, &layout.objects) {
-        items.push((
-            45.0,
-            Tip::new(
-                TipKind::Info,
-                "An open door lets sound out into the next room: shorter echo, a little less bass ringing.",
-                "The bass prediction with a door open is a rough guide: the opening is counted as a perfect \
-                 absorber, but the room behind it changes the bass modes in ways this model does not include. \
-                 Measure with the door as it will be when you listen.",
-            ),
-        ));
-    }
-
-    if scores.bass_band.is_some() && scores.bass >= 80.0 {
-        let shelf = layout.bass_shelf_db.clamp(0.0, 10.0);
-        items.push((
-            38.0,
-            Tip::new(
-                TipKind::Good,
-                format!("Bass tracks your +{shelf:.0} dB preference curve within ±{:.1} dB.", scores.rough_db),
-                "",
-            ),
-        ));
-    }
-
-    if let Some((hz, a, b)) = coincident_axial_modes(room) {
-        let name = |n: [u32; 3]| mode_label(n).to_lowercase();
-        items.push((
-            40.0,
-            Tip::new(
-                TipKind::Info,
-                format!("The room's proportions stack two modes near {hz:.0} Hz."),
-                format!(
-                    "The {} and the {} coincide: a stronger, longer-ringing resonance. Placement can't move it; the \
-                     Standing waves map at {hz:.0} Hz shows where it is weakest.",
-                    name(a),
-                    name(b)
-                ),
-            ),
-        ));
     }
 }
 
@@ -575,7 +443,8 @@ fn tip_sub_clearance(layout: &Layout, room: RoomDims, items: &mut Vec<(f64, Tip)
                 ),
                 "Firing a driver almost flush into a rigid wall traps air in a narrow slit, choking excursion, rolling \
                  off upper bass around the crossover, and shifting phase. Rotate the subwoofer or pull it out.",
-            ),
+            )
+            .with_topic(LabTopic::PortWallGap),
         ));
     }
 }
@@ -607,7 +476,15 @@ pub(super) fn build_tips(
     tip_stereo_geometry(layout, room, stereo_angle_deg, distance_diff_m, occluded, &mut items);
     tip_boundaries(layout, room, eff_xo, boundaries, &mut items);
     tip_bass_curve_and_consistency(layout, scores, curve, target_curve, &mut items);
-    tip_reflections_and_room(layout, room, scores, reflections, floor_reflections, ceiling_reflections, &mut items);
+    super::tips_room::tip_reflections_and_room(
+        layout,
+        room,
+        scores,
+        reflections,
+        floor_reflections,
+        ceiling_reflections,
+        &mut items,
+    );
 
     items.sort_by(|a, b| b.0.total_cmp(&a.0));
     items.truncate(6);

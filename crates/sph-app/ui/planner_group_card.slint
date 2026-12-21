@@ -31,7 +31,7 @@ export component GroupCard inherits Rectangle {
             }
             Text {
                 text: "A change here goes to all of them";
-                font-size: 9.5px;
+                font-size: Theme.fs-xs;
                 color: Theme.faint;
                 overflow: elide;
             }
@@ -42,7 +42,7 @@ export component GroupCard inherits Rectangle {
             spacing: 2px;
             Text {
                 text: "THICKNESS";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 700;
                 letter-spacing: 0.3px;
                 color: Theme.faint;
@@ -138,6 +138,33 @@ export component GroupCard inherits Rectangle {
             type-index: root.g.panel-type-index;
         }
 
+        if root.g.has-grid: PropChip {
+            height: 24px;
+            label: "Arrange as grid…";
+            tip: "Give the selected panels one size and lay them out in even rows";
+            clicked => { Planner.grid-popup-open = true; }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            PropChip {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                height: 24px;
+                label: "Rotate 90°";
+                tip: "Rotate the selected " + root.g.noun + " 90° clockwise together around their centre (Hotkey: R)";
+                clicked => { Planner.rotate-selected(); }
+            }
+            PropChip {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                height: 24px;
+                label: "Duplicate";
+                tip: "Duplicate the selected " + root.g.noun + " (Hotkey: Ctrl+D)";
+                clicked => { Planner.duplicate-selected(); }
+            }
+        }
+
         HorizontalLayout {
             spacing: 4px;
             PropChip {
@@ -149,15 +176,6 @@ export component GroupCard inherits Rectangle {
                     ? "Count the selected " + root.g.noun + " again in every calculation (Hotkey: D)"
                     : "Leave the selected " + root.g.noun + " out of every calculation without deleting them (Hotkey: D)";
                 clicked => { Planner.toggle-disable-selected(); }
-            }
-            if root.g.has-grid: PropChip {
-                // The longest label of the three.
-                horizontal-stretch: 2;
-                preferred-width: 0px;
-                height: 24px;
-                label: "Arrange as grid…";
-                tip: "Give the selected panels one size and lay them out in even rows";
-                clicked => { Planner.grid-popup-open = true; }
             }
             PropChip {
                 horizontal-stretch: 1;

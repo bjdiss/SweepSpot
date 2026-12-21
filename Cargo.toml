@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sph-core", "crates/sph-audio", "crates/sph-app"]
+members = ["crates/sph-core", "crates/sph-audio", "crates/sph-ui", "crates/sph-app"]
 default-members = ["crates/sph-app"]
 
 [workspace.package]
@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 sph-core = { path = "crates/sph-core" }
 sph-audio = { path = "crates/sph-audio" }
+sph-ui = { path = "crates/sph-ui" }
 realfft = "3.5"
 rustfft = "6.4"
 cpal = "0.18"
@@ -31,8 +32,13 @@ raw-window-handle = "0.6"
 resvg = { version = "0.49", default-features = false }
 
 # DSP on multi-second recordings is slow without optimizations, so keep debug builds usable.
+# Keep line-table debug info only and disable incremental caches for dev/test: Slint's generated
+# UI module produces huge DWARF info and multi-GB incremental dirs on windows-gnu (use `fast` for
+# quick incremental edit-run rebuilds).
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
+incremental = false
 
 # No debug info for dependencies: the windows-gnu target embeds DWARF in the exe, and full
 # debug info for Slint & co. pushed the debug build past 400 MB. Our own crates keep theirs.
@@ -50,11 +56,12 @@ strip = "none"
 
 # Optimized build for the edit-run loop (scripts\build.ps1 default, exe in target\fast\).
 # lto = "off", not false: false still runs ThinLTO across the crate's codegen units, which took
-# ~30 s of every rebuild of the app crate. 64 codegen units (release inherits 4) give
-# incremental compilation fine-grained units to reuse. Measured on a 16-thread machine:
-# ~10 s after a Rust edit, ~45 s after a .slint edit (the whole generated UI is recompiled).
+# ~30 s of every rebuild of the app crate. Incremental compilation is disabled because Slint's
+# ~62 MB generated UI module produces a ~1.7 GB incremental cache (rewritten on every rebuild) and
+# pushes rustc into pagefile swap on 16 GB machines; isolating the UI in `sph-ui` keeps Rust
+# edit-run rebuilds fast without it. codegen-units = 64 is kept to match existing cached deps.
 [profile.fast]
 inherits = "release"
 lto = "off"
 codegen-units = 64
-incremental = true
+incremental = false

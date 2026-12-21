@@ -3,6 +3,7 @@
 
 import { Theme, InfoTip, ProSlider } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { PropField, PropChip } from "planner_item_card_parts.slint";
 
 export component SpeakerMountSection inherits VerticalLayout {
@@ -18,7 +19,7 @@ export component SpeakerMountSection inherits VerticalLayout {
             spacing: 4px;
             Text {
                 text: "STAND MOUNT";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 700;
                 letter-spacing: 0.3px;
                 color: Theme.faint;
@@ -27,7 +28,7 @@ export component SpeakerMountSection inherits VerticalLayout {
             Rectangle { horizontal-stretch: 1; }
             Text {
                 text: root.card.stand-summary;
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 600;
                 color: root.card.stand-mode == 0 ? Theme.muted : Theme.accent;
                 vertical-alignment: center;
@@ -36,6 +37,7 @@ export component SpeakerMountSection inherits VerticalLayout {
                 alignment: center;
                 InfoTip {
                     text: "Speaker stand mount options.\n• Floor: automatic stand from the floor up to the cabinet bottom.\n• Custom: set an exact stand or desktop riser height (e.g. 15 cm on a desk, or 65 cm on the floor).\n• No stand: removes the stand so the speaker sits directly on a desk, shelf, cabinet, or wall bracket.\nAdjusting stand height keeps the stand's base anchored on its floor or desk surface and updates tweeter height, desk reflections, SBIR, and 3D rendering live.";
+                    lab-id: Learning.lab-desk-console-bounce;
                 }
             }
         }
@@ -112,7 +114,7 @@ export component SpeakerMountSection inherits VerticalLayout {
             spacing: 4px;
             Text {
                 text: "ELEVATION / LIFT";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 700;
                 letter-spacing: 0.3px;
                 color: Theme.faint;
@@ -121,7 +123,7 @@ export component SpeakerMountSection inherits VerticalLayout {
             Rectangle { horizontal-stretch: 1; }
             Text {
                 text: root.card.lift-label;
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 600;
                 color: root.card.lift-m > 0.005 ? Theme.accent : Theme.muted;
                 vertical-alignment: center;
@@ -132,8 +134,9 @@ export component SpeakerMountSection inherits VerticalLayout {
                     text: root.card.kind-editable && root.card.kind-index == 1
                         ? "Lift this tower speaker onto a table, desk, cabinet, or riser.\nRaises the entire cabinet (both tweeter and woofers move up together), updating vertical room modes, SBIR floor/ceiling loading, floor bounce, and 3D rendering."
                         : root.card.is-sub
-                            ? "Lift this subwoofer onto a riser, platform, or cabinet.\nRaises the driver centre above the floor, updating vertical room modes and 3D rendering."
+                            ? "Height of the bottom of the subwoofer cabinet above the floor (on a riser, platform, or cabinet).\nMoving Lift raises the entire cube, so Driver height (= Lift + ½ Cube size) updates automatically."
                             : "Height of the surface this speaker (or its desktop stand) rests on.\nUse \"On Desk\" / \"On Cabinet\" for a 1-click desktop setup, or lift to any shelf/table height. Speakers resting at or above a desk or cabinet top are allowed on that surface by Auto-place and heatmaps.";
+                    lab-id: root.card.is-sub ? Learning.lab-lifting-a-sub : Learning.lab-floor-bounce;
                 }
             }
         }
@@ -157,7 +160,9 @@ export component SpeakerMountSection inherits VerticalLayout {
                 horizontal-stretch: 1;
                 show-label: false;
                 dimmed: root.card.disabled;
-                tip: "Base elevation above the floor (Enter to apply; supports units like 75cm, 30in, or \"floor\")";
+                tip: root.card.is-sub
+                    ? "Bottom of the subwoofer cabinet above the floor; updates Driver height (= Lift + ½ Cube size). Enter to apply; supports units like 2in, 5cm, or \"floor\""
+                    : "Base elevation above the floor (Enter to apply; supports units like 75cm, 30in, or \"floor\")";
                 value: root.card.lift-text;
                 focus-request: root.req-lift;
                 has-tab-prev: root.card.kind-editable && root.card.kind-index == 0;

@@ -4,6 +4,7 @@ import { Theme, Icons, Card, Overline, Badge, HintLine, GhostButton, PrimaryButt
 import { SubCrossoverControl } from "sub_controls.slint";
 import { CrossoverTile, MeasureSubCard } from "measure_sub_ui.slint";
 import { MeasureUi } from "measure_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { SpeakerPanel } from "measure_widgets.slint";
 
 export component ResultsSystemSection inherits VerticalLayout {
@@ -26,6 +27,7 @@ export component ResultsSystemSection inherits VerticalLayout {
                     alignment: center;
                     InfoTip {
                         text: "Below about 300 Hz your ears hear the sum of every speaker that plays bass, not each one alone. Two speakers that each measure fine can cancel each other at the seat. These numbers come from adding the measured speakers with their real arrival times (and your crossover), exactly as they play together. The System graph shows the curve.";
+                        lab-id: Learning.lab-sub-timing-phase;
                     }
                 }
                 VerticalLayout {
@@ -66,6 +68,7 @@ export component ResultsSystemSection inherits VerticalLayout {
                             alignment: center;
                             InfoTip {
                                 text: "Tests standard crossover points (50–120 Hz, 4th-order LR24) on your full-range measurements with optimal subwoofer alignment. Balances bass smoothness across seats, ringing, crossover summation, your mains' low-end roll-off, your subwoofer's upper limit, bass distortion and localization above 100 Hz.\n\nClick any frequency below to preview and apply it live.";
+                                lab-id: Learning.lab-crossover-slopes;
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
@@ -182,6 +185,7 @@ export component ResultsSystemSection inherits VerticalLayout {
                     alignment: center;
                     InfoTip {
                         text: "What to enter in a receiver or DSP so every speaker arrives at the same time and level at the seat. Distance: from the mic to each speaker (needs the REF distance typed in Setup, or carried over from an earlier position). Delay: the extra delay each speaker needs. Trim: the level change. For a subwoofer, use the delay and level from 'Subwoofer settings' above instead: they are tuned for the crossover, not for the arrival of the first sound.";
+                        lab-id: Learning.lab-sub-delay-distance;
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }

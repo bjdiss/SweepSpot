@@ -90,9 +90,9 @@ export component CanvasViewBar inherits CanvasFloat {
             text: label;
             compact: root.compact;
             active: RoomView.mode == i;
-            tip: i == 0 ? "Precision floor plan" : i == 1
+            tip: i == 0 ? "Precision floor plan · Scroll to zoom · Right-drag to pan · 0 to fit" : i == 1
                 ? "Drag to orbit · Right-drag to pan · Shift-drag for height"
-                : "Side elevation · Drag to change depth and height";
+                : "Side elevation · Choose Left, Right, Front, or Back wall · Drag along wall and height";
             clicked => {
                 root.request-focus();
                 if i != 0 && Planner.show-intro {
@@ -221,6 +221,7 @@ export component CanvasZoomBar inherits CanvasFloat {
 
 export component CanvasQuickSelectionBar inherits Rectangle {
     in property <bool> compact;
+    in property <bool> props-pinned: false;
     width: row.preferred-width;
     height: 32px;
     border-radius: 9px;
@@ -253,7 +254,7 @@ export component CanvasQuickSelectionBar inherits Rectangle {
             alignment: center;
             HudPillBtn {
                 text: "Rotate";
-                tip: "Rotate 90° (R)";
+                tip: Planner.selected-count > 1 ? "Rotate group 90° clockwise (R)" : "Rotate 90° (R)";
                 clicked => { Planner.rotate-selected(); }
             }
         }
@@ -266,7 +267,9 @@ export component CanvasQuickSelectionBar inherits Rectangle {
                 tip: "Open Properties inspector for the selected item(s) (or double-click item)";
                 clicked => {
                     Planner.inspector-open = true;
-                    Planner.inspector-tab = 1;
+                    if (!root.props-pinned) {
+                        Planner.inspector-tab = 1;
+                    }
                 }
             }
         }
@@ -310,7 +313,7 @@ export component CanvasToast inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     text: "i";
-                    font-size: 10px;
+                    font-size: Theme.fs-xs;
                     font-weight: 800;
                     color: root.tint;
                     horizontal-alignment: center;
@@ -418,8 +421,13 @@ export component CanvasContextMenu inherits Rectangle {
     in property <length> anchor-y;
     in property <length> canvas-w;
     in property <length> canvas-h;
+    in property <bool> props-pinned: false;
     callback close();
 
+    property <bool> group-mode: Planner.selected-count > 1 && root.item.selected;
+    property <string> header-text: root.group-mode
+        ? (Planner.group.count >= 2 ? Planner.group.title : (Planner.selected-count + " selected items"))
+        : (root.item.name != "" ? root.item.name : "Item");
     property <length> menu-w: 196px;
     property <length> menu-h: col.preferred-height;
     x: Math.max(8px, Math.min(root.anchor-x, root.canvas-w - self.menu-w - 8px));
@@ -456,7 +464,7 @@ export component CanvasContextMenu inherits Rectangle {
                 }
             }
             Text {
-                text: root.item.name != "" ? root.item.name : "Item";
+                text: root.header-text;
                 font-size: 11.5px;
                 font-weight: 700;
                 color: Theme.text;
@@ -474,37 +482,74 @@ export component CanvasContextMenu inherits Rectangle {
             clicked => {
                 Planner.item-focus(root.item-index);
                 Planner.inspector-open = true;
-                Planner.inspector-tab = 1;
+                if (!root.props-pinned) {
+                    Planner.inspector-tab = 1;
+                }
                 root.close();
             }
         }
 
         CtxMenuRow {
             label: "Center horizontally";
-            clicked => { Planner.item-center(root.item-index, 0); root.close(); }
+            clicked => {
+                if (root.group-mode) {
+                    Planner.center-selected(0);
+                } else {
+                    Planner.item-center(root.item-index, 0);
+                }
+                root.close();
+            }
         }
 
         CtxMenuRow {
             label: "Center vertically";
-            clicked => { Planner.item-center(root.item-index, 1); root.close(); }
+            clicked => {
+                if (root.group-mode) {
+                    Planner.center-selected(1);
+                } else {
+                    Planner.item-center(root.item-index, 1);
+                }
+                root.close();
+            }
         }
 
-        if root.item.kind >= 2: CtxMenuRow {
+        if Planner.selected-rotatable: CtxMenuRow {
             label: "Rotate 90°";
             shortcut: "R";
-            clicked => { Planner.item-rotate(root.item-index); root.close(); }
+            clicked => {
+                if (root.group-mode) {
+                    Planner.rotate-selected();
+                } else {
+                    Planner.item-rotate(root.item-index);
+                }
+                root.close();
+            }
         }
 
         CtxMenuRow {
-            label: root.item.lock-x ? "Unlock X axis" : "Lock X axis";
+            label: (root.group-mode ? Planner.selected-all-locked-x : root.item.lock-x) ? "Unlock X axis" : "Lock X axis";
             shortcut: "X";
-            clicked => { Planner.item-toggle-axis-lock(root.item-index, 0); root.close(); }
+            clicked => {
+                if (root.group-mode) {
+                    Planner.toggle-axis-lock(0);
+                } else {
+                    Planner.item-toggle-axis-lock(root.item-index, 0);
+                }
+                root.close();
+            }
         }
 
         CtxMenuRow {
-            label: root.item.lock-y ? "Unlock Y axis" : "Lock Y axis";
+            label: (root.group-mode ? Planner.selected-all-locked-y : root.item.lock-y) ? "Unlock Y axis" : "Lock Y axis";
             shortcut: "Y";
-            clicked => { Planner.item-toggle-axis-lock(root.item-index, 1); root.close(); }
+            clicked => {
+                if (root.group-mode) {
+                    Planner.toggle-axis-lock(1);
+                } else {
+                    Planner.item-toggle-axis-lock(root.item-index, 1);
+                }
+                root.close();
+            }
         }
 
         if root.item.kind <= 1 && Planner.has-lr-pair: CtxMenuRow {
@@ -529,30 +574,58 @@ export component CanvasContextMenu inherits Rectangle {
             clicked => { Planner.toggle-group-lock(); root.close(); }
         }
 
-        if root.item.kind < 3 || root.item.kind == 7: CtxMenuRow {
-            label: root.item.pinned ? "Unpin from Auto-place" : "Pin in place";
-            clicked => { Planner.item-toggle-pin(root.item-index); root.close(); }
+        if (root.group-mode ? Planner.selected-any-pinnable : (root.item.kind < 3 || root.item.kind == 7)): CtxMenuRow {
+            label: (root.group-mode ? Planner.selected-all-pinned : root.item.pinned) ? "Unpin from Auto-place" : "Pin in place";
+            clicked => {
+                if (root.group-mode) {
+                    Planner.pin-toggled();
+                } else {
+                    Planner.item-toggle-pin(root.item-index);
+                }
+                root.close();
+            }
         }
 
-        if root.item.kind == 2 || root.item.kind >= 3: CtxMenuRow {
-            label: root.item.disabled ? "Re-enable" : "Disable";
+        if (root.group-mode ? Planner.selected-any-disableable : (root.item.kind == 2 || root.item.kind >= 3)): CtxMenuRow {
+            label: (root.group-mode ? Planner.selected-all-disabled : root.item.disabled) ? "Re-enable" : "Disable";
             shortcut: "D";
-            clicked => { Planner.item-toggle-disable(root.item-index); root.close(); }
+            clicked => {
+                if (root.group-mode) {
+                    Planner.toggle-disable-selected();
+                } else {
+                    Planner.item-toggle-disable(root.item-index);
+                }
+                root.close();
+            }
         }
 
-        if root.item.kind > 0: Rectangle { height: 1px; background: Theme.line; }
+        if (root.group-mode ? Planner.selected-any-removable : root.item.kind > 0): Rectangle { height: 1px; background: Theme.line; }
 
-        if root.item.kind > 0: CtxMenuRow {
+        if (root.group-mode ? Planner.selected-any-removable : root.item.kind > 0): CtxMenuRow {
             label: "Duplicate";
             shortcut: "Ctrl+D";
-            clicked => { Planner.item-duplicate(root.item-index); root.close(); }
+            clicked => {
+                if (root.group-mode) {
+                    Planner.duplicate-selected();
+                } else {
+                    Planner.item-duplicate(root.item-index);
+                }
+                root.close();
+            }
         }
 
-        if root.item.kind > 0: CtxMenuRow {
+        if (root.group-mode ? Planner.selected-any-removable : root.item.kind > 0): CtxMenuRow {
             label: "Remove";
             shortcut: "Del";
             danger: true;
-            clicked => { Planner.item-remove(root.item-index); root.close(); }
+            clicked => {
+                if (root.group-mode) {
+                    Planner.remove-selected();
+                } else {
+                    Planner.item-remove(root.item-index);
+                }
+                root.close();
+            }
         }
     }
 }

@@ -9,6 +9,7 @@ import { ResultsColumn } from "measure_results_col.slint";
 component MeasureSplitter inherits Rectangle {
     in property <bool> active: true;
     callback dragged(length);
+    callback drag-ended();
 
     width: root.active ? 5px : 1px;
     background: transparent;
@@ -29,14 +30,19 @@ component MeasureSplitter inherits Rectangle {
                 root.dragged(self.mouse-x - self.pressed-x);
             }
         }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                root.drag-ended();
+            }
+        }
     }
 }
 
 export component MeasureWorkspace inherits Rectangle {
     in property <int> app-mode: 1;
     property <bool> compact: root.width < 1360px;
-    private property <length> user-setup-w: 318px;
-    private property <length> user-positions-w: 296px;
+    property <length> user-setup-w: MeasureUi.setup-rail-width * 1px;
+    property <length> user-positions-w: MeasureUi.positions-rail-width * 1px;
     property <length> setup-w: MeasureUi.setup-rail-open
         ? Math.max(252px, Math.min(400px, root.compact ? Math.min(root.user-setup-w, 296px) : root.user-setup-w))
         : 36px;
@@ -66,6 +72,7 @@ export component MeasureWorkspace inherits Rectangle {
             }
             if (event.text == "[") {
                 MeasureUi.setup-rail-open = !MeasureUi.setup-rail-open;
+                MeasureUi.rail-layout-changed();
                 return accept;
             }
             if (event.text == " ") {
@@ -99,6 +106,7 @@ export component MeasureWorkspace inherits Rectangle {
                     MeasureUi.clear-compare();
                     return accept;
                 }
+                MeasureUi.stash-confirm-reset += 1;
                 return reject;
             }
             if (!MeasureUi.busy && !MeasureUi.measuring) {
@@ -182,7 +190,10 @@ export component MeasureWorkspace inherits Rectangle {
             MeasureSplitter {
                 active: MeasureUi.setup-rail-open;
                 dragged(dx) => {
-                    root.user-setup-w = Math.max(252px, Math.min(400px, root.user-setup-w + dx));
+                    MeasureUi.setup-rail-width = Math.max(252, Math.min(400, MeasureUi.setup-rail-width + dx / 1px));
+                }
+                drag-ended => {
+                    MeasureUi.rail-layout-changed();
                 }
             }
 
@@ -195,7 +206,10 @@ export component MeasureWorkspace inherits Rectangle {
             MeasureSplitter {
                 active: true;
                 dragged(dx) => {
-                    root.user-positions-w = Math.max(228px, Math.min(380px, root.user-positions-w + dx));
+                    MeasureUi.positions-rail-width = Math.max(228, Math.min(380, MeasureUi.positions-rail-width + dx / 1px));
+                }
+                drag-ended => {
+                    MeasureUi.rail-layout-changed();
                 }
             }
 

@@ -57,6 +57,8 @@ pub(super) fn install_session(
         ui.set_busy(true);
         ui.set_reanalysing(true);
         st.positions.clear();
+        st.deleted_undo = None;
+        super::ui_extras::dismiss_measure_toast(ui);
         st.sequence = None;
         st.pending_mains = None;
         st.mains_baseline = None;
@@ -138,6 +140,8 @@ pub(super) fn new_session(ui: &AppWindow, shared: &Shared) {
         session::archive_autosave(st.demo_session);
     }
     st.positions.clear();
+    st.deleted_undo = None;
+    super::ui_extras::dismiss_measure_toast(ui);
     st.version = st.version.wrapping_add(1);
     st.ranking = Ranking::default();
     st.selected = None;

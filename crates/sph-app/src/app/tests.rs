@@ -141,6 +141,7 @@ fn geometry_from_planner_maps_roles_room_and_seat() {
         autosave_due: None,
         session_path: None,
         demo_session: false,
+        deleted_undo: None,
     };
     let room = RoomDims::slanted(5.2, 6.4, 2.3, 3.1, SlopeWall::Back).with_footprint(Footprint::LShape {
         corner: CutoutCorner::BackRight,
@@ -214,6 +215,7 @@ fn simple_stereo_tune_channels_and_next_move_guidance() {
         autosave_due: None,
         session_path: None,
         demo_session: false,
+        deleted_undo: None,
     };
     assert!(st.is_simple_stereo());
     assert_eq!(st.stereo_tune_channels(), None);
@@ -325,6 +327,7 @@ fn geometry_from_planner_skips_disabled_subwoofer() {
         autosave_due: None,
         session_path: None,
         demo_session: false,
+        deleted_undo: None,
     };
     let geom = super::devices::geometry_from_planner(&st, &layout);
     let sub_pos = geom.speakers[&2];
@@ -433,6 +436,7 @@ fn freq_limits_edit_validation_badge_and_mismatch_warning() {
         autosave_due: None,
         session_path: None,
         demo_session: false,
+        deleted_undo: None,
     };
     let warn = freq_limits::setup_warning(&st).expect("expected sweep/rating mismatch warning");
     assert!(warn.contains("50 Hz") && warn.contains("80 Hz"), "{warn}");

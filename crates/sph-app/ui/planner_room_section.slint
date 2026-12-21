@@ -3,6 +3,7 @@
 
 import { Theme, Icons, Segmented, InfoTip, TipArea, ElideText, CeilingDiagram, RoomShapeDiagram } from "widgets.slint";
 import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { CollapsibleHeader, PlannerToggle, GlazingDrapes, ChoiceRow } from "planner_utils.slint";
 import { DimField } from "planner_control_parts.slint";
 import { PlannerBaySection } from "planner_bay_section.slint";
@@ -23,7 +24,7 @@ component FloorChooser inherits VerticalLayout {
         spacing: 5px;
         Text {
             text: "FLOOR";
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: 700;
             letter-spacing: 0.4px;
             color: Theme.muted;
@@ -33,6 +34,7 @@ component FloorChooser inherits VerticalLayout {
             alignment: center;
             InfoTip {
                 text: "What covers the whole floor, wall to wall. A carpet shortens the reverberation in the mids and treble and softens the floor reflection; the bass doesn't change. A rug still lies on top of it.";
+                lab-id: Learning.lab-why-rugs-miss-bass;
             }
         }
         Rectangle { horizontal-stretch: 1; }
@@ -125,6 +127,8 @@ export component PlannerRoomSection inherits VerticalLayout {
     private property <int> req-h: 0;
     private property <int> req-l-cw: 0;
     private property <int> req-l-cl: 0;
+    private property <int> req-ext-w: 0;
+    private property <int> req-ext-l: 0;
     private property <int> req-u-cw: 0;
     private property <int> req-u-cl: 0;
     private property <int> req-u-off: 0;
@@ -152,9 +156,16 @@ export component PlannerRoomSection inherits VerticalLayout {
         Planner.shape-changed(kind, orient, cw-text, cl-text);
     }
 
+    function commit-l-ext(wing-orient: int, mw-text: string, ml-text: string, ew-text: string, el-text: string) {
+        Planner.l-ext-changed(wing-orient, mw-text, ml-text, ew-text, el-text);
+    }
+
+    property <bool> l-ext: Planner.shape-kind == 1 && Planner.l-ext-mode;
+
     CollapsibleHeader {
         title: "ROOM";
-        info-tip: "Inside dimensions: width (left to right), length (front to back), floor shape (Rectangle, L-shape, or U-shape) and ceiling profile (Flat, Sloped, Gable, or Attic). Type values + Enter, or drag outer/inner walls on the plan.";
+        info-tip: "Inside dimensions: width (left to right), length (front to back), floor shape (Rectangle, L-shape via Cutout or Wing, or U-shape) and ceiling profile (Flat, Sloped, Gable, or Attic). Type values + Enter, or drag outer/inner walls on the plan.";
+        info-lab-id: Learning.lab-room-ratios;
         badge: root.collapsed ? (Planner.room-w-text + " × " + Planner.room-l-text + (Planner.imperial ? "" : " cm") + root.shape-tag + root.bay-tag + root.ceil-tag) : "";
         collapsed <=> root.collapsed;
     }
@@ -166,25 +177,48 @@ export component PlannerRoomSection inherits VerticalLayout {
             spacing: 6px;
             w-field := DimField {
                 horizontal-stretch: 1;
-                label: "WIDTH";
-                tip: "Inside distance from left wall to right wall (Enter to apply)";
-                value: Planner.room-w-text;
+                label: root.l-ext ? "MAIN W" : (Planner.shape-kind != 0 ? "OVERALL W" : "WIDTH");
+                tip: root.l-ext
+                    ? "Width of the main listening rectangle without the wing (Enter to apply)"
+                    : (Planner.shape-kind != 0
+                        ? "Total left-to-right bounding span, including any wing (Enter to apply)"
+                        : "Inside distance from left wall to right wall (Enter to apply)");
+                value: root.l-ext ? Planner.l-main-w-text : Planner.room-w-text;
                 focus-request: root.req-w;
                 has-tab-next: true;
                 tab-next => { root.req-l += 1; }
-                commit => { Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text); }
+                commit => {
+                    if (root.l-ext) {
+                        root.commit-l-ext(Planner.l-wing-orient, w-field.text, l-field.text, Planner.l-ext-w-text, Planner.l-ext-l-text);
+                    } else {
+                        Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text);
+                    }
+                }
             }
             l-field := DimField {
                 horizontal-stretch: 1;
-                label: "LENGTH";
-                tip: "Inside distance from front wall to back wall (Enter to apply)";
+                label: root.l-ext ? "MAIN L" : (Planner.shape-kind != 0 ? "OVERALL L" : "LENGTH");
+                tip: root.l-ext
+                    ? "Full front-to-back length of the main listening rectangle (Enter to apply)"
+                    : (Planner.shape-kind != 0
+                        ? "Total front-to-back bounding span, including any wing (Enter to apply)"
+                        : "Inside distance from front wall to back wall (Enter to apply)");
                 value: Planner.room-l-text;
                 focus-request: root.req-l;
                 has-tab-prev: true;
-                has-tab-next: Planner.ceiling-kind == 0;
+                has-tab-next: true;
                 tab-prev => { root.req-w += 1; }
-                tab-next => { root.req-h += 1; }
-                commit => { Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text); }
+                tab-next => {
+                    if (Planner.ceiling-kind == 0) { root.req-h += 1; }
+                    else { root.req-lo-h += 1; }
+                }
+                commit => {
+                    if (root.l-ext) {
+                        root.commit-l-ext(Planner.l-wing-orient, w-field.text, l-field.text, Planner.l-ext-w-text, Planner.l-ext-l-text);
+                    } else {
+                        Planner.room-dims-entered(w-field.text, l-field.text, Planner.room-h-text);
+                    }
+                }
             }
             if Planner.ceiling-kind == 0: DimField {
                 horizontal-stretch: 1;
@@ -246,7 +280,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                             : Planner.notch-count > 1
                                 ? ("WALL NOTCHES (" + Planner.notch-count + ")")
                                 : "U-SHAPE FLOOR";
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         letter-spacing: 0.5px;
                         color: Theme.muted;
@@ -256,7 +290,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         alignment: center;
                         InfoTip {
                             text: Planner.shape-kind == 1
-                                ? "1. Enter outer Width & Length above.\n2. Click any corner on the diagram to pick the missing corner.\n3. Enter Cut Width / Length or drag the inner corner on the floor plan."
+                                ? (Planner.l-ext-mode
+                                    ? "1. Enter your main room's Width & Length above.\n2. Click the corner where the wing sticks out.\n3. Enter Wing Width (how far it juts out) and Wing Length (front to back)."
+                                    : "1. Enter the outer bounding-box Width & Length above.\n2. Click any corner on the diagram to pick the missing corner.\n3. Enter Cut Width / Length or drag the inner corner on the floor plan.\n\nPrefer starting from the main room and adding a bump-out? Switch to Wing below.")
                                 : "1. Enter outer Width & Length above.\n2. Pick any wall (Front, Back, Left, Right) and toggle a notch on it — up to one per wall.\n3. Enter Notch Width, Depth, and Offset, or drag the handles on the plan.";
                         }
                     }
@@ -272,7 +308,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                             border-color: Theme.accent.with-alpha(0.35);
                             shp-area := Text {
                                 text: Planner.shape-area-label;
-                                font-size: 10px;
+                                font-size: Theme.fs-xs;
                                 font-weight: 750;
                                 color: Theme.accent;
                                 horizontal-alignment: center;
@@ -282,9 +318,23 @@ export component PlannerRoomSection inherits VerticalLayout {
                     }
                 }
 
+                if Planner.shape-kind == 1: Segmented {
+                    small: true;
+                    controlled: true;
+                    items: ["Cutout", "Wing"];
+                    tips: [
+                        "Enter the full bounding box (Overall W × L) above, then cut out one corner",
+                        "Enter the main listening rectangle (Main W × L) above, then add a wing sticking out to the side"
+                    ];
+                    current: Planner.l-ext-mode ? 1 : 0;
+                    changed(i) => { Planner.l-ext-mode-changed(i == 1); }
+                }
+
                 RoomShapeDiagram {
                     shape-kind: Planner.shape-kind;
                     shape-orient: Planner.shape-orient;
+                    ext-mode: Planner.l-ext-mode;
+                    wing-orient: Planner.l-wing-orient;
                     room-w: shape-card.main-w;
                     room-l: shape-card.main-l;
                     cut-x0: (Planner.cut-x0 - Planner.main-x0) / shape-card.main-w;
@@ -294,19 +344,26 @@ export component PlannerRoomSection inherits VerticalLayout {
                     cutouts: Planner.diagram-cutouts;
                     active-walls: Planner.notch-walls;
                     active-cutout: Planner.shape-kind == 1 || Planner.active-notch-enabled;
-                    cut-w-label: Planner.cut-w-text;
-                    cut-l-label: Planner.cut-l-text;
+                    cut-w-label: Planner.l-cut-w-dim;
+                    cut-l-label: Planner.l-cut-l-dim;
+                    outer-w-label: Planner.l-outer-w-text;
+                    outer-l-label: Planner.l-outer-l-text;
+                    rem-w-label: Planner.l-rem-w-text;
                     highlight: shape-card.active-part;
                     orient-picked(o) => {
                         if (Planner.shape-kind == 1) {
-                            root.commit-shape(1, o, Planner.cut-w-text, Planner.cut-l-text);
+                            if (Planner.l-ext-mode) {
+                                root.commit-l-ext(o, Planner.l-main-w-text, Planner.room-l-text, Planner.l-ext-w-text, Planner.l-ext-l-text);
+                            } else {
+                                root.commit-shape(1, o, Planner.cut-w-text, Planner.cut-l-text);
+                            }
                         } else {
                             Planner.notch-wall-selected(o);
                         }
                     }
                 }
 
-                if Planner.shape-kind == 1: HorizontalLayout {
+                if Planner.shape-kind == 1 && !Planner.l-ext-mode: HorizontalLayout {
                     spacing: 5px;
                     l-cw := DimField {
                         horizontal-stretch: 1;
@@ -338,11 +395,11 @@ export component PlannerRoomSection inherits VerticalLayout {
                     }
                 }
 
-                if Planner.shape-kind == 1: VerticalLayout {
+                if Planner.shape-kind == 1 && !Planner.l-ext-mode: VerticalLayout {
                     spacing: 3px;
                     Text {
                         text: "CUTOUT CORNER";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         letter-spacing: 0.4px;
                         color: Theme.muted;
@@ -351,9 +408,72 @@ export component PlannerRoomSection inherits VerticalLayout {
                         small: true;
                         controlled: true;
                         items: ["FL", "FR", "BL", "BR"];
-                        tips: ["Cut out Front-left corner", "Cut out Front-right corner", "Cut out Back-left corner", "Cut out Back-right corner"];
+                        tips: [
+                            "Cut out Front-left corner (wing sticks out at Back-left)",
+                            "Cut out Front-right corner (wing sticks out at Back-right)",
+                            "Cut out Back-left corner (wing sticks out at Front-left)",
+                            "Cut out Back-right corner (wing sticks out at Front-right)"
+                        ];
                         current: Planner.shape-orient;
                         changed(i) => { root.commit-shape(1, i, Planner.cut-w-text, Planner.cut-l-text); }
+                    }
+                }
+
+                if Planner.shape-kind == 1 && Planner.l-ext-mode: HorizontalLayout {
+                    spacing: 5px;
+                    ext-w := DimField {
+                        horizontal-stretch: 1;
+                        label: "WING W";
+                        dot-color: Theme.amber;
+                        tip: "How far the wing sticks out left or right past the main room (Enter to apply)";
+                        value: Planner.l-ext-w-text;
+                        focus-request: root.req-ext-w;
+                        has-tab-next: true;
+                        tab-next => { root.req-ext-l += 1; }
+                        active-changed(a) => { shape-card.cw-active = a; }
+                        commit => {
+                            root.commit-l-ext(Planner.l-wing-orient, w-field.text, l-field.text, self.text, ext-l.text);
+                        }
+                    }
+                    ext-l := DimField {
+                        horizontal-stretch: 1;
+                        label: "WING L";
+                        dot-color: Theme.accent;
+                        tip: "Front-to-back length of the wing along the outer wall (Enter to apply)";
+                        value: Planner.l-ext-l-text;
+                        focus-request: root.req-ext-l;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-ext-w += 1; }
+                        active-changed(a) => { shape-card.cl-active = a; }
+                        commit => {
+                            root.commit-l-ext(Planner.l-wing-orient, w-field.text, l-field.text, ext-w.text, self.text);
+                        }
+                    }
+                }
+
+                if Planner.shape-kind == 1 && Planner.l-ext-mode: VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: "WING CORNER";
+                        font-size: Theme.fs-xs;
+                        font-weight: 700;
+                        letter-spacing: 0.4px;
+                        color: Theme.muted;
+                    }
+                    Segmented {
+                        small: true;
+                        controlled: true;
+                        items: ["FL", "FR", "BL", "BR"];
+                        tips: [
+                            "Wing sticks out at Front-left (Back-left corner cut out)",
+                            "Wing sticks out at Front-right (Back-right corner cut out)",
+                            "Wing sticks out at Back-left (Front-left corner cut out)",
+                            "Wing sticks out at Back-right (Front-right corner cut out)"
+                        ];
+                        current: Planner.l-wing-orient;
+                        changed(i) => {
+                            root.commit-l-ext(i, w-field.text, l-field.text, Planner.l-ext-w-text, Planner.l-ext-l-text);
+                        }
                     }
                 }
 
@@ -361,7 +481,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                     spacing: 5px;
                     Text {
                         text: "NOTCH ON WALL";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         letter-spacing: 0.4px;
                         color: Theme.muted;
@@ -506,7 +626,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                         text: Planner.ceiling-kind == 1 ? "SLOPE PROFILE"
                             : Planner.ceiling-kind == 2 ? "GABLE PROFILE"
                             : "ATTIC (4-WAY GABLE)";
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         letter-spacing: 0.5px;
                         color: Theme.muted;
@@ -532,7 +652,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                         border-color: Theme.green.with-alpha(0.35);
                         hdr-ang := Text {
                             text: Planner.ceiling-angle-label;
-                            font-size: 10px;
+                            font-size: Theme.fs-xs;
                             font-weight: 750;
                             color: Theme.green;
                             horizontal-alignment: center;
@@ -564,7 +684,9 @@ export component PlannerRoomSection inherits VerticalLayout {
                         tip: Planner.ceiling-low-wall-tip;
                         value: Planner.room-h-text;
                         focus-request: root.req-lo-h;
+                        has-tab-prev: true;
                         has-tab-next: true;
+                        tab-prev => { root.req-l += 1; }
                         tab-next => { root.req-hi-h += 1; }
                         commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
                     }
@@ -642,7 +764,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                     spacing: 3px;
                     Text {
                         text: "SLOPES UP TOWARD";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         letter-spacing: 0.4px;
                         color: Theme.muted;
@@ -661,7 +783,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                     spacing: 3px;
                     Text {
                         text: "RIDGE RUNS";
-                        font-size: 9.5px;
+                        font-size: Theme.fs-xs;
                         font-weight: 700;
                         letter-spacing: 0.4px;
                         color: Theme.muted;

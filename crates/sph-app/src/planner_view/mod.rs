@@ -11,6 +11,7 @@ mod confirm;
 mod distance_locks;
 mod distance_ops;
 mod drag;
+mod group_actions;
 mod group_tools;
 mod item_edits;
 mod item_ops;
@@ -33,19 +34,27 @@ mod connect_selection;
 mod guides;
 mod items;
 mod patch;
+mod pill_layout;
 mod prepare;
 mod setup;
 mod shape;
+mod shape_ext;
 mod ux_helpers;
 mod workers;
 
 #[cfg(test)]
 mod distance_tests;
 #[cfg(test)]
+mod group_actions_tests;
+#[cfg(test)]
+mod shape_tests;
+#[cfg(test)]
 pub(crate) mod test_units;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use bass_panel::lab_id_for_topic;
 pub use setup::{
     current_layout, has_user_layout, on_app_mode_changed, refresh_theme, refresh_units, set_bass_shelf_db,
     set_rating_limits, setup, show_info_toast, show_warning_toast,
@@ -74,6 +83,7 @@ use prepare::*;
 use selection::{build_selected_cards, item_map_after_speaker_switch, SelectionState};
 use setup::*;
 use shape::*;
+use shape_ext::*;
 use storage::AutoPlaceChoice;
 use workers::*;
 
@@ -438,6 +448,10 @@ pub(super) struct Controller {
     pub(super) active_notch_wall: SlopeWall,
     /// Currently selected wall in the bay window inspector.
     pub(super) active_bay_wall: SlopeWall,
+    /// Whether the L-shape panel uses additive Wing entry (true) or subtractive Cutout entry (false).
+    pub(super) l_ext_mode: bool,
+    /// Latest floor-plan canvas scale (px/m) used for pill collision avoidance (0 = estimate).
+    pub(super) canvas_ppm: f64,
 
     pub(super) items_model: Rc<VecModel<PlannerItem>>,
     pub(super) cards_model: Rc<VecModel<PlannerSelectedCard>>,

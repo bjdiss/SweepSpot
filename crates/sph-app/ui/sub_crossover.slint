@@ -2,6 +2,7 @@
 
 import { Theme, Segmented, InfoTip, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 
 export component SubModePill inherits Rectangle {
     in property <string> text;
@@ -225,6 +226,7 @@ export component SubCrossoverControl inherits VerticalLayout {
             alignment: center;
             InfoTip {
                 text: "Frequency where the subwoofer hands over to the main speakers (30–200 Hz).\n\n• Auto: tests 50–120 Hz and picks the smoothest integration.\n• Filter mode: LR24 HP+LP high-passes the mains (AVR/DSP); Mains full-range only low-passes the sub.";
+                lab-id: Learning.lab-crossover-slopes;
             }
         }
         Rectangle { horizontal-stretch: 1; }

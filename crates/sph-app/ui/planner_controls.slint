@@ -5,6 +5,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Overline, Segmented, InfoTip, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { PlannerToggle, PlannerSpinner, CollapsibleHeader } from "planner_utils.slint";
 import { PresetChip, AnchorPicker } from "planner_control_parts.slint";
 import { PlannerRoomSection } from "planner_room_section.slint";
@@ -59,11 +60,7 @@ component AutoChoice inherits Rectangle {
 
 export component PlannerControls inherits Rectangle {
     in property <length> panel-width: 256px;
-    private property <bool> room-collapsed: false;
-    private property <bool> layout-collapsed: false;
-    private property <bool> add-collapsed: false;
-    private property <bool> listening-collapsed: true;
-    private property <bool> sub-collapsed: true;
+    in property <bool> props-pinned: false;
 
     width: Planner.controls-open ? root.panel-width : 32px;
     background: Theme.panel;
@@ -112,7 +109,7 @@ export component PlannerControls inherits Rectangle {
         }
 
         open-touch := TipArea {
-            tip: "Expand Room & Tools rail";
+            tip: "Expand Room & Tools rail (Hotkey: [)";
             mouse-cursor: pointer;
             clicked => { Planner.controls-open = true; }
         }
@@ -234,7 +231,7 @@ export component PlannerControls inherits Rectangle {
                     commands: Icons.chevron-left;
                 }
                 fold-ta := TipArea {
-                    tip: "Collapse Room & Tools rail to widen the floor plan";
+                    tip: "Collapse Room & Tools rail to widen the floor plan (Hotkey: [)";
                     mouse-cursor: pointer;
                     clicked => { Planner.controls-open = false; }
                 }
@@ -261,7 +258,7 @@ export component PlannerControls inherits Rectangle {
 
                 // ---- 1. ROOM GEOMETRY ----
                 PlannerRoomSection {
-                    collapsed <=> root.room-collapsed;
+                    collapsed <=> Planner.room-collapsed;
                 }
 
                 // ---- 2. LAYOUT PRESETS & ORIENTATION ----
@@ -275,11 +272,11 @@ export component PlannerControls inherits Rectangle {
 
                     CollapsibleHeader {
                         title: "LAYOUT & AIM";
-                        badge: root.layout-collapsed ? Planner.facing-label : "";
-                        collapsed <=> root.layout-collapsed;
+                        badge: Planner.layout-collapsed ? Planner.facing-label : "";
+                        collapsed <=> Planner.layout-collapsed;
                     }
 
-                    if !root.layout-collapsed: VerticalLayout {
+                    if !Planner.layout-collapsed: VerticalLayout {
                         spacing: 8px;
 
                         layout-grid := Rectangle {
@@ -347,11 +344,11 @@ export component PlannerControls inherits Rectangle {
 
                     CollapsibleHeader {
                         title: "ADD";
-                        badge: root.add-collapsed ? "Speakers · Furniture" : "";
-                        collapsed <=> root.add-collapsed;
+                        badge: Planner.add-collapsed ? "Speakers · Furniture" : "";
+                        collapsed <=> Planner.add-collapsed;
                     }
 
-                    if !root.add-collapsed: VerticalLayout {
+                    if !Planner.add-collapsed: VerticalLayout {
                         spacing: 8px;
 
                         HorizontalLayout {
@@ -384,6 +381,7 @@ export component PlannerControls inherits Rectangle {
                                 alignment: center;
                                 InfoTip {
                                     text: "Furniture shapes 3D reflections, decay time and shadowing above the bass. Auto-place keeps speakers and seat off beds, desks, cabinets and door swings (rugs are walkable).";
+                                    lab-id: Learning.lab-bass-vs-objects;
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }
@@ -398,7 +396,7 @@ export component PlannerControls inherits Rectangle {
                         HorizontalLayout {
                             spacing: 6px;
                             PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Sofa"; tip: "Add a sofa (" + Planner.object-sizes[5] + "): absorbs sound & shortens echo"; clicked => { Planner.add-object(5); } }
-                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Rug"; tip: "Add a rug (" + Planner.object-sizes[4] + "): absorbs floor bounce"; clicked => { Planner.add-object(4); } }
+                            PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Rug"; tip: "Add a rug (" + Planner.object-sizes[4] + "): absorbs floor bounce. For a wall-to-wall carpeted room, use Room → Floor instead."; clicked => { Planner.add-object(4); } }
                         }
                         HorizontalLayout {
                             spacing: 6px;
@@ -436,7 +434,7 @@ export component PlannerControls inherits Rectangle {
 
 
                 PlannerListeningSection {
-                    collapsed <=> root.listening-collapsed;
+                    collapsed <=> Planner.listening-collapsed;
                 }
 
                 // ---- 5. SUBWOOFER INTEGRATION (proper top-level sibling) ----
@@ -450,14 +448,14 @@ export component PlannerControls inherits Rectangle {
 
                     CollapsibleHeader {
                         title: "SUBWOOFER";
-                        badge: root.sub-collapsed
+                        badge: Planner.sub-collapsed
                             ? (Planner.sub-effective-crossover-hz + " Hz · " + (Planner.sub-auto-align ? "Auto" : "Manual"))
                             : Planner.sub-align-summary;
                         badge-color: Planner.sub-auto-align ? Theme.green : Theme.amber;
-                        collapsed <=> root.sub-collapsed;
+                        collapsed <=> Planner.sub-collapsed;
                     }
 
-                    if !root.sub-collapsed: VerticalLayout {
+                    if !Planner.sub-collapsed: VerticalLayout {
                         spacing: 9px;
 
                         SubCrossoverControl {
@@ -479,6 +477,7 @@ export component PlannerControls inherits Rectangle {
                                 alignment: center;
                                 InfoTip {
                                     text: "Automatically optimizes each subwoofer's delay (±15 ms), phase (0°–360°), and level trim across your seats as you move speakers. Adjusting any sub slider switches smoothly to Manual.";
+                                    lab-id: Learning.lab-sub-timing-phase;
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }
@@ -499,6 +498,7 @@ export component PlannerControls inherits Rectangle {
                                 alignment: center;
                                 InfoTip {
                                     text: "Include electronic delay / AVR distance when integrating subwoofers. Turn off if your sub only has a phase knob and level control.";
+                                    lab-id: Learning.lab-sub-delay-distance;
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }
@@ -522,7 +522,9 @@ export component PlannerControls inherits Rectangle {
                                 clicked => {
                                     Planner.item-focus(s.item-index);
                                     Planner.inspector-open = true;
-                                    Planner.inspector-tab = 1;
+                                    if (!root.props-pinned) {
+                                        Planner.inspector-tab = 1;
+                                    }
                                 }
                             }
                         }
@@ -568,7 +570,9 @@ export component PlannerControls inherits Rectangle {
                     mouse-cursor: pointer;
                     clicked => {
                         Planner.inspector-open = true;
-                        Planner.inspector-tab = 1;
+                        if (!root.props-pinned) {
+                            Planner.inspector-tab = 1;
+                        }
                     }
                 }
             }

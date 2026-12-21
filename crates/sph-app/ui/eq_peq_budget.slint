@@ -1,6 +1,7 @@
 // PEQ point budget & strict Limit Points mode selector for the Equalisation left rail.
 
 import { EqStudio } from "eq_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { Theme, Segmented, ProSlider, TipArea, InfoTip } from "widgets.slint";
 
 component PointStepBtn inherits Rectangle {
@@ -55,6 +56,7 @@ export component EqPeqBudgetControl inherits VerticalLayout {
             alignment: center;
             InfoTip {
                 text: "• Auto: standard Toole-safe PEQ budget (includes optional subsonic HPF).\n• Limit points: caps EQ to an exact maximum number of points (e.g. 4) and jointly optimizes all points for the best possible target fit.";
+                lab-id: Learning.lab-cut-vs-boost-eq;
             }
         }
         Rectangle { horizontal-stretch: 1; }

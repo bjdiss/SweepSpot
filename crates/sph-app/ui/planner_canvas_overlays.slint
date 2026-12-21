@@ -133,10 +133,24 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             LineTo { x: guide.tx - guide.ux * 9 - guide.px * 5.2; y: guide.ty - guide.uy * 9 - guide.py * 5.2; }
         }
 
+        // Subtle leader line when a pill is shifted off its guide segment to avoid overlap.
+        if g.label != "" && (Math.abs(g.label-dx * guide.px + g.label-dy * guide.py) > 10
+            || Math.abs(g.label-dx * guide.ux + g.label-dy * guide.uy) > guide.glen * 0.5 + 2): Path {
+            viewbox-width: Math.max(1, guide.width / 1px);
+            viewbox-height: Math.max(1, guide.height / 1px);
+            fit: fill;
+            stroke: guide.gcol;
+            stroke-width: 1px;
+            stroke-line-cap: round;
+            opacity: 0.45;
+            MoveTo { x: (guide.gx1 + guide.gx2) / 2; y: (guide.gy1 + guide.gy2) / 2; }
+            LineTo { x: (guide.gx1 + guide.gx2) / 2 + g.label-dx; y: (guide.gy1 + guide.gy2) / 2 + g.label-dy; }
+        }
+
         // Small pill label at the midpoint (clickable for stereo-triangle distances).
         if g.label != "": pill := Rectangle {
-            property <length> mid-x: (guide.gx1 + guide.gx2) / 2 * 1px;
-            property <length> mid-y: (guide.gy1 + guide.gy2) / 2 * 1px;
+            property <length> mid-x: (guide.gx1 + guide.gx2) / 2 * 1px + g.label-dx * 1px;
+            property <length> mid-y: (guide.gy1 + guide.gy2) / 2 * 1px + g.label-dy * 1px;
             x: self.mid-x - self.width / 2;
             y: self.mid-y - self.height / 2;
             width: pill-row.preferred-width;
@@ -179,7 +193,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
 
                 Text {
                     text: g.label;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 700;
                     color: g.locked ? Theme.accent : Theme.text;
                     horizontal-alignment: center;
@@ -254,7 +268,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             background: Theme.violet;
             cx-lbl := Text {
                 text: "Centre";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 750;
                 color: white;
                 horizontal-alignment: center;
@@ -279,7 +293,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             background: Theme.violet;
             cy-lbl := Text {
                 text: "Centre";
-                font-size: 9px;
+                font-size: Theme.fs-xs;
                 font-weight: 750;
                 color: white;
                 horizontal-alignment: center;
@@ -315,7 +329,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
     // ---- Markers (kind 0 reflection wall diamonds, kind 1 best spot, kind 2 clickable suggestion,
     // kind 6 ceiling reflection triangles) ----
     for m[i] in Planner.markers: Rectangle {
-        visible: (m.kind != 0 && m.kind != 3 && m.kind != 4 && m.kind != 6) || Planner.show-reflections;
+        visible: (m.kind != 0 && m.kind != 3 && m.kind != 4 && m.kind != 5 && m.kind != 6) || Planner.show-reflections;
         property <color> mcol: m.color == transparent
             ? (m.kind == 0 || m.kind == 4 || m.kind == 6 ? Theme.amber : m.kind == 1 ? Theme.gold : Theme.green)
             : m.color;
@@ -353,7 +367,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
 
             ref-tip := TipArea {
                 tip: m.kind == 4
-                    ? m.label + ": a panel cannot go on an angled pane."
+                    ? m.label + ": a panel cannot go on a bay window pane."
                     : m.treated
                         ? m.label + ": a wall panel treats it. Click to remove the panel."
                         : m.covered
@@ -519,8 +533,8 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             }
 
             if m.label != "": Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: parent.height + 1px;
+                x: (parent.width - self.width) / 2 + m.label-dx * 1px;
+                y: parent.height + 1px + m.label-dy * 1px;
                 width: blbl.preferred-width + 10px;
                 height: blbl.preferred-height + 4px;
                 border-radius: 7px;
@@ -531,7 +545,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
 
                 blbl := Text {
                     text: m.label;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 700;
                     color: best-touch.has-hover ? white : Theme.text;
                 }
@@ -585,8 +599,8 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             }
 
             Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: parent.height + 1px;
+                x: (parent.width - self.width) / 2 + m.label-dx * 1px;
+                y: parent.height + 1px + m.label-dy * 1px;
                 width: slbl.preferred-width + 10px;
                 height: slbl.preferred-height + 4px;
                 border-radius: 7px;
@@ -597,7 +611,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
 
                 slbl := Text {
                     text: m.label != "" ? m.label : "Try here";
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 700;
                     color: sug-touch.has-hover ? white : Theme.text;
                 }

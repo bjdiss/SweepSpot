@@ -1,9 +1,9 @@
 use super::*;
 use crate::planner_view::render::{
-    clarity_db, render_heatmap, render_wave_frame, RampInfo, RenderedHeatmap, WaveField,
+    clarity_db, render_heatmap, render_wave_frame, RampInfo, RenderedHeatmap, WaveField, CVD_PALETTE,
 };
 use slint::{Timer, TimerMode};
-use sph_core::planner::{side_heatmap_at, side_slice_x};
+use sph_core::planner::{side_heatmap_on_axis, side_slice_pos, SideAxis};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,12 +17,13 @@ const SIDE_WAVE_FRAME_MS: u64 = 33;
 struct Key {
     layout: Layout,
     kind: MapKind,
-    x_mm: i32,
+    axis: SideAxis,
+    slice_mm: i32,
     coarse: bool,
 }
 
 impl Key {
-    fn from_layout(layout: &Layout, kind: MapKind, x_slice: f64, coarse: bool) -> Self {
+    fn from_layout(layout: &Layout, kind: MapKind, axis: SideAxis, slice_pos: f64, coarse: bool) -> Self {
         let mut norm = layout.clone();
         // What no map of this kind reads (for the bass maps the floor covering) is no part of
         // the key.
@@ -34,26 +35,43 @@ impl Key {
                     || norm.auto_crossover
                     || norm.speakers.iter().filter(|s| s.is_active_sub()).any(|s| s.sub_facing.is_none()));
             if !sub_depends_on_seat {
-                norm.seat.y = 0.0;
+                match axis {
+                    SideAxis::X => norm.seat.y = 0.0,
+                    SideAxis::Y => norm.seat.x = 0.0,
+                }
                 norm.seat.z = 0.0;
             }
         }
-        Self { layout: norm, kind, x_mm: (x_slice * 1000.0).round() as i32, coarse }
+        Self { layout: norm, kind, axis, slice_mm: (slice_pos * 1000.0).round() as i32, coarse }
     }
 }
 
 /// Whether `a` and `b` share one side-view slice map of `kind` at `x_slice`.
 #[cfg(test)]
 pub(super) fn same_key(a: &Layout, b: &Layout, kind: MapKind, x_slice: f64) -> bool {
-    Key::from_layout(a, kind, x_slice, false) == Key::from_layout(b, kind, x_slice, false)
+    Key::from_layout(a, kind, SideAxis::X, x_slice, false) == Key::from_layout(b, kind, SideAxis::X, x_slice, false)
+}
+
+/// Whether `a` and `b` share one side-view slice map of `kind` on `axis` at `slice_pos`.
+#[cfg(test)]
+pub(super) fn same_key_on_axis(
+    a: &Layout,
+    b: &Layout,
+    kind: MapKind,
+    axis_a: SideAxis,
+    axis_b: SideAxis,
+    slice_pos: f64,
+) -> bool {
+    Key::from_layout(a, kind, axis_a, slice_pos, false) == Key::from_layout(b, kind, axis_b, slice_pos, false)
 }
 
 struct Job {
     key: Key,
     layout: Layout,
-    x_slice: f64,
+    slice_pos: f64,
     cells_per_m: f64,
     dark: bool,
+    cvd: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -71,6 +89,7 @@ pub(super) struct SideMap {
     pending: Option<Job>,
     requested_key: Option<Key>,
     last_dark: bool,
+    last_cvd: bool,
     last_drag_dur: Duration,
     cached_hm: Option<Heatmap>,
     cached_ramp: Option<RampInfo>,
@@ -91,6 +110,7 @@ impl Default for SideMap {
             pending: None,
             requested_key: None,
             last_dark: false,
+            last_cvd: false,
             last_drag_dur: Duration::ZERO,
             cached_hm: None,
             cached_ramp: None,
@@ -132,15 +152,16 @@ impl SideMap {
         self.image.clone()
     }
 
-    pub(super) fn sync(&mut self, ui: &AppWindow, c: &Controller, coarse: bool) -> Option<f64> {
-        self.sync_at(ui, c, None, false, coarse)
+    pub(super) fn sync(&mut self, ui: &AppWindow, c: &Controller, axis: SideAxis, coarse: bool) -> Option<f64> {
+        self.sync_at(ui, c, axis, None, false, coarse)
     }
 
     pub(super) fn sync_at(
         &mut self,
         ui: &AppWindow,
         c: &Controller,
-        custom_x: Option<f64>,
+        axis: SideAxis,
+        custom_pos: Option<f64>,
         for_3d: bool,
         coarse: bool,
     ) -> Option<f64> {
@@ -163,12 +184,17 @@ impl SideMap {
         };
 
         let room = c.layout.room;
-        let x_slice = custom_x
-            .filter(|x| x.is_finite())
-            .map(|x| x.clamp(0.05, (room.width - 0.05).max(0.05)))
-            .unwrap_or_else(|| side_slice_x(&c.layout, kind));
+        let max_coord = match axis {
+            SideAxis::X => room.width,
+            SideAxis::Y => room.length,
+        };
+        let slice_pos = custom_pos
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.05, (max_coord - 0.05).max(0.05)))
+            .unwrap_or_else(|| side_slice_pos(&c.layout, kind, axis));
         let dark = ui.get_is_dark();
-        let key = Key::from_layout(&c.layout, kind, x_slice, coarse);
+        let cvd = CVD_PALETTE.load(Ordering::Relaxed);
+        let key = Key::from_layout(&c.layout, kind, axis, slice_pos, coarse);
 
         if self.requested_key.as_ref() != Some(&key) {
             let cells_per_m = if coarse || self.last_drag_dur > SIDE_SLOW_THRESHOLD {
@@ -176,10 +202,11 @@ impl SideMap {
             } else {
                 SIDE_IDLE_CELLS_PER_M
             };
-            let job = Job { key: key.clone(), layout: c.layout.clone(), x_slice, cells_per_m, dark };
+            let job = Job { key: key.clone(), layout: c.layout.clone(), slice_pos, cells_per_m, dark, cvd };
             let force_cancel = !coarse;
             self.requested_key = Some(key);
             self.last_dark = dark;
+            self.last_cvd = cvd;
             if self.running {
                 if force_cancel {
                     self.cancel.store(true, Ordering::Relaxed);
@@ -189,8 +216,9 @@ impl SideMap {
             } else {
                 self.launch(ui.as_weak(), job);
             }
-        } else if dark != self.last_dark {
+        } else if dark != self.last_dark || cvd != self.last_cvd {
             self.last_dark = dark;
+            self.last_cvd = cvd;
             if let Some(hm) = &self.cached_hm {
                 let rendered = render_heatmap(hm, dark);
                 self.cached_ramp = Some(rendered.ramp);
@@ -222,9 +250,9 @@ impl SideMap {
 
         if !for_3d {
             let ramp = self.cached_ramp.filter(|_| self.cached_hm.as_ref().is_some_and(|h| same_kind(h.kind, kind)));
-            self.apply_legend(ui, build_legend(&c.layout, kind, x_slice, ramp));
+            self.apply_legend(ui, build_legend(&c.layout, kind, axis, slice_pos, ramp));
         }
-        Some(x_slice)
+        Some(slice_pos)
     }
 
     fn launch(&mut self, ui_weak: Weak<AppWindow>, job: Job) {
@@ -236,10 +264,12 @@ impl SideMap {
         self.pending = None;
         let was_coarse = job.key.coarse;
         let dark = job.dark;
+        let cvd = job.cvd;
         std::thread::spawn(move || {
             sph_core::threads::lower_current_thread_priority();
             let t0 = Instant::now();
-            let res = side_heatmap_at(&job.layout, job.key.kind, job.x_slice, job.cells_per_m, &cancel);
+            let res =
+                side_heatmap_on_axis(&job.layout, job.key.kind, job.key.axis, job.slice_pos, job.cells_per_m, &cancel);
             let elapsed = t0.elapsed();
             let rendered = res.map(|hm| {
                 let img = render_heatmap(&hm, dark);
@@ -247,7 +277,7 @@ impl SideMap {
             });
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 with_state(|state_rc| {
-                    on_finished(&ui, state_rc, generation, was_coarse, dark, elapsed, rendered);
+                    on_finished(&ui, state_rc, generation, was_coarse, (dark, cvd), elapsed, rendered);
                 });
             });
         });
@@ -302,11 +332,12 @@ fn on_finished(
     state_rc: &Rc<RefCell<State>>,
     generation: u64,
     was_coarse: bool,
-    job_dark: bool,
+    (job_dark, job_cvd): (bool, bool),
     elapsed: Duration,
     result: Option<(Heatmap, RenderedHeatmap)>,
 ) {
     let dark = ui.get_is_dark();
+    let cvd = CVD_PALETTE.load(Ordering::Relaxed);
     let v = ui.global::<RoomView>();
     let p = ui.global::<Planner>();
     let side_active = v.get_mode() == 2;
@@ -326,8 +357,9 @@ fn on_finished(
     let mut need_redraw = false;
     if generation == sm.gen {
         if let Some((hm, rendered)) = result {
-            let rendered = if job_dark == dark { rendered } else { render_heatmap(&hm, dark) };
+            let rendered = if job_dark == dark && job_cvd == cvd { rendered } else { render_heatmap(&hm, dark) };
             sm.last_dark = dark;
+            sm.last_cvd = cvd;
             let is_freq = matches!(hm.kind, MapKind::Frequency { .. });
             sm.cached_ramp = Some(rendered.ramp);
             sm.cached_wave = rendered.wave;
@@ -369,12 +401,16 @@ fn same_kind(a: MapKind, b: MapKind) -> bool {
     )
 }
 
-fn build_legend(layout: &Layout, kind: MapKind, x_slice: f64, ramp: Option<RampInfo>) -> LegendState {
-    let x = units::short(x_slice);
+fn build_legend(layout: &Layout, kind: MapKind, axis: SideAxis, slice_pos: f64, ramp: Option<RampInfo>) -> LegendState {
+    let ax = match axis {
+        SideAxis::X => "X",
+        SideAxis::Y => "Y",
+    };
+    let pos = units::short(slice_pos);
     match kind {
         MapKind::Frequency { hz } => LegendState {
-            caption: format!("Slice X {x} · {:.0} Hz", hz),
-            tip: format!("Standing waves at {:.0} Hz in the vertical slice at X {x}", hz),
+            caption: format!("Slice {ax} {pos} · {:.0} Hz", hz),
+            tip: format!("Standing waves at {:.0} Hz in the vertical slice at {ax} {pos}", hz),
             lo: "−12 dB".into(),
             hi: "+12 dB".into(),
         },
@@ -386,8 +422,8 @@ fn build_legend(layout: &Layout, kind: MapKind, x_slice: f64, ramp: Option<RampI
                 None => (String::new(), String::new()),
             };
             LegendState {
-                caption: format!("Clarity C50 · X {x}"),
-                tip: format!("Mid-band clarity C50 in the vertical slice at X {x}"),
+                caption: format!("Clarity C50 · {ax} {pos}"),
+                tip: format!("Mid-band clarity C50 in the vertical slice at {ax} {pos}"),
                 lo,
                 hi,
             }
@@ -401,8 +437,8 @@ fn build_legend(layout: &Layout, kind: MapKind, x_slice: f64, ramp: Option<RampI
                 None => (String::new(), String::new()),
             };
             LegendState {
-                caption: format!("Slice X {x} · P5–P95"),
-                tip: format!("Relative vertical seat map at X {x} · 5th–95th percentiles"),
+                caption: format!("Slice {ax} {pos} · P5–P95"),
+                tip: format!("Relative vertical seat map at {ax} {pos} · 5th–95th percentiles"),
                 lo,
                 hi,
             }
@@ -418,9 +454,9 @@ fn build_legend(layout: &Layout, kind: MapKind, x_slice: f64, ramp: Option<RampI
                 None => (String::new(), String::new()),
             };
             LegendState {
-                caption: format!("Slice X {x} · P5–P95"),
+                caption: format!("Slice {ax} {pos} · P5–P95"),
                 tip: format!(
-                    "Relative vertical map for {name}{} at X {x} · 5th–95th percentiles",
+                    "Relative vertical map for {name}{} at {ax} {pos} · 5th–95th percentiles",
                     if mirrored { " (mirrored)" } else { "" }
                 ),
                 lo,

@@ -36,6 +36,7 @@ macro_rules! on_m_shared {
 pub(super) fn connect_positions(ui: &AppWindow, shared: &Shared) {
     connect_selection_and_compare(ui, shared);
     connect_notes_and_stash(ui, shared);
+    connect_delete_position(ui, shared);
     connect_actions_and_room(ui, shared);
 }
 
@@ -304,13 +305,24 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
             view::maybe_compute_room(&ui, sh);
         }
     });
+}
 
+fn connect_delete_position(ui: &AppWindow, shared: &Shared) {
     on_m_shared!(ui, shared, on_delete_position, |ui, sh, index: i32| {
         let i = index.max(0) as usize;
         let changed = {
             let mut st = sh.lock().unwrap();
             if i < st.positions.len() && !st.busy && !st.reanalysing {
-                let name = st.positions.remove(i).name;
+                let prev_selected = st.selected;
+                let prev_compare = st.compare;
+                let removed = st.positions.remove(i);
+                let name = removed.name.clone();
+                st.deleted_undo = Some(super::ui_extras::DeletedPositionUndo {
+                    index: i,
+                    position: removed,
+                    prev_selected,
+                    prev_compare,
+                });
                 st.compare = match st.compare {
                     Some(c) if c == i => None,
                     Some(c) if c > i => Some(c - 1),
@@ -353,6 +365,11 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
                 view::push_all(&ui, &st);
                 push_speakers(&ui, &st);
                 set_status(&ui, INFO, format!("{name} deleted."));
+                super::ui_extras::show_undo_toast(
+                    &ui,
+                    format!("Deleted {name}."),
+                    super::ui_extras::UndoTarget::MeasureDelete,
+                );
                 true
             } else {
                 false

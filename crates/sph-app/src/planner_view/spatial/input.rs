@@ -21,73 +21,107 @@ fn position(layout: &Layout, idx: usize) -> Option<Point3> {
     Some(Point3::new(x, y, o.h))
 }
 
-fn target(c: &mut Controller, idx: usize, start: Point3, delta: Vec3) -> (f32, f32) {
+fn snap_step(base: f64, d: f32, locked: bool) -> f64 {
     let step = if units::imperial() { 0.0127 } else { 0.01 };
-    let snap = |base: f64, d: f32, locked: bool| {
-        if locked || d == 0. {
-            base
-        } else {
-            ((base + d as f64) / step).round() * step
+    if locked || d == 0. {
+        base
+    } else {
+        ((base + d as f64) / step).round() * step
+    }
+}
+
+fn xy_target(c: &Controller, idx: usize, start: Point3, delta: Vec3) -> (f32, f32) {
+    let (lx, ly) = item_locks(&c.axis_locks, idx);
+    (snap_step(start.x, delta.x, lx) as f32, snap_step(start.y, delta.y, ly) as f32)
+}
+
+/// Apply a vertical drag delta rigidly across the dragged seat/speaker and either all unpinned
+/// selected seat/speakers (in multi-selection) or its mirror partner, starting from
+/// `drag_start_layout` so repeated drag ticks never ratchet or lose relative heights.
+pub(in crate::planner_view) fn apply_height_drag(c: &mut Controller, idx: usize, start_z: f64, delta_z: f32) -> bool {
+    if idx > c.layout.speakers.len() {
+        return false;
+    }
+    let base = c.drag_start_layout.clone().unwrap_or_else(|| c.layout.clone());
+    if idx > base.speakers.len() {
+        return false;
+    }
+    let selected = c.selection.items();
+    let multi = selected.len() > 1 && selected.contains(&idx);
+    let mut targets = Vec::new();
+    let mut push_unique = |i: usize| {
+        if i <= base.speakers.len() && !targets.contains(&i) {
+            targets.push(i);
         }
     };
-    let (lx, ly) = item_locks(&c.axis_locks, idx);
-    let x = snap(start.x, delta.x, lx);
-    let y = snap(start.y, delta.y, ly);
-    if idx <= c.layout.speakers.len() {
-        let (cx, cy) = if idx == 0 {
-            clamp_xy(c.layout.room, x, y)
-        } else {
-            let frame = c.layout.aim_frame();
-            let mut probe = c.layout.speakers[idx - 1];
-            probe.pos.x = x;
-            probe.pos.y = y;
-            let p = sph_core::planner::clamp_speaker_pos(c.layout.room, c.layout.seat, frame, &probe, 0.0);
-            (p.x, p.y)
-        };
-        let mut ceil = c.layout.room.ceiling_height_at(cx, cy);
-        let partner = if idx > 0 && c.mirror_lock { c.layout.mirror_of(idx - 1) } else { None };
-        if let Some(p_idx) = partner {
-            let at = c.layout.mirror_point(Point3::new(cx, cy, start.z));
-            let frame = c.layout.aim_frame();
-            let mut probe = c.layout.speakers[p_idx];
-            probe.pos.x = at.x;
-            probe.pos.y = at.y;
-            let mp = sph_core::planner::clamp_speaker_pos(c.layout.room, c.layout.seat, frame, &probe, 0.0);
-            ceil = ceil.min(c.layout.room.ceiling_height_at(mp.x, mp.y));
-        }
-        let mut low = WALL_MARGIN_M;
-        let mut high = (ceil - WALL_MARGIN_M).max(low);
-        if delta.z != 0. {
-            for i in idx.checked_sub(1).into_iter().chain(partner) {
-                let (below, above) = interior::driver_clearances(&c.layout.speakers[i]);
-                low = low.max(below.min(start.z));
-                high = high.min((ceil - above).max(start.z));
+    if multi {
+        for &i in selected {
+            if i <= base.speakers.len() && !group_tools::stays_pinned(&base, selected, Some(idx), i) {
+                push_unique(i);
+                if i > 0 && c.mirror_lock {
+                    if let Some(p) = base.mirror_of(i - 1) {
+                        if !group_tools::stays_pinned(&base, selected, Some(idx), 1 + p) {
+                            push_unique(1 + p);
+                        }
+                    }
+                }
             }
         }
-        let z = snap(start.z, delta.z, false).clamp(low.min(high), high);
-        if idx == 0 {
-            c.layout.seat.z = z;
-        } else {
-            let set_sp_z = |sp: &mut sph_core::planner::PlannedSpeaker, nz: f64| {
-                let dz = nz - sp.pos.z;
-                sp.pos.z = nz;
-                if sp.is_tower() && sp.woofer_z.is_finite() && sp.woofer_z > 0.0 && dz.abs() > 1e-9 {
-                    sp.woofer_z = (sp.woofer_z + dz).clamp(0.05, sp.pos.z.max(0.05));
-                }
-            };
-            set_sp_z(&mut c.layout.speakers[idx - 1], z);
-            if let Some(i) = partner {
-                if delta.z.abs() > 1e-6 {
-                    set_sp_z(&mut c.layout.speakers[i], z);
-                } else {
-                    let mpos = c.layout.speakers[i].pos;
-                    let mhigh = (c.layout.room.ceiling_height_at(mpos.x, mpos.y) - WALL_MARGIN_M).max(WALL_MARGIN_M);
-                    set_sp_z(&mut c.layout.speakers[i], mpos.z.clamp(WALL_MARGIN_M, mhigh));
-                }
+    } else {
+        push_unique(idx);
+        if idx > 0 && c.mirror_lock {
+            if let Some(p) = base.mirror_of(idx - 1) {
+                push_unique(1 + p);
             }
         }
     }
-    (x as f32, y as f32)
+    if targets.is_empty() {
+        return false;
+    }
+    let want_dz = snap_step(start_z, delta_z, false) - start_z;
+    let mut lo_dz = f64::NEG_INFINITY;
+    let mut hi_dz = f64::INFINITY;
+    for &i in &targets {
+        let base_z = if i == 0 { base.seat.z } else { base.speakers[i - 1].pos.z };
+        let (x, y) = if i == 0 {
+            (c.layout.seat.x, c.layout.seat.y)
+        } else {
+            (c.layout.speakers[i - 1].pos.x, c.layout.speakers[i - 1].pos.y)
+        };
+        let ceil = c.layout.room.ceiling_height_at(x, y);
+        let mut low = WALL_MARGIN_M;
+        let mut high = (ceil - WALL_MARGIN_M).max(low);
+        if i > 0 {
+            let (below, above) = interior::driver_clearances(&c.layout.speakers[i - 1]);
+            low = low.max(below.min(base_z));
+            high = high.min((ceil - above).max(base_z));
+        }
+        lo_dz = lo_dz.max(low.min(high) - base_z);
+        hi_dz = hi_dz.min(high - base_z);
+    }
+    let dz = if lo_dz <= hi_dz { want_dz.clamp(lo_dz, hi_dz) } else { 0.0 };
+    let mut changed = false;
+    for i in targets {
+        if i == 0 {
+            let nz = base.seat.z + dz;
+            if (c.layout.seat.z - nz).abs() > 1e-9 {
+                c.layout.seat.z = nz;
+                changed = true;
+            }
+        } else {
+            let bsp = &base.speakers[i - 1];
+            let sp = &mut c.layout.speakers[i - 1];
+            let nz = bsp.pos.z + dz;
+            if (sp.pos.z - nz).abs() > 1e-9 {
+                sp.pos.z = nz;
+                if bsp.is_tower() && bsp.woofer_z.is_finite() && bsp.woofer_z > 0.0 {
+                    sp.woofer_z = (bsp.woofer_z + dz).clamp(0.05, nz.max(0.05));
+                }
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 fn begin(ui: &AppWindow, state: &mut State, pos: Vec2, action: i32, c: &Rc<RefCell<Controller>>) -> bool {
@@ -139,8 +173,42 @@ fn motion(ui: &AppWindow, state: &mut State, pos: Vec2, c: &Rc<RefCell<Controlle
             return false;
         }
         let delta = projection.delta(pixels, drag.action == 3);
-        let (x, y) = target(&mut c.borrow_mut(), idx, start, delta);
+        let (x, y) = xy_target(&c.borrow(), idx, start, delta);
         ui.global::<Planner>().invoke_item_moved(idx as i32, x, y);
+        if delta.z != 0. || drag.action == 3 || projection.side {
+            let (ui_opt, patch, schedule_trailing) = {
+                let mut ctrl = c.borrow_mut();
+                if apply_height_drag(&mut ctrl, idx, start.z, delta.z) {
+                    let ui_opt = ctrl.ui.upgrade();
+                    let mut p = UiPatch::empty();
+                    p.items_update = Some(prepare_items_update(&mut ctrl));
+                    p.orientation = Some(orientation_of(&ctrl.layout));
+                    let do_analyze = ctrl.last_drag_analyze.elapsed() >= Duration::from_millis(DRAG_ANALYZE_MS);
+                    if do_analyze {
+                        ctrl.drag_analyze_timer.stop();
+                        drag::fill_drag_analysis_patch(&mut ctrl, ui_opt.as_ref(), &mut p);
+                    } else {
+                        p.selection_card = Some(build_selection_card_with_locks(
+                            &ctrl.layout,
+                            &ctrl.analysis,
+                            ctrl.selection.primary(),
+                            ctrl.mirror_lock,
+                            &ctrl.axis_locks,
+                        ));
+                        p.cards_update = Some(selection::prepare_cards_update(&mut ctrl));
+                    }
+                    (ui_opt, Some(p), !do_analyze)
+                } else {
+                    (None, None, false)
+                }
+            };
+            if let (Some(u), Some(p)) = (ui_opt, patch) {
+                p.apply(&u);
+            }
+            if schedule_trailing {
+                drag::schedule_trailing_analyze(c);
+            }
+        }
         if let Some(at) = position(&c.borrow().layout, idx) {
             ui.global::<RoomView>().set_coordinates(coords(at).into());
         }
@@ -195,6 +263,16 @@ pub(super) fn connect(ui: &AppWindow, state: Rc<RefCell<State>>) {
     v.on_view_changed(move || {
         if let Some(ui) = weak.upgrade() {
             end(&ui, &mut shared.borrow_mut());
+            ui.window().request_redraw();
+        }
+    });
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    v.on_side_wall_changed(move || {
+        if let Some(ui) = weak.upgrade() {
+            let mut s = shared.borrow_mut();
+            end(&ui, &mut s);
+            s.cameras[1].pan = Vec2::ZERO;
             ui.window().request_redraw();
         }
     });

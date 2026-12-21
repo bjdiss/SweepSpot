@@ -19,36 +19,48 @@ export component RoomShapeDiagram inherits Rectangle {
     in property <bool> active-cutout: true;
     in property <string> cut-w-label;
     in property <string> cut-l-label;
+    // Additive L-shape Wing mode: highlights the wing instead of the cutout, and labels outer/main spans.
+    in property <bool> ext-mode: false;
+    in property <int> wing-orient: 1;
+    in property <string> outer-w-label;
+    in property <string> outer-l-label;
+    in property <string> rem-w-label;
     // Highlighted field: 0 none, 1 cut-width / notch-width (amber), 2 cut-length / notch-depth (blue), 3 offset (violet).
     in property <int> highlight: 0;
     callback orient-picked(int);
 
-    height: 112px;
+    height: root.shape-kind == 1 ? 134px : 112px;
     border-radius: 8px;
     background: Theme.sunken;
     border-width: 1px;
     border-color: Theme.line;
     clip: true;
 
+    property <bool> is-l: root.shape-kind == 1;
+    property <bool> l-ext: root.is-l && root.ext-mode;
+    property <bool> left-cut: root.cut-x0 < 0.01;
+    property <bool> top-cut: root.cut-y0 < 0.01;
     property <float> aspect: Math.max(0.35, Math.min(2.6, Math.max(0.5, root.room-w) / Math.max(0.5, root.room-l)));
-    property <length> max-bw: root.width - 36px;
-    property <length> max-bh: root.height - 30px;
+    property <length> max-bw: root.width - (root.is-l ? 88px : 36px);
+    property <length> max-bh: root.height - (root.is-l ? 40px : 30px);
     property <length> bw: Math.min(root.max-bw, root.max-bh * root.aspect);
     property <length> bh: root.bw / root.aspect;
     property <length> bx: (root.width - root.bw) / 2;
-    property <length> by: (root.height - root.bh) / 2 + 3px;
+    property <length> by: (root.height - root.bh) / 2 + (root.is-l ? 0px : 3px);
 
     property <length> cx0: root.bx + root.cut-x0 * root.bw;
     property <length> cy0: root.by + root.cut-y0 * root.bh;
     property <length> cw: (root.cut-x1 - root.cut-x0) * root.bw;
     property <length> ch: (root.cut-y1 - root.cut-y0) * root.bh;
+    property <length> wing-y: root.top-cut ? root.cy0 + root.ch : root.by;
+    property <length> wing-h: Math.max(0px, root.bh - root.ch);
 
     Text {
         x: 0;
         y: 3px;
         width: parent.width;
         text: "FRONT";
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 800;
         letter-spacing: 0.8px;
         color: Theme.faint;
@@ -91,6 +103,17 @@ export component RoomShapeDiagram inherits Rectangle {
         }
     }
 
+    // Wing tint in additive L-shape mode so the extension stands out clearly.
+    if root.l-ext: Rectangle {
+        x: root.cx0;
+        y: root.wing-y;
+        width: root.cw;
+        height: root.wing-h;
+        background: Theme.amber.with-alpha(Theme.dark ? 0.16 : 0.14);
+        border-width: 1px;
+        border-color: Theme.amber.with-alpha(0.35);
+    }
+
     if root.active-cutout: Rectangle {
         property <bool> is-u-lr: root.shape-kind == 2 && (root.shape-orient == 2 || root.shape-orient == 3);
         property <bool> active: self.is-u-lr ? root.highlight == 2 : root.highlight == 1;
@@ -104,43 +127,103 @@ export component RoomShapeDiagram inherits Rectangle {
     if root.active-cutout: Rectangle {
         property <bool> is-u-lr: root.shape-kind == 2 && (root.shape-orient == 2 || root.shape-orient == 3);
         property <bool> active: self.is-u-lr ? root.highlight == 1 : root.highlight == 2;
-        x: root.cut-x0 > 0.01 ? root.cx0 - 1px : root.cx0 + root.cw - 1px;
-        y: root.cy0;
+        x: root.l-ext
+            ? (root.left-cut ? root.bx - 1px : root.bx + root.bw - 1px)
+            : (root.cut-x0 > 0.01 ? root.cx0 - 1px : root.cx0 + root.cw - 1px);
+        y: root.l-ext ? root.wing-y : root.cy0;
         width: self.active ? 3px : 2px;
-        height: root.ch;
+        height: root.l-ext ? root.wing-h : root.ch;
         background: root.highlight == 3 && self.is-u-lr ? Theme.violet : self.is-u-lr ? Theme.amber : Theme.accent;
+    }
+
+    // L-shape edge labels: outer W (bottom), outer L (opposite wing side), main W (inside main span),
+    // and amber/blue cutout or wing dimensions.
+    if root.is-l && root.outer-w-label != "": Text {
+        x: root.bx;
+        y: root.by + root.bh + 5px;
+        width: root.bw;
+        text: root.outer-w-label;
+        font-size: 9px;
+        font-weight: 700;
+        color: Theme.muted;
+        horizontal-alignment: center;
+    }
+    if root.is-l && root.outer-l-label != "": Text {
+        x: root.left-cut ? root.bx + root.bw + 4px : root.bx - 44px;
+        y: root.by + root.bh / 2 - 6px;
+        width: 40px;
+        text: root.outer-l-label;
+        font-size: 9px;
+        font-weight: 700;
+        color: Theme.muted;
+        horizontal-alignment: root.left-cut ? left : right;
+    }
+    if root.is-l && root.rem-w-label != "" && root.bw - root.cw > 26px: Text {
+        x: root.left-cut ? root.cx0 + root.cw : root.bx;
+        y: root.top-cut ? root.by + 4px : root.by + root.bh - 14px;
+        width: root.bw - root.cw;
+        text: root.rem-w-label;
+        font-size: 9px;
+        font-weight: 700;
+        color: Theme.text.with-alpha(0.75);
+        horizontal-alignment: center;
+    }
+    if root.is-l && root.cut-w-label != "" && root.cw > 18px: Text {
+        x: Math.max(2px, Math.min(root.width - 46px, root.cx0 + root.cw / 2 - 22px));
+        y: root.l-ext
+            ? (root.top-cut ? root.cy0 + root.ch + 3px : root.cy0 - 13px)
+            : (root.top-cut ? root.cy0 + root.ch - 13px : root.cy0 + 3px);
+        width: 44px;
+        text: root.cut-w-label;
+        font-size: 9px;
+        font-weight: 800;
+        color: Theme.amber;
+        horizontal-alignment: center;
+    }
+    if root.is-l && root.cut-l-label != "": Text {
+        x: root.left-cut ? root.bx - 44px : root.bx + root.bw + 4px;
+        y: root.l-ext
+            ? root.wing-y + root.wing-h / 2 - 6px
+            : root.cy0 + root.ch / 2 - 6px;
+        width: 40px;
+        text: root.cut-l-label;
+        font-size: 9px;
+        font-weight: 800;
+        color: Theme.accent;
+        horizontal-alignment: root.left-cut ? right : left;
     }
 
     if root.shape-kind == 1: Rectangle {
         width: 100%;
         height: 100%;
         for c[i] in [
-            { fx: 0.0, fy: 0.0, tip: "Cut out Front-left corner" },
-            { fx: 1.0, fy: 0.0, tip: "Cut out Front-right corner" },
-            { fx: 0.0, fy: 1.0, tip: "Cut out Back-left corner" },
-            { fx: 1.0, fy: 1.0, tip: "Cut out Back-right corner" },
+            { fx: 0.0, fy: 0.0, cut-tip: "Cut out Front-left corner (wing at Back-left)", ext-tip: "Wing sticks out at Front-left (cuts Back-left)" },
+            { fx: 1.0, fy: 0.0, cut-tip: "Cut out Front-right corner (wing at Back-right)", ext-tip: "Wing sticks out at Front-right (cuts Back-right)" },
+            { fx: 0.0, fy: 1.0, cut-tip: "Cut out Back-left corner (wing at Front-left)", ext-tip: "Wing sticks out at Back-left (cuts Front-left)" },
+            { fx: 1.0, fy: 1.0, cut-tip: "Cut out Back-right corner (wing at Front-right)", ext-tip: "Wing sticks out at Back-right (cuts Front-right)" },
         ]: Rectangle {
+            property <bool> selected: root.ext-mode ? root.wing-orient == i : root.shape-orient == i;
             width: 14px;
             height: 14px;
             border-radius: 7px;
             x: root.bx + c.fx * root.bw - self.width / 2;
             y: root.by + c.fy * root.bh - self.height / 2;
-            background: root.shape-orient == i
+            background: self.selected
                 ? Theme.amber
                 : ct.has-hover ? Theme.accent-soft : Theme.card;
             border-width: 1.5px;
-            border-color: root.shape-orient == i ? Theme.amber : ct.has-hover ? Theme.accent : Theme.line-strong;
+            border-color: self.selected ? Theme.amber : ct.has-hover ? Theme.accent : Theme.line-strong;
             animate background, border-color { duration: 100ms; }
 
             Rectangle {
                 width: 4px;
                 height: 4px;
                 border-radius: 2px;
-                background: root.shape-orient == i ? Theme.on-amber : Theme.faint;
+                background: parent.selected ? Theme.on-amber : Theme.faint;
             }
 
             ct := TipArea {
-                tip: c.tip;
+                tip: root.ext-mode ? c.ext-tip : c.cut-tip;
                 mouse-cursor: pointer;
                 clicked => { root.orient-picked(i); }
             }

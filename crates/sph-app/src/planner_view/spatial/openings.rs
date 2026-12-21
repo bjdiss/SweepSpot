@@ -334,26 +334,6 @@ pub(super) fn push_bay_vert_cuts(room: RoomDims, x_slice: f64, cuts: &mut Vec<f6
     }
 }
 
-/// Maximum `x` coordinate across all bay polygons at a given `y`, for placing the Side view slice wall.
-pub(super) fn bay_max_x_at_y(room: RoomDims, y: f64) -> Option<f64> {
-    let mut best = None::<f64>;
-    for (_, q) in room.bay_outlines() {
-        for i in 0..4 {
-            let [x0, y0] = q[i];
-            let [x1, y1] = q[(i + 1) % 4];
-            let lo = y0.min(y1);
-            let hi = y0.max(y1);
-            if y < lo - 1e-6 || y > hi + 1e-6 {
-                continue;
-            }
-            let dy = y1 - y0;
-            let x = if dy.abs() < 1e-9 { x0.max(x1) } else { x0 + ((y - y0) / dy).clamp(0.0, 1.0) * (x1 - x0) };
-            best = Some(best.map_or(x, |cur| cur.max(x)));
-        }
-    }
-    best
-}
-
 fn box_block(lo: [f64; 3], hi: [f64; 3]) -> Block {
     Block::aligned(Vec3::from_array(lo.map(|v| v as f32)), Vec3::from_array(hi.map(|v| v as f32)))
 }

@@ -100,6 +100,14 @@ pub(super) fn speaker_mount_card(
 
     if !sp.role.is_sub() && !sp.is_tower() {
         lines.push(format!("Mount: {stand_summary}"));
+    } else if sp.role.is_sub() {
+        let top = sp.pos.z + sp.top_clearance();
+        lines.push(format!(
+            "Vertical: bottom {} · driver {} · top {} ({lift_label})",
+            units::len(sup_z),
+            units::len(sp.pos.z),
+            units::len(top),
+        ));
     } else if sup_z > 0.005 {
         lines.push(format!("Elevation: {lift_label} (base above floor)"));
     }

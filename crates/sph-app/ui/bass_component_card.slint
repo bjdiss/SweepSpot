@@ -79,8 +79,7 @@ export component BassComponentCard inherits Rectangle {
     border-color: root.item.focused
         ? root.item.color
         : (card-touch.has-hover ? Theme.line-strong : Theme.line);
-    opacity: root.item.enabled ? 1.0 : 0.62;
-    animate background, border-color, opacity { duration: 120ms; }
+    animate background, border-color { duration: 120ms; }
 
     card-touch := TipArea {
         tip: root.item.tip;
@@ -127,6 +126,7 @@ export component BassComponentCard inherits Rectangle {
             min-width: 0px;
             alignment: center;
             spacing: 3px;
+            opacity: root.item.enabled ? 1.0 : 0.55;
 
             HorizontalLayout {
                 spacing: 5px;
@@ -150,7 +150,7 @@ export component BassComponentCard inherits Rectangle {
                         background: root.verdict-color.with-alpha(Theme.dark ? 0.20 : 0.13);
                         v-lbl := Text {
                             text: root.item.verdict-text;
-                            font-size: 10px;
+                            font-size: Theme.fs-xs;
                             font-weight: 700;
                             color: root.verdict-color;
                             vertical-alignment: center;
@@ -180,7 +180,7 @@ export component BassComponentCard inherits Rectangle {
                         background: Theme.accent-soft;
                         tw-lbl := Text {
                             text: root.item.tweak-summary;
-                            font-size: 10px;
+                            font-size: Theme.fs-xs;
                             font-weight: 700;
                             color: Theme.accent;
                             vertical-alignment: center;

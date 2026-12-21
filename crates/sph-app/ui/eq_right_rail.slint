@@ -13,7 +13,7 @@ component MiniStepBtn inherits Rectangle {
     callback clicked();
 
     width: 18px;
-    height: 20px;
+    height: 24px;
     border-radius: 4px;
     background: !root.enabled
         ? transparent
@@ -54,7 +54,7 @@ component ParamCell inherits Rectangle {
     callback inc();
 
     horizontal-stretch: 1;
-    height: 42px;
+    height: 46px;
     border-radius: 6px;
     background: Theme.card;
     border-width: 1px;
@@ -70,7 +70,7 @@ component ParamCell inherits Rectangle {
 
         Text {
             text: root.caption;
-            font-size: 8.5px;
+            font-size: Theme.fs-xs;
             font-weight: 750;
             letter-spacing: 0.45px;
             color: Theme.faint;
@@ -244,8 +244,7 @@ component PeqPointCard inherits Rectangle {
         ? root.band-tint
         : root.flt.applied
             ? Theme.green.with-alpha(0.45)
-            : root.flt.enabled ? Theme.line : Theme.line.with-alpha(0.45);
-    opacity: root.flt.enabled ? 1.0 : 0.52;
+            : root.flt.enabled ? Theme.line : Theme.line.with-alpha(0.65);
 
     // Clicking empty card space highlights the matching band marker on the main ResponsePlot
     TouchArea {
@@ -368,19 +367,21 @@ component PeqPointCard inherits Rectangle {
                 y: 1px;
                 border-radius: 10px;
                 background: root.flt.enabled
-                    ? Theme.green.with-alpha(Theme.dark ? 0.22 : 0.16)
-                    : Theme.card;
+                    ? Theme.green.with-alpha(on-ta.has-hover ? (Theme.dark ? 0.30 : 0.22) : (Theme.dark ? 0.22 : 0.16))
+                    : (on-ta.has-hover ? Theme.line : Theme.card);
                 border-width: 1px;
-                border-color: root.flt.enabled ? Theme.green.with-alpha(0.55) : Theme.line;
+                border-color: root.flt.enabled
+                    ? Theme.green.with-alpha(on-ta.has-hover ? 0.85 : 0.55)
+                    : (on-ta.has-hover ? Theme.line-strong : Theme.line);
                 Text {
                     text: root.flt.enabled ? "ON" : "OFF";
-                    font-size: 9px;
+                    font-size: Theme.fs-xs;
                     font-weight: 800;
-                    color: root.flt.enabled ? Theme.green : Theme.faint;
+                    color: root.flt.enabled ? Theme.green : (on-ta.has-hover ? Theme.text : Theme.muted);
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                TipArea {
+                on-ta := TipArea {
                     tip: root.flt.enabled ? "Bypass this band to A/B its effect" : "Re-enable this band";
                     mouse-cursor: pointer;
                     clicked => { EqStudio.toggle-filter(root.flt.id); }
@@ -413,6 +414,7 @@ component PeqPointCard inherits Rectangle {
         // ---- Row 2: Big, Easy-to-Read & Directly Controllable FREQ / GAIN / Q cells ----
         HorizontalLayout {
             spacing: 5px;
+            opacity: root.flt.enabled ? 1.0 : 0.48;
 
             ParamCell {
                 caption: "FREQ";
@@ -486,7 +488,7 @@ export component EqRightRail inherits Rectangle {
                     border-color: EqStudio.enabled-filter-count > 0 ? Theme.accent.with-alpha(0.45) : Theme.line;
                     Text {
                         text: EqStudio.enabled-filter-count + "";
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         color: EqStudio.enabled-filter-count > 0 ? Theme.accent : Theme.faint;
                         horizontal-alignment: center;
@@ -579,12 +581,54 @@ export component EqRightRail inherits Rectangle {
 
             Rectangle { horizontal-stretch: 1; }
 
-            GhostButton {
-                text: "Clear";
-                tint: Theme.muted;
-                enabled: EqStudio.filters.length > 0 || EqStudio.has-fir;
-                tip: "Clear all parametric filters and channel trims to evaluate flat baseline.";
-                clicked => { EqStudio.reset-filters(); }
+            clear-btn := Rectangle {
+                property <bool> armed: false;
+                property <bool> can-clear: EqStudio.filters.length > 0 || EqStudio.has-fir;
+                changed can-clear => {
+                    if (!self.can-clear) {
+                        self.armed = false;
+                    }
+                }
+                width: clear-btn.armed ? 56px : 44px;
+                height: 24px;
+                border-radius: 6px;
+                background: clear-btn.armed
+                    ? Theme.red
+                    : (clear-ta.has-hover && clear-btn.can-clear ? Theme.red.with-alpha(0.14) : transparent);
+                border-width: 1px;
+                border-color: clear-btn.armed
+                    ? Theme.red
+                    : (clear-ta.has-hover && clear-btn.can-clear ? Theme.red.with-alpha(0.45) : transparent);
+                opacity: clear-btn.can-clear ? 1.0 : 0.4;
+                animate width, background { duration: 110ms; }
+                Text {
+                    text: clear-btn.armed ? "Clear?" : "Clear";
+                    font-size: 11px;
+                    font-weight: clear-btn.armed ? 750 : 600;
+                    color: clear-btn.armed ? white : (clear-ta.has-hover && clear-btn.can-clear ? Theme.red : Theme.muted);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                clear-ta := TipArea {
+                    enabled: clear-btn.can-clear;
+                    mouse-cursor: clear-btn.can-clear ? pointer : default;
+                    tip: clear-btn.armed
+                        ? "Click again to clear all filters and channel trims"
+                        : "Clear all parametric filters and channel trims to evaluate flat baseline";
+                    changed has-hover => {
+                        if (!self.has-hover && clear-btn.armed) {
+                            clear-btn.armed = false;
+                        }
+                    }
+                    clicked => {
+                        if (clear-btn.armed) {
+                            clear-btn.armed = false;
+                            EqStudio.reset-filters();
+                        } else {
+                            clear-btn.armed = true;
+                        }
+                    }
+                }
             }
         }
 
@@ -609,7 +653,7 @@ export component EqRightRail inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 Text {
                     text: "Sorted low → high Hz";
-                    font-size: 10px;
+                    font-size: Theme.fs-xs;
                     color: Theme.faint;
                     vertical-alignment: center;
                 }
@@ -659,17 +703,27 @@ export component EqRightRail inherits Rectangle {
             vertical-stretch: 1;
             alignment: center;
             padding: 12px;
-            spacing: 6px;
+            spacing: 10px;
             Text {
                 text: !EqStudio.has-data
                     ? "Run or load a room / measurement to generate PEQ points."
                     : EqStudio.has-fir
                         ? "MIMO FIR matrix is active for low-frequency modal control. Click + Add above to layer manual IIR tweaks."
-                        : "No PEQ bands active. Click Optimize EQ on the left or + Add above.";
+                        : "No PEQ bands active yet. Optimize EQ or click + Add above.";
                 font-size: 12px;
                 color: Theme.muted;
                 horizontal-alignment: center;
                 wrap: word-wrap;
+            }
+            if EqStudio.has-data && !EqStudio.has-fir: HorizontalLayout {
+                alignment: center;
+                PrimaryButton {
+                    text: EqStudio.busy ? "Optimizing…" : "Optimize EQ";
+                    btn-height: 28px;
+                    enabled: !EqStudio.busy;
+                    tip: "Compute optimal EQ filters for the active room or measurement.";
+                    clicked => { EqStudio.optimize-clicked(); }
+                }
             }
         }
 

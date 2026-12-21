@@ -38,7 +38,7 @@ mod report;
 mod scene;
 mod trace;
 
-pub use report::{clarity_map, clarity_side_map, describe_surface, rt_target, surface_wall};
+pub use report::{clarity_map, clarity_side_map, clarity_side_map_y, describe_surface, rt_target, surface_wall};
 use scene::safe_room;
 pub use scene::Scene;
 pub(crate) use trace::first_reflections_at;

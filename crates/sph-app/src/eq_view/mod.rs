@@ -64,7 +64,17 @@ pub(super) struct EqController {
     pub(super) applied_filter_ids: HashSet<u32>,
     /// Currently highlighted filter ID (-1 = none), synced between PEQ cards and plot markers.
     pub(super) highlighted_filter_id: i32,
+    /// Snapshot captured before clearing all filters/trims for Undo toast recovery.
+    pub(super) undo_reset: Option<EqResetSnapshot>,
     generation: u64,
+}
+
+#[derive(Clone)]
+pub(super) struct EqResetSnapshot {
+    pub(super) result: EqResult,
+    pub(super) applied_filter_ids: HashSet<u32>,
+    pub(super) bypass: bool,
+    pub(super) highlighted_filter_id: i32,
 }
 
 pub(super) fn matching_target_preset(shelf_db: f32, tilt_db_oct: f32) -> i32 {
@@ -122,6 +132,7 @@ impl EqController {
             bypass: false,
             applied_filter_ids: HashSet::new(),
             highlighted_filter_id: -1,
+            undo_reset: None,
             generation: 0,
         }
     }
@@ -438,6 +449,25 @@ pub fn refresh_with_state(ui: &AppWindow, st: &State) {
             );
         }
     });
+}
+
+/// Restore the EQ filters and channel trims captured right before the last Clear action.
+pub(crate) fn undo_last_reset(ui: &AppWindow) -> bool {
+    let mut restored = false;
+    with_active(|ctrl_rc| {
+        let mut ctrl = ctrl_rc.borrow_mut();
+        let Some(snap) = ctrl.undo_reset.take() else { return };
+        ctrl.result = Some(snap.result);
+        ctrl.applied_filter_ids = snap.applied_filter_ids;
+        ctrl.bypass = snap.bypass;
+        ctrl.highlighted_filter_id = snap.highlighted_filter_id;
+        let studio = ui.global::<EqStudio>();
+        studio.set_bypass(snap.bypass);
+        studio.set_highlighted_filter_id(snap.highlighted_filter_id);
+        ctrl.redraw(ui);
+        restored = true;
+    });
+    restored
 }
 
 #[cfg(test)]

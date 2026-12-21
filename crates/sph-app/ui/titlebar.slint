@@ -34,38 +34,46 @@ component BarButton inherits Rectangle {
     in property <string> tip;
     in property <string> icon-stroke;
     in property <string> icon-fill;
+    in property <bool> dropdown: false;
+    in property <bool> active: false;
     callback clicked();
 
     height: 26px;
     width: layout.preferred-width;
     border-radius: 5px;
-    background: touch.pressed ? Theme.text.with-alpha(0.12) : touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
+    background: root.active
+        ? Theme.text.with-alpha(0.11)
+        : touch.pressed ? Theme.text.with-alpha(0.12) : touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
     animate background { duration: 90ms; }
 
     layout := HorizontalLayout {
         padding-left: 7px;
-        padding-right: root.text != "" ? 8px : 7px;
+        padding-right: root.dropdown ? 6px : (root.text != "" ? 8px : 7px);
         spacing: 5px;
-        if root.icon-stroke != "" || root.icon-fill != "": Rectangle {
-            width: 14px;
-            Path {
+        if root.icon-stroke != "" || root.icon-fill != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
                 width: 14px;
                 height: 14px;
-                viewbox-width: 16;
-                viewbox-height: 16;
-                commands: root.icon-stroke;
-                stroke: Theme.text;
-                stroke-width: 1.35px;
-                stroke-line-cap: round;
-                stroke-line-join: round;
-            }
-            Path {
-                width: 14px;
-                height: 14px;
-                viewbox-width: 16;
-                viewbox-height: 16;
-                commands: root.icon-fill;
-                fill: Theme.text;
+                if root.icon-stroke != "": Path {
+                    width: 14px;
+                    height: 14px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: root.icon-stroke;
+                    stroke: Theme.text;
+                    stroke-width: 1.35px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                if root.icon-fill != "": Path {
+                    width: 14px;
+                    height: 14px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: root.icon-fill;
+                    fill: Theme.text;
+                }
             }
         }
         if root.text != "": Text {
@@ -74,6 +82,20 @@ component BarButton inherits Rectangle {
             vertical-alignment: center;
             color: Theme.text;
             opacity: 0.85;
+        }
+        if root.dropdown: VerticalLayout {
+            alignment: center;
+            Path {
+                width: 10px;
+                height: 10px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                commands: Icons.chevron-down;
+                stroke: Theme.muted;
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+            }
         }
     }
 
@@ -84,24 +106,207 @@ component BarButton inherits Rectangle {
     }
 }
 
+export struct TitleBarMenuItem {
+    label: string,
+    detail: string,
+    stroke: string,
+    fill: string,
+}
+
+export component TitleBarDropdown inherits Rectangle {
+    in property <string> heading;
+    in property <[TitleBarMenuItem]> items;
+    in property <int> selected-index;
+    in property <length> anchor-x;
+    in property <length> menu-width: 204px;
+    callback selected(int);
+    callback dismiss();
+
+    private property <int> active-index: 0;
+    init => {
+        root.active-index = root.selected-index >= 0 && root.selected-index < root.items.length ? root.selected-index : 0;
+        dd-focus.focus();
+    }
+    changed selected-index => {
+        root.active-index = root.selected-index >= 0 && root.selected-index < root.items.length ? root.selected-index : 0;
+    }
+
+    background: transparent;
+
+    TouchArea {
+        clicked => { root.dismiss(); }
+    }
+
+    dd-focus := FocusScope {
+        width: 0px;
+        height: 0px;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            if (ev.text == Key.DownArrow && root.items.length > 0) {
+                root.active-index = Math.mod(root.active-index + 1, root.items.length);
+                return accept;
+            }
+            if (ev.text == Key.UpArrow && root.items.length > 0) {
+                root.active-index = Math.mod(root.active-index + root.items.length - 1, root.items.length);
+                return accept;
+            }
+            if ((ev.text == Key.Return || ev.text == " ") && root.active-index >= 0 && root.active-index < root.items.length) {
+                root.selected(root.active-index);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        x: Math.max(8px, Math.min(root.width - root.menu-width - 8px, root.anchor-x));
+        y: 40px;
+        width: root.menu-width;
+        height: menu-col.preferred-height;
+        border-radius: 9px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+
+        TouchArea {}
+
+        menu-col := VerticalLayout {
+            padding: 5px;
+            spacing: 2px;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 3px;
+                padding-bottom: 3px;
+                Text {
+                    text: root.heading;
+                    font-size: Theme.fs-xs;
+                    font-weight: 750;
+                    letter-spacing: 0.6px;
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                }
+            }
+
+            for opt[idx] in root.items: Rectangle {
+                height: 38px;
+                border-radius: 6px;
+                background: root.selected-index == idx
+                    ? Theme.accent-soft
+                    : (root.active-index == idx || row-ta.has-hover ? Theme.card-hover : transparent);
+                border-width: root.active-index == idx && root.selected-index != idx ? 1px : 0px;
+                border-color: Theme.accent.with-alpha(0.4);
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            if opt.stroke != "": Path {
+                                width: 14px;
+                                height: 14px;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                commands: opt.stroke;
+                                stroke: root.selected-index == idx ? Theme.accent : Theme.muted;
+                                stroke-width: 1.4px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                            }
+                            if opt.fill != "": Path {
+                                width: 14px;
+                                height: 14px;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                commands: opt.fill;
+                                fill: root.selected-index == idx ? Theme.accent : Theme.muted;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 1px;
+                        Text {
+                            text: opt.label;
+                            font-size: 12px;
+                            font-weight: root.selected-index == idx ? 700 : 500;
+                            color: root.selected-index == idx ? Theme.accent : Theme.text;
+                        }
+                        Text {
+                            text: opt.detail;
+                            font-size: Theme.fs-xs;
+                            color: Theme.muted;
+                        }
+                    }
+                    if root.selected-index == idx: VerticalLayout {
+                        alignment: center;
+                        Path {
+                            width: 13px;
+                            height: 13px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            commands: Icons.check;
+                            stroke: Theme.accent;
+                            stroke-width: 2px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                        }
+                    }
+                }
+                row-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    changed has-hover => {
+                        if (self.has-hover) {
+                            root.active-index = idx;
+                        }
+                    }
+                    clicked => { root.selected(idx); }
+                }
+            }
+        }
+    }
+}
+
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <string> version;
     in property <bool> maximized;
     in property <int> theme-mode; // 0 system, 1 light, 2 dark
-    // 0 room planner, 1 measure, 2 bass graphs, 3 equalisation.
+    // 0 room planner, 1 measure, 2 bass graphs, 3 equalisation, 4 learning.
     in-out property <int> mode;
     // Optional horizontal center to align the mode switcher with the toolbar underneath (0px = window center).
     in property <length> align-center-x: 0px;
     in property <bool> imperial;
+    in property <bool> measuring: false;
+    in property <int> measured-count: 0;
+    in property <bool> bass-has-overrides: false;
+    in property <int> eq-filter-count: 0;
+    in property <bool> eq-bypass: false;
+    in property <bool> units-menu-open: false;
+    out property <length> units-button-x: units-slot.absolute-position.x;
+    in property <bool> theme-menu-open: false;
+    out property <length> theme-button-x: theme-slot.absolute-position.x;
     callback mode-changed(int);
-    callback cycle-theme();
-    callback toggle-units();
+    callback toggle-theme-menu();
+    callback toggle-units-menu();
     callback show-shortcuts();
     callback about();
     callback minimize();
     callback toggle-maximize();
     callback close();
+
+    property <bool> compact-modes: root.width < 1220px;
 
     height: 36px;
     background: Theme.panel;
@@ -147,7 +352,7 @@ export component TitleBar inherits Rectangle {
                 color: Theme.text;
                 overflow: elide;
             }
-            if root.width >= 1220px: Text {
+            if root.width >= 1280px: Text {
                 text: root.version;
                 font-size: 11px;
                 vertical-alignment: center;
@@ -168,29 +373,31 @@ export component TitleBar inherits Rectangle {
             alignment: start;
             spacing: 2px;
 
-            VerticalLayout {
+            units-slot := VerticalLayout {
                 alignment: center;
                 BarButton {
                     text: root.imperial ? "ft · in" : "cm";
+                    dropdown: true;
+                    active: root.units-menu-open;
                     icon-stroke: "M 1.5 5 L 14.5 5 L 14.5 11 L 1.5 11 Z M 4 5 L 4 7.5 M 6.5 5 L 6.5 8.5 M 9 5 L 9 7.5 M 11.5 5 L 11.5 8.5";
-                    tip: "Length units: centimetres, or feet and inches. Click to switch.";
-                    clicked => { root.toggle-units(); }
+                    tip: "Length units: choose Metric (cm) or Imperial (ft · in).";
+                    clicked => { root.toggle-units-menu(); }
                 }
             }
-            VerticalLayout {
+            theme-slot := VerticalLayout {
                 alignment: center;
                 BarButton {
-                    text: root.width >= 1120px
-                        ? (root.theme-mode == 2 ? "Dark" : root.theme-mode == 1 ? "Light" : "System")
-                        : "";
+                    text: root.theme-mode == 2 ? "Dark" : root.theme-mode == 1 ? "Light" : "System";
+                    dropdown: true;
+                    active: root.theme-menu-open;
                     icon-stroke: root.theme-mode == 2
                         ? "M 13.5 10 A 6 6 0 1 1 6 2.5 A 4.6 4.6 0 0 0 13.5 10 Z"
                         : root.theme-mode == 1
                         ? "M 5 8 A 3 3 0 1 0 11 8 A 3 3 0 1 0 5 8 Z M 8 1 L 8 2.8 M 8 13.2 L 8 15 M 1 8 L 2.8 8 M 13.2 8 L 15 8 M 3.05 3.05 L 4.3 4.3 M 11.7 11.7 L 12.95 12.95 M 3.05 12.95 L 4.3 11.7 M 11.7 4.3 L 12.95 3.05"
                         : "M 2 8 A 6 6 0 1 0 14 8 A 6 6 0 1 0 2 8 Z";
-                    icon-fill: root.theme-mode == 0 ? "M 8 2 A 6 6 0 0 1 8 14 Z" : "";
-                    tip: "Theme: follow the system, light or dark. Click to switch.";
-                    clicked => { root.cycle-theme(); }
+                    icon-fill: root.theme-mode == 0 ? "M 8 2 A 6 6 0 0 1 8 14 L 8 2 Z" : "";
+                    tip: "Appearance: choose Follow system, Light, or Dark.";
+                    clicked => { root.toggle-theme-menu(); }
                 }
             }
         }
@@ -263,18 +470,29 @@ export component TitleBar inherits Rectangle {
             padding: 2px;
             spacing: 2px;
             for m[i] in [
-                { label: "Room planner", icon: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 5 6 L 5 6.01 M 11 6 L 11 6.01 M 8 10.5 L 8 10.51", tip: "Room planner (Ctrl+1): plan the layout on a floor plan with predicted acoustics. No microphone needed." },
-                { label: "Measure", icon: "M 1 9 C 3 9 3.5 4 5.5 4 C 7.5 4 7.5 12 9.5 12 C 11.5 12 12 7 15 7", tip: "Measure (Ctrl+2): measure positions with a microphone and compare them." },
-                { label: "Bass graphs", icon: "M 1.5 12.5 L 14.5 12.5 M 2 10.5 C 4.5 5 7 5 9 8.5 C 10.5 11 12.5 4.5 14.5 4.5 M 2 7 C 4.5 11.5 7 11 9.5 6.5 C 11.5 3.5 13 7.5 14.5 9", tip: "Bass graphs (Ctrl+3): large frequency plots showing how each speaker and subwoofer sums or cancels in the bass." },
-                { label: "Equalisation", icon: "M 3 13 L 3 9 M 3 6 L 3 3 M 1.5 7.5 L 4.5 7.5 M 8 13 L 8 5 M 8 3 L 8 3 M 6.5 4.5 L 9.5 4.5 M 13 13 L 13 11 M 13 8 L 13 3 M 11.5 9.5 L 14.5 9.5", tip: "Equalisation (Ctrl+4): SOTA Auto PEQ, Multi-Sub MSO, MIMO Active Room Treatment & DSP export." },
-            ]: Rectangle {
-                width: mode-label.preferred-width + 34px;
+                { label: "Room planner", short: "Plan", icon: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 5 6 L 5 6.01 M 11 6 L 11 6.01 M 8 10.5 L 8 10.51", tip: "Room planner (Ctrl+1): plan the layout on a floor plan with predicted acoustics. No microphone needed." },
+                { label: "Measure", short: "Measure", icon: "M 1 9 C 3 9 3.5 4 5.5 4 C 7.5 4 7.5 12 9.5 12 C 11.5 12 12 7 15 7", tip: "Measure (Ctrl+2): measure positions with a microphone and compare them." },
+                { label: "Bass graphs", short: "Bass", icon: "M 1.5 12.5 L 14.5 12.5 M 2 10.5 C 4.5 5 7 5 9 8.5 C 10.5 11 12.5 4.5 14.5 4.5 M 2 7 C 4.5 11.5 7 11 9.5 6.5 C 11.5 3.5 13 7.5 14.5 9", tip: "Bass graphs (Ctrl+3): large frequency plots showing how each speaker and subwoofer sums or cancels in the bass." },
+                { label: "Equalisation", short: "EQ", icon: "M 3 13 L 3 9 M 3 6 L 3 3 M 1.5 7.5 L 4.5 7.5 M 8 13 L 8 5 M 8 3 L 8 3 M 6.5 4.5 L 9.5 4.5 M 13 13 L 13 11 M 13 8 L 13 3 M 11.5 9.5 L 14.5 9.5", tip: "Equalisation (Ctrl+4): SOTA Auto PEQ, Multi-Sub MSO, MIMO Active Room Treatment & DSP export." },
+                { label: "Sound lab", short: "Lab", icon: "M 2 3.5 C 4.5 2.5 6.5 3 8 4.5 C 9.5 3 11.5 2.5 14 3.5 L 14 12.5 C 11.5 11.5 9.5 12 8 13.5 C 6.5 12 4.5 11.5 2 12.5 Z M 8 4.5 L 8 13.5", tip: "Sound lab (Ctrl+5): 40 interactive acoustic visualisations showing how speaker placement shapes sound." },
+            ]: mode-btn := Rectangle {
+                property <string> status-tip:
+                    i == 1
+                        ? (root.measuring ? " · Measuring…" : root.measured-count > 0 ? (" · " + root.measured-count + " measured") : "")
+                        : i == 2
+                        ? (root.bass-has-overrides ? " · Tweaks active" : "")
+                        : i == 3
+                        ? (root.eq-filter-count > 0
+                            ? (root.eq-bypass ? (" · Bypassed (" + root.eq-filter-count + " filters)") : (" · Active (" + root.eq-filter-count + " filters)"))
+                            : "")
+                        : "";
+                width: mode-inner.preferred-width;
                 border-radius: 6px;
                 background: root.mode == i ? Theme.card : mode-touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
                 drop-shadow-blur: root.mode == i ? 4px : 0px;
                 drop-shadow-color: #00000026;
                 animate background { duration: 120ms; }
-                HorizontalLayout {
+                mode-inner := HorizontalLayout {
                     padding-left: 9px;
                     padding-right: 9px;
                     spacing: 6px;
@@ -293,7 +511,7 @@ export component TitleBar inherits Rectangle {
                         }
                     }
                     mode-label := Text {
-                        text: m.label;
+                        text: root.compact-modes ? m.short : m.label;
                         font-size: 12px;
                         font-weight: root.mode == i ? 650 : 500;
                         color: root.mode == i ? Theme.text : Theme.muted;
@@ -301,7 +519,7 @@ export component TitleBar inherits Rectangle {
                     }
                 }
                 mode-touch := TipArea {
-                    tip: m.tip;
+                    tip: m.tip + mode-btn.status-tip;
                     mouse-cursor: pointer;
                     clicked => {
                         if (root.mode != i) {

@@ -6,6 +6,7 @@
 //! is fed from audio threads into a lock-light [`InputMeter`] and drained by a UI timer.
 
 mod checks;
+mod command_palette;
 mod connect;
 mod connect_positions;
 mod devices;
@@ -15,6 +16,7 @@ mod measure_run;
 mod session_io;
 mod setup;
 mod speakers;
+mod ui_extras;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +25,7 @@ pub use devices::default_geometry;
 pub use setup::{hide_tip, model, set_status, setup};
 pub(crate) use speakers::options_changed;
 pub use speakers::{push_speakers, reevaluate};
+pub(crate) use ui_extras::{show_undo_toast, UndoTarget};
 
 use checks::*;
 use connect::connect;
@@ -368,6 +371,8 @@ pub struct State {
     pub session_path: Option<PathBuf>,
     /// Started with `--demo`: autosave to the demo file.
     pub demo_session: bool,
+    /// Snapshot of the last permanently deleted measurement position for Undo toast recovery.
+    pub(super) deleted_undo: Option<ui_extras::DeletedPositionUndo>,
 }
 
 impl State {

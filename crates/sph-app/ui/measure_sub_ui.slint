@@ -66,14 +66,14 @@ export component CrossoverTile inherits Rectangle {
         }
         Text {
             text: root.opt.rough-label;
-            font-size: 10px;
+            font-size: Theme.fs-xs;
             color: Theme.muted;
             horizontal-alignment: center;
             overflow: elide;
         }
         Text {
             text: root.opt.tag != "" ? root.opt.tag : (Math.round(root.opt.score) + " pts");
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             font-weight: root.opt.tag != "" ? 700 : 500;
             color: root.opt.tag-kind == 1
                 ? Theme.green

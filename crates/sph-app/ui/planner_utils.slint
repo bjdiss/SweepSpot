@@ -165,7 +165,7 @@ export component ToggleRow inherits HorizontalLayout {
         ElideText {
             text: root.note;
             tip: root.note-tip;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             text-color: root.note-color;
         }
     }
@@ -273,6 +273,7 @@ export component PlannerSpinner inherits Rectangle {
 export component CollapsibleHeader inherits HorizontalLayout {
     in property <string> title;
     in property <string> info-tip;
+    in property <int> info-lab-id: -1;
     in property <string> badge;
     in property <color> badge-color: Theme.muted;
     in-out property <bool> collapsed: false;
@@ -323,14 +324,17 @@ export component CollapsibleHeader inherits HorizontalLayout {
 
     if root.info-tip != "": VerticalLayout {
         alignment: center;
-        InfoTip { text: root.info-tip; }
+        InfoTip {
+            text: root.info-tip;
+            lab-id: root.info-lab-id;
+        }
     }
 
     Rectangle { horizontal-stretch: 1; }
 
     if root.badge != "": Text {
         text: root.badge;
-        font-size: 10px;
+        font-size: Theme.fs-xs;
         font-weight: 650;
         color: root.badge-color;
         vertical-alignment: center;

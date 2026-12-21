@@ -935,6 +935,7 @@ fn a_new_floor_covering_redraws_the_scene_with_the_new_floor() {
         dark: false,
         imperial: false,
         mode,
+        side_wall: SlopeWall::Right,
         layer: 0,
         size: vec2(850., 460.),
         dpi: 1.,
@@ -1041,4 +1042,95 @@ fn cache_keys_track_seat_when_active_sub_depends_on_it() {
     assert!(!wave_vol::same_key(&base, &moved, 50.0));
     assert!(!horiz_map::same_key(&base, &moved, MapKind::Seat, 1.1));
     assert!(!side_map::same_key(&base, &moved, MapKind::Seat, 2.25));
+}
+
+#[test]
+fn side_view_supports_all_four_walls_with_matching_drag_and_orientation() {
+    let room = RoomDims::new(4.5, 6.0, 2.6);
+    let at = vec3(2.0, 3.0, 1.0);
+    let movement = vec2(42., -30.);
+    let cam = Camera { zoom: 1.4, pan: vec2(25., -18.), ..Default::default() };
+    let size = vec2(850., 460.);
+
+    // UI order: 0 Left, 1 Right, 2 Front, 3 Back.
+    assert_eq!(mesh::side_wall_from_ui(0), SlopeWall::Left);
+    assert_eq!(mesh::side_wall_from_ui(1), SlopeWall::Right);
+    assert_eq!(mesh::side_wall_from_ui(2), SlopeWall::Front);
+    assert_eq!(mesh::side_wall_from_ui(3), SlopeWall::Back);
+    assert_eq!(mesh::side_axis(SlopeWall::Left), SideAxis::X);
+    assert_eq!(mesh::side_axis(SlopeWall::Right), SideAxis::X);
+    assert_eq!(mesh::side_axis(SlopeWall::Front), SideAxis::Y);
+    assert_eq!(mesh::side_axis(SlopeWall::Back), SideAxis::Y);
+
+    let cases = [
+        // (wall, left_pt, right_pt, expected_toward, fixed_zero_axis_is_x)
+        (SlopeWall::Left, vec3(0., 6., 1.), vec3(0., 0., 1.), vec3(1., 0., 0.), true),
+        (SlopeWall::Right, vec3(4.5, 0., 1.), vec3(4.5, 6., 1.), vec3(-1., 0., 0.), true),
+        (SlopeWall::Front, vec3(0., 0., 1.), vec3(4.5, 0., 1.), vec3(0., 1., 0.), false),
+        (SlopeWall::Back, vec3(4.5, 6., 1.), vec3(0., 6., 1.), vec3(0., -1., 0.), false),
+    ];
+    for (wall, left_pt, right_pt, expected_toward, zero_x) in cases {
+        let p = Projection::new_side(room, size, cam, wall);
+        assert!(p.toward.distance(expected_toward) < 1e-5, "{wall:?}: toward={:?}", p.toward);
+        assert!(p.screen(left_pt).x < p.screen(right_pt).x, "{wall:?}: expected {left_pt:?} left of {right_pt:?}");
+        let delta = p.delta(movement, false);
+        let actual = p.screen(at + delta) - p.screen(at);
+        assert!(actual.truncate().distance(movement) < 0.001, "{wall:?}: drag round-trip failed");
+        assert_eq!(if zero_x { delta.x } else { delta.y }, 0., "{wall:?}: unexpected depth motion");
+    }
+}
+
+#[test]
+fn side_slice_mesh_places_wall_backdrop_and_clips_on_all_four_walls() {
+    let shaped = RoomDims {
+        footprint: Footprint::LShape { corner: CutoutCorner::BackRight, cut_width: 2.0, cut_length: 2.0 },
+        ..RoomDims::double_gable(5.0, 6.0, 2.0, 3.4, 1.5)
+    };
+    let size = vec2(850., 460.);
+
+    // Right wall (X = 5 in front wing, clipped out of y > 4 at x_slice = 3.5).
+    let mut mr = Mesh::new(shaped, Projection::new_side(shaped, size, Camera::default(), SlopeWall::Right));
+    interior::shell(&mut mr, &[], false, Some(3.5));
+    let right_tris: Vec<_> =
+        mr.vertices.as_chunks::<3>().0.iter().filter(|t| t[0][8] == mesh::MAT_SIDE_SLICE).collect();
+    assert!(!right_tris.is_empty());
+    assert!(right_tris.iter().flat_map(|t| t.iter()).all(|v| v[1] <= 4.001 && (v[0] - 4.996).abs() < 0.01));
+
+    // Left wall (X = 0, facing +X).
+    let mut ml = Mesh::new(shaped, Projection::new_side(shaped, size, Camera::default(), SlopeWall::Left));
+    interior::shell(&mut ml, &[], false, Some(1.5));
+    let left_tris: Vec<_> = ml.vertices.as_chunks::<3>().0.iter().filter(|t| t[0][8] == mesh::MAT_SIDE_SLICE).collect();
+    assert!(!left_tris.is_empty());
+    assert!(left_tris.iter().flat_map(|t| t.iter()).all(|v| (v[0] - 0.004).abs() < 0.01));
+
+    // Front wall (Y = 0, facing +Y) at y_slice = 4.5 (clipped out of BackRight cutout x > 3).
+    let mut mf = Mesh::new(shaped, Projection::new_side(shaped, size, Camera::default(), SlopeWall::Front));
+    interior::shell(&mut mf, &[], false, Some(4.5));
+    let front_tris: Vec<_> =
+        mf.vertices.as_chunks::<3>().0.iter().filter(|t| t[0][8] == mesh::MAT_SIDE_SLICE).collect();
+    assert!(!front_tris.is_empty());
+    assert!(front_tris.iter().flat_map(|t| t.iter()).all(|v| v[0] <= 3.001 && (v[1] - 0.004).abs() < 0.01));
+
+    // Back wall (Y = 6, facing -Y) at y_slice = 4.5 (clipped out of BackRight cutout x > 3).
+    let mut mb = Mesh::new(shaped, Projection::new_side(shaped, size, Camera::default(), SlopeWall::Back));
+    interior::shell(&mut mb, &[], false, Some(4.5));
+    let back_tris: Vec<_> = mb.vertices.as_chunks::<3>().0.iter().filter(|t| t[0][8] == mesh::MAT_SIDE_SLICE).collect();
+    assert!(!back_tris.is_empty());
+    assert!(back_tris.iter().flat_map(|t| t.iter()).all(|v| v[0] <= 3.001 && (v[1] - 5.996).abs() < 0.01));
+}
+
+#[test]
+fn side_map_key_distinguishes_axis_and_ignores_unused_seat_coordinate() {
+    let base = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    assert!(!side_map::same_key_on_axis(&base, &base, MapKind::Seat, SideAxis::X, SideAxis::Y, 2.25));
+    let mut moved_x = base.clone();
+    moved_x.seat.x += 0.3;
+    let mut moved_y = base.clone();
+    moved_y.seat.y += 0.3;
+    // On X-slice (Left/Right view), seat.y does not affect the key; seat.x does.
+    assert!(side_map::same_key_on_axis(&base, &moved_y, MapKind::Seat, SideAxis::X, SideAxis::X, 2.25));
+    assert!(!side_map::same_key_on_axis(&base, &moved_x, MapKind::Seat, SideAxis::X, SideAxis::X, 2.25));
+    // On Y-slice (Front/Back view), seat.x does not affect the key; seat.y does.
+    assert!(side_map::same_key_on_axis(&base, &moved_x, MapKind::Seat, SideAxis::Y, SideAxis::Y, 3.0));
+    assert!(!side_map::same_key_on_axis(&base, &moved_y, MapKind::Seat, SideAxis::Y, SideAxis::Y, 3.0));
 }

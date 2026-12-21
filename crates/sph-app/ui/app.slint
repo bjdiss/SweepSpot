@@ -5,23 +5,27 @@
 
 import { Palette } from "std-widgets.slint";
 import { PlotProbe, PlotSync, Curve, AxisTick, LegendItem, PlotMarker } from "plot.slint";
-import { TitleBar } from "titlebar.slint";
+import { TitleBar, TitleBarDropdown } from "titlebar.slint";
 import { RoomPlanner } from "room_planner.slint";
 import { RoomView, SceneTag, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, BayPoly, BayRect, BayLine } from "planner_api.slint";
 import { BassAnalysis } from "bass_analysis.slint";
 import { BassStudio, BassComponentItem } from "bass_api.slint";
 import { EqPage } from "eq_panel.slint";
 import { EqStudio, EqFilterRow, EqChannelSummary } from "eq_api.slint";
+import { LearningView } from "soundlab_view.slint";
+import { Learning, LearningLabItem, LearningLayer, LearningNode, LearningPill, LearningHandle, LearningTick, LearningLegend, LearningKeyItem, LearningCaption, LearningPreset, LearningSlider, LearningToggle } from "soundlab_api.slint";
 import { CrossoverOption, MeasureSubRow } from "measure_sub_ui.slint";
 import { ShortcutsOverlay } from "shortcuts_overlay.slint";
 import { AboutOverlay } from "about_overlay.slint";
+import { CommandPalette, CommandItem } from "command_palette.slint";
+import { ToastOverlay } from "toast_overlay.slint";
 import { ConfirmPopup } from "planner_canvas_hud.slint";
-import { Theme, Tip, TipBubble } from "widgets.slint";
+import { Theme, Icons, Tip, TipBubble } from "widgets.slint";
 import { SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick } from "app_types.slint";
 import { MeasureUi } from "measure_api.slint";
 import { MeasureWorkspace } from "measure_workspace.slint";
 
-export { PlotProbe, Curve, AxisTick, LegendItem, PlotMarker, Tip, RoomView, SceneTag, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, BayPoly, BayRect, BayLine, BassStudio, BassComponentItem, EqStudio, EqFilterRow, EqChannelSummary, CrossoverOption, MeasureSubRow, SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick, MeasureUi }
+export { PlotProbe, Curve, AxisTick, LegendItem, PlotMarker, Tip, RoomView, SceneTag, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, BayPoly, BayRect, BayLine, BassStudio, BassComponentItem, EqStudio, EqFilterRow, EqChannelSummary, Learning, LearningLabItem, LearningLayer, LearningNode, LearningPill, LearningHandle, LearningTick, LearningLegend, LearningKeyItem, LearningCaption, LearningPreset, LearningSlider, LearningToggle, CrossoverOption, MeasureSubRow, SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick, MeasureUi, CommandItem }
 
 export component AppWindow inherits Window {
     title: "SweepSpot";
@@ -274,33 +278,75 @@ export component AppWindow inherits Window {
         }
     }
 
-    private property <bool> show-shortcuts: false;
-    private property <bool> show-about: false;
+    in-out property <bool> show-shortcuts-flag: false;
+    in-out property <bool> show-about-flag: false;
+    in-out property <bool> show-command-palette: false;
+    in-out property <string> command-query: "";
+    in-out property <[CommandItem]> command-items: [];
+    callback open-command-palette();
+    callback command-query-changed(string);
+    callback run-command(string);
+    in-out property <string> toast-text: "";
+    in-out property <string> toast-action-label: "";
+    callback toast-action();
+    callback toast-dismiss();
+    private property <bool> show-theme-menu: false;
+    private property <bool> show-units-menu: false;
 
     app-focus := FocusScope {
         width: parent.width;
         height: parent.height;
         key-pressed(ev) => {
-            if (ev.text == Key.Escape && root.show-about) {
+            if (ev.text == Key.Escape && root.show-command-palette) {
                 Tip.dismiss();
-                root.show-about = false;
+                root.show-command-palette = false;
                 return accept;
             }
-            if (ev.text == Key.Escape && root.show-shortcuts) {
+            if (ev.text == Key.Escape && root.show-units-menu) {
                 Tip.dismiss();
-                root.show-shortcuts = false;
+                root.show-units-menu = false;
+                return accept;
+            }
+            if (ev.text == Key.Escape && root.show-theme-menu) {
+                Tip.dismiss();
+                root.show-theme-menu = false;
+                return accept;
+            }
+            if (ev.text == Key.Escape && root.show-about-flag) {
+                Tip.dismiss();
+                root.show-about-flag = false;
+                return accept;
+            }
+            if (ev.text == Key.Escape && root.show-shortcuts-flag) {
+                Tip.dismiss();
+                root.show-shortcuts-flag = false;
                 return accept;
             }
             if (ev.text == "?" && !ev.modifiers.control && !ev.modifiers.alt) {
                 Tip.dismiss();
-                root.show-about = false;
-                root.show-shortcuts = !root.show-shortcuts;
+                root.show-command-palette = false;
+                root.show-about-flag = false;
+                root.show-shortcuts-flag = !root.show-shortcuts-flag;
+                return accept;
+            }
+            if (ev.modifiers.control && !ev.modifiers.shift && !ev.modifiers.alt && (ev.text == "k" || ev.text == "K")) {
+                Tip.dismiss();
+                root.show-units-menu = false;
+                root.show-theme-menu = false;
+                root.show-about-flag = false;
+                root.show-shortcuts-flag = false;
+                if (root.show-command-palette) {
+                    root.show-command-palette = false;
+                } else {
+                    root.open-command-palette();
+                }
                 return accept;
             }
             if (ev.modifiers.control && ev.modifiers.shift && !ev.modifiers.alt && (ev.text == "d" || ev.text == "D")) {
                 Tip.dismiss();
-                root.show-about = false;
-                root.show-shortcuts = false;
+                root.show-command-palette = false;
+                root.show-about-flag = false;
+                root.show-shortcuts-flag = false;
                 root.export-debug-snapshot();
                 return accept;
             }
@@ -325,6 +371,11 @@ export component AppWindow inherits Window {
                     root.app-mode = 3;
                     root.app-mode-changed(3);
                     return accept;
+                } else if (ev.text == "5") {
+                    Tip.dismiss();
+                    root.app-mode = 4;
+                    root.app-mode-changed(4);
+                    return accept;
                 } else if (root.app-mode == 1 && !MeasureUi.busy) {
                     if (ev.text == "o" || ev.text == "O") {
                         MeasureUi.open-session();
@@ -342,33 +393,59 @@ export component AppWindow inherits Window {
         }
 
     VerticalLayout {
-        TitleBar {
+        titlebar := TitleBar {
             title: root.title;
             version: root.version-label;
             maximized: root.maximized;
             theme-mode: root.theme-mode;
             mode <=> root.app-mode;
+            measuring: MeasureUi.measuring;
+            measured-count: MeasureUi.positions.length;
+            bass-has-overrides: BassStudio.has-overrides;
+            eq-filter-count: EqStudio.enabled-filter-count;
+            eq-bypass: EqStudio.bypass;
             align-center-x: root.app-mode == 0 ? Planner.canvas-center-x(root.width) : 0px;
-            mode-changed(m) => { root.app-mode-changed(m); }
-            cycle-theme => {
-                root.theme-mode = Math.mod(root.theme-mode + 1, 3);
-                root.theme-changed(root.theme-mode);
+            mode-changed(m) => {
+                root.show-units-menu = false;
+                root.show-theme-menu = false;
+                root.show-command-palette = false;
+                root.app-mode-changed(m);
+            }
+            units-menu-open: root.show-units-menu;
+            toggle-units-menu => {
+                Tip.dismiss();
+                root.show-command-palette = false;
+                root.show-theme-menu = false;
+                root.show-about-flag = false;
+                root.show-shortcuts-flag = false;
+                root.show-units-menu = !root.show-units-menu;
+            }
+            theme-menu-open: root.show-theme-menu;
+            toggle-theme-menu => {
+                Tip.dismiss();
+                root.show-command-palette = false;
+                root.show-units-menu = false;
+                root.show-about-flag = false;
+                root.show-shortcuts-flag = false;
+                root.show-theme-menu = !root.show-theme-menu;
             }
             show-shortcuts => {
                 Tip.dismiss();
-                root.show-about = false;
-                root.show-shortcuts = !root.show-shortcuts;
+                root.show-command-palette = false;
+                root.show-units-menu = false;
+                root.show-theme-menu = false;
+                root.show-about-flag = false;
+                root.show-shortcuts-flag = !root.show-shortcuts-flag;
             }
             about => {
                 Tip.dismiss();
-                root.show-shortcuts = false;
-                root.show-about = !root.show-about;
+                root.show-command-palette = false;
+                root.show-units-menu = false;
+                root.show-theme-menu = false;
+                root.show-shortcuts-flag = false;
+                root.show-about-flag = !root.show-about-flag;
             }
             imperial: root.imperial;
-            toggle-units => {
-                root.imperial = !root.imperial;
-                root.units-changed(root.imperial);
-            }
             minimize => { root.request-minimize(); }
             toggle-maximize => { root.request-toggle-maximize(); }
             close => { root.close(); }
@@ -399,6 +476,11 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
+            // Interactive acoustic labs (Sound lab).
+            if root.app-mode == 4: LearningView {
+                width: parent.width;
+                height: parent.height;
+            }
             // A planner message raised while another mode is open (such as the note at start-up
             // that the saved room could not be read); inside the planner it shows over the planner.
             if root.app-mode != 0 && Planner.confirm-title != "": ConfirmPopup {
@@ -415,26 +497,139 @@ export component AppWindow inherits Window {
     }
     }
 
-    if root.show-shortcuts: ShortcutsOverlay {
+    if root.show-units-menu: TitleBarDropdown {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        heading: "LENGTH UNITS";
+        anchor-x: titlebar.units-button-x;
+        selected-index: root.imperial ? 1 : 0;
+        items: [
+            {
+                label: "Metric (cm)",
+                detail: "Centimetres · 245 cm",
+                stroke: "M 1.5 5 L 14.5 5 L 14.5 11 L 1.5 11 Z M 4 5 L 4 7.5 M 6.5 5 L 6.5 8.5 M 9 5 L 9 7.5 M 11.5 5 L 11.5 8.5",
+                fill: "",
+            },
+            {
+                label: "Imperial (ft · in)",
+                detail: "Feet & inches · 8' 0\"",
+                stroke: "M 1.5 5 L 14.5 5 L 14.5 11 L 1.5 11 Z M 4.75 5 L 4.75 7.5 M 8 5 L 8 9 M 11.25 5 L 11.25 7.5",
+                fill: "",
+            },
+        ];
+        dismiss => {
+            Tip.dismiss();
+            root.show-units-menu = false;
+            app-focus.focus();
+        }
+        selected(idx) => {
+            Tip.dismiss();
+            root.show-units-menu = false;
+            let next-imperial = idx == 1;
+            if (root.imperial != next-imperial) {
+                root.imperial = next-imperial;
+                root.units-changed(next-imperial);
+            }
+            app-focus.focus();
+        }
+    }
+
+    if root.show-theme-menu: TitleBarDropdown {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        heading: "APPEARANCE";
+        anchor-x: titlebar.theme-button-x;
+        selected-index: root.theme-mode;
+        items: [
+            {
+                label: "Follow system",
+                detail: root.theme-mode == 0
+                    ? (root.is-dark ? "Match OS · currently Dark" : "Match OS · currently Light")
+                    : "Match your OS setting",
+                stroke: "M 2 8 A 6 6 0 1 0 14 8 A 6 6 0 1 0 2 8 Z",
+                fill: "M 8 2 A 6 6 0 0 1 8 14 L 8 2 Z",
+            },
+            {
+                label: "Light",
+                detail: "Bright room / daytime",
+                stroke: "M 5 8 A 3 3 0 1 0 11 8 A 3 3 0 1 0 5 8 Z M 8 1 L 8 2.8 M 8 13.2 L 8 15 M 1 8 L 2.8 8 M 13.2 8 L 15 8 M 3.05 3.05 L 4.3 4.3 M 11.7 11.7 L 12.95 12.95 M 3.05 12.95 L 4.3 11.7 M 11.7 4.3 L 12.95 3.05",
+                fill: "",
+            },
+            {
+                label: "Dark",
+                detail: "Dim room / night",
+                stroke: "M 13.5 10 A 6 6 0 1 1 6 2.5 A 4.6 4.6 0 0 0 13.5 10 Z",
+                fill: "",
+            },
+        ];
+        dismiss => {
+            Tip.dismiss();
+            root.show-theme-menu = false;
+            app-focus.focus();
+        }
+        selected(idx) => {
+            Tip.dismiss();
+            root.show-theme-menu = false;
+            if (root.theme-mode != idx) {
+                root.theme-mode = idx;
+                root.theme-changed(idx);
+            }
+            app-focus.focus();
+        }
+    }
+
+    if root.show-command-palette: CommandPalette {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        query <=> root.command-query;
+        items: root.command-items;
+        query-changed(q) => { root.command-query-changed(q); }
+        run-command(id) => {
+            root.run-command(id);
+            app-focus.focus();
+        }
+        close => {
+            root.show-command-palette = false;
+            app-focus.focus();
+        }
+    }
+
+    if root.show-shortcuts-flag: ShortcutsOverlay {
         width: parent.width;
         height: parent.height;
         app-mode: root.app-mode;
         imperial: root.imperial;
-        close => { root.show-shortcuts = false; }
+        close => { root.show-shortcuts-flag = false; }
     }
 
-    if root.show-about: AboutOverlay {
+    if root.show-about-flag: AboutOverlay {
         width: parent.width;
         height: parent.height;
         version: root.about-version;
         storage: root.about-storage;
         open-data-folder => { root.open-data-folder(); }
         export-debug-snapshot => {
-            root.show-about = false;
+            root.show-about-flag = false;
             root.export-debug-snapshot();
         }
         open-github => { root.open-github(); }
-        close => { root.show-about = false; }
+        close => { root.show-about-flag = false; }
+    }
+
+    if root.toast-text != "": ToastOverlay {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 20px;
+        width-limit: parent.width - 32px;
+        message: root.toast-text;
+        action-label: root.toast-action-label;
+        action-clicked => { root.toast-action(); }
+        dismiss => { root.toast-dismiss(); }
     }
 
     // Thin outline so the frameless window stands out from whatever is behind it.

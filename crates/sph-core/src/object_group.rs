@@ -235,7 +235,8 @@ pub fn height_limits(room: RoomDims, o: &RoomObject) -> Option<(f64, f64)> {
 /// Smallest and largest a side of `o` can be along the room's width and along its length, m:
 /// `(min, max width, max depth)`.
 pub fn size_limits(room: RoomDims, o: &RoomObject) -> (f64, f64, f64) {
-    (if o.is_wall_panel() { 0.02 } else { 0.1 }, room.width, room.length)
+    let min = if o.is_wall_panel() || o.kind == ObjectKind::Tv { 0.02 } else { 0.1 };
+    (min, room.width, room.length)
 }
 
 /// The part of the move `(dx, dy)`, m, that all of `objects` can make together inside `room`:

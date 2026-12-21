@@ -6,6 +6,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Card, Overline, Segmented, ScoreRing, InfoTip, TipArea } from "widgets.slint";
 import { RoomView, Planner, PlannerScore, PlannerTip } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { PlannerFmt, CollapsibleHeader } from "planner_utils.slint";
 import { PlannerBassCard } from "planner_bass_plot.slint";
 import { PlannerPropertiesPanel } from "planner_properties.slint";
@@ -16,11 +17,6 @@ import { PlannerScoreRow, PlannerTipRow } from "planner_inspector_rows.slint";
 export component PlannerInspector inherits Rectangle {
     in property <length> panel-width: 312px;
     in property <bool> allow-pin-split: false;
-    private property <bool> score-collapsed: false;
-    private property <bool> bass-collapsed: false;
-    private property <bool> tips-collapsed: false;
-    private property <bool> acoustics-collapsed: false;
-    private property <bool> modes-collapsed: false;
 
     width: Planner.inspector-open ? root.panel-width : 32px;
     background: Theme.panel;
@@ -64,7 +60,7 @@ export component PlannerInspector inherits Rectangle {
                     border-color: Theme.score-color(Planner.overall).with-alpha(0.55);
                     Text {
                         text: "" + Math.round(Planner.overall);
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         color: Theme.score-color(Planner.overall);
                         horizontal-alignment: center;
@@ -84,7 +80,7 @@ export component PlannerInspector inherits Rectangle {
                     border-color: Theme.accent.with-alpha(0.55);
                     Text {
                         text: "" + Planner.selected-count;
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
                         color: Theme.accent;
                         horizontal-alignment: center;
@@ -95,7 +91,7 @@ export component PlannerInspector inherits Rectangle {
         }
 
         insp-tab := TipArea {
-            tip: "Expand Inspector"
+            tip: "Expand Inspector (Hotkey: ])"
                 + (Planner.overall > 0 ? " (Score " + Math.round(Planner.overall) + "/100)" : "");
             mouse-cursor: pointer;
             clicked => { Planner.inspector-open = true; }
@@ -144,7 +140,22 @@ export component PlannerInspector inherits Rectangle {
                         padding-right: 7px;
                         spacing: 5px;
                         alignment: center;
-                        HorizontalLayout {
+                        if !cost-pill.busy: VerticalLayout {
+                            alignment: center;
+                            Path {
+                                width: 11px;
+                                height: 11px;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                commands: "M 12.8 9.8 A 5.4 5.4 0 1 1 6.2 3.2 A 4.2 4.2 0 0 0 12.8 9.8 Z";
+                                stroke: cost-pill.cost-color;
+                                stroke-width: 1.5px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                                fill: cost-pill.cost-color.with-alpha(0.22);
+                            }
+                        }
+                        if cost-pill.busy: HorizontalLayout {
                             spacing: 1.5px;
                             alignment: center;
                             for b in [0, 1, 2, 3]: VerticalLayout {
@@ -162,14 +173,14 @@ export component PlannerInspector inherits Rectangle {
                             text: cost-pill.busy
                                 ? ("Sim: " + Planner.sim-cost-label + "…")
                                 : ("Sim: " + Planner.sim-cost-label);
-                            font-size: 10px;
+                            font-size: Theme.fs-xs;
                             font-weight: 700;
                             color: cost-pill.cost-color;
                             vertical-alignment: center;
                         }
                     }
                     cost-tip := TipArea {
-                        tip: Planner.sim-cost-detail;
+                        tip: Planner.sim-cost-detail + (cost-pill.busy ? "" : "\n\nIdle — nothing is currently being calculated.");
                         mouse-cursor: help;
                     }
                 }
@@ -232,7 +243,7 @@ export component PlannerInspector inherits Rectangle {
                         commands: Icons.chevron-right;
                     }
                     fold-insp := TipArea {
-                        tip: "Collapse Inspector to widen the floor plan";
+                        tip: "Collapse Inspector to widen the floor plan (Hotkey: ])";
                         mouse-cursor: pointer;
                         clicked => { Planner.inspector-open = false; }
                     }
@@ -310,12 +321,12 @@ export component PlannerInspector inherits Rectangle {
 
                         CollapsibleHeader {
                             title: "PLACEMENT SCORE";
-                            badge: root.score-collapsed && Planner.overall > 0 ? (Math.round(Planner.overall) + " / 100") : "";
+                            badge: Planner.score-collapsed && Planner.overall > 0 ? (Math.round(Planner.overall) + " / 100") : "";
                             badge-color: Theme.score-color(Planner.overall);
-                            collapsed <=> root.score-collapsed;
+                            collapsed <=> Planner.score-collapsed;
                         }
 
-                        if !root.score-collapsed: HorizontalLayout {
+                        if !Planner.score-collapsed: HorizontalLayout {
                             spacing: 14px;
                             ScoreRing {
                                 size: 76px;
@@ -346,12 +357,12 @@ export component PlannerInspector inherits Rectangle {
                             }
                         }
 
-                        if !root.score-collapsed && Planner.scores.length > 0: Rectangle {
+                        if !Planner.score-collapsed && Planner.scores.length > 0: Rectangle {
                             height: 1px;
                             background: Theme.line;
                         }
 
-                        if !root.score-collapsed && Planner.scores.length > 0: VerticalLayout {
+                        if !Planner.score-collapsed && Planner.scores.length > 0: VerticalLayout {
                             spacing: 7px;
                             for s in Planner.scores: PlannerScoreRow { score: s; }
                         }
@@ -359,7 +370,7 @@ export component PlannerInspector inherits Rectangle {
                 }
 
                 PlannerBassCard {
-                    collapsed <=> root.bass-collapsed;
+                    collapsed <=> Planner.bass-collapsed;
                 }
 
                 Card {
@@ -369,18 +380,18 @@ export component PlannerInspector inherits Rectangle {
 
                         CollapsibleHeader {
                             title: "WHAT TO DO";
-                            badge: root.tips-collapsed && Planner.tips.length > 0 ? ("" + Planner.tips.length) : "";
-                            collapsed <=> root.tips-collapsed;
+                            badge: Planner.tips-collapsed && Planner.tips.length > 0 ? ("" + Planner.tips.length) : "";
+                            collapsed <=> Planner.tips-collapsed;
                         }
 
-                        if !root.tips-collapsed && Planner.tips.length == 0: Text {
+                        if !Planner.tips-collapsed && Planner.tips.length == 0: Text {
                             text: "Add a speaker to get advice.";
                             font-size: 11.5px;
                             color: Theme.faint;
                             wrap: word-wrap;
                         }
 
-                        if !root.tips-collapsed: VerticalLayout {
+                        if !Planner.tips-collapsed: VerticalLayout {
                             spacing: 8px;
                             for t in Planner.tips: PlannerTipRow { item: t; }
                         }
@@ -446,19 +457,20 @@ export component PlannerInspector inherits Rectangle {
                         CollapsibleHeader {
                             title: "ROOM ACOUSTICS · 3D";
                             info-tip: "3D sound rays bounce off walls, floor, ceiling, furniture, and treatment panels. Valid above the bass; bass is solved by the modal solver.";
-                            badge: Planner.acoustics-busy ? "simulating…" : (root.acoustics-collapsed ? Planner.acoustics-headline : "");
+                            info-lab-id: Learning.lab-room-flip-point;
+                            badge: Planner.acoustics-busy ? "simulating…" : (Planner.acoustics-collapsed ? Planner.acoustics-headline : "");
                             badge-color: Planner.acoustics-busy ? Theme.faint : Theme.muted;
-                            collapsed <=> root.acoustics-collapsed;
+                            collapsed <=> Planner.acoustics-collapsed;
                         }
 
-                        if !root.acoustics-collapsed && Planner.acoustics-empty: Text {
+                        if !Planner.acoustics-collapsed && Planner.acoustics-empty: Text {
                             text: "Add a speaker to simulate how the room sounds above the bass.";
                             font-size: 11.5px;
                             color: Theme.faint;
                             wrap: word-wrap;
                         }
 
-                        if !root.acoustics-collapsed && !Planner.acoustics-empty: VerticalLayout {
+                        if !Planner.acoustics-collapsed && !Planner.acoustics-empty: VerticalLayout {
                             spacing: 8px;
 
                             HorizontalLayout {
@@ -482,8 +494,8 @@ export component PlannerInspector inherits Rectangle {
 
                             HorizontalLayout {
                                 spacing: 6px;
-                                Text { text: "REVERBERATION TIME PER OCTAVE (s)"; font-size: 10px; font-weight: 700; letter-spacing: 0.3px; color: Theme.faint; vertical-alignment: center; }
-                                VerticalLayout { alignment: center; InfoTip { text: "RT60 decay time per octave band (125 Hz–4 kHz). Shaded: target range for a room this size."; } }
+                                Text { text: "REVERBERATION TIME PER OCTAVE (s)"; font-size: Theme.fs-xs; font-weight: 700; letter-spacing: 0.3px; color: Theme.faint; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; InfoTip { text: "RT60 decay time per octave band (125 Hz–4 kHz). Shaded: target range for a room this size."; lab-id: Learning.lab-why-rugs-miss-bass; } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
                             RtBars { }
@@ -491,21 +503,21 @@ export component PlannerInspector inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 6px;
                                 Text { text: Planner.clarity-text; font-size: 11.5px; color: Theme.muted; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
-                                VerticalLayout { alignment: center; InfoTip { text: "C50: speech clarity (first 50 ms vs late). C80: music clarity (80 ms). D/R: direct-to-reverberant ratio."; } }
+                                VerticalLayout { alignment: center; InfoTip { text: "C50: speech clarity (first 50 ms vs late). C80: music clarity (80 ms). D/R: direct-to-reverberant ratio."; lab-id: Learning.lab-fast-late-echo; } }
                             }
 
                             HorizontalLayout {
                                 spacing: 6px;
-                                Text { text: "WHAT REACHES YOUR EARS (dB)"; font-size: 10px; font-weight: 700; letter-spacing: 0.3px; color: Theme.faint; vertical-alignment: center; }
-                                VerticalLayout { alignment: center; InfoTip { text: "Energy arriving at the seat (500 Hz–2 kHz): direct sound at 0 ms, then early reflections and reverberation."; } }
+                                Text { text: "WHAT REACHES YOUR EARS (dB)"; font-size: Theme.fs-xs; font-weight: 700; letter-spacing: 0.3px; color: Theme.faint; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; InfoTip { text: "Energy arriving at the seat (500 Hz–2 kHz): direct sound at 0 ms, then early reflections and reverberation."; lab-id: Learning.lab-fast-late-echo; } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
                             EchoPlot { }
 
                             if Planner.reflections.length > 0: HorizontalLayout {
                                 spacing: 6px;
-                                Text { text: "STRONGEST FIRST REFLECTIONS (2 kHz)"; font-size: 10px; font-weight: 700; letter-spacing: 0.3px; color: Theme.faint; vertical-alignment: center; }
-                                VerticalLayout { alignment: center; InfoTip { text: "Click a row to trace one path in 3D. In Plan, click a wall or ceiling marker to place a panel."; } }
+                                Text { text: "STRONGEST FIRST REFLECTIONS (2 kHz)"; font-size: Theme.fs-xs; font-weight: 700; letter-spacing: 0.3px; color: Theme.faint; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; InfoTip { text: "Click a row to trace one path in 3D. In Plan, click a wall or ceiling marker to place a panel."; lab-id: Learning.lab-early-reflections; } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
                             VerticalLayout {
@@ -537,19 +549,20 @@ export component PlannerInspector inherits Rectangle {
                         CollapsibleHeader {
                             title: "ROOM RESONANCES";
                             info-tip: "Standing-wave room modes. Click any resonance row to display its live standing-wave pressure map on the floor plan.";
-                            badge: root.modes-collapsed && Planner.modes.length > 0 ? ("" + Planner.modes.length) : "Click to map";
+                            info-lab-id: Learning.lab-standing-waves;
+                            badge: Planner.modes-collapsed && Planner.modes.length > 0 ? ("" + Planner.modes.length) : "Click to map";
                             badge-color: Theme.accent;
-                            collapsed <=> root.modes-collapsed;
+                            collapsed <=> Planner.modes-collapsed;
                         }
 
-                        if !root.modes-collapsed && Planner.modes.length == 0: Text {
+                        if !Planner.modes-collapsed && Planner.modes.length == 0: Text {
                             text: "Enter the room size.";
                             font-size: 11.5px;
                             color: Theme.faint;
                             wrap: word-wrap;
                         }
 
-                        if !root.modes-collapsed: VerticalLayout {
+                        if !Planner.modes-collapsed: VerticalLayout {
                             spacing: 3px;
                             for m in Planner.modes: ModeRow {
                                 mode: m;

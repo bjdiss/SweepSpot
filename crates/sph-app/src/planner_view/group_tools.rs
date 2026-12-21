@@ -358,6 +358,25 @@ pub(super) fn move_dragged(c: &mut Controller, idx: usize, x: f64, y: f64) {
     let group = drags_selection(c, idx);
     let Controller { layout, drag_start_layout, selection, axis_locks, .. } = c;
     match drag_start_layout.as_ref().filter(|_| group) {
+        Some(start) if locks.lr || locks.head => {
+            let same_items =
+                start.speakers.len() == layout.speakers.len() && start.objects.len() == layout.objects.len();
+            let Some(from) = item_place(start, idx).filter(|_| same_items) else {
+                apply_item_move_with_locks(layout, idx, x, y, mirror, locks);
+                return;
+            };
+            super::group_actions::shift_selection_with_locks(
+                layout,
+                start,
+                selection.items(),
+                Some(idx),
+                x - from.0,
+                y - from.1,
+                mirror,
+                locks,
+                axis_locks,
+            );
+        }
         Some(start) => move_selection(layout, start, selection.items(), idx, x, y, mirror, axis_locks),
         None => apply_item_move_with_locks(layout, idx, x, y, mirror, locks),
     }
@@ -365,8 +384,9 @@ pub(super) fn move_dragged(c: &mut Controller, idx: usize, x: f64, y: f64) {
 
 /// The part of the move `(dx, dy)`, m, that the objects among the items `items` of `layout` can
 /// make together before one of them is at a wall ([`shared_offset_held`]). An object with a
-/// locked axis does not move on it, so it does not stop the others on it; the dragged item
-/// `dragged` moves on both. A pinned panel does not move at all ([`stays_pinned`]).
+/// locked axis does not move on it, so it does not stop the others on it. The dragged item
+/// `dragged` bypasses `axis_locks` here: the UI constrains it via `CanvasState.apply-drag-constraints`,
+/// while Rust applies `axis_locks` to the followers. A pinned panel does not move at all ([`stays_pinned`]).
 pub(super) fn group_offset(
     layout: &Layout,
     items: &[usize],
@@ -420,9 +440,11 @@ pub(super) fn move_selection(
 /// Put each of the items `items` of `layout` `(dx, dy)`, m, from its place in `start`, the one
 /// rule for a drag and for the arrow keys. The seat and the speakers are kept inside the room by
 /// their own rules, as when they move alone, and the seat goes first because those rules depend
-/// on where it is. An item with a locked axis stays on it (the dragged item `dragged` moves on
-/// both), and a pinned seat or speaker that is not the dragged item stays where it is
-/// ([`stays_pinned`]). With Mirror L/R (`mirror`) a speaker whose partner is selected too moves
+/// on where it is. A follower with a locked axis stays on it (the UI constrains the dragged item
+/// `dragged` on its locked axis via `CanvasState.apply-drag-constraints`, while Rust applies
+/// `axis_locks` only to the other selected items), and a pinned seat or speaker that is not the
+/// dragged item stays where it is ([`stays_pinned`]). With Mirror L/R (`mirror`) a speaker whose
+/// partner is selected too moves
 /// by the offset like its partner and is not mirrored again; one whose partner is not selected
 /// takes it along mirrored, as when it moves alone. With no dragged item, an item that has no
 /// step to make is left as it is.

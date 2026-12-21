@@ -8,7 +8,7 @@
     under a second, so there is no cache of our own that could go stale.
 
     Profiles (each has its own folder, so they never overwrite each other):
-      (default)    fast     optimized, no LTO, incremental: seconds per rebuild   target\fast\
+      (default)    fast     optimized, no LTO, non-incremental (sph-ui isolated): target\fast\
       -Release     release  thin LTO, what CI ships: minutes per rebuild          target\release\
       -DebugBuild  dev      same flags as a plain `cargo build`                   target\debug\
 
@@ -160,7 +160,7 @@ Push-Location $root
 try {
     if ($Clean) {
         Write-Host "==> Cleaning the app crates of the $cargoProfile profile"
-        & cargo clean --profile $cargoProfile --target-dir $targetDir -p sph-app -p sph-core -p sph-audio
+        & cargo clean --profile $cargoProfile --target-dir $targetDir -p sph-app -p sph-ui -p sph-core -p sph-audio
         if ($LASTEXITCODE -ne 0) { Stop-Build "cargo clean failed (exit $LASTEXITCODE)." }
     }
     Write-Host "==> cargo build --profile $cargoProfile   (MinGW: $mingwBin, linker: $linker)"

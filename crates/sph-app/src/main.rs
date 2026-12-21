@@ -1,7 +1,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-slint::include_modules!();
+pub use sph_ui::*;
 
 mod app;
 mod bass_view;
@@ -15,6 +15,7 @@ mod planner_view;
 mod plot;
 mod session;
 mod settings;
+mod soundlab;
 mod storage;
 mod view;
 
@@ -42,8 +43,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let _planner = planner_view::setup(&ui, _app.rating_limits());
     let _bass = bass_view::setup(&ui, _app.shared());
     let _eq = eq_view::setup(&ui, _app.shared());
+    let _soundlab = soundlab::setup(&ui);
     if ui.get_app_mode() == 3 {
         eq_view::on_tab_entered(&ui, 0);
+    } else if ui.get_app_mode() == 4 {
+        soundlab::on_app_mode_changed(&ui, true);
     }
     build_info::setup(&ui);
     {

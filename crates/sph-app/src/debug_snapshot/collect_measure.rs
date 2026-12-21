@@ -27,6 +27,7 @@ pub fn app_mode_name(mode: i32) -> String {
         1 => "measure",
         2 => "bass",
         3 => "eq",
+        4 => "sound_lab",
         _ => "unknown",
     }
     .to_string()

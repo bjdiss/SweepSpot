@@ -2,6 +2,7 @@
 
 import { Theme, Segmented, GhostButton, InfoTip, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { CollapsibleHeader } from "planner_utils.slint";
 import { SeatWeightsCard } from "planner_seat_weights.slint";
 
@@ -155,7 +156,7 @@ export component PlannerListeningSection inherits VerticalLayout {
                 Text { text: "Seats"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
                 VerticalLayout {
                     alignment: center;
-                    InfoTip { text: "Number of listening positions (" + Planner.seat-pitch-text + " apart). Weighted power average across seats."; }
+                    InfoTip { text: "Number of listening positions (" + Planner.seat-pitch-text + " apart). Weighted power average across seats."; lab-id: Learning.lab-one-seat-vs-couch; }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -196,7 +197,7 @@ export component PlannerListeningSection inherits VerticalLayout {
                 Text { text: "Room sound"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
                 VerticalLayout {
                     alignment: center;
-                    InfoTip { text: "Low-frequency damping (RT60) of the room for items not drawn on the plan."; }
+                    InfoTip { text: "Low-frequency damping (RT60) of the room for items not drawn on the plan."; lab-id: Learning.lab-why-rugs-miss-bass; }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -216,7 +217,7 @@ export component PlannerListeningSection inherits VerticalLayout {
                 Text { text: "Room EQ"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
                 VerticalLayout {
                     alignment: center;
-                    InfoTip { text: "EQ planned after placement (Dirac, Audyssey, REW…). EQ cuts peaks easily but cannot fill nulls."; }
+                    InfoTip { text: "EQ planned after placement (Dirac, Audyssey, REW…). EQ cuts peaks easily but cannot fill nulls."; lab-id: Learning.lab-cut-vs-boost-eq; }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -236,7 +237,7 @@ export component PlannerListeningSection inherits VerticalLayout {
                 Text { text: "Preference curve"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
                 VerticalLayout {
                     alignment: center;
-                    InfoTip { text: "Harman-style bass shelf (+0..+10 dB, synced with Measure). +4 dB is typical."; }
+                    InfoTip { text: "Harman-style bass shelf (+0..+10 dB, synced with Measure). +4 dB is typical."; lab-id: Learning.lab-house-curve-volume; }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }

@@ -173,7 +173,7 @@ export component HintLine inherits HorizontalLayout {
             background: root.tint.with-alpha(0.14);
             Text {
                 text: root.tag;
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 font-weight: 800;
                 letter-spacing: 0.4px;
                 color: root.tint;
@@ -269,13 +269,13 @@ export component LevelMeter inherits VerticalLayout {
         for v in [-60, -48, -36, -24, -12, -6, 0]: Text {
             x: Math.max(0px, Math.min(track.width - self.width, root.frac(v) * track.width - self.width / 2));
             text: v;
-            font-size: 9.5px;
+            font-size: Theme.fs-xs;
             color: Theme.faint;
         }
         Text {
             x: track.width + 4px;
             text: "CLIP";
-            font-size: 9px;
+            font-size: Theme.fs-xs;
             font-weight: 700;
             color: root.clipped ? Theme.red : Theme.faint;
         }

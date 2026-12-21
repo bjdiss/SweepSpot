@@ -1,12 +1,17 @@
 // Score and tip row widgets for the Room planner inspector.
 
-import { Theme, Icons, InfoTip, TipArea } from "widgets.slint";
+import { Theme, Icons, InfoTip, Tip, TipArea } from "widgets.slint";
 import { PlannerScore, PlannerTip } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { PlannerFmt } from "planner_utils.slint";
 
 export component PlannerScoreRow inherits Rectangle {
     in property <PlannerScore> score;
 
+    property <bool> has-lab: root.score.lab-id >= 0 && root.score.lab-id < Learning.labs.length;
+    property <string> lab-hint: root.has-lab
+        ? ("Click to open lab: " + Learning.labs[root.score.lab-id].title + " →")
+        : "";
     property <float> clamped: PlannerFmt.clamp(root.score.value, 0, 100);
     property <float> shown: root.score.available ? self.clamped / 100 : 0;
     animate shown { duration: 240ms; easing: ease-out; }
@@ -14,7 +19,7 @@ export component PlannerScoreRow inherits Rectangle {
 
     height: col.preferred-height;
     border-radius: 7px;
-    background: row-tip.has-hover && root.score.tip != "" ? Theme.card-hover : transparent;
+    background: row-tip.has-hover && (root.score.tip != "" || root.has-lab) ? Theme.card-hover : transparent;
     animate background { duration: 110ms; }
 
     col := VerticalLayout {
@@ -31,20 +36,24 @@ export component PlannerScoreRow inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if root.score.tip != "": VerticalLayout {
+            if root.score.tip != "" || root.has-lab: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     width: 14px;
                     height: 14px;
                     border-radius: 7px;
                     border-width: 1.1px;
-                    border-color: row-tip.has-hover ? Theme.accent : Theme.faint;
-                    background: row-tip.has-hover ? Theme.accent-soft : transparent;
+                    border-color: row-tip.has-hover
+                        ? Theme.accent
+                        : (root.has-lab ? Theme.accent.with-alpha(Theme.dark ? 0.58 : 0.48) : Theme.faint);
+                    background: row-tip.has-hover
+                        ? Theme.accent-soft
+                        : (root.has-lab ? Theme.accent.with-alpha(Theme.dark ? 0.08 : 0.06) : transparent);
                     Text {
                         text: "i";
-                        font-size: 9px;
+                        font-size: Theme.fs-xs;
                         font-weight: 800;
-                        color: row-tip.has-hover ? Theme.accent : Theme.muted;
+                        color: (row-tip.has-hover || root.has-lab) ? Theme.accent : Theme.muted;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -87,7 +96,14 @@ export component PlannerScoreRow inherits Rectangle {
 
     row-tip := TipArea {
         tip: root.score.tip;
-        mouse-cursor: root.score.tip != "" ? help : default;
+        tip-hint: root.lab-hint;
+        mouse-cursor: root.has-lab ? pointer : (root.score.tip != "" ? help : default);
+        clicked => {
+            if (root.has-lab) {
+                Tip.dismiss();
+                Learning.open-lab(root.score.lab-id);
+            }
+        }
     }
 }
 
@@ -160,10 +176,13 @@ export component PlannerTipRow inherits Rectangle {
             vertical-alignment: center;
         }
 
-        if root.item.detail != "": VerticalLayout {
+        if root.item.detail != "" || root.item.lab-id >= 0: VerticalLayout {
             alignment: start;
             padding-top: 2px;
-            InfoTip { text: root.item.detail; }
+            InfoTip {
+                text: root.item.detail;
+                lab-id: root.item.lab-id;
+            }
         }
     }
 }

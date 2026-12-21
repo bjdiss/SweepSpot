@@ -90,7 +90,8 @@ fn fs(v: Vertex) -> @location(0) vec4<f32> {
     } else if kind == 6. {
         c *= .86 + .15 * smoothstep(0., 1.1, v.world.z);
         if scene.room.z > 1.5 {
-            let suv = vec2(v.world.y / scene.room.y, 1. - v.world.z / scene.room.w);
+            let u = select(v.world.y / scene.room.y, v.world.x / scene.room.x, scene.room.z > 2.5);
+            let suv = vec2(u, 1. - v.world.z / scene.room.w);
             let map = textureSampleLevel(vert_overlay, linear_sampler, suv, 0.);
             c = mix(c, map.rgb, min(1., map.a * 1.18));
         }

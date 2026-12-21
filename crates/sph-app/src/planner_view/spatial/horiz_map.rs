@@ -1,5 +1,5 @@
 use super::*;
-use crate::planner_view::render::{render_heatmap, render_wave_frame, RenderedHeatmap, WaveField};
+use crate::planner_view::render::{render_heatmap, render_wave_frame, RenderedHeatmap, WaveField, CVD_PALETTE};
 use slint::{Timer, TimerMode};
 use sph_core::planner::heatmap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -83,6 +83,7 @@ struct Job {
     layout: Layout,
     cells_per_m: f64,
     dark: bool,
+    cvd: bool,
 }
 
 pub(super) struct HorizMap {
@@ -92,6 +93,7 @@ pub(super) struct HorizMap {
     pending: Option<Job>,
     requested_key: Option<Key>,
     last_dark: bool,
+    last_cvd: bool,
     last_drag_dur: Duration,
     cached_hm: Option<Heatmap>,
     cached_wave: Option<WaveField>,
@@ -110,6 +112,7 @@ impl Default for HorizMap {
             pending: None,
             requested_key: None,
             last_dark: false,
+            last_cvd: false,
             last_drag_dur: Duration::ZERO,
             cached_hm: None,
             cached_wave: None,
@@ -150,6 +153,7 @@ impl HorizMap {
         }
 
         let dark = ui.get_is_dark();
+        let cvd = CVD_PALETTE.load(Ordering::Relaxed);
         let key = Key::new(&c.layout, kind, z_slice, coarse);
         if self.requested_key.as_ref() != Some(&key) {
             let cells_per_m = if coarse || self.last_drag_dur > HORIZ_SLOW_THRESHOLD {
@@ -157,10 +161,11 @@ impl HorizMap {
             } else {
                 HORIZ_IDLE_CELLS_PER_M
             };
-            let job = Job { key: key.clone(), layout: layout_at_z(&c.layout, kind, z_slice), cells_per_m, dark };
+            let job = Job { key: key.clone(), layout: layout_at_z(&c.layout, kind, z_slice), cells_per_m, dark, cvd };
             let force_cancel = !coarse;
             self.requested_key = Some(key);
             self.last_dark = dark;
+            self.last_cvd = cvd;
             if self.running {
                 if force_cancel {
                     self.cancel.store(true, Ordering::Relaxed);
@@ -170,8 +175,9 @@ impl HorizMap {
             } else {
                 self.launch(ui.as_weak(), job);
             }
-        } else if dark != self.last_dark {
+        } else if dark != self.last_dark || cvd != self.last_cvd {
             self.last_dark = dark;
+            self.last_cvd = cvd;
             if let Some(hm) = &self.cached_hm {
                 let rendered = render_heatmap(hm, dark);
                 self.cached_wave = rendered.wave;
@@ -216,6 +222,7 @@ impl HorizMap {
         self.pending = None;
         let was_coarse = job.key.coarse;
         let dark = job.dark;
+        let cvd = job.cvd;
         std::thread::spawn(move || {
             sph_core::threads::lower_current_thread_priority();
             let t0 = Instant::now();
@@ -227,7 +234,7 @@ impl HorizMap {
             });
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 with_state(|state_rc| {
-                    on_finished(&ui, state_rc, generation, was_coarse, dark, elapsed, rendered);
+                    on_finished(&ui, state_rc, generation, was_coarse, (dark, cvd), elapsed, rendered);
                 });
             });
         });
@@ -267,11 +274,12 @@ fn on_finished(
     state_rc: &Rc<RefCell<State>>,
     generation: u64,
     was_coarse: bool,
-    job_dark: bool,
+    (job_dark, job_cvd): (bool, bool),
     elapsed: Duration,
     result: Option<(Heatmap, RenderedHeatmap)>,
 ) {
     let dark = ui.get_is_dark();
+    let cvd = CVD_PALETTE.load(Ordering::Relaxed);
     let v = ui.global::<RoomView>();
     let p = ui.global::<Planner>();
     let active = ui.get_app_mode() == 0
@@ -290,8 +298,9 @@ fn on_finished(
     let mut need_redraw = false;
     if generation == hm_state.gen {
         if let Some((hm, rendered)) = result {
-            let rendered = if job_dark == dark { rendered } else { render_heatmap(&hm, dark) };
+            let rendered = if job_dark == dark && job_cvd == cvd { rendered } else { render_heatmap(&hm, dark) };
             hm_state.last_dark = dark;
+            hm_state.last_cvd = cvd;
             let is_freq = matches!(hm.kind, MapKind::Frequency { .. });
             hm_state.cached_wave = rendered.wave;
             hm_state.cached_hm = Some(hm);

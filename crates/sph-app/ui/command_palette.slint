@@ -1,0 +1,322 @@
+// Global Ctrl+K command and Sound lab quick-jump palette.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Tip } from "widgets.slint";
+
+export struct CommandItem {
+    id: string,
+    category: string,
+    title: string,
+    detail: string,
+    shortcut: string,
+    accent: color,
+}
+
+export component CommandPalette inherits Rectangle {
+    in-out property <string> query: "";
+    in property <[CommandItem]> items: [];
+    in-out property <int> selected-index: 0;
+    callback query-changed(string);
+    callback run-command(string);
+    callback close();
+
+    background: Theme.window.with-alpha(Theme.dark ? 0.56 : 0.36);
+
+    init => {
+        search-input.focus();
+    }
+
+    function scroll-selected-into-view() {
+        if (list-sv.visible-height <= 0px) {
+            return;
+        }
+        let row-h = 42px;
+        let top = root.selected-index * row-h;
+        let bot = top + row-h;
+        if (top + list-sv.content-y < 0px) {
+            list-sv.content-y = -top;
+        } else if (bot + list-sv.content-y > list-sv.visible-height) {
+            list-sv.content-y = Math.min(0px, list-sv.visible-height - bot - 4px);
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            Tip.dismiss();
+            root.close();
+        }
+    }
+
+    Rectangle {
+        width: Math.min(540px, parent.width - 32px);
+        height: Math.min(parent.height - 96px, card-col.preferred-height);
+        x: (parent.width - self.width) / 2;
+        y: Math.min(68px, Math.max(16px, (parent.height - self.height) / 3));
+        background: Theme.card;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        clip: true;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.dark ? #00000090 : #0f172a33;
+
+        // Absorb interior clicks.
+        TouchArea {}
+
+        card-col := VerticalLayout {
+            padding: 0px;
+            spacing: 0px;
+
+            // ---- Search bar ----
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 12px;
+                padding-top: 11px;
+                padding-bottom: 11px;
+                spacing: 10px;
+
+                VerticalLayout {
+                    alignment: center;
+                    Path {
+                        width: 15px;
+                        height: 15px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        commands: "M 7 2.5 A 4.5 4.5 0 1 0 7 11.5 A 4.5 4.5 0 1 0 7 2.5 Z M 10.4 10.4 L 14 14";
+                        stroke: Theme.muted;
+                        stroke-width: 1.7px;
+                        stroke-line-cap: round;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 24px;
+                    clip: true;
+
+                    if root.query == "": Text {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        text: "Jump to workspace, Sound lab, or action…";
+                        font-size: 13.5px;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                    }
+
+                    search-input := TextInput {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        text <=> root.query;
+                        font-size: 13.5px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => {
+                            root.selected-index = 0;
+                            list-sv.content-y = 0px;
+                            root.query-changed(self.text);
+                        }
+                        key-pressed(ev) => {
+                            if (ev.text == Key.Escape) {
+                                Tip.dismiss();
+                                root.close();
+                                return accept;
+                            }
+                            if (ev.text == Key.DownArrow && root.items.length > 0) {
+                                root.selected-index = Math.mod(root.selected-index + 1, root.items.length);
+                                root.scroll-selected-into-view();
+                                return accept;
+                            }
+                            if (ev.text == Key.UpArrow && root.items.length > 0) {
+                                root.selected-index = Math.mod(root.selected-index + root.items.length - 1, root.items.length);
+                                root.scroll-selected-into-view();
+                                return accept;
+                            }
+                            if (ev.text == Key.Return && root.selected-index >= 0 && root.selected-index < root.items.length) {
+                                Tip.dismiss();
+                                root.run-command(root.items[root.selected-index].id);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 20px;
+                        width: esc-txt.preferred-width + 10px;
+                        border-radius: 4px;
+                        background: Theme.sunken;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        esc-txt := Text {
+                            text: "Esc";
+                            font-size: Theme.fs-xs;
+                            font-weight: 650;
+                            color: Theme.faint;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+
+            // ---- Filtered commands ----
+            if root.items.length == 0: VerticalLayout {
+                padding: 24px;
+                Text {
+                    text: "No matching commands or labs.";
+                    font-size: 12.5px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+            }
+
+            list-sv := ScrollView {
+                visible: root.items.length > 0;
+                height: root.items.length > 0 ? Math.min(340px, list-col.preferred-height + 10px) : 0px;
+                content-width: self.visible-width;
+                content-height: list-col.preferred-height + 10px;
+
+                list-col := VerticalLayout {
+                    x: 5px;
+                    y: 5px;
+                    width: Math.max(0px, list-sv.visible-width - 10px);
+                    spacing: 2px;
+
+                    for item[idx] in root.items: Rectangle {
+                        height: 40px;
+                        border-radius: 7px;
+                        background: idx == root.selected-index
+                            ? Theme.accent-soft
+                            : (row-ta.has-hover ? Theme.card-hover : transparent);
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 9px;
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: item.accent;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 1px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: item.title;
+                                        font-size: 12.5px;
+                                        font-weight: idx == root.selected-index ? 700 : 550;
+                                        color: idx == root.selected-index ? Theme.accent : Theme.text;
+                                        overflow: elide;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 15px;
+                                            width: cat-lbl.preferred-width + 8px;
+                                            border-radius: 4px;
+                                            background: Theme.sunken;
+                                            cat-lbl := Text {
+                                                text: item.category;
+                                                font-size: Theme.fs-xs;
+                                                font-weight: 700;
+                                                color: Theme.faint;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                if item.detail != "": Text {
+                                    text: item.detail;
+                                    font-size: Theme.fs-xs;
+                                    color: Theme.muted;
+                                    overflow: elide;
+                                }
+                            }
+
+                            if item.shortcut != "": VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 20px;
+                                    width: sc-txt.preferred-width + 10px;
+                                    border-radius: 4px;
+                                    background: Theme.sunken;
+                                    border-width: 1px;
+                                    border-color: Theme.line;
+                                    sc-txt := Text {
+                                        text: item.shortcut;
+                                        font-size: Theme.fs-xs;
+                                        font-weight: 650;
+                                        color: Theme.muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        row-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            changed has-hover => {
+                                if (self.has-hover) {
+                                    root.selected-index = idx;
+                                }
+                            }
+                            clicked => {
+                                Tip.dismiss();
+                                root.run-command(item.id);
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 12px;
+                Text {
+                    text: "↑ ↓ navigate   ·   Enter run   ·   Esc close";
+                    font-size: Theme.fs-xs;
+                    color: Theme.faint;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: root.items.length + (root.items.length == 1 ? " result" : " results");
+                    font-size: Theme.fs-xs;
+                    color: Theme.faint;
+                }
+            }
+        }
+    }
+}

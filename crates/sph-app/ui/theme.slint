@@ -1,6 +1,7 @@
 // Core theme tokens, vector icons, tooltips, and base visual primitives.
 
 import { Palette } from "std-widgets.slint";
+import { Learning } from "soundlab_api.slint";
 
 export global Theme {
     out property <bool> dark: Palette.background.to-hsv().value < 0.5;
@@ -56,6 +57,7 @@ export global Icons {
 
 export global Tip {
     in-out property <string> text;
+    in-out property <string> hint;
     in-out property <length> x;
     in-out property <length> y;
     in-out property <length> w;
@@ -69,43 +71,55 @@ export global Tip {
         root.ready = false;
         root.warm = false;
         root.text = "";
+        root.hint = "";
     }
 }
 
 export component TipArea inherits TouchArea {
     in property <string> tip;
+    in property <string> tip-hint;
     // Extra room under this area that the bubble must keep clear (the rest of an open list).
     in property <length> tip-clear: 0px;
     changed has-hover => {
-        if (self.has-hover && root.tip != "") {
+        if (self.has-hover && (root.tip != "" || root.tip-hint != "")) {
             Tip.text = root.tip;
+            Tip.hint = root.tip-hint;
             Tip.x = root.absolute-position.x;
             Tip.y = root.absolute-position.y;
             Tip.w = root.width;
             Tip.h = root.height + root.tip-clear;
             Tip.shown = true;
-        } else if (Tip.text == root.tip) {
+        } else if (Tip.text == root.tip && Tip.hint == root.tip-hint) {
             Tip.shown = false;
             Tip.ready = false;
+            Tip.hint = "";
         }
     }
     changed tip => {
         if (self.has-hover) {
             Tip.text = root.tip;
+            Tip.hint = root.tip-hint;
             Tip.x = root.absolute-position.x;
             Tip.y = root.absolute-position.y;
             Tip.w = root.width;
             Tip.h = root.height + root.tip-clear;
-            Tip.shown = root.tip != "";
-            if (root.tip == "") {
+            Tip.shown = root.tip != "" || root.tip-hint != "";
+            if (root.tip == "" && root.tip-hint == "") {
                 Tip.ready = false;
+                Tip.hint = "";
             }
+        }
+    }
+    changed tip-hint => {
+        if (self.has-hover && Tip.text == root.tip) {
+            Tip.hint = root.tip-hint;
         }
     }
     pointer-event(ev) => {
         if (ev.kind == PointerEventKind.down) {
             Tip.shown = false;
             Tip.ready = false;
+            Tip.hint = "";
         }
     }
 }
@@ -147,28 +161,40 @@ export component ElideText inherits Rectangle {
 
 export component InfoTip inherits Rectangle {
     in property <string> text;
+    // Optional Sound lab index (`Learning.lab-*`). When set (>= 0), clicking opens that lab.
+    in property <int> lab-id: -1;
+    property <bool> has-lab: root.lab-id >= 0 && root.lab-id < Learning.labs.length;
+    property <string> lab-hint: root.has-lab
+        ? ("Click to open lab: " + Learning.labs[root.lab-id].title + " →")
+        : "";
     width: 16px;
     height: 16px;
     border-radius: 8px;
     border-width: fs.has-focus ? 1.5px : 1.2px;
-    border-color: (area.has-hover || fs.has-focus) ? Theme.accent : Theme.faint;
-    background: (area.has-hover || fs.has-focus) ? Theme.accent-soft : transparent;
+    border-color: (area.has-hover || fs.has-focus)
+        ? Theme.accent
+        : (root.has-lab ? Theme.accent.with-alpha(Theme.dark ? 0.58 : 0.48) : Theme.faint);
+    background: (area.has-hover || fs.has-focus)
+        ? Theme.accent-soft
+        : (root.has-lab ? Theme.accent.with-alpha(Theme.dark ? 0.08 : 0.06) : transparent);
     animate background, border-color { duration: 120ms; }
     fs := FocusScope {
         width: 0px;
         height: 0px;
         focus-changed-event => {
-            if (self.has-focus && root.text != "") {
+            if (self.has-focus && (root.text != "" || root.lab-hint != "")) {
                 Tip.text = root.text;
+                Tip.hint = root.lab-hint;
                 Tip.x = root.absolute-position.x;
                 Tip.y = root.absolute-position.y;
                 Tip.w = root.width;
                 Tip.h = root.height;
                 Tip.shown = true;
                 Tip.ready = true;
-            } else if (!self.has-focus && Tip.text == root.text) {
+            } else if (!self.has-focus && Tip.text == root.text && Tip.hint == root.lab-hint) {
                 Tip.shown = false;
                 Tip.ready = false;
+                Tip.hint = "";
             }
         }
         key-pressed(ev) => {
@@ -176,32 +202,44 @@ export component InfoTip inherits Rectangle {
                 Tip.dismiss();
                 return accept;
             }
+            if (root.has-lab && (ev.text == Key.Return || ev.text == " ")) {
+                Tip.dismiss();
+                Learning.open-lab(root.lab-id);
+                return accept;
+            }
             return reject;
         }
     }
     Text {
         text: "i";
-        font-size: 10px;
+        font-size: Theme.fs-xs;
         font-weight: 800;
-        color: (area.has-hover || fs.has-focus) ? Theme.accent : Theme.muted;
+        color: (area.has-hover || fs.has-focus || root.has-lab) ? Theme.accent : Theme.muted;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
     area := TipArea {
         tip: root.text;
-        mouse-cursor: help;
+        tip-hint: root.lab-hint;
+        mouse-cursor: root.has-lab ? pointer : help;
+        clicked => {
+            if (root.has-lab) {
+                Tip.dismiss();
+                Learning.open-lab(root.lab-id);
+            }
+        }
     }
 }
 
 export component TipBubble inherits Rectangle {
     in property <length> win-width;
     in property <length> win-height;
-    property <length> bw: Math.min(340px, body.preferred-width + 24px);
+    property <length> bw: Math.min(340px, body-layout.preferred-width);
     property <length> bh: body-layout.preferred-height;
 
     delay-timer := Timer {
         interval: Tip.warm ? 55ms : 340ms;
-        running: Tip.shown && Tip.text != "" && !Tip.ready;
+        running: Tip.shown && (Tip.text != "" || Tip.hint != "") && !Tip.ready;
         triggered => {
             Tip.ready = true;
             Tip.warm = true;
@@ -216,7 +254,7 @@ export component TipBubble inherits Rectangle {
         }
     }
 
-    visible: Tip.ready && Tip.text != "";
+    visible: Tip.ready && (Tip.text != "" || Tip.hint != "");
     width: self.bw;
     height: self.bh;
     x: Math.max(8px, Math.min(Tip.x + Tip.w / 2 - self.bw / 2, root.win-width - self.bw - 8px));
@@ -232,11 +270,20 @@ export component TipBubble inherits Rectangle {
         padding: 10px;
         padding-left: 12px;
         padding-right: 12px;
-        body := Text {
+        spacing: Tip.text != "" && Tip.hint != "" ? 6px : 0px;
+        if Tip.text != "": body := Text {
             text: Tip.text;
             wrap: word-wrap;
             font-size: 12px;
             color: Theme.dark ? #eef1f6 : #1f2430;
+            width: Math.min(316px, self.preferred-width);
+        }
+        if Tip.hint != "": hint-lbl := Text {
+            text: Tip.hint;
+            wrap: word-wrap;
+            font-size: 11px;
+            font-weight: 650;
+            color: Theme.accent;
             width: Math.min(316px, self.preferred-width);
         }
     }
@@ -287,7 +334,7 @@ export component Badge inherits Rectangle {
     background: root.tint.with-alpha(Theme.dark ? 0.18 : 0.13);
     label := Text {
         text: root.text;
-        font-size: 10px;
+        font-size: Theme.fs-xs;
         font-weight: 750;
         letter-spacing: 0.4px;
         color: root.tint;

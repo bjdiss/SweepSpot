@@ -12,6 +12,7 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
     in property <length> ppm;
     in property <length> floor-x;
     in property <length> floor-y;
+    in property <bool> props-pinned: false;
     in property <bool> shift-held;
     in property <bool> alt-held;
     in property <bool> ctrl-held;
@@ -37,10 +38,10 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
             ? (self.is-head
                 ? (self.seats == 1 ? self.head-unit : (self.seats - 1) * self.head-pitch + self.head-unit)
                 : Math.max(40px * self.seats, (self.seats == 1 ? 0.78 : self.seats * 0.55 + 0.2) * root.ppm))
-            : it.kind == 2 ? Math.max(28px, it.depth * root.ppm) : Math.max(24px, 0.22 * root.ppm);
+            : it.kind == 2 ? Math.max(30px, it.depth * root.ppm) : Math.max(26px, 0.22 * root.ppm);
         property <length> icon-h: it.kind == 0
             ? (self.is-head ? Math.max(28px, 0.28 * root.ppm) : Math.max(36px, 0.85 * root.ppm))
-            : it.kind == 2 ? Math.max(28px, it.depth * root.ppm) : Math.max(22px, it.depth * root.ppm);
+            : it.kind == 2 ? Math.max(30px, it.depth * root.ppm) : Math.max(24px, it.depth * root.ppm);
         // The listener's ears sit this far in front of the backrest (Chair / Sofa mode).
         property <length> ears: Math.max(10px, Math.min(self.icon-h * 0.4, 0.25 * root.ppm));
         // Where the icon's centre is relative to the reference point (it.x, it.y), along the
@@ -123,8 +124,14 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
         if it.label != "": Text {
             width: parent.width;
             height: parent.height;
-            text: it.disabled ? (it.label + "\nOFF") : it.label;
-            font-size: it.kind == 2 ? (it.disabled ? 8.5px : 10.5px) : 11px;
+            text: it.label == "Main L"
+                ? "Main\nL"
+                : it.label == "Main R"
+                    ? "Main\nR"
+                    : it.disabled ? (it.label + "\nOFF") : it.label;
+            font-size: it.kind == 2
+                ? (it.disabled ? 7.5px : 8.5px)
+                : (it.label == "Main L" || it.label == "Main R") ? 8px : 11px;
             font-weight: 800;
             color: it.disabled ? Theme.text : white;
             opacity: it.disabled ? 0.72 : 1.0;
@@ -185,7 +192,9 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
             double-clicked => {
                 Planner.item-focus(i);
                 Planner.inspector-open = true;
-                Planner.inspector-tab = 1;
+                if (!root.props-pinned) {
+                    Planner.inspector-tab = 1;
+                }
             }
 
             pointer-event(e) => {
