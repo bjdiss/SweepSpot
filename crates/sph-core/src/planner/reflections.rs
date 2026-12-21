@@ -620,7 +620,8 @@ pub(super) fn compute_reflections(
             // What the sound meets: a panel drawn on the wall (the one a click removes first),
             // else the piece that takes the reflection, in the order a click removes them (the
             // panel it bounces off, the piece over the wall's point, a panel in a leg of the
-            // path), else the bare wall.
+            // path), else the wall where it bounces: a window's glass with its drapes, a bay's
+            // glass, or the bare wall ([`wall_material_at`]).
             let taker = panel.or(treat_obj).or(through).filter(|_| !drawn);
             let mat = match taker {
                 Some(k) => taker_material(room, &objects[k], types),
