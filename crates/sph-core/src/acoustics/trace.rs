@@ -50,7 +50,7 @@ fn slope_min(xs: &[f64], ys: &[f64], min_pts: usize) -> Option<f64> {
     let (mx, my) = (xs.iter().sum::<f64>() / n, ys.iter().sum::<f64>() / n);
     let sxx: f64 = xs.iter().map(|x| (x - mx).powi(2)).sum();
     let sxy: f64 = xs.iter().zip(ys).map(|(x, y)| (x - mx) * (y - my)).sum();
-    (sxx > 1e-15).then(|| sxy / sxx)
+    (sxx > 1e-15).then_some(sxy / sxx)
 }
 
 /// Decay time from the Schroeder curve `sch_db` (0 dB at index 0, 1 ms bins), fitted between
@@ -64,7 +64,7 @@ fn decay_time_min(sch_db: &[f64], top: f64, bottom: f64, min_pts: usize) -> Opti
     let (xs, ys): (Vec<f64>, Vec<f64>) =
         (start..=end).map(|i| (i as f64 * BIN_S, sch_db[i])).filter(|(_, y)| y.is_finite()).unzip();
     let s = slope_min(&xs, &ys, min_pts)?;
-    (s < -1e-6).then(|| -60.0 / s)
+    (s < -1e-6).then_some(-60.0 / s)
 }
 
 pub(super) fn db(v: f64) -> f64 {

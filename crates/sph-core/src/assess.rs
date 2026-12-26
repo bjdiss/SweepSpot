@@ -226,7 +226,7 @@ impl Assessment {
 
 fn mean(v: impl IntoIterator<Item = f64>) -> Option<f64> {
     let (s, n) = v.into_iter().fold((0.0, 0usize), |(s, n), x| (s + x, n + 1));
-    (n > 0).then(|| s / n as f64)
+    (n > 0).then_some(s / n as f64)
 }
 
 /// −6 dB extension of a bass curve: scanning down from 250 Hz, the first frequency that is 6 dB

@@ -190,7 +190,7 @@ pub fn narrow_band_deviation(grid: &[f64], curve: &[f64], f_lo: f64, f_hi: f64) 
         }
         lo *= step;
     }
-    (bands > 0).then(|| total / bands as f64)
+    (bands > 0).then_some(total / bands as f64)
 }
 
 /// r² of the least-squares line through (log10 f, dB) for f in [f_lo, f_hi].

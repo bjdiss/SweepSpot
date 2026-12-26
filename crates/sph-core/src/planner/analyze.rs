@@ -96,7 +96,7 @@ fn eval_boundaries(
             }
         }
     }
-    let boundary_01 = (!boundaries.is_empty()).then(|| bq_sum / boundaries.len() as f64);
+    let boundary_01 = (!boundaries.is_empty()).then_some(bq_sum / boundaries.len() as f64);
     (boundaries, boundary_01)
 }
 

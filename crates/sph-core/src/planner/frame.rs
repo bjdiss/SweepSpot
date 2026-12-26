@@ -26,7 +26,7 @@ pub(super) const DIRS8: [Dir; 8] =
 
 pub(super) fn unit(x: f64, y: f64) -> Option<Dir> {
     let n = x.hypot(y);
-    (n.is_finite() && n > 1e-9).then(|| (x / n, y / n))
+    (n.is_finite() && n > 1e-9).then_some((x / n, y / n))
 }
 
 /// The listener's left when facing `d`.

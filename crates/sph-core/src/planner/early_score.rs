@@ -424,5 +424,5 @@ pub(super) fn eval_reflections_score(
         sum += eval_speaker_early_reflections(env, seat, frame, &probe).quality();
         count += 1;
     }
-    (count > 0).then(|| sum / count as f64)
+    (count > 0).then_some(sum / count as f64)
 }

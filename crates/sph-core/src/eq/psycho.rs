@@ -286,7 +286,7 @@ pub fn mean_spatial_std(seat_curves: &[Vec<f64>], grid_hz: &[f64], band_hz: (f64
         sum += var.sqrt();
         count += 1;
     }
-    (count > 0).then(|| sum / count as f64)
+    (count > 0).then_some(sum / count as f64)
 }
 
 /// Per-frequency spatial boost-allowance factor `0..=1` (CAPZ Spatial Guard).
@@ -543,7 +543,7 @@ pub fn iso3382_bass_metrics(ir: &[f64], peak_in_ir: f64, fs: f64) -> (Option<f64
             let sxx: f64 = (a..=b).map(|i| (i as f64 / fs - mx).powi(2)).sum();
             let sxy: f64 = (a..=b).map(|i| (i as f64 / fs - mx) * (sch_db[i] - my)).sum();
             let slope = if sxx > 1e-12 { sxy / sxx } else { 0.0 };
-            (slope < -1.0).then(|| (-60.0 / slope) * 1000.0)
+            (slope < -1.0).then_some((-60.0 / slope) * 1000.0)
         }
         _ => None,
     };
