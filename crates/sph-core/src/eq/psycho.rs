@@ -326,23 +326,37 @@ pub fn simulate_system_irs(
         return (Vec::new(), Vec::new(), Vec::new());
     }
     let extra_taps = mimo_fir.map_or(0, |m| m.tap_len);
-    let max_delay_samp = channels
+    let embeds_ch_dsp = mimo_fir.is_some_and(|m| m.embeds_channel_dsp);
+    let min_delay_ms = if embeds_ch_dsp {
+        0.0
+    } else {
+        channels.iter().map(|c| if c.delay_ms.is_finite() { c.delay_ms } else { 0.0 }).fold(0.0_f64, f64::min)
+    };
+    // Shift every channel equally by `-min_delay_ms` when any channel has a negative delay so
+    // causal pre-arrivals never wrap past sample 0 and get truncated out of the simulated IR.
+    let pre_shift_s = (-min_delay_ms).clamp(0.0, 250.0) * 1e-3;
+    let pre_shift_samp = (pre_shift_s * input.fs).ceil() as usize;
+    let max_delay_samp = (channels
         .iter()
-        .map(|c| (c.delay_ms.max(0.0) * 1e-3 * input.fs).ceil() as usize)
+        .map(|c| ((if c.delay_ms.is_finite() { c.delay_ms } else { 0.0 }).max(0.0) * 1e-3 * input.fs).ceil() as usize)
         .max()
         .unwrap_or(0)
-        .min((0.25 * input.fs) as usize);
+        .min((0.25 * input.fs) as usize))
+        + pre_shift_samp;
     let n_fft = (base_len + extra_taps + max_delay_samp + 2048).next_power_of_two();
     let out_len = (base_len + extra_taps / 2 + max_delay_samp).min(n_fft);
     let bins = n_fft / 2 + 1;
     let df = input.fs / n_fft as f64;
-    let embeds_ch_dsp = mimo_fir.is_some_and(|m| m.embeds_channel_dsp);
 
-    // Precompute shared bus transfer on FFT bins.
+    // Precompute shared bus transfer on FFT bins (including any common causal pre-shift).
     let shared_h: Vec<Complex64> = (0..bins)
         .map(|k| {
             let f = k as f64 * df;
-            let mut h = Complex64::new(1.0, 0.0);
+            let mut h = if pre_shift_s > 0.0 {
+                Complex64::from_polar(1.0, -2.0 * PI * f * pre_shift_s)
+            } else {
+                Complex64::new(1.0, 0.0)
+            };
             for flt in shared_filters {
                 h *= flt.response(f, input.fs);
             }
@@ -387,7 +401,7 @@ pub fn simulate_system_irs(
     let mut seat_irs = Vec::with_capacity(n_seats);
     let mut seat_peaks = Vec::with_capacity(n_seats);
     let mut per_ch_center: Vec<(usize, String, Vec<f64>)> = Vec::with_capacity(input.channels.len());
-    let causal_shift = mimo_fir.map_or(0.0, |m| m.causal_delay_samples as f64);
+    let causal_shift = mimo_fir.map_or(0.0, |m| m.causal_delay_samples as f64) + pre_shift_s * input.fs;
 
     for s in 0..n_seats {
         let mut sum_spec = vec![Complex64::new(0.0, 0.0); bins];
@@ -487,9 +501,11 @@ pub fn iso3382_bass_metrics(ir: &[f64], peak_in_ir: f64, fs: f64) -> (Option<f64
     let peak_e = peak_e.max(1e-30);
     // Truncate integration where smoothed energy approaches noise floor + 6 dB (only when
     // tail end actually represents a low-level noise floor, not a short high-RT60 decay).
+    // Use a 50 ms block (1.5 full cycles at 30 Hz) so low-frequency zero-crossings do not
+    // trigger premature truncation.
     let trunc = if nf_energy > peak_e * 1e-6 && nf_energy < peak_e * 0.01 {
         let thresh = nf_energy * 4.0;
-        let win = (0.015 * fs) as usize;
+        let win = (0.050 * fs).round() as usize;
         let mut cut = tail.len();
         if win > 4 && tail.len() > win * 2 {
             let start = win.max(peak_idx + win);

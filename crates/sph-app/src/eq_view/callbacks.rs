@@ -43,8 +43,14 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
         let shared = c.shared.clone();
         let st = shared.lock().unwrap();
         c.sync_positions_and_input(&ui, &st);
+        let (src, pid) = (c.source_mode, c.measured_pos_id);
         drop(st);
-        c.spawn_optimize(&ui);
+        let on_eq_tab = ui.get_app_mode() == 3;
+        if on_eq_tab {
+            c.spawn_optimize(&ui);
+        }
+        drop(c);
+        crate::bass_view::sync_source(&ui, src, pid);
     });
 
     on_eq!(on_measured_select_mode_changed, |ui, c, mode_idx: i32| {
@@ -54,11 +60,14 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
         let st = shared.lock().unwrap();
         let prev_id = c.measured_pos_id;
         c.sync_positions_and_input(&ui, &st);
-        let changed = c.measured_pos_id != prev_id || c.result.is_none();
+        let (src, pid) = (c.source_mode, c.measured_pos_id);
+        let changed = pid != prev_id || c.result.is_none();
         drop(st);
-        if changed {
+        if ui.get_app_mode() == 3 && changed {
             c.spawn_optimize(&ui);
         }
+        drop(c);
+        crate::bass_view::sync_source(&ui, src, pid);
     });
 
     on_eq!(on_measured_position_changed, |ui, c, idx: i32| {
@@ -71,8 +80,13 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
         c.measured_pos_id = Some(pos_id);
         c.measured_select_mode = MeasuredSelectMode::Manual;
         c.sync_positions_and_input(&ui, &st);
+        let (src, pid) = (c.source_mode, c.measured_pos_id);
         drop(st);
-        c.spawn_optimize(&ui);
+        if ui.get_app_mode() == 3 {
+            c.spawn_optimize(&ui);
+        }
+        drop(c);
+        crate::bass_view::sync_source(&ui, src, pid);
     });
 
     on_eq!(on_step_measured_position, |ui, c, delta: i32| {
@@ -88,15 +102,25 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
         c.measured_select_mode = MeasuredSelectMode::Manual;
         c.cfg.art_excluded_channels.clear();
         c.sync_positions_and_input(&ui, &st);
+        let (src, pid) = (c.source_mode, c.measured_pos_id);
         drop(st);
-        c.spawn_optimize(&ui);
+        if ui.get_app_mode() == 3 {
+            c.spawn_optimize(&ui);
+        }
+        drop(c);
+        crate::bass_view::sync_source(&ui, src, pid);
     });
 
-    on_eq!(on_open_source_tab, |ui, c| {
-        let target = if c.source_mode == 1 { 1 } else { 0 };
-        ui.set_app_mode(target);
-        ui.invoke_app_mode_changed(target);
-    });
+    {
+        let weak = ui.as_weak();
+        let ctrl = ctrl.clone();
+        s.on_open_source_tab(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let target = if ctrl.borrow().source_mode == 1 { 1 } else { 0 };
+            ui.set_app_mode(target);
+            ui.invoke_app_mode_changed(target);
+        });
+    }
 }
 
 fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
@@ -127,6 +151,7 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     on_eq!(on_toggle_bypass, |ui, c, b: bool| {
         c.bypass = b;
         ui.global::<EqStudio>().set_bypass(b);
+        super::audition::sync_bypass(&c);
         c.redraw(&ui);
     });
 
@@ -151,6 +176,7 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
                     ch.delay_ms = base.base_delay_ms;
                     ch.gain_db = base.base_gain_db;
                     ch.invert = base.base_invert;
+                    ch.phase_deg = base.base_phase_deg;
                 }
             }
             res.mimo_fir = None;
@@ -163,9 +189,6 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     on_eq!(on_mode_changed, |ui, c, m: i32| {
         let studio = ui.global::<EqStudio>();
         studio.set_mode_index(m);
-        if m == 0 {
-            studio.set_right_rail_open(true);
-        }
         c.sync_cfg_from_ui(&ui);
         c.spawn_optimize(&ui);
     });

@@ -286,8 +286,14 @@ fn finish_report(
         }
     }
 
-    // Channel settings: align every arrival to the farthest speaker, trims to the reference.
-    let max_delay = speakers.iter().filter(|s| !s.is_sub).map(|s| s.delay_ms).fold(f64::NEG_INFINITY, f64::max);
+    // Channel settings: align every arrival to the farthest main speaker (or farthest sub in a
+    // subs-only run), and trims to the reference.
+    let max_main_delay = speakers.iter().filter(|s| !s.is_sub).map(|s| s.delay_ms).fold(f64::NEG_INFINITY, f64::max);
+    let max_delay = if max_main_delay.is_finite() {
+        max_main_delay
+    } else {
+        speakers.iter().map(|s| s.delay_ms).fold(f64::NEG_INFINITY, f64::max)
+    };
     let channel_settings = speakers
         .iter()
         .map(|s| ChannelSetting {

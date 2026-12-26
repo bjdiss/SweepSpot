@@ -1,0 +1,578 @@
+// In-app Room Setup Sheet & Tape-Measure Blueprint modal overlay (Ctrl+P).
+// Unites tape-measure wall distances, Snapshot A move steps, acoustic treatment mounting,
+// receiver/subwoofer settings, and active EQ filters with 1-click printable HTML/SVG export.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, ScoreRing, GhostButton, PrimaryButton, Tip, TipArea } from "widgets.slint";
+import { SetupSheetUi, SheetMoveItem, SheetPlacementItem, SheetTreatmentItem, SheetSubItem, SheetReceiverItem, SheetEqItem } from "setup_sheet_api.slint";
+
+component SheetPill inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.muted;
+    in property <bool> tinted: false;
+
+    height: 22px;
+    width: lbl.preferred-width + 14px;
+    border-radius: 6px;
+    background: root.tinted ? root.tint.with-alpha(Theme.dark ? 0.18 : 0.11) : Theme.sunken;
+    border-width: 1px;
+    border-color: root.tinted ? root.tint.with-alpha(0.45) : Theme.line;
+
+    lbl := Text {
+        text: root.text;
+        font-size: 11px;
+        font-weight: 650;
+        color: root.tinted ? root.tint : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component PlacementCardRow inherits Rectangle {
+    in property <SheetPlacementItem> item;
+
+    height: col.preferred-height;
+    border-radius: 8px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    col := VerticalLayout {
+        padding: 10px;
+        spacing: 5px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 9px;
+                    height: 9px;
+                    border-radius: 4.5px;
+                    background: root.item.color;
+                }
+            }
+            Text {
+                text: root.item.name;
+                font-size: 12.5px;
+                font-weight: 750;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Badge { text: root.item.tag; tint: root.item.color; }
+            }
+            Text {
+                text: root.item.kind-label;
+                font-size: 11px;
+                color: Theme.muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.seat-dist == "Reference" ? "Listener" : ("To seat: " + root.item.seat-dist);
+                font-size: 11px;
+                font-weight: 650;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: tape-row.preferred-height;
+                border-radius: 6px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.line;
+                tape-row := HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    spacing: 14px;
+                    Text {
+                        text: root.item.wall-side;
+                        font-size: 12px;
+                        font-weight: 750;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "·";
+                        font-size: 12px;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.item.wall-fb;
+                        font-size: 12px;
+                        font-weight: 750;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: root.item.height-note + "  ·  " + root.item.aim-note;
+                font-size: 11px;
+                color: Theme.muted;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+        if root.item.extra-note != "": Text {
+            text: root.item.extra-note;
+            font-size: 10.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component TreatmentCardRow inherits Rectangle {
+    in property <SheetTreatmentItem> item;
+
+    height: col.preferred-height;
+    border-radius: 8px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    col := VerticalLayout {
+        padding: 9px;
+        spacing: 3px;
+
+        HorizontalLayout {
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Badge { text: root.item.tag; tint: Theme.green; }
+            }
+            Text {
+                text: root.item.name;
+                font-size: 12px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "· " + root.item.size-text + " (" + root.item.material-text + ")";
+                font-size: 11px;
+                color: Theme.muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.item.location-text;
+            font-size: 11.5px;
+            font-weight: 650;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.item.mount-text;
+            font-size: 11px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component SetupSheetOverlay inherits Rectangle {
+    callback close();
+
+    background: Theme.window.with-alpha(Theme.dark ? 0.64 : 0.45);
+    init => { modal-focus.focus(); }
+
+    modal-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape
+                || (ev.modifiers.control && !ev.modifiers.shift && !ev.modifiers.alt && (ev.text == "p" || ev.text == "P")))
+            {
+                Tip.dismiss();
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+
+    TouchArea {
+        scroll-event(ev) => { return accept; }
+        clicked => {
+            Tip.dismiss();
+            root.close();
+        }
+    }
+
+    Card {
+        width: Math.min(820px, parent.width - 40px);
+        height: Math.min(680px, parent.height - 48px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: Theme.dark ? #00000090 : #0f172a30;
+
+        TouchArea {
+            scroll-event(ev) => { return accept; }
+        }
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            // ---- Header: Score Ring + Room Title + Close ----
+            HorizontalLayout {
+                spacing: 14px;
+
+                VerticalLayout {
+                    alignment: center;
+                    ScoreRing {
+                        size: 54px;
+                        thickness: 6px;
+                        value: SetupSheetUi.score;
+                        caption: "";
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Room Setup Sheet";
+                            font-size: 18px;
+                            font-weight: 800;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        if SetupSheetUi.compare-delta != "": VerticalLayout {
+                            alignment: center;
+                            Badge { text: SetupSheetUi.compare-delta; tint: Theme.amber; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Text {
+                        text: SetupSheetUi.room-dims + "  ·  " + SetupSheetUi.room-arch;
+                        font-size: 12px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    GhostButton {
+                        text: "Close (Esc)";
+                        tint: Theme.muted;
+                        clicked => { root.close(); }
+                    }
+                }
+            }
+
+            // ---- Primary Action Bar ----
+            HorizontalLayout {
+                spacing: 7px;
+
+                PrimaryButton {
+                    text: "Open Printable Blueprint";
+                    btn-height: 32px;
+                    tip: "Generate a self-contained HTML setup sheet with crisp vector SVG floor plan and open it in your browser ready to Print / Save PDF";
+                    clicked => { SetupSheetUi.open-printable(); }
+                }
+                PrimaryButton {
+                    text: "Save HTML…";
+                    subtle: true;
+                    btn-height: 32px;
+                    tip: "Save the printable HTML Setup Sheet (with embedded SVG blueprint) to a chosen file";
+                    clicked => { SetupSheetUi.save-html(); }
+                }
+                PrimaryButton {
+                    text: "Save SVG…";
+                    subtle: true;
+                    btn-height: 32px;
+                    tip: "Save the standalone vector SVG floor-plan blueprint for sharing or printing";
+                    clicked => { SetupSheetUi.save-svg(); }
+                }
+                PrimaryButton {
+                    text: "Copy Checklist";
+                    subtle: true;
+                    btn-height: 32px;
+                    tip: "Copy a structured tape-measure & hardware checklist to your clipboard (great for phone Notes or forums)";
+                    clicked => { SetupSheetUi.copy-checklist(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Tape Mode on Plan";
+                        tint: Theme.green;
+                        tip: "View all nearest-wall tape measurements live on the Room Planner floor plan (Hotkey: T)";
+                        clicked => { SetupSheetUi.show-tape-mode(); }
+                    }
+                }
+            }
+
+            if SetupSheetUi.status-text != "": Rectangle {
+                height: 28px;
+                border-radius: 7px;
+                background: SetupSheetUi.status-kind == 1
+                    ? Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11)
+                    : SetupSheetUi.status-kind == 3
+                        ? Theme.red.with-alpha(Theme.dark ? 0.16 : 0.11)
+                        : Theme.accent-soft;
+                border-width: 1px;
+                border-color: SetupSheetUi.status-kind == 1
+                    ? Theme.green.with-alpha(0.45)
+                    : SetupSheetUi.status-kind == 3
+                        ? Theme.red.with-alpha(0.45)
+                        : Theme.accent.with-alpha(0.40);
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: SetupSheetUi.status-text;
+                        font-size: 11.5px;
+                        font-weight: 650;
+                        color: SetupSheetUi.status-kind == 1 ? Theme.green : SetupSheetUi.status-kind == 3 ? Theme.red : Theme.accent;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.line; }
+
+            // ---- Scrollable Setup Details ----
+            sv := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: body.preferred-height;
+
+                body := VerticalLayout {
+                    width: sv.visible-width;
+                    padding-right: 6px;
+                    spacing: 14px;
+                    alignment: start;
+
+                    // Quick summary facts.
+                    if SetupSheetUi.triangle-summary != "" || SetupSheetUi.acoustics-summary != "": VerticalLayout {
+                        spacing: 4px;
+                        if SetupSheetUi.triangle-summary != "": Text {
+                            text: SetupSheetUi.triangle-summary;
+                            font-size: 12px;
+                            font-weight: 650;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        if SetupSheetUi.acoustics-summary != "": Text {
+                            text: SetupSheetUi.acoustics-summary;
+                            font-size: 11.5px;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // ---- Move Checklist (when Snapshot A comparison is active) ----
+                    if SetupSheetUi.moves.length > 0: Rectangle {
+                        border-radius: 10px;
+                        background: Theme.amber.with-alpha(Theme.dark ? 0.11 : 0.08);
+                        border-width: 1px;
+                        border-color: Theme.amber.with-alpha(0.50);
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 7px;
+                            Overline {
+                                text: "MOVE CHECKLIST · FROM \"" + SetupSheetUi.compare-title + "\"";
+                                color: Theme.amber;
+                            }
+                            for m in SetupSheetUi.moves: HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: m.color; }
+                                }
+                                Text {
+                                    text: m.name + ": move " + m.instruction;
+                                    font-size: 12.5px;
+                                    font-weight: 650;
+                                    color: Theme.text;
+                                    horizontal-stretch: 1;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: m.total-dist;
+                                    font-size: 11.5px;
+                                    font-weight: 700;
+                                    color: Theme.amber;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Tape-Measure Placements ----
+                    VerticalLayout {
+                        spacing: 7px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Overline { text: "TAPE-MEASURE PLACEMENT"; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text {
+                                text: SetupSheetUi.units-label + " · Mains = front baffle · Subs = centre · Seat = ears";
+                                font-size: 10.5px;
+                                color: Theme.faint;
+                                vertical-alignment: center;
+                            }
+                        }
+                        for p in SetupSheetUi.placements: PlacementCardRow { item: p; }
+                    }
+
+                    // ---- Acoustic Treatment Schedule ----
+                    if SetupSheetUi.treatments.length > 0: VerticalLayout {
+                        spacing: 7px;
+                        Overline { text: "ACOUSTIC TREATMENT · SHOPPING & MOUNTING"; }
+                        VerticalLayout {
+                            spacing: 4px;
+                            for s in SetupSheetUi.shopping-list: HorizontalLayout {
+                                alignment: start;
+                                SheetPill { text: s; tint: Theme.green; tinted: true; }
+                            }
+                        }
+                        for t in SetupSheetUi.treatments: TreatmentCardRow { item: t; }
+                    }
+
+                    // ---- Hardware, Subwoofer, Receiver & EQ Settings ----
+                    if SetupSheetUi.crossover-text != "" || SetupSheetUi.subs.length > 0 || SetupSheetUi.receivers.length > 0 || SetupSheetUi.eq-bands.length > 0: VerticalLayout {
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Overline { text: "HARDWARE, SUBWOOFER & DSP SETTINGS"; vertical-alignment: center; }
+                            VerticalLayout {
+                                alignment: center;
+                                Badge {
+                                    text: SetupSheetUi.hardware-source;
+                                    tint: SetupSheetUi.hardware-from-measure ? Theme.green : Theme.accent;
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        if SetupSheetUi.crossover-text != "": HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "Crossover:"; font-size: 12px; color: Theme.muted; }
+                            Text { text: SetupSheetUi.crossover-text; font-size: 12px; font-weight: 700; color: Theme.text; }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        for s in SetupSheetUi.subs: Rectangle {
+                            height: sub-col.preferred-height;
+                            border-radius: 8px;
+                            background: Theme.sunken;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            sub-col := VerticalLayout {
+                                padding: 9px;
+                                spacing: 3px;
+                                HorizontalLayout {
+                                    spacing: 7px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle { width: 8px; height: 8px; border-radius: 4px; background: s.color; }
+                                    }
+                                    Text { text: s.label; font-size: 12px; font-weight: 750; color: Theme.text; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: "Delay " + s.delay-text + " · Phase " + s.phase-text + " · Level " + s.gain-text;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        color: Theme.text;
+                                    }
+                                }
+                                Text {
+                                    text: s.avr-text;
+                                    font-size: 11px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if SetupSheetUi.receivers.length > 0: Rectangle {
+                            height: rcv-col.preferred-height;
+                            border-radius: 8px;
+                            background: Theme.sunken;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            rcv-col := VerticalLayout {
+                                padding: 10px;
+                                spacing: 5px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "Receiver Channel"; horizontal-stretch: 1; font-size: 10.5px; font-weight: 700; color: Theme.faint; }
+                                    if SetupSheetUi.receiver-has-distances: Text { text: "Distance"; width: 84px; font-size: 10.5px; font-weight: 700; color: Theme.faint; horizontal-alignment: right; }
+                                    Text { text: "Delay"; width: 76px; font-size: 10.5px; font-weight: 700; color: Theme.faint; horizontal-alignment: right; }
+                                    Text { text: "Trim"; width: 68px; font-size: 10.5px; font-weight: 700; color: Theme.faint; horizontal-alignment: right; }
+                                }
+                                for r in SetupSheetUi.receivers: HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: r.label; horizontal-stretch: 1; font-size: 12px; font-weight: 650; color: Theme.text; overflow: elide; }
+                                    if SetupSheetUi.receiver-has-distances: Text { text: r.distance; width: 84px; font-size: 12px; color: Theme.text; horizontal-alignment: right; }
+                                    Text { text: r.delay; width: 76px; font-size: 12px; color: Theme.text; horizontal-alignment: right; }
+                                    Text { text: r.trim; width: 68px; font-size: 12px; color: Theme.text; horizontal-alignment: right; }
+                                }
+                            }
+                        }
+
+                        if SetupSheetUi.eq-bands.length > 0: Rectangle {
+                            height: eq-col.preferred-height;
+                            border-radius: 8px;
+                            background: Theme.sunken;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            eq-col := VerticalLayout {
+                                padding: 10px;
+                                spacing: 5px;
+                                Text {
+                                    text: SetupSheetUi.eq-header;
+                                    font-size: 11.5px;
+                                    font-weight: 700;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                }
+                                for b in SetupSheetUi.eq-bands: HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: b.band; width: 32px; font-size: 11.5px; font-weight: 700; color: Theme.muted; }
+                                    Text { text: b.scope; horizontal-stretch: 1; font-size: 11.5px; color: Theme.text; overflow: elide; }
+                                    Text { text: b.kind-code; width: 36px; font-size: 11.5px; font-weight: 700; color: Theme.accent; horizontal-alignment: center; }
+                                    Text { text: b.freq-text; width: 76px; font-size: 11.5px; font-weight: 700; color: Theme.text; horizontal-alignment: right; }
+                                    Text { text: b.gain-text; width: 68px; font-size: 11.5px; font-weight: 700; color: Theme.text; horizontal-alignment: right; }
+                                    Text { text: b.q-text; width: 58px; font-size: 11.5px; color: Theme.muted; horizontal-alignment: right; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+}

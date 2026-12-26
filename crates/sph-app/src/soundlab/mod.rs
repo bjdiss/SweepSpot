@@ -90,11 +90,16 @@ impl LearningCtrl {
     }
 
     fn sync_sliders_in_place(&self) {
-        let (_, sliders, _) = controls::build_controls(self.lab, &self.st, &self.pal());
+        let (presets, sliders, toggles) = controls::build_controls(self.lab, &self.st, &self.pal());
         for (i, s) in sliders.into_iter().enumerate() {
             if i < self.sliders_model.row_count() {
                 self.sliders_model.set_row_data(i, s);
             }
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            let g = ui.global::<Learning>();
+            g.set_presets(ModelRc::new(VecModel::from(presets)));
+            g.set_toggles(ModelRc::new(VecModel::from(toggles)));
         }
     }
 
@@ -188,6 +193,9 @@ impl LearningCtrl {
         let Some(ui) = self.ui.upgrade() else { return };
         if ui.get_app_mode() != 4 {
             self.timer.stop();
+            return;
+        }
+        if ui.window().is_minimized() {
             return;
         }
         let ease = 1.0 - (-dt * 9.0).exp();
@@ -345,8 +353,12 @@ impl LearningCtrl {
             13 => st.p_invert = !st.p_invert,
             17 => st.r_panel_on = !st.r_panel_on,
             21 => {
-                st.eq_is_peak = true;
-                st.eq_gain_db = -8.0;
+                if st.eq_is_peak && (st.eq_gain_db + 8.0).abs() < 0.25 {
+                    st.eq_gain_db = 0.0;
+                } else {
+                    st.eq_is_peak = true;
+                    st.eq_gain_db = -8.0;
+                }
             }
             n if n >= 34 => controls_practical::apply_toggle_practical(n, st, id),
             n if n >= 30 => controls_intuition::apply_toggle_intuition(n, st),
@@ -453,6 +465,7 @@ fn wire_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
         let mut m = c.borrow_mut();
         let next = (id.max(0) as usize).min(LAB_COUNT - 1);
         if next != m.lab {
+            m.st.g_dragging = false;
             m.lab = next;
             if let Some(ui) = m.ui.upgrade() {
                 controls_meta::push_static_meta(&ui, m.lab, m.playing, &m.pal());
@@ -554,11 +567,13 @@ fn wire_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
     });
 }
 
-pub fn on_app_mode_changed(ui: &AppWindow, active: bool) {
+pub fn on_app_mode_changed(ui: &AppWindow, active: bool, prev_mode: Option<i32>) {
     ACTIVE.with(|slot| {
         if let Some(rc) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
             let mut m = rc.borrow_mut();
+            m.st.g_dragging = false;
             if active {
+                deep_link::on_enter_soundlab(&mut m, ui, prev_mode);
                 controls_meta::push_static_meta(ui, m.lab, m.playing, &m.pal());
                 m.push_controls(ui);
                 m.push_handles_fresh(ui);

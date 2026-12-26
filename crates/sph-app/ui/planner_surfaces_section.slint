@@ -1,0 +1,255 @@
+// Physical room surfaces & acoustics section (Floor covering, Wall construction, Room sound &
+// measured calibration) grouped inside ROOM right below Shape & ceiling.
+
+import { Theme, Icons, Segmented, InfoTip, TipArea, ElideText } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
+import { ChoiceRow } from "planner_utils.slint";
+import { PlannerCalibrationCard } from "planner_calibration.slint";
+
+component FloorChooser inherits VerticalLayout {
+    private property <bool> open: false;
+    property <int> current: Planner.floor-covering-index;
+    property <string> current-name: root.current < Planner.floor-covering-names.length
+        ? Planner.floor-covering-names[root.current] : "";
+    property <string> current-tip: root.current < Planner.floor-covering-tips.length
+        ? Planner.floor-covering-tips[root.current] : "";
+
+    spacing: 3px;
+
+    HorizontalLayout {
+        spacing: 5px;
+        Text {
+            text: "Floor";
+            font-size: 11.5px;
+            font-weight: 550;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            InfoTip {
+                text: "What covers the whole floor, wall to wall. A carpet shortens reverberation in the mids and treble and softens the floor reflection; bass is unchanged. A rug still lies on top of it.";
+                lab-id: Learning.lab-why-rugs-miss-bass;
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    Rectangle {
+        height: 26px;
+        border-radius: 8px;
+        background: pick-touch.has-hover ? Theme.card-hover : Theme.sunken;
+        border-width: 1px;
+        border-color: root.open || pick-touch.has-hover ? Theme.accent.with-alpha(0.50) : Theme.line;
+        animate background, border-color { duration: 100ms; }
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 7px;
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                ElideText {
+                    text: root.current-name;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: Theme.muted;
+                    stroke-width: 1.7px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: root.open ? Icons.chevron-up : Icons.chevron-down;
+                }
+            }
+        }
+
+        pick-touch := TipArea {
+            tip: root.current-tip;
+            mouse-cursor: pointer;
+            clicked => { root.open = !root.open; }
+        }
+    }
+
+    if root.open: Rectangle {
+        height: choices.preferred-height;
+        border-radius: 6px;
+        background: Theme.sunken;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+
+        choices := VerticalLayout {
+            padding: 3px;
+            spacing: 1px;
+            for name[i] in Planner.floor-covering-names: ChoiceRow {
+                text: name;
+                tip: i < Planner.floor-covering-tips.length ? Planner.floor-covering-tips[i] : "";
+                tip-clear: (Planner.floor-covering-names.length - 1 - i) * 23px + 4px;
+                current: i == root.current;
+                clicked => {
+                    root.open = false;
+                    if (i != root.current) {
+                        Planner.floor-covering-chosen(i);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.current > 0: Text {
+        text: "Room sound below already includes typical furnishings. If it assumed this carpet, choose a livelier Room sound (towards Bare).";
+        font-size: 10.5px;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+}
+
+export component PlannerSurfacesSection inherits VerticalLayout {
+    spacing: 8px;
+
+    property <bool> has-custom: Planner.floor-covering-index > 0
+        || Planner.wall-construction-index > 0
+        || Planner.liveliness-index != 1
+        || Planner.cal-present;
+    property <string> sound-label: Planner.cal-present && Planner.cal-rt60-on
+        ? ("Cal " + Planner.cal-rt60-text)
+        : (Planner.liveliness-index == 0 ? "Bare" : Planner.liveliness-index == 2 ? "Treated" : "Furnished");
+    property <string> wall-label: Planner.wall-construction-index == 1 ? "Concrete"
+        : Planner.wall-construction-index == 2 ? "Drywall"
+        : Planner.wall-construction-index == 3 ? "Timber"
+        : "";
+    property <string> summary: self.sound-label
+        + (self.wall-label != "" ? (" · " + self.wall-label) : "")
+        + (Planner.floor-covering-index > 0 ? " · Carpet" : "");
+
+    Rectangle {
+        height: 26px;
+        border-radius: 7px;
+        background: surf-ta.has-hover ? Theme.card-hover : Theme.sunken;
+        border-width: 1px;
+        border-color: Planner.room-surfaces-open || root.has-custom
+            ? Theme.accent.with-alpha(surf-ta.has-hover ? 0.65 : 0.35)
+            : (surf-ta.has-hover ? Theme.line-strong : Theme.line);
+        animate background, border-color { duration: 100ms; }
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 7px;
+            spacing: 5px;
+
+            Text {
+                text: "Surfaces & sound";
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                ElideText {
+                    text: root.summary;
+                    font-size: Theme.fs-xs;
+                    font-weight: root.has-custom ? 700 : 500;
+                    text-color: root.has-custom ? Theme.accent : Theme.muted;
+                    horizontal-alignment: right;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: Theme.muted;
+                    stroke-width: 1.7px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: Planner.room-surfaces-open ? Icons.chevron-up : Icons.chevron-down;
+                }
+            }
+        }
+
+        surf-ta := TipArea {
+            tip: Planner.room-surfaces-open
+                ? "Hide floor covering, wall construction, room damping, and measured calibration"
+                : "Configure floor covering, wall construction (concrete/drywall/timber), room damping (RT60), and measured calibration";
+            mouse-cursor: pointer;
+            clicked => { Planner.room-surfaces-open = !Planner.room-surfaces-open; }
+        }
+    }
+
+    if Planner.room-surfaces-open: VerticalLayout {
+        spacing: 9px;
+
+        FloorChooser {}
+
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Walls"; font-size: 11.5px; font-weight: 550; color: Theme.text; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip { text: "Wall construction adjusts low-frequency bass leakage, boundary absorption share, and SBIR reflection depth. Concrete walls reflect most bass; drywall/timber walls flex and damp room modes below ~125 Hz."; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Segmented {
+                small: true;
+                controlled: true;
+                items: ["Std", "Concrete", "Drywall", "Timber"];
+                tips: [
+                    "Typical mixed walls (default model)",
+                    "Rigid masonry/concrete: minimal bass leakage, deepest SBIR dips",
+                    "Lightweight stud & drywall: moderate bass flexing/leakage (~45–125 Hz)",
+                    "Very light timber frame / thin partitions: strongest bass leakage"
+                ];
+                current: Planner.wall-construction-index;
+                changed(i) => { Planner.wall-construction-chosen(i); }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Room sound"; font-size: 11.5px; font-weight: 550; color: Theme.text; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    InfoTip { text: "Low-frequency damping (RT60) of the room for items not drawn on the plan."; lab-id: Learning.lab-why-rugs-miss-bass; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Segmented {
+                small: true;
+                opacity: (Planner.cal-present && Planner.cal-rt60-on) ? 0.55 : 1.0;
+                items: ["Bare", "Furnished", "Treated"];
+                tips: ["Long bass decay", "Typical living room", "Bass traps: short decay"];
+                current <=> Planner.liveliness-index;
+                changed => { Planner.options-changed(); }
+            }
+            if Planner.cal-present && Planner.cal-rt60-on: Text {
+                text: "Room sound preset overridden by measured RT60 below.";
+                font-size: 10px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            PlannerCalibrationCard { }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 //! Coherent multi-speaker bass system evaluation for [`super::assess`].
 
-use super::{extension_hz, mean, AssessOptions, SystemView, TakeInput, BASS_TOP_HZ};
+use super::{extension_hz, extension_hz_from, mean, AssessOptions, SystemView, TakeInput, BASS_TOP_HZ};
 use crate::freq_limits::intersect_sweep_bands;
 use crate::groupdelay::{bass_ringing_decays, Ringing};
 use crate::insights::bass_grid;
@@ -177,16 +177,31 @@ fn compute_level_vs_target(
         return None;
     }
     let (lvl_lo, lvl_hi) = opts.freq_limits.resolve_bass_level_band(band, sweep_band)?;
-    let mids: Vec<f64> = takes
-        .iter()
-        .filter_map(|t| {
-            let p: f64 =
-                mains.iter().filter_map(|ch| t.report.speaker(*ch)).map(|s| 10f64.powf(s.level_abs_db / 10.0)).sum();
-            (p > 0.0).then(|| 10.0 * p.log10())
-        })
-        .collect();
-    let mid = mean(mids.iter().copied())?;
-    let mid_grid = log_grid(300.0, 3_000.0, 24);
+    // Group midrange levels by measurement point so repeat takes at one point do not outweigh
+    // other points (matching how `area_bass` averages across points).
+    let mut by_point: std::collections::BTreeMap<usize, Vec<f64>> = std::collections::BTreeMap::new();
+    for t in takes {
+        let p: f64 =
+            mains.iter().filter_map(|ch| t.report.speaker(*ch)).map(|s| 10f64.powf(s.level_abs_db / 10.0)).sum();
+        if p > 0.0 && p.is_finite() {
+            by_point.entry(t.point).or_default().push(10.0 * p.log10());
+        }
+    }
+    let point_mids: Vec<f64> = by_point.values().filter_map(|v| mean(v.iter().copied())).collect();
+    let mid = mean(point_mids.iter().copied())?;
+    let (mid_lo, mid_hi) = match sweep_band {
+        Some((sw_lo, sw_hi)) => {
+            let lo = 300.0_f64.max(sw_lo);
+            let hi = 3_000.0_f64.min(sw_hi);
+            if hi > lo * 1.05 {
+                (lo, hi)
+            } else {
+                (sw_lo.max(20.0), sw_hi.max(sw_lo.max(20.0) * 1.1))
+            }
+        }
+        None => (300.0, 3_000.0),
+    };
+    let mid_grid = log_grid(mid_lo, mid_hi, 24);
     let t_mid = mean(mid_grid.iter().map(|f| opts.target.db_at(*f)))?;
     let dev: Vec<f64> = bgrid
         .iter()
@@ -292,7 +307,11 @@ pub(super) fn system_view(
         (lo, hi)
     });
 
-    let extension = extension_hz(&bgrid, &area_bass);
+    let extension = if mains.is_empty() {
+        extension_hz_from(&bgrid, &area_bass, 40.0, 100.0)
+    } else {
+        extension_hz(&bgrid, &area_bass)
+    };
     let auto_lo = bass_low_edge_hz(extension);
     let band = opts.freq_limits.resolve_bass_band(auto_lo, BASS_TOP_HZ, sweep_band)?;
     let sel: Vec<usize> = (0..bgrid.len()).filter(|&i| bgrid[i] >= band.0 && bgrid[i] <= band.1).collect();

@@ -2,9 +2,8 @@
 //! how high a wall panel hangs, the air gap behind it or above a ceiling panel).
 
 use super::{apply_item_move_with_locks, object_index, parse_len, Controller, WALL_MARGIN_M};
-use sph_core::mounting::backing_wall;
 use sph_core::object_group::{height_limits, shown_air_gap, size_limits, with_air_gap, with_height};
-use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind, Wall};
+use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind};
 use sph_core::room::RoomDims;
 use sph_core::units;
 
@@ -17,20 +16,37 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
     if let Some(k) = object_index(&c.layout, idx) {
         let o = c.layout.objects[k];
         let (min_dim, max_w, max_d) = size_limits(room, &o);
-        let parsed = (
-            from_left(x, o.x),
-            from_front(y, o.y),
-            parse_len(z, o.w, min_dim, max_w),
-            parse_len(depth, o.d, min_dim, max_d),
-        );
-        let (Some(nx), Some(ny), Some(nw), Some(nd)) = parsed else { return false };
-        // A wall panel on the right or the back wall keeps the edge on its wall when its size
-        // changes and no new place was typed for it, as on the group card, so it stays mounted.
-        // With that size unchanged it stays exactly where it is.
-        let wall = if o.is_wall_panel() { backing_wall(room, &o) } else { None };
         let same = |text: &str, shown: f64| text.trim() == units::field(shown);
-        let nx = if wall == Some(Wall::Right) && same(x, o.x - mx) && nw != o.w { o.x + o.w - nw } else { nx };
-        let ny = if wall == Some(Wall::Back) && same(y, o.y - my) && nd != o.d { o.y + o.d - nd } else { ny };
+        let x_unchanged = same(x, o.x - mx);
+        let y_unchanged = same(y, o.y - my);
+        let parse_obj_x = |text: &str| {
+            if x_unchanged {
+                Some(o.x)
+            } else if o.is_rotated() {
+                parse_len(text, o.x - mx, -room.width - mx, 2.0 * room.width - mx).map(|v| v + mx)
+            } else {
+                from_left(text, o.x)
+            }
+        };
+        let parse_obj_y = |text: &str| {
+            if y_unchanged {
+                Some(o.y)
+            } else if o.is_rotated() {
+                parse_len(text, o.y - my, -room.length - my, 2.0 * room.length - my).map(|v| v + my)
+            } else {
+                from_front(text, o.y)
+            }
+        };
+        let parsed =
+            (parse_obj_x(x), parse_obj_y(y), parse_len(z, o.w, min_dim, max_w), parse_len(depth, o.d, min_dim, max_d));
+        let (Some(nx), Some(ny), Some(nw), Some(nd)) = parsed else { return false };
+        // When only size changed, share the group resize rule so panels, openings, TVs, and
+        // soffits stay flush on their straight or custom angled walls.
+        if x_unchanged && y_unchanged && (nw != o.w || nd != o.d) {
+            let next = sph_core::object_group::resized(room, &o, Some(nw), Some(nd));
+            c.layout.objects[k] = next;
+            return next != o;
+        }
         // A wall panel's kind goes by its thinner side; a ceiling panel keeps its kind.
         let kind = o.kind_for_footprint(nw, nd);
         let next = RoomObject { kind, x: nx, y: ny, w: nw, d: nd, ..o }.clamped(room);
@@ -52,6 +68,12 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
     let (Some(nx), Some(ny), Some(nz)) = parsed else { return false };
     let ceil_at = room.ceiling_height_at(nx, ny);
     let nz = nz.clamp(WALL_MARGIN_M, (ceil_at - WALL_MARGIN_M).max(WALL_MARGIN_M));
+    let new_depth = if idx > 0 && !depth.trim().is_empty() {
+        let Some(d) = parse_len(depth, cur_depth, 0.05, 1.5) else { return false };
+        Some(d)
+    } else {
+        None
+    };
     let before = c.layout.clone();
     let locks = c.distance_locks();
     if nx != cur.x || ny != cur.y {
@@ -61,12 +83,6 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
     if idx == 0 {
         c.layout.seat.z = nz;
     } else {
-        let new_depth = if !depth.trim().is_empty() {
-            let Some(d) = parse_len(depth, cur_depth, 0.05, 1.5) else { return false };
-            Some(d)
-        } else {
-            None
-        };
         let mut z_changed = false;
         for k in std::iter::once(idx - 1).chain(partner) {
             let sp = &mut c.layout.speakers[k];
@@ -169,6 +185,41 @@ pub(super) fn apply_rotate_for_item(c: &mut Controller, idx: usize) -> bool {
         c.layout.objects[k] = next;
         return true;
     }
+    if o.kind == ObjectKind::Wall {
+        let (long, thick) = (o.w.max(o.d), o.w.min(o.d));
+        let cur_ang = if o.is_rotated() {
+            o.angle_deg
+        } else if o.d > o.w {
+            90.0
+        } else {
+            0.0
+        };
+        let next_ang = ((cur_ang / 45.0).round() * 45.0 + 45.0).rem_euclid(180.0);
+        let (cx, cy) = o.centre();
+        let next = if (next_ang - 90.0).abs() < 1e-4 {
+            RoomObject { x: cx - 0.5 * thick, y: cy - 0.5 * long, w: thick, d: long, angle_deg: 0.0, ..o }
+        } else if next_ang.abs() < 1e-4 {
+            RoomObject { x: cx - 0.5 * long, y: cy - 0.5 * thick, w: long, d: thick, angle_deg: 0.0, ..o }
+        } else {
+            RoomObject {
+                x: cx - 0.5 * long,
+                y: cy - 0.5 * thick,
+                w: long,
+                d: thick,
+                angle_deg: sph_core::planner::normalize_angle_deg(next_ang),
+                ..o
+            }
+        }
+        .clamped(c.layout.room);
+        c.layout.objects[k] = next;
+        return next != o;
+    }
+    if o.is_rotated() {
+        let next = RoomObject { angle_deg: sph_core::planner::normalize_angle_deg(o.angle_deg + 90.0), ..o }
+            .clamped(c.layout.room);
+        c.layout.objects[k] = next;
+        return next != o;
+    }
     let (cx, cy) = o.centre();
     let next = RoomObject { x: cx - 0.5 * o.d, y: cy - 0.5 * o.w, w: o.d, d: o.w, facing: (o.facing + 1) & 3, ..o }
         .clamped(c.layout.room);
@@ -264,7 +315,7 @@ pub(super) fn apply_air_gap_for_item(c: &mut Controller, idx: usize, text: &str)
     let Some(k) = object_index(&c.layout, idx) else { return false };
     let o = c.layout.objects[k];
     let room = c.layout.room;
-    if !o.is_ceiling_panel() && sph_core::mounting::backing_wall(room, &o).is_none() {
+    if !o.is_ceiling_panel() && !sph_core::mounting::is_wall_mounted(room, &o) {
         return false;
     }
     let Some(typed) = units::parse_small(text, shown_air_gap(room, &o)) else { return false };
@@ -322,7 +373,7 @@ pub(super) fn apply_panel_centre_on_ear(c: &mut Controller, idx: usize) -> bool 
 pub(super) fn parse_item_height(room: RoomDims, o: &RoomObject, text: &str) -> Option<f64> {
     let (lo, hi) = height_limits(room, o)?;
     let cur = super::shown_height(room, o);
-    let ceiling = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
+    let ceiling = o.min_ceiling_in(room);
     let max_h = if matches!(o.kind, ObjectKind::Window | ObjectKind::Door | ObjectKind::Tv) {
         ceiling - sph_core::openings::GLASS_CEILING_GAP_M
     } else {

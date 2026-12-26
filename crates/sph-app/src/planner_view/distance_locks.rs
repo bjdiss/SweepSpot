@@ -335,6 +335,33 @@ pub(super) fn apply_item_move_with_locks(
     if let Some(k) = object_index(layout, item_idx) {
         let o = layout.objects[k];
         let moved = RoomObject { x: x - 0.5 * o.w, y: y - 0.5 * o.d, ..o };
+        if o.auto_snaps_to_wall() && layout.room.is_polygon() {
+            // An air-gapped wall panel dragged along or gently off its current wall has already
+            // been mapped to its exact offset footprint by `footprint_for_panel_at`; don't snap it
+            // back to 0 offset while it stays within `WALL_FLUSH_M` of its wall.
+            let already_mounted_with_gap = o.is_wall_panel()
+                && o.air_gap.is_some_and(|g| g > 0.0)
+                && sph_core::mounting::is_wall_mounted(layout.room, &moved);
+            if !already_mounted_with_gap {
+                let snap_dist = if o.kind.is_opening() {
+                    0.18
+                } else if o.is_wall_panel() && o.air_gap.is_some() {
+                    0.05
+                } else {
+                    0.09
+                };
+                if let Some(snapped) = moved.snap_to_nearest_wall(layout.room, snap_dist) {
+                    let keep_straight_door_corner = !o.is_rotated()
+                        && !snapped.is_rotated()
+                        && o.kind == sph_core::planner::ObjectKind::Door
+                        && sph_core::openings::standing_wall(layout.room, &moved).is_some();
+                    if !keep_straight_door_corner {
+                        layout.objects[k] = snapped;
+                        return;
+                    }
+                }
+            }
+        }
         layout.objects[k] = moved.clamped(layout.room);
         return;
     }

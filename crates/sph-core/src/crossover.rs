@@ -144,7 +144,7 @@ pub fn recommend_crossover(
     let sub_upper = subs_bass.as_deref().map_or(250.0, |db| high_extension_hz(&bgrid, db));
     let sub_safe_ceiling_hz = (sub_upper / SUB_CEILING_DIVISOR).clamp(60.0, 220.0);
 
-    let thd_points = averaged_bass_thd(takes);
+    let thd_points = averaged_bass_thd(takes, &mains);
     let mains_thd_alert =
         thd_points.iter().filter(|t| t.percent >= 5.0).max_by(|a, b| a.freq_hz.total_cmp(&b.freq_hz)).copied();
 
@@ -406,9 +406,14 @@ fn high_extension_hz(grid: &[f64], db: &[f64]) -> f64 {
     250.0
 }
 
-fn averaged_bass_thd(takes: &[TakeInput]) -> Vec<BassThdAlert> {
+fn averaged_bass_thd(takes: &[TakeInput], mains: &[usize]) -> Vec<BassThdAlert> {
     let mut accum: BTreeMap<u32, (f64, usize)> = BTreeMap::new();
     for t in takes {
+        // `Measurement.thd` is captured on `reference_channel` only; never attribute
+        // subwoofer distortion to the main speakers when a sub was used as the reference.
+        if !mains.contains(&t.measurement.reference_channel) {
+            continue;
+        }
         for p in &t.measurement.thd {
             if p.freq_hz <= 100.5 && !p.noise_limited && p.percent.is_finite() {
                 let key = (p.freq_hz * 10.0).round() as u32;

@@ -155,15 +155,20 @@ distances propagate from a take with a tape-measured distance through the anchor
 
 ## Room model (`room.rs`)
 
-A rectangular-room modal model (separable cosine mode shapes, damping from RT60 per mode
-type, so axial modes ring longer than oblique ones, normalised to free-field 1/r) predicts the
-bass transfer function from any source point to any receiver (details in `docs/PLANNER.md`).
-It is fitted to one measurement: RT60 by grid search, then a smooth (½-octave) per-speaker
-magnitude correction absorbing the speaker's own response and what the model misses. The
-fitted model predicts the coherent sum, over the listening area and with the alignment
-settings, for every cell the moved speaker (or the mirrored L/R pair) could go to; the best
-cell within 0.6 m that improves the prediction by more than 0.4 dB is suggested. The fit
-residual is shown as a trust indicator.
+The same modal room model used by the Room Planner (`room/modal.rs`, `modal2d.rs`, `modal_fem.rs`
+— rectangular, L-shaped and U-shaped rooms with flat, sloped, gable or 4-way attic ceilings,
+normalised to free-field 1/r; details in `docs/PLANNER.md`) predicts the bass transfer function
+from any source point to any receiver. It is fitted to one measurement: RT60 by a log-spaced
+grid search with local refinement, then a smooth (½-octave) per-speaker magnitude correction
+absorbing the speaker's own response and what the model misses. The fitted model predicts the
+coherent sum, over the listening area and with the alignment settings, for every cell the moved
+speaker (or the mirrored L/R pair) could go to; the best cell within 0.6 m that improves the
+prediction by more than 0.4 dB is suggested. The fit residual is shown as a trust indicator.
+**Apply calibration to Room Planner** transfers the fitted RT60 (solving for the background
+damping so drawn panels, traps, walls and bay glass are not double-counted) and the smooth
+per-role (mains vs subwoofers) zero-phase bass curve shape back into the Room Planner. If a
+hardware AVR or subwoofer plate-amp crossover was active during sweeps, toggle off **Use measured
+bass curve** in the planner to avoid double-filtering.
 
 ## Signal chain (`chain.rs`)
 

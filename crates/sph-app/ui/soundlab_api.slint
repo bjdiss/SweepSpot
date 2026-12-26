@@ -137,8 +137,10 @@ export global Learning {
     in property <string> return-label: "";
     in-out property <int> scroll-request: 0;
 
-    // Left picker list
+    // Left picker list (`labs` holds the full catalog for Ctrl+K; `filtered-labs` drives the rail).
     in property <[LearningLabItem]> labs: [];
+    in property <[LearningLabItem]> filtered-labs: [];
+    in-out property <string> filter-query: "";
     in-out property <int> selected-lab: 0;
 
     // Header & status
@@ -198,6 +200,8 @@ export global Learning {
 
     // Callbacks into Rust controller (`src/soundlab/mod.rs`)
     callback select-lab(int);
+    callback step-lab(int);
+    callback filter-query-changed(string);
     callback open-lab(int);
     callback go-back();
     callback toggle-play();

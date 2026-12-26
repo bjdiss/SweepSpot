@@ -55,7 +55,7 @@ pub fn movable_panel(o: &RoomObject) -> bool {
 /// Whether `o` is a panel that Auto-place may move and that is not on a wall yet, nor under the
 /// ceiling: it goes on a wall wherever there is room for it.
 pub fn panel_off_the_wall(room: RoomDims, o: &RoomObject) -> bool {
-    movable_panel(o) && !o.is_ceiling_panel() && backing_wall_coord(safe_room(room), o).is_none()
+    movable_panel(o) && !o.is_ceiling_panel() && !crate::mounting::is_wall_mounted(safe_room(room), o)
 }
 
 /// Whether `layout` has anything that [`auto_place`] may move with these choices.
@@ -123,7 +123,8 @@ pub fn auto_place_keeping(
         moved = place_panels(&found, true, cancel)?;
     }
     let (old, new) = (analyze(&here.layout).scores.overall, analyze(&moved.layout).scores.overall);
-    let freed = !movable_clear_of_objects(layout, room, what) && movable_clear_of_objects(&moved.layout, room, what);
+    let freed =
+        !movable_clear_of_objects(&here.layout, room, what) && movable_clear_of_objects(&moved.layout, room, what);
     // Keeping to the rules is worth it even if it costs points.
     let respaced = matches!(spacing, SpacingFound::Set | SpacingFound::Narrower);
     moved.way_cleared = way_cleared(&moved.layout);
@@ -412,12 +413,14 @@ fn same_panel(a: &RoomObject, b: &RoomObject) -> bool {
 }
 
 fn same_place(a: &RoomObject, b: &RoomObject) -> bool {
-    [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.d, b.d)].iter().all(|(p, q)| (p - q).abs() < 1e-6)
+    [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.d, b.d), (a.angle_deg, b.angle_deg)]
+        .iter()
+        .all(|(p, q)| (p - q).abs() < 1e-4)
 }
 
 /// `panel` at the place of `spot`.
 fn take_place(panel: &RoomObject, spot: &RoomObject) -> RoomObject {
-    RoomObject { x: spot.x, y: spot.y, w: spot.w, d: spot.d, ..*panel }
+    RoomObject { x: spot.x, y: spot.y, w: spot.w, d: spot.d, angle_deg: spot.angle_deg, ..*panel }
 }
 
 /// `plan` with the object `k` replaced by `o`.
@@ -502,6 +505,15 @@ fn reflection_spots(
             }
         }
     }
+    out.extend(super::optimize_treatment_angled::angled_reflection_spots(
+        room,
+        panel,
+        reflections,
+        0.25 * MIN_GAIN,
+        OFF_CENTRE,
+        energy_of,
+        |s| is_clear(plan, room, s),
+    ));
     out
 }
 
@@ -518,7 +530,7 @@ fn with_middles<T: Copy>(points: &[T], middle: impl Fn(T, T) -> Option<T>) -> Ve
 /// beside the ceiling panel that is in the way.
 fn ceiling_spots(plan: &Layout, room: RoomDims, panel: &RoomObject, x: f64, y: f64) -> Vec<(f64, RoomObject)> {
     let at = |px: f64, py: f64| RoomObject { x: px, y: py, ..*panel }.clamped(room);
-    let covers = |o: &RoomObject| x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.d;
+    let covers = |o: &RoomObject| o.gap(x, y) <= 1e-6;
     let cost = |o: &RoomObject| {
         let (cx, cy) = o.centre();
         OFF_CENTRE * (cx - x).hypot(cy - y)
@@ -573,6 +585,9 @@ fn spare_spots(plan: &Layout, room: RoomDims, panel: &RoomObject) -> Vec<RoomObj
             }
         }
     }
+    out.extend(super::optimize_treatment_angled::angled_spare_spots(room, panel, SPARE_SPOTS, |s| {
+        is_clear(plan, room, s)
+    }));
     out
 }
 
@@ -586,7 +601,7 @@ fn on_wall(panel: &RoomObject, seg: &WallSegment, centre: f64) -> RoomObject {
         Wall::Front => (along, c, span, thick),
         Wall::Back => (along, c - thick, span, thick),
     };
-    RoomObject { x, y, w, d, ..*panel }
+    RoomObject { x, y, w, d, angle_deg: 0.0, ..*panel }
 }
 
 /// The parts of the wall `seg` where `panel` can hang: from where to where along it. Each is at
@@ -622,28 +637,53 @@ fn taken_by(room: RoomDims, panel: &RoomObject, seg: &WallSegment, o: &RoomObjec
         let there = near < reach - 1e-6 && far > 1e-6 && lo[2] < high - 0.01 && hi[2] > low + 0.01;
         there.then_some((lo[along], hi[along]))
     };
+    let rotated_opening_span = |o: &RoomObject, leaf_double: bool| -> Option<(f64, f64)> {
+        let m = crate::openings::angled_opening_mount(room, o)?;
+        if !crate::openings::same_wall_segment(m.seg, *seg) {
+            return None;
+        }
+        let c = o.clamped(room);
+        let (oz0, oz1) = match o.kind {
+            ObjectKind::Window => crate::openings::window_z(room, o),
+            ObjectKind::Opening => (0.0, crate::openings::opening_top(room, &c)),
+            ObjectKind::Door => (0.0, crate::openings::door_top(room, &c)),
+            _ => return None,
+        };
+        if oz0 >= high - 0.01 || oz1 <= low + 0.01 {
+            return None;
+        }
+        let [x0, y0, x1, y1] = c.obb_aabb();
+        let (a, b) = if seg.is_constant_x() { (y0, y1) } else { (x0, x1) };
+        let leaf = if leaf_double && o.double_door { 0.5 * (b - a) } else { 0.0 };
+        Some((a - leaf, b + leaf))
+    };
     match o.kind {
         ObjectKind::Window => crate::openings::window_box(room, o)
             .filter(|_| crate::openings::window_wall(room, o) == wall_of(seg))
-            .and_then(|b| in_front(IN_FRONT_M, b)),
+            .and_then(|b| in_front(IN_FRONT_M, b))
+            .or_else(|| rotated_opening_span(o, false)),
         ObjectKind::Opening => crate::openings::wall_opening_box(room, o)
             .filter(|_| crate::openings::wall_opening_wall(room, o) == wall_of(seg))
-            .and_then(|b| in_front(IN_FRONT_M, b)),
+            .and_then(|b| in_front(IN_FRONT_M, b))
+            .or_else(|| rotated_opening_span(o, false)),
         ObjectKind::Door => {
             // Its doorway and the floor it swings over.
             let c = o.clamped(room);
             let top = crate::openings::door_top(room, &c);
-            let (a, b) = in_front(IN_FRONT_M, ([c.x, c.y, 0.0], [c.x + c.w, c.y + c.d, top]))?;
+            let [x0, y0, x1, y1] = c.obb_aabb();
+            let (a, b) = in_front(IN_FRONT_M, ([x0, y0, 0.0], [x1, y1, top]))?;
             // The leaves of a double door fold back flat on the wall beside it.
-            let leaf =
-                if o.double_door && crate::openings::door_wall(room, o) == wall_of(seg) { 0.5 * (b - a) } else { 0.0 };
+            let on_seg = crate::openings::door_wall(room, o) == wall_of(seg)
+                || crate::openings::angled_opening_mount(room, o)
+                    .is_some_and(|m| crate::openings::same_wall_segment(m.seg, *seg));
+            let leaf = if o.double_door && on_seg { 0.5 * (b - a) } else { 0.0 };
             Some((a - leaf, b + leaf))
         }
         _ => {
             // Another panel or a trap is only in the way where this one would touch it.
             let depth = panel.w.min(panel.d) + panel.air_gap.unwrap_or(0.0).clamp(0.0, AIR_GAP_MAX_M);
             let reach = if o.kind.is_treatment() { depth } else { IN_FRONT_M };
-            crate::acoustics::obstacle_box(room, o).and_then(|b| in_front(reach, b))
+            super::optimize_treatment_angled::obstacle_aabb(room, o).and_then(|b| in_front(reach, b))
         }
     }
 }
@@ -668,20 +708,9 @@ fn wall_of(seg: &WallSegment) -> Option<Wall> {
 }
 
 /// Whether nothing is where the panel `o`, not in `plan` yet, is: it is inside the room and clear
-/// of other pieces, and of the speakers and the seat by the distance Auto-place keeps. For the
-/// place where a panel was put by hand it is enough that it does not touch them (`at_a_distance`
-/// off).
+/// of other pieces, and of the speakers and the seat by the distance Auto-place keeps.
 fn is_free(plan: &Layout, room: RoomDims, o: &RoomObject, at_a_distance: bool) -> bool {
-    let mine = mounting(room, o);
-    let overlaps = |other: &RoomObject| {
-        !other.disabled
-            && crate::acoustics::obstacle_box(room, other).is_some_and(|(lo, hi)| {
-                (0..3).all(|i| mine.solid.0[i] < hi[i] - 1e-6 && mine.solid.1[i] > lo[i] + 1e-6)
-            })
-    };
-    same_place(o, &o.clamped(room))
-        && !plan.objects.iter().any(overlaps)
-        && clear_of_people(plan, room, o, at_a_distance)
+    super::optimize_treatment_angled::is_free_panel(plan, room, o, at_a_distance)
 }
 
 /// Whether Auto-place may put the panel `o`, not in `plan` yet, where it is: the place is free
@@ -693,7 +722,9 @@ fn is_clear(plan: &Layout, room: RoomDims, o: &RoomObject) -> bool {
     if o.is_ceiling_panel() {
         return true;
     }
-    let Some((wall, coord)) = backing_wall_coord(room, o) else { return false };
+    let Some((wall, coord)) = backing_wall_coord(room, o) else {
+        return super::optimize_treatment_angled::is_clear_angled(plan, room, o);
+    };
     let (bottom, top) = mounting(room, o).panel_z();
     if top - bottom < o.height() - 0.02 {
         return false; // squeezed by a sloped ceiling
@@ -711,62 +742,7 @@ fn is_clear(plan: &Layout, room: RoomDims, o: &RoomObject) -> bool {
 /// Whether the wall panel `o`, not in `plan` yet, hangs over a window, a door, a wall opening or the
 /// glass of a bay, or on no wall at all. Furniture in front of it does not matter: it was hung there by hand.
 fn over_opening(plan: &Layout, room: RoomDims, o: &RoomObject) -> bool {
-    let Some((wall, coord)) = backing_wall_coord(room, o) else { return true };
-    let (across, along) = if matches!(wall, Wall::Left | Wall::Right) { (0, 1) } else { (1, 0) };
-    let (from, to) = if along == 1 { (o.y, o.y + o.d) } else { (o.x, o.x + o.w) };
-    let glass = room.wall_segments().iter().any(|seg| {
-        let (lo, hi) = seg.span();
-        let same = seg.is_axis() && wall_from_side(seg.side) == wall && (seg.coord() - coord).abs() < 1e-3;
-        seg.bay && same && from < hi - 1e-3 && to > lo + 1e-3
-    });
-    let (bottom, top) = mounting(room, o).panel_z();
-    let covers = |(lo, hi): ([f64; 3], [f64; 3])| {
-        lo[across] < coord + IN_FRONT_M
-            && hi[across] > coord - IN_FRONT_M
-            && from < hi[along] - 1e-3
-            && to > lo[along] + 1e-3
-            && bottom < hi[2] - 0.01
-            && top > lo[2] + 0.01
-    };
-    glass
-        || plan.objects.iter().filter(|other| !other.disabled).any(|other| match other.kind {
-            ObjectKind::Window => {
-                crate::openings::window_wall(room, other) == Some(wall)
-                    && crate::openings::window_box(room, other).is_some_and(covers)
-            }
-            ObjectKind::Opening => {
-                crate::openings::wall_opening_wall(room, other) == Some(wall)
-                    && crate::openings::wall_opening_box(room, other).is_some_and(covers)
-            }
-            ObjectKind::Door => {
-                let c = other.clamped(room);
-                let top = crate::openings::door_top(room, &c);
-                crate::openings::door_wall(room, other) == Some(wall)
-                    && covers(([c.x, c.y, 0.0], [c.x + c.w, c.y + c.d, top]))
-            }
-            _ => false,
-        })
-}
-
-/// Whether `o` is clear of the seat and of every speaker: by the distance that the search for
-/// their places keeps too, or just not touching them.
-fn clear_of_people(plan: &Layout, room: RoomDims, o: &RoomObject, at_a_distance: bool) -> bool {
-    let speakers = || plan.speakers.iter().filter(|s| !s.disabled);
-    if o.is_ceiling_panel() {
-        // Only a speaker up there can be in its way.
-        let underside = mounting(room, o).solid.0[2];
-        return speakers()
-            .all(|s| s.pos.z + s.top_clearance() < underside || o.gap(s.pos.x, s.pos.y) > OBJECT_SEAT_GAP_M);
-    }
-    if !at_a_distance {
-        let o = crate::mounting::occupied(room, o);
-        return o.gap(plan.seat.x, plan.seat.y) > 0.0 && speakers().all(|s| o.gap(s.pos.x, s.pos.y) > 0.0);
-    }
-    let alone = Layout { objects: vec![*o], ..plan.clone() };
-    let seat = OptimizeWhat { seat: true, mains: false, subs: false };
-    let frame = plan.aim_frame();
-    movable_clear_of_objects(&alone, room, seat)
-        && speakers().all(|s| speaker_clear_of_objects(room, &alone.objects, plan.seat, frame, s))
+    super::optimize_treatment_angled::panel_over_opening(plan, room, o, IN_FRONT_M)
 }
 
 #[cfg(test)]

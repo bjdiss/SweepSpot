@@ -124,7 +124,11 @@ fn finish_measure_on_ui(
             st.pending_mains = Some(PendingMainsPass {
                 kind,
                 template,
+                input_id: job.input_id.clone(),
                 output_id: job.output_id.clone(),
+                level_dbfs: job.level_dbfs,
+                sweep_band_hz: measurement.sweep_band_hz,
+                sample_rate: job.sample_rate,
                 left_ch,
                 right_ch,
                 sub_ch,
@@ -355,7 +359,11 @@ fn handle_separate_pass2(
             };
             if point == 0 {
                 st.mains_baseline = Some(MainsBaseline {
+                    input_id: job.input_id.clone(),
                     output_id: job.output_id.clone(),
+                    level_dbfs: job.level_dbfs,
+                    sweep_band_hz: mains_measurement.sweep_band_hz,
+                    sample_rate: job.sample_rate,
                     left_ch,
                     right_ch,
                     measurement: *mains_measurement,

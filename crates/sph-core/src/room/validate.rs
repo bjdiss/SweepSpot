@@ -6,10 +6,40 @@ use super::{
 };
 
 impl RoomDims {
+    fn normalize_polygon(&mut self) {
+        if let Footprint::Polygon(poly) = self.footprint {
+            self.extra_notches = [None; 4];
+            self.bay = None;
+            self.extra_bays = [None; 4];
+            if let Some((norm_poly, _, _, pw, pl)) = poly.normalized_with_shift() {
+                // Scale polygon linearly if room width/length was resized externally.
+                let sx = if self.width.is_finite() && self.width > 1e-3 { self.width / pw } else { 1.0 };
+                let sy = if self.length.is_finite() && self.length > 1e-3 { self.length / pl } else { 1.0 };
+                let mut scaled = norm_poly;
+                if (sx - 1.0).abs() > 1e-6 || (sy - 1.0).abs() > 1e-6 {
+                    let n = scaled.len();
+                    for p in &mut scaled.verts[..n] {
+                        p[0] *= sx;
+                        p[1] *= sy;
+                    }
+                    self.width = pw * sx;
+                    self.length = pl * sy;
+                } else {
+                    self.width = pw;
+                    self.length = pl;
+                }
+                self.footprint = Footprint::Polygon(scaled);
+            }
+        }
+    }
+
     /// Return a copy with heights ordered (`low <= high`) and cutout/slope dimensions clamped
     /// into legal ranges for `(width, length)`.
     pub fn normalized(&self) -> Self {
         let mut r = *self;
+        if r.is_polygon() {
+            r.normalize_polygon();
+        }
         let w = r.width.max(1e-3);
         let l = r.length.max(1e-3);
         // Normalize all active bay depths so main room stays >= MIN_MAIN_M on both axes.
@@ -63,6 +93,9 @@ impl RoomDims {
             }
             _ => {}
         }
+        if r.is_polygon() {
+            return r;
+        }
         // Normalize L-shape corner cutout (if any) and all wall notches inside the main room.
         let (mw, ml) = (cw, cl);
         let mut l_cut = None;
@@ -83,6 +116,7 @@ impl RoomDims {
         let mut notches = r.all_notches();
         super::multi::resolve_notch_conflicts(mw, ml, l_cut, &mut notches);
         match r.footprint {
+            Footprint::Polygon(_) => {}
             Footprint::LShape { .. } => {
                 r.extra_notches = notches;
             }
@@ -146,12 +180,14 @@ impl RoomDims {
                 v.clamp(lo, hi)
             }
         };
-        let (x, y) = if self.is_rectangular() {
+        let (x, y) = if let Footprint::Polygon(poly) = &self.footprint {
+            poly.clamp_point(p.x, p.y, margin)
+        } else if self.is_rectangular() {
             (
                 c(p.x, margin.min(self.width * 0.5), (self.width - margin).max(self.width * 0.5)),
                 c(p.y, margin.min(self.length * 0.5), (self.length - margin).max(self.length * 0.5)),
             )
-        } else if self.signed_wall_distance_xy(p.x, p.y) >= margin - 1e-9 {
+        } else if p.x.is_finite() && p.y.is_finite() && self.signed_wall_distance_xy(p.x, p.y) >= margin - 1e-9 {
             (p.x, p.y)
         } else {
             // Project onto the eroded maximal bars and pick the nearest valid interior point.
@@ -185,6 +221,9 @@ impl RoomDims {
         let d_in = if d.is_finite() { d.max(0.02) } else { 0.5 };
         let x_in = if x.is_finite() { x } else { 0.0 };
         let y_in = if y.is_finite() { y } else { 0.0 };
+        if let Footprint::Polygon(poly) = &self.footprint {
+            return poly.clamp_rect(x_in, y_in, w_in, d_in);
+        }
         if self.is_rectangular() {
             let cw = w_in.min(self.width);
             let cd = d_in.min(self.length);
@@ -297,6 +336,9 @@ impl RoomDims {
         };
         if !ceil_ok {
             return false;
+        }
+        if let Footprint::Polygon(poly) = &self.footprint {
+            return poly.is_simple();
         }
         let bay_ok = self.bays().into_iter().all(|b| {
             let [along, _] = bay_xy(b.wall, mw, ml);

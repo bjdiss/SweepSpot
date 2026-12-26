@@ -1,8 +1,8 @@
-// PEQ point budget & strict Limit Points mode selector for the Equalisation left rail.
+// Unified PEQ band budget & optional strict point-limit control for the Equalisation left rail.
 
 import { EqStudio } from "eq_api.slint";
 import { Learning } from "soundlab_api.slint";
-import { Theme, Segmented, ProSlider, TipArea, InfoTip } from "widgets.slint";
+import { Theme, Icons, Segmented, TipArea, InfoTip } from "widgets.slint";
 
 component PointStepBtn inherits Rectangle {
     in property <string> label;
@@ -42,12 +42,42 @@ component PointStepBtn inherits Rectangle {
 }
 
 export component EqPeqBudgetControl inherits VerticalLayout {
+    property <int> active-count: EqStudio.peq-limit-mode ? EqStudio.peq-point-limit : EqStudio.max-filters;
+    property <int> active-preset: self.active-count == 3 ? 0
+        : self.active-count == 5 ? 1
+        : self.active-count == 7 ? 2
+        : self.active-count == 10 ? 3
+        : -1;
+    property <bool> interactive: EqStudio.has-data && !EqStudio.busy;
+
+    function apply-count(n: int) {
+        let c = Math.max(1, Math.min(16, n));
+        EqStudio.max-filters = c;
+        EqStudio.peq-point-limit = c;
+        if (EqStudio.peq-limit-mode) {
+            EqStudio.peq-point-limit-changed(c);
+        } else {
+            EqStudio.pro-setting-changed();
+        }
+    }
+
+    function toggle-strict() {
+        let next = !EqStudio.peq-limit-mode;
+        if (next) {
+            EqStudio.peq-point-limit = EqStudio.max-filters;
+        } else {
+            EqStudio.max-filters = EqStudio.peq-point-limit;
+        }
+        EqStudio.peq-limit-mode = next;
+        EqStudio.peq-limit-mode-changed(next);
+    }
+
     spacing: 6px;
 
     HorizontalLayout {
         spacing: 5px;
         Text {
-            text: "PEQ point mode";
+            text: "PEQ bands";
             font-size: 11px;
             color: Theme.muted;
             vertical-alignment: center;
@@ -55,124 +85,115 @@ export component EqPeqBudgetControl inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             InfoTip {
-                text: "• Auto: standard Toole-safe PEQ budget (includes optional subsonic HPF).\n• Limit points: caps EQ to an exact maximum number of points (e.g. 4) and jointly optimizes all points for the best possible target fit.";
+                text: "Maximum parametric EQ bands (1–16). Turn on Strict point limit to cap EQ to an exact number of bands (e.g. 3–5 for a subwoofer app or AVR) and jointly optimize them for the best target fit.";
                 lab-id: Learning.lab-cut-vs-boost-eq;
             }
         }
         Rectangle { horizontal-stretch: 1; }
+        PointStepBtn {
+            label: "−";
+            tip: "Use 1 fewer PEQ band";
+            enabled: root.interactive && root.active-count > 1;
+            clicked => { root.apply-count(root.active-count - 1); }
+        }
         Text {
-            text: EqStudio.peq-limit-mode
-                ? (EqStudio.peq-point-limit + (EqStudio.peq-point-limit == 1 ? " pt limit" : " pts limit"))
-                : (EqStudio.max-filters + " max");
-            font-size: 10.5px;
-            font-weight: 700;
-            color: Theme.accent;
+            width: 24px;
+            text: root.active-count + "";
+            font-size: 12.5px;
+            font-weight: 800;
+            color: EqStudio.peq-limit-mode ? Theme.accent : Theme.text;
+            horizontal-alignment: center;
             vertical-alignment: center;
+        }
+        PointStepBtn {
+            label: "+";
+            tip: "Allow 1 more PEQ band (up to 16)";
+            enabled: root.interactive && root.active-count < 16;
+            clicked => { root.apply-count(root.active-count + 1); }
         }
     }
 
     Segmented {
         small: true;
-        items: ["Auto", "Limit points"];
-        tips: [
-            "Standard automatic PEQ band budget (up to Max PEQ bands).",
-            "Strictly limit EQ to a chosen number of points (e.g. 4) and make the best possible fit with them."
-        ];
-        current: EqStudio.peq-limit-mode ? 1 : 0;
-        changed(i) => {
-            EqStudio.peq-limit-mode = (i == 1);
-            EqStudio.peq-limit-mode-changed(i == 1);
-        }
-    }
-
-    if !EqStudio.peq-limit-mode && EqStudio.mode-index == 0: Segmented {
-        small: true;
+        controlled: true;
+        enabled: root.interactive;
         items: ["3 (Sub)", "5", "7", "10"];
         tips: [
             "3 PEQ bands — ideal for SVS Pro & compact subwoofer apps.",
             "5 PEQ bands — clean room-mode correction.",
             "7 PEQ bands — Arendal / WiiM / AVR PEQ.",
-            "10 PEQ bands — miniDSP / CamillaDSP / EqualizerAPO (customize up to 16 in Pro drawer)."
+            "10 PEQ bands — miniDSP / CamillaDSP / EqualizerAPO (use +/− above for up to 16)."
         ];
-        current <=> EqStudio.peq-band-preset-index;
-        changed(i) => { EqStudio.peq-band-budget-changed(i); }
+        current: root.active-preset;
+        changed(i) => {
+            root.apply-count(i == 0 ? 3 : i == 1 ? 5 : i == 2 ? 7 : 10);
+        }
     }
 
-    if EqStudio.peq-limit-mode: Rectangle {
-        border-radius: 8px;
-        background: Theme.accent-soft;
+    Rectangle {
+        height: 26px;
+        border-radius: 7px;
+        opacity: root.interactive ? 1.0 : 0.48;
+        background: EqStudio.peq-limit-mode
+            ? Theme.accent-soft
+            : (lim-ta.has-hover && root.interactive ? Theme.card-hover : Theme.sunken);
         border-width: 1px;
-        border-color: Theme.accent.with-alpha(0.35);
+        border-color: EqStudio.peq-limit-mode ? Theme.accent.with-alpha(0.45) : Theme.line;
+        animate background, border-color { duration: 100ms; }
 
-        VerticalLayout {
-            padding: 8px;
-            spacing: 6px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 7px;
 
-            HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    text: "Max EQ points";
-                    font-size: 11px;
-                    font-weight: 650;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                }
-                Rectangle { horizontal-stretch: 1; }
-                PointStepBtn {
-                    label: "−";
-                    tip: "Use 1 fewer EQ point";
-                    enabled: EqStudio.peq-point-limit > 1;
-                    clicked => {
-                        let next = Math.max(1, EqStudio.peq-point-limit - 1);
-                        EqStudio.peq-point-limit = next;
-                        EqStudio.peq-point-limit-changed(next);
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 4px;
+                    background: EqStudio.peq-limit-mode ? Theme.accent : Theme.card;
+                    border-width: 1px;
+                    border-color: EqStudio.peq-limit-mode ? Theme.accent : Theme.line-strong;
+                    if EqStudio.peq-limit-mode: Path {
+                        width: 9px;
+                        height: 9px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        commands: Icons.check;
+                        stroke: white;
+                        stroke-width: 2.3px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
                     }
-                }
-                Text {
-                    width: 26px;
-                    text: EqStudio.peq-point-limit + "";
-                    font-size: 13px;
-                    font-weight: 800;
-                    color: Theme.accent;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                PointStepBtn {
-                    label: "+";
-                    tip: "Allow 1 more EQ point";
-                    enabled: EqStudio.peq-point-limit < 16;
-                    clicked => {
-                        let next = Math.min(16, EqStudio.peq-point-limit + 1);
-                        EqStudio.peq-point-limit = next;
-                        EqStudio.peq-point-limit-changed(next);
-                    }
-                }
-            }
-
-            ProSlider {
-                minimum: 1;
-                maximum: 16;
-                step: 1;
-                has-reset: true;
-                reset-value: 4;
-                value: EqStudio.peq-point-limit;
-                tip: "Exact maximum number of EQ points to optimize (1–16). Double-click to reset to 4.";
-                changed(v) => { EqStudio.peq-point-limit = Math.round(v); }
-                released(v) => {
-                    let n = Math.max(1, Math.min(16, Math.round(v)));
-                    EqStudio.peq-point-limit = n;
-                    EqStudio.peq-point-limit-changed(n);
                 }
             }
 
             Text {
-                text: "Jointly optimizes up to " + EqStudio.peq-point-limit
-                    + (EqStudio.peq-point-limit == 1 ? " point" : " points")
-                    + " for the best possible target fit.";
-                font-size: 10.5px;
-                color: Theme.muted;
-                wrap: word-wrap;
+                horizontal-stretch: 1;
+                text: "Strict point limit";
+                font-size: 11px;
+                font-weight: EqStudio.peq-limit-mode ? 650 : 500;
+                color: EqStudio.peq-limit-mode ? Theme.accent : Theme.muted;
+                vertical-alignment: center;
             }
+
+            Text {
+                text: EqStudio.peq-limit-mode ? ("Joint ≤ " + root.active-count) : "Auto";
+                font-size: 10.5px;
+                font-weight: 700;
+                color: EqStudio.peq-limit-mode ? Theme.accent : Theme.faint;
+                vertical-alignment: center;
+            }
+        }
+
+        lim-ta := TipArea {
+            tip: EqStudio.peq-limit-mode
+                ? "Strictly capped at " + root.active-count + " jointly optimized EQ points (omits extra subsonic HPF). Click for standard Auto budget."
+                : "Jointly optimize all " + root.active-count + " points for the tightest possible target fit within a fixed hardware slot budget.";
+            enabled: root.interactive;
+            mouse-cursor: root.interactive ? pointer : default;
+            clicked => { root.toggle-strict(); }
         }
     }
 }

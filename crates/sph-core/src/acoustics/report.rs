@@ -30,7 +30,7 @@ impl ClarityModel {
         let sources: Vec<(V3, V3)> = layout
             .speakers
             .iter()
-            .filter(|sp| !sp.role.is_sub())
+            .filter(|sp| sp.is_active_main())
             .map(|sp| {
                 let clamped = PlannedSpeaker { pos: room.clamp(sp.pos, 0.02), ..*sp };
                 let s = p3(clamped.pos);
@@ -89,17 +89,30 @@ impl ClarityModel {
 /// Clarity C50 in the mids (dB) if you sat at each cell `(xs[i], ys[j])` (row-major, row 0 at
 /// the front wall) with your ears at the seat's height; and at the seat itself. `None` if cancelled.
 pub fn clarity_map(layout: &Layout, xs: &[f64], ys: &[f64], cancel: &AtomicBool) -> Option<(Vec<f64>, f64)> {
+    clarity_map_at_z(layout, None, xs, ys, cancel)
+}
+
+/// Like [`clarity_map`], but evaluates horizontal cells at an explicit `slice_z` height (m)
+/// without mutating the physical seat position or clamping upper slices to the seat's eave height.
+pub fn clarity_map_at_z(
+    layout: &Layout,
+    slice_z: Option<f64>,
+    xs: &[f64],
+    ys: &[f64],
+    cancel: &AtomicBool,
+) -> Option<(Vec<f64>, f64)> {
     let model = ClarityModel::new(layout);
     let room = safe_room(layout.room);
     let seat = room.clamp(layout.seat, 0.05);
+    let eval_z = slice_z.map(|z| z.clamp(0.05, (room.max_height() - 0.05).max(0.05))).unwrap_or(seat.z);
     let mut values = vec![f64::NAN; xs.len() * ys.len()];
     for (j, &y) in ys.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         for (i, &x) in xs.iter().enumerate() {
-            if room.fits_under_ceiling(x, y, seat.z, 0.05) {
-                values[j * xs.len() + i] = model.c50_at([x, y, seat.z]);
+            if room.fits_under_ceiling(x, y, eval_z, 0.05) {
+                values[j * xs.len() + i] = model.c50_at([x, y, eval_z]);
             }
         }
     }
@@ -249,7 +262,10 @@ pub fn surface_wall(layout: &Layout, surface: Surface) -> Option<Wall> {
         Surface::Wall(wall) => Some(wall),
         Surface::Object { index, .. } => {
             let o = layout.objects.get(index)?;
-            crate::mounting::backing_wall(super::scene::safe_room(layout.room), o)
+            let room = super::scene::safe_room(layout.room);
+            crate::mounting::backing_wall(room, o).or_else(|| {
+                crate::planner::angled_wall_backing(room, o).map(|seg| super::scene::wall_from_side(seg.side))
+            })
         }
         Surface::Bay | Surface::Floor | Surface::Ceiling => None,
     }
@@ -261,7 +277,20 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
     if a.speakers.is_empty() {
         return Vec::new();
     }
+    push_occlusion_and_furniture_tips(layout, a, &mut items);
+    push_reverb_tips(layout, scene, a, &mut items);
+    items.sort_by(|a, b| b.0.total_cmp(&a.0));
+    items.into_iter().take(4).map(|(_, t)| t).collect()
+}
+
+fn push_occlusion_and_furniture_tips(layout: &Layout, a: &Acoustics, items: &mut Vec<(f64, Tip)>) {
+    use crate::planner::{TipAction, TipSegment, TipSpotlight};
     for s in &a.speakers {
+        let sp_line = layout
+            .speakers
+            .get(s.speaker)
+            .map(|sp| vec![TipSegment::line(sp.pos.x, sp.pos.y, layout.seat.x, layout.seat.y)])
+            .unwrap_or_default();
         if s.wall_blocked {
             items.push((
                 98.0,
@@ -275,12 +304,18 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                     "There is no direct path around the room corner. Midrange and treble diffract around it weakly, \
                      dulling the sound and collapsing the stereo image.",
                 )
-                .with_topic(LabTopic::BassVsObjects),
+                .with_topic(LabTopic::BassVsObjects)
+                .with_spotlight(TipSpotlight {
+                    seat: true,
+                    speakers: vec![s.speaker],
+                    segments: sp_line.clone(),
+                    ..Default::default()
+                })
+                .with_action(TipAction::ShowSpeakerMap { speaker: s.speaker }),
             ));
         }
         for (j, &k) in s.blocked_by.iter().enumerate() {
             let below = s.clear_below_m.get(j).copied().unwrap_or(0.0);
-            // A ceiling panel hangs down into the line: lower is further into it.
             let hung = layout.objects.get(k).is_some_and(|o| o.is_ceiling_panel());
             let fix = if hung {
                 "hang it closer to the ceiling (a smaller air gap) or move it out of the line".to_string()
@@ -306,7 +341,19 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                         if hung { "hangs" } else { "stands" }
                     ),
                 )
-                .with_topic(LabTopic::BassVsObjects),
+                .with_topic(LabTopic::BassVsObjects)
+                .with_spotlight(TipSpotlight {
+                    seat: true,
+                    speakers: vec![s.speaker],
+                    objects: vec![k],
+                    segments: sp_line.clone(),
+                    ..Default::default()
+                })
+                .with_action(TipAction::SelectObject {
+                    object: k,
+                    open_props: true,
+                    label: format!("Select {}", layout.object_display_name(k)),
+                }),
             ));
         }
     }
@@ -335,28 +382,60 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
         } else {
             "as loud as the direct sound".to_string()
         };
-        items.push((
-            85.0,
-            Tip::new(
-                TipKind::Warn,
-                format!(
-                    "The {where_} reflects {} {rel_phrase}, {:.1} ms late. Move it or cover it with something soft.",
-                    speaker_label(layout, r.speaker),
-                    r.delay_ms,
-                ),
-                "A reflection this strong and this early adds a comb filter: regularly spaced peaks and dips that \
-                 colour the treble.",
-            )
-            .with_topic(LabTopic::DeskConsoleBounce),
-        ));
+        let obj_idx = match r.surface {
+            Surface::Object { index, .. } => Some(index),
+            _ => None,
+        };
+        let segments = layout
+            .speakers
+            .get(r.speaker)
+            .map(|sp| {
+                vec![
+                    TipSegment::line(sp.pos.x, sp.pos.y, r.point.x, r.point.y),
+                    TipSegment::line(r.point.x, r.point.y, layout.seat.x, layout.seat.y),
+                ]
+            })
+            .unwrap_or_default();
+        let mut tip = Tip::new(
+            TipKind::Warn,
+            format!(
+                "The {where_} reflects {} {rel_phrase}, {:.1} ms late. Move it or cover it with something soft.",
+                speaker_label(layout, r.speaker),
+                r.delay_ms,
+            ),
+            "A reflection this strong and this early adds a comb filter: regularly spaced peaks and dips that \
+             colour the treble.",
+        )
+        .with_topic(LabTopic::DeskConsoleBounce)
+        .with_spotlight(TipSpotlight {
+            seat: true,
+            speakers: vec![r.speaker],
+            objects: obj_idx.into_iter().collect(),
+            point: Some((r.point.x, r.point.y)),
+            segments,
+            badge: "Reflection".into(),
+            ..Default::default()
+        });
+        if let Some(k) = obj_idx {
+            tip = tip.with_action(TipAction::SelectObject {
+                object: k,
+                open_props: true,
+                label: format!("Select {}", layout.object_display_name(k)),
+            });
+        }
+        items.push((85.0, tip));
     }
+}
+
+fn push_reverb_tips(layout: &Layout, scene: &Scene, a: &Acoustics, items: &mut Vec<(f64, Tip)>) {
+    use crate::planner::{TipAction, TipSpotlight};
     let rt = a.rt_mid();
     let (lo, hi) = rt_target(a.volume_m3);
     if rt > hi {
         let mut ideas = Vec::new();
         let floor_a = scene.floor.alpha;
-        // No rug is suggested on a carpet that already softens the floor as one does.
-        if scene.rugs.is_empty() && !layout.floor_covering.treats_floor_reflection() {
+        let suggest_rug = scene.rugs.is_empty() && !layout.floor_covering.treats_floor_reflection();
+        if suggest_rug {
             let area = 2.8_f64.min(0.3 * scene.dims.width * scene.dims.length);
             let after = scene.eyring_with(std::array::from_fn(|b| area * (scene.rug.alpha[b] - floor_a[b])), 0.0);
             ideas.push(format!("a rug → {:.2} s", mid(&after)));
@@ -373,6 +452,11 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
             4.0 * crate::planner::PANEL_WIDTH_M * (PANEL_Z_M.1.min(scene.dims.mean_height()) - PANEL_Z_M.0).max(0.0);
         let after = scene.eyring_with(std::array::from_fn(|b| panel_area * (PANELS.alpha[b] - WALLS.alpha[b])), 0.0);
         ideas.push(format!("four panels at the reflection points → {:.2} s", mid(&after)));
+        let action = if suggest_rug {
+            TipAction::AddObject { kind: ObjectKind::Rug, label: "+ Add rug".into() }
+        } else {
+            TipAction::TreatReflections
+        };
         items.push((
             if rt > 1.5 * hi { 80.0 } else { 60.0 },
             Tip::new(
@@ -383,7 +467,8 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                     ideas.join("; ")
                 ),
             )
-            .with_topic(LabTopic::WhyRugsMissBass),
+            .with_topic(LabTopic::WhyRugsMissBass)
+            .with_action(action),
         ));
     } else if rt < lo {
         items.push((
@@ -420,7 +505,9 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
                 "Thin absorbers (rugs, curtains) don't work this low. Thick porous or membrane traps in the corners, \
                  where every mode has a pressure maximum, do.",
             )
-            .with_topic(LabTopic::WhyRugsMissBass),
+            .with_topic(LabTopic::WhyRugsMissBass)
+            .with_spotlight(TipSpotlight { freq_hz: Some(125.0), badge: "125 Hz decay".into(), ..Default::default() })
+            .with_action(TipAction::AddObject { kind: ObjectKind::Soffit, label: "+ Bass trap".into() }),
         ));
     } else if a.rt60[B4K] < 0.6 * rt && rt > 0.0 {
         items.push((
@@ -434,8 +521,6 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
             .with_topic(LabTopic::AbsorptionVsDiffusion),
         ));
     }
-    items.sort_by(|a, b| b.0.total_cmp(&a.0));
-    items.into_iter().take(4).map(|(_, t)| t).collect()
 }
 
 fn capitalise(s: &str) -> String {

@@ -67,7 +67,19 @@ pub mod samples {
         if bytes.len() % 4 != 0 {
             return Err(serde::de::Error::custom("sample data length is not a multiple of 4"));
         }
-        Ok(bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c) as f64).collect())
+        Ok(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                let v = f32::from_le_bytes(*c) as f64;
+                if v.is_finite() {
+                    v
+                } else {
+                    0.0
+                }
+            })
+            .collect())
     }
 }
 
@@ -89,7 +101,19 @@ pub mod samples_f32 {
         if !bytes.len().is_multiple_of(4) {
             return Err(serde::de::Error::custom("sample byte length not a multiple of 4"));
         }
-        Ok(bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect())
+        Ok(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                let v = f32::from_le_bytes(*c);
+                if v.is_finite() {
+                    v
+                } else {
+                    0.0
+                }
+            })
+            .collect())
     }
 }
 

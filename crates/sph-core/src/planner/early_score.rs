@@ -32,7 +32,7 @@ pub(super) struct ReflectionCache {
     pub(super) walls: Vec<WallSegment>,
     pub(super) ceilings: Vec<RoomPlane>,
     pub(super) backing: Vec<Option<(Wall, f64)>>,
-    pub(super) ceiling_faces: Vec<(usize, [f64; 4])>,
+    pub(super) ceiling_faces: Vec<(usize, [f64; 4], f64)>,
     /// The glass of the windows, with their drapes.
     pub(super) glass: Vec<WindowGlass>,
     pub(super) include: bool,
@@ -94,7 +94,7 @@ pub(super) struct ReflectionEnv<'a> {
     pub(super) objects: &'a [RoomObject],
     pub(super) panel_types: &'a [PanelType],
     pub(super) backing: &'a [Option<(Wall, f64)>],
-    pub(super) ceiling_faces: &'a [(usize, [f64; 4])],
+    pub(super) ceiling_faces: &'a [(usize, [f64; 4], f64)],
     pub(super) glass: &'a [WindowGlass],
     pub(super) obstacles: &'a [DirectObstacle],
     pub(super) floor_covering: FloorCovering,
@@ -256,18 +256,21 @@ pub(super) fn eval_speaker_early_reflections(
             continue;
         }
         let wall = wall_from_side(seg.side);
-        if crate::openings::in_open_doorway(room, env.objects, wall, x, y, bounce.z) {
+        if crate::openings::in_open_doorway_on(room, env.objects, *seg, x, y, bounce.z) {
             continue;
         }
         let axis_coord = seg.is_axis().then(|| seg.coord());
-        let treat_obj = axis_coord
-            .and_then(|c| crate::treatment::covers_wall_reflection(room, env.objects, wall, c, x, y, bounce.z));
+        let treat_obj = match axis_coord {
+            Some(c) => crate::treatment::covers_wall_reflection(room, env.objects, wall, c, x, y, bounce.z)
+                .or_else(|| super::planner_objects_obb::rotated_wall_treatment(room, env.objects, x, y, bounce.z)),
+            None => super::planner_objects_obb::angled_wall_treatment(room, env.objects, x, y, bounce.z),
+        };
         let on_this_wall = |k: usize| {
-            env.backing.get(k).copied().flatten().is_some_and(|(on, at)| {
+            if let Some((on, at)) = env.backing.get(k).copied().flatten() {
                 if on != wall {
                     return false;
                 }
-                match axis_coord {
+                return match axis_coord {
                     Some(c) => (at - c).abs() <= crate::treatment::WALL_FLUSH_M,
                     None => {
                         let (lo, hi) = match wall {
@@ -276,7 +279,11 @@ pub(super) fn eval_speaker_early_reflections(
                         };
                         at >= lo - crate::treatment::WALL_FLUSH_M && at <= hi + crate::treatment::WALL_FLUSH_M
                     }
-                }
+                };
+            }
+            env.objects.get(k).and_then(|o| super::angled_wall_backing(room, o)).is_some_and(|b| {
+                (b.normal[0] * seg.normal[0] + b.normal[1] * seg.normal[1]) > 0.96
+                    && seg.dist_xy(0.5 * (b.x0 + b.x1), 0.5 * (b.y0 + b.y1)) <= 0.05
             })
         };
         let mut through_obj: Option<usize> = None;

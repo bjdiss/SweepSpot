@@ -31,9 +31,12 @@ pub(super) fn log_trend(freqs: &[f64], y: &[f64]) -> (f64, f64) {
 /// reflections colours the sound and blurs the image most, and band-limiting puts the
 /// (broadband) direct sound and the (duller) reflections on an equal footing.
 pub fn early_reflections(ir: &[f64], peak: f64, fs: f64, c: f64) -> Option<EarlyReflections> {
-    let p = peak.round().max(0.0) as usize;
+    if !(fs.is_finite() && (1_000.0..=1_000_000.0).contains(&fs) && peak.is_finite() && c.is_finite() && c > 0.0) {
+        return None;
+    }
+    let p = peak.round().max(0.0).min(ir.len() as f64) as usize;
     let start = p.saturating_sub((0.003 * fs) as usize);
-    let end = (p + (0.018 * fs) as usize).min(ir.len());
+    let end = p.saturating_add((0.018 * fs) as usize).min(ir.len());
     if end <= start + 32 {
         return None;
     }

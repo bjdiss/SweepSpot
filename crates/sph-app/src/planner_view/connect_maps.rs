@@ -175,8 +175,14 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
                 let live_changed = rt60 != c.layout.rt60_s;
                 let area_changed = c.layout.area != area;
                 let style_changed = c.layout.seat_style != seat_style;
-                let analysis_changed = area_changed || c.layout.eq != eq || live_changed;
+                let eq_changed = c.layout.eq != eq;
+                let layout_changed = area_changed || style_changed || eq_changed || live_changed;
+                let analysis_changed = area_changed || eq_changed || live_changed;
                 let mirror_changed = c.mirror_lock != mirror_lock;
+                if layout_changed {
+                    let prev = c.layout.clone();
+                    c.undo.push(prev);
+                }
                 c.mirror_lock = mirror_lock;
                 c.show_reflections = show_reflections;
                 c.show_ceiling = show_ceiling;
@@ -193,6 +199,9 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
                     c.run_analyze();
                 }
                 let mut patch = UiPatch::empty();
+                if layout_changed {
+                    patch.history = Some((c.undo.can_undo(), c.undo.can_redo()));
+                }
                 if area_changed || style_changed || mirror_changed {
                     patch.items_update = Some(prepare_items_update(&mut c));
                     patch.selection_card = Some(build_selection_card_with_locks(
@@ -287,51 +296,7 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
             });
         });
     }
-    {
-        let weak = Rc::downgrade(ctrl);
-        p.on_auto_place(move || {
-            let Some(ctrl) = weak.upgrade() else { return };
-            // A move that is still shown ends first, so that the search starts from its target.
-            finish_move(&ctrl);
-            if !anything_to_place(&ctrl.borrow().layout, AUTO_PLACE_ALL, true) {
-                item_ops::show_toast(&ctrl, 0, NOTHING_TO_PLACE);
-                return;
-            }
-            let (ui_weak, start_layout, old_score, opt_gen, cancel, keep, rules) = {
-                let mut c = ctrl.borrow_mut();
-                if c.optimizing {
-                    return;
-                }
-                c.optimizing = true;
-                c.opt_gen = c.opt_gen.wrapping_add(1);
-                let cancel = Arc::new(AtomicBool::new(false));
-                c.opt_cancel = cancel.clone();
-                // While the room's modes are being solved, `analysis` is for an earlier layout.
-                let old_score = (!c.modes_pending).then_some(c.analysis.scores.overall);
-                // A locked distance stays as it is: the listening triangle moves as a whole.
-                let keep = KeepDistances { lr: c.lr_distance_lock, head: c.head_distance_lock };
-                (c.ui.clone(), c.layout.clone(), old_score, c.opt_gen, cancel, keep, c.auto_rules)
-            };
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.global::<Planner>().set_optimizing(true);
-            }
-
-            std::thread::spawn(move || {
-                sph_core::threads::lower_current_thread_priority();
-                let old_score = old_score.unwrap_or_else(|| analyze(&start_layout).scores.overall);
-                let found = auto_place_keeping(&start_layout, AUTO_PLACE_ALL, true, keep, Some(rules), &cancel);
-                let result = found.map(|best| {
-                    let score = analyze(&best.layout).scores.overall;
-                    (best, score)
-                });
-                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
-                    with_active(|ctrl| {
-                        on_optimize_finished(&ui, &ctrl, opt_gen, start_layout, old_score, result);
-                    });
-                });
-            });
-        });
-    }
+    connect_auto_place_callback(p, ctrl);
 
     // ---- undo ----
     {
@@ -368,4 +333,54 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
             saved.save();
         });
     }
+}
+
+fn connect_auto_place_callback(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
+    let weak = Rc::downgrade(ctrl);
+    p.on_auto_place(move || {
+        let Some(ctrl) = weak.upgrade() else { return };
+        // A move that is still shown ends first, so that the search starts from its target.
+        finish_move(&ctrl);
+        if !anything_to_place(&ctrl.borrow().layout, AUTO_PLACE_ALL, true) {
+            item_ops::show_toast(&ctrl, 0, NOTHING_TO_PLACE);
+            return;
+        }
+        let (ui_weak, start_layout, old_score, opt_gen, cancel, keep, rules) = {
+            let mut c = ctrl.borrow_mut();
+            if c.optimizing {
+                return;
+            }
+            c.optimizing = true;
+            c.opt_gen = c.opt_gen.wrapping_add(1);
+            let cancel = Arc::new(AtomicBool::new(false));
+            c.opt_cancel = cancel.clone();
+            // While the room's modes are being solved, `analysis` is for an earlier layout.
+            let old_score = (!c.modes_pending).then_some(c.analysis.scores.overall);
+            // A locked distance stays as it is: the listening triangle moves as a whole.
+            let keep = KeepDistances { lr: c.lr_distance_lock, head: c.head_distance_lock };
+            (c.ui.clone(), c.layout.clone(), old_score, c.opt_gen, cancel, keep, c.auto_rules)
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.global::<Planner>().set_optimizing(true);
+        }
+
+        std::thread::spawn(move || {
+            sph_core::threads::lower_current_thread_priority();
+            let (old_score, result) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let old_score = old_score.unwrap_or_else(|| analyze(&start_layout).scores.overall);
+                let found = auto_place_keeping(&start_layout, AUTO_PLACE_ALL, true, keep, Some(rules), &cancel);
+                let result = found.map(|best| {
+                    let score = analyze(&best.layout).scores.overall;
+                    (best, score)
+                });
+                (old_score, result)
+            }))
+            .unwrap_or_else(|_| (old_score.unwrap_or(0.0), None));
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                with_active(|ctrl| {
+                    on_optimize_finished(&ui, &ctrl, opt_gen, start_layout, old_score, result);
+                });
+            });
+        });
+    });
 }

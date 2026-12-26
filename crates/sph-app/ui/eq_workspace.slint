@@ -1,12 +1,11 @@
-// Middle Zone Equalisation visualiser: active source strip, KPI impact ribbon,
-// synchronized Before/After ResponsePlot with numbered PEQ markers, bottom diagnostic plots
-// (Fazenda Modal Decay, Group Delay, Seat Spread), and DSP file export bar.
+// Middle Zone Equalisation visualiser: unified source bar, KPI impact ribbon,
+// synchronized Before/After ResponsePlot with numbered PEQ markers, collapsible diagnostic plots
+// (Fazenda Modal Decay, Group Delay, Seat Spread), and smart split-button DSP export bar.
 
 import { ResponsePlot } from "plot.slint";
 import { EqStudio } from "eq_api.slint";
-import { EqSourceBar } from "eq_source_bar.slint";
 import { BassTogglePill } from "bass_component_card.slint";
-import { Theme, Card, Overline, Badge, Segmented, GhostButton, PrimaryButton, TipArea } from "widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, Segmented, GhostButton, PrimaryButton, TipArea } from "widgets.slint";
 
 component KpiCard inherits Card {
     in property <string> label;
@@ -59,9 +58,92 @@ component KpiCard inherits Card {
     }
 }
 
+component ExportFormatRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> active;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 6px;
+    background: root.active
+        ? Theme.accent-soft
+        : (ta.has-hover ? Theme.card-hover : transparent);
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.label;
+                font-size: 12px;
+                font-weight: root.active ? 700 : 600;
+                color: root.active ? Theme.accent : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.detail;
+                font-size: Theme.fs-xs;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+
+        if root.active: VerticalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                commands: Icons.check;
+                stroke: Theme.accent;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component EqWorkspace inherits Rectangle {
     horizontal-stretch: 1;
     min-width: 380px;
+    clip: true;
+
+    in-out property <bool> export-menu-open: false;
+    property <string> active-export-label:
+        EqStudio.export-format-index == 1 ? "EqualizerAPO"
+        : EqStudio.export-format-index == 2 ? "miniDSP"
+        : EqStudio.export-format-index == 3 ? "REW"
+        : EqStudio.export-format-index == 4 ? (EqStudio.has-fir ? "FIR WAV" : "WAV")
+        : "CamillaDSP";
+
+    function run-export(fmt: int) {
+        EqStudio.export-format-index = fmt;
+        root.export-menu-open = false;
+        if (fmt == 1) {
+            EqStudio.export-apo();
+        } else if (fmt == 2) {
+            EqStudio.export-minidsp();
+        } else if (fmt == 3) {
+            EqStudio.export-rew();
+        } else if (fmt == 4) {
+            EqStudio.export-wav();
+        } else {
+            EqStudio.export-camilla();
+        }
+    }
 
     VerticalLayout {
         padding: 10px;
@@ -82,7 +164,7 @@ export component EqWorkspace inherits Rectangle {
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "Switch to Room planner to test SOTA EQ, Multi-Sub MSO, and MIMO Active Room Treatment right now, or run a measurement in Measure.";
+                    text: "Switch to Room planner to test Auto PEQ, Sub MSO, and Active Decay right now, or run a measurement in Measure.";
                     font-size: 13px;
                     color: Theme.muted;
                     horizontal-alignment: center;
@@ -99,9 +181,6 @@ export component EqWorkspace inherits Rectangle {
             }
         }
 
-        // ---- Active Source Status Strip (read-only identity + A/B bypass) ----
-        if EqStudio.has-data: EqSourceBar {}
-
         // ---- Top KPI Impact Ribbon ----
         if EqStudio.has-data: HorizontalLayout {
             spacing: 7px;
@@ -117,7 +196,7 @@ export component EqWorkspace inherits Rectangle {
                 value: EqStudio.kpi-msv-val;
                 delta: EqStudio.kpi-msv-delta;
                 kind: EqStudio.kpi-msv-kind;
-                tip: "Mean seat-to-seat standard deviation across the listening area (Welti MSV). Multi-Sub MSO and MIMO ART minimize this.";
+                tip: "Mean seat-to-seat standard deviation across the listening area (Welti MSV). Sub MSO and MIMO ART minimize this.";
             }
             KpiCard {
                 label: "BASS RINGING";
@@ -184,9 +263,9 @@ export component EqWorkspace inherits Rectangle {
             }
         }
 
-        // ---- Primary Before/After ResponsePlot ----
+        // ---- Primary Before/After ResponsePlot (gets full height when Diagnostics is collapsed) ----
         if EqStudio.has-data: ResponsePlot {
-            vertical-stretch: 56;
+            vertical-stretch: EqStudio.diagnostics-open ? 56 : 100;
             min-height: 190px;
             sync-group: true;
             sync-channel: 3;
@@ -208,10 +287,48 @@ export component EqWorkspace inherits Rectangle {
             marker-clicked(id) => { EqStudio.highlight-filter(id); }
         }
 
-        // ---- Bottom Diagnostic Plot Tabs ----
+        // ---- Collapsible Bottom Diagnostic Plot Header ----
         if EqStudio.has-data: HorizontalLayout {
             spacing: 8px;
             height: 26px;
+
+            Rectangle {
+                height: 26px;
+                width: diag-btn.preferred-width;
+                border-radius: 6px;
+                background: diag-ta.has-hover ? Theme.card-hover : transparent;
+                diag-btn := HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 6px;
+                    spacing: 5px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        Path {
+                            width: 10px;
+                            height: 10px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: Theme.muted;
+                            stroke-width: 1.8px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            commands: EqStudio.diagnostics-open ? Icons.chevron-down : Icons.chevron-right;
+                        }
+                    }
+                    Overline {
+                        text: "DIAGNOSTICS";
+                        vertical-alignment: center;
+                    }
+                }
+                diag-ta := TipArea {
+                    tip: EqStudio.diagnostics-open
+                        ? "Hide secondary diagnostic plot to enlarge the main Before/After chart"
+                        : "Show secondary diagnostic plot (Bass Ringing, Group Delay, Seat Spread)";
+                    mouse-cursor: pointer;
+                    clicked => { EqStudio.diagnostics-open = !EqStudio.diagnostics-open; }
+                }
+            }
 
             Segmented {
                 small: true;
@@ -223,14 +340,17 @@ export component EqWorkspace inherits Rectangle {
                     "Individual seat curves across your listening area — verify multi-seat uniformity."
                 ];
                 current <=> EqStudio.bottom-tab;
-                changed => { EqStudio.display-changed(); }
+                changed => {
+                    EqStudio.diagnostics-open = true;
+                    EqStudio.display-changed();
+                }
             }
 
             Rectangle { horizontal-stretch: 1; }
         }
 
-        // ---- Secondary Diagnostic ResponsePlot ----
-        if EqStudio.has-data: ResponsePlot {
+        // ---- Secondary Diagnostic ResponsePlot (shown on demand) ----
+        if EqStudio.has-data && EqStudio.diagnostics-open: ResponsePlot {
             vertical-stretch: 44;
             min-height: 155px;
             sync-group: true;
@@ -250,73 +370,179 @@ export component EqWorkspace inherits Rectangle {
             show-heatmap: false;
         }
 
-        // ---- Bottom Pro Export Bar ----
+        // ---- Smart Export Split-Button Footer ----
         if EqStudio.has-data: Card {
-            height: 38px;
+            height: 40px;
             border-radius: 9px;
             HorizontalLayout {
                 padding-left: 10px;
                 padding-right: 10px;
-                spacing: 6px;
+                spacing: 8px;
                 alignment: start;
 
-                Overline {
-                    text: "EXPORT";
-                    vertical-alignment: center;
-                }
-                Rectangle { width: 2px; }
+                // Split-button: primary click exports active format; chevron opens all 5 DSP formats.
                 VerticalLayout {
                     alignment: center;
-                    PrimaryButton {
-                        text: "CamillaDSP";
-                        btn-height: 25px;
-                        tip: "Export ready-to-run CamillaDSP v2/v3 YAML config (plus companion FIR .wav files in ART / Mixed-Phase modes).";
-                        clicked => { EqStudio.export-camilla(); }
+                    Rectangle {
+                        height: 26px;
+                        width: exp-row.preferred-width;
+                        border-radius: 7px;
+                        background: Theme.accent-fill;
+                        clip: true;
+
+                        exp-row := HorizontalLayout {
+                            spacing: 0px;
+
+                            Rectangle {
+                                width: exp-main.preferred-width;
+                                height: parent.height;
+                                background: exp-main-ta.pressed
+                                    ? Theme.accent-fill.darker(0.14)
+                                    : exp-main-ta.has-hover ? Theme.accent-fill.brighter(0.08) : transparent;
+                                exp-main := HorizontalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 9px;
+                                    alignment: center;
+                                    Text {
+                                        text: "Export " + root.active-export-label;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        color: white;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                exp-main-ta := TipArea {
+                                    tip: "Export DSP configuration for " + root.active-export-label + " (click arrow to switch format)";
+                                    mouse-cursor: pointer;
+                                    clicked => { root.run-export(EqStudio.export-format-index); }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 1px;
+                                height: parent.height;
+                                background: #ffffff40;
+                            }
+
+                            Rectangle {
+                                width: 24px;
+                                height: parent.height;
+                                background: root.export-menu-open || exp-chev-ta.has-hover
+                                    ? Theme.accent-fill.darker(0.12)
+                                    : transparent;
+                                Path {
+                                    width: 10px;
+                                    height: 10px;
+                                    viewbox-width: 16;
+                                    viewbox-height: 16;
+                                    stroke: white;
+                                    stroke-width: 2px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    commands: root.export-menu-open ? Icons.chevron-down : Icons.chevron-up;
+                                }
+                                exp-chev-ta := TipArea {
+                                    tip: "Choose DSP export format (CamillaDSP, EqualizerAPO, miniDSP, REW, WAV)";
+                                    mouse-cursor: pointer;
+                                    clicked => { root.export-menu-open = !root.export-menu-open; }
+                                }
+                            }
+                        }
                     }
                 }
+
                 VerticalLayout {
                     alignment: center;
                     PrimaryButton {
-                        text: "EqAPO";
+                        text: "Copy PEQ";
                         subtle: true;
-                        btn-height: 25px;
-                        tip: "Export EqualizerAPO config.txt (Preamp, Channel delays, PEQ filters, or Convolution WAV).";
-                        clicked => { EqStudio.export-apo(); }
+                        btn-height: 26px;
+                        enabled: EqStudio.enabled-filter-count > 0;
+                        tip: "Copy Freq / Gain / Q filter list to clipboard (great for typing into an AVR or subwoofer app).";
+                        clicked => { EqStudio.copy-peq-summary(); }
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    PrimaryButton {
-                        text: "miniDSP";
-                        subtle: true;
-                        btn-height: 25px;
-                        tip: "Export miniDSP 2x4 HD / Flex / HTx Advanced Biquads with exact inverted a1/a2 sign convention.";
-                        clicked => { EqStudio.export-minidsp(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    PrimaryButton {
-                        text: "REW";
-                        subtle: true;
-                        btn-height: 25px;
-                        tip: "Export generic REW / AutoEQ parametric filter table (.txt).";
-                        clicked => { EqStudio.export-rew(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    PrimaryButton {
-                        text: EqStudio.has-fir ? "FIR WAV" : "WAV";
-                        subtle: true;
-                        btn-height: 25px;
-                        tip: EqStudio.has-fir
-                            ? "Export 32-bit IEEE float multi-channel FIR convolution WAV for Roon, HQPlayer, JRiver, or PipeWire."
-                            : "Export 32-bit IEEE float system impulse response WAV.";
-                        clicked => { EqStudio.export-wav(); }
-                    }
-                }
+
                 Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+
+    // ---- Upward Export Format Popover ----
+    if root.export-menu-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+
+        TouchArea {
+            scroll-event(ev) => { return accept; }
+            clicked => { root.export-menu-open = false; }
+        }
+
+        Rectangle {
+            property <length> menu-w: 256px;
+            x: 18px;
+            y: Math.max(12px, parent.height - self.height - 56px);
+            width: self.menu-w;
+            height: fmt-col.preferred-height;
+            border-radius: 10px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+
+            TouchArea {}
+
+            fmt-col := VerticalLayout {
+                padding: 5px;
+                spacing: 2px;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    Text {
+                        text: "EXPORT FORMAT";
+                        font-size: Theme.fs-xs;
+                        font-weight: 750;
+                        letter-spacing: 0.6px;
+                        color: Theme.faint;
+                    }
+                }
+
+                ExportFormatRow {
+                    label: "CamillaDSP";
+                    detail: "YAML config + companion FIR .wav (Mac/Linux/Win)";
+                    active: EqStudio.export-format-index == 0;
+                    clicked => { root.run-export(0); }
+                }
+                ExportFormatRow {
+                    label: "EqualizerAPO";
+                    detail: "Windows system-wide config.txt (PEQ or convolution)";
+                    active: EqStudio.export-format-index == 1;
+                    clicked => { root.run-export(1); }
+                }
+                ExportFormatRow {
+                    label: "miniDSP";
+                    detail: "2x4 HD / Flex / HTx biquads (inverted a1/a2)";
+                    active: EqStudio.export-format-index == 2;
+                    clicked => { root.run-export(2); }
+                }
+                ExportFormatRow {
+                    label: "REW / AutoEQ";
+                    detail: "Generic parametric filter table (.txt)";
+                    active: EqStudio.export-format-index == 3;
+                    clicked => { root.run-export(3); }
+                }
+                ExportFormatRow {
+                    label: EqStudio.has-fir ? "FIR Convolution WAV" : "Impulse Response WAV";
+                    detail: "32-bit float WAV for Roon, HQPlayer, JRiver, PipeWire";
+                    active: EqStudio.export-format-index == 4;
+                    clicked => { root.run-export(4); }
+                }
             }
         }
     }

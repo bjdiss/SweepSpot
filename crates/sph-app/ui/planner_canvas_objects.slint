@@ -1,4 +1,7 @@
 // Furniture, rugs, doors, windows, and acoustic treatment rendering & drag interaction.
+// Supports arbitrary custom rotation angles (`it.rot-deg`) so doors, windows, openings, wall
+// panels (including air gaps), TVs, soffits, and furniture render identically on straight and
+// custom angled walls.
 
 import { Theme } from "widgets.slint";
 import { Planner, RoomView } from "planner_api.slint";
@@ -17,7 +20,7 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
     in-out property <int> drag-axis-override;
     clip: false;
 
-    // ---- Objects in the room (furniture, rugs, doors), under guides, markers and items ----
+    // ---- Objects in the room (furniture, rugs, doors, windows, openings, treatment) ----
     // Rugs lie under the furniture.
     Rectangle {
         x: 0px;
@@ -32,8 +35,8 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
             height: 0px;
             z: it.kind == 4 ? 0 : 1;
 
-            // A ceiling panel is drawn in its own layer, above everything else.
-            if it.kind >= 3 && !it.ceiling: obj := Rectangle {
+            // A ceiling panel or ceiling–wall soffit is drawn in its own layer, above everything else.
+            if it.kind >= 3 && !it.ceiling: slot := Rectangle {
                 property <bool> is-dragging: CanvasState.drag-moved && CanvasState.drag-index == i;
                 property <bool> is-selected: it.selected || Planner.selected == i;
                 property <float> cx: self.is-dragging ? CanvasState.drag-x : it.x;
@@ -47,400 +50,401 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                 property <bool> tv: it.kind == 9;
                 property <bool> wall-opening: it.kind == 10;
                 property <bool> interior-wall: it.kind == 11;
-                // A window or wall opening runs along its longer side; in a wall, along that wall.
-                property <bool> window-across: self.window-in-wall || self.opening-in-wall ? it.door-wall >= 2 : self.pw >= self.ph;
-                // A window or wall opening in a wall is drawn in the wall, not as a strip in the room.
-                property <bool> window-in-wall: self.window && it.door-wall >= 0;
-                property <bool> opening-in-wall: self.wall-opening && it.door-wall >= 0;
-                // Door hinge corner (angle): 0 top-left, 90 top-right, 180 bottom-right, 270 bottom-left.
-                property <bool> hinge-right: it.angle > 45 && it.angle < 225;
-                property <bool> hinge-bottom: it.angle > 135;
-                // Guarantee thin 5/10/15 cm wall panels, windows, and TVs stay visible and easy to grab on the plan.
+                property <bool> rotated: Math.abs(it.rot-deg) > 0.01;
+                property <float> cs: self.rotated ? Math.cos(it.rot-deg * 1deg) : 1.0;
+                property <float> sn: self.rotated ? Math.sin(it.rot-deg * 1deg) : 0.0;
+                // Guarantee thin 5/10/15 cm wall panels, windows, openings, and TVs stay visible and easy to grab.
                 property <length> raw-w: it.width * root.ppm;
                 property <length> raw-h: it.depth * root.ppm;
                 property <length> draw-w: self.treat-panel || self.window || self.wall-opening || self.tv ? Math.max(8px, self.raw-w) : self.interior-wall ? Math.max(6px, self.raw-w) : self.raw-w;
                 property <length> draw-h: self.treat-panel || self.window || self.wall-opening || self.tv ? Math.max(8px, self.raw-h) : self.interior-wall ? Math.max(6px, self.raw-h) : self.raw-h;
-                // How far the drawn box reaches past the item on each side (a thin window or panel
-                // when zoomed out): the wall line of a window in a wall is this far inside the box.
-                property <length> inset-w: (self.draw-w - self.raw-w) / 2;
-                property <length> inset-h: (self.draw-h - self.raw-h) / 2;
-                property <float> pw: Math.max(1, self.width / 1px);
-                property <float> ph: Math.max(1, self.height / 1px);
-                property <float> hx: self.hinge-right ? self.pw : 0;
-                property <float> hy: self.hinge-bottom ? self.ph : 0;
-                // Door leaf: its thickness, whether it runs front to back, and its colour.
-                property <length> leaf-t: 1.8px;
-                property <bool> leaf-vertical: it.open != it.side-wall;
-                property <color> door-ink: obj-touch.has-hover || self.is-selected ? Theme.accent : it.open ? Theme.amber : Theme.muted;
-                // Double door, drawn in the wall's own frame: `a` along the doorway (0 to dd-a),
-                // `n` into the room from the wall line (dd-s gives the direction); dd-gap is the
-                // middle of the wall gap when the door is in a wall.
-                property <float> dd-s: it.side-wall ? (self.hinge-right ? -1 : 1) : (self.hinge-bottom ? -1 : 1);
-                property <float> dd-a: it.side-wall ? self.ph : self.pw;
-                property <float> dd-gap: it.door-wall >= 0 ? -(root.wall-t / 1px) / 2 : 0;
-                // Open double door: each folded leaf is half the doorway, shortened to the wall
-                // there is beyond that end of the doorway (none past a corner).
-                property <float> dd-fold-low: Math.min(self.dd-a / 2, it.fold-low * root.ppm / 1px);
-                property <float> dd-fold-high: Math.min(self.dd-a / 2, it.fold-high * root.ppm / 1px);
-                pure function dx(a: float, n: float) -> float {
-                    return it.side-wall ? obj.hx + obj.dd-s * n : a;
-                }
-                pure function dy(a: float, n: float) -> float {
-                    return it.side-wall ? a : obj.hy + obj.dd-s * n;
-                }
+                property <length> hit-w: self.rotated ? self.draw-w * Math.abs(self.cs) + self.draw-h * Math.abs(self.sn) : self.draw-w;
+                property <length> hit-h: self.rotated ? self.draw-w * Math.abs(self.sn) + self.draw-h * Math.abs(self.cs) : self.draw-h;
 
                 // A wall panel with an air gap is drawn off its wall by the gap.
-                x: (self.cx + it.gap-x) * root.ppm - self.draw-w / 2;
-                y: (self.cy + it.gap-y) * root.ppm - self.draw-h / 2;
-                width: self.draw-w;
-                height: self.draw-h;
-                opacity: it.disabled ? 0.46 : 1.0;
-                border-radius: self.rug ? 7px : self.interior-wall ? 1px : self.treat-panel || self.window || self.wall-opening || self.tv ? 2.5px : 4px;
-                background: it.disabled
-                    ? Theme.sunken.with-alpha(Theme.dark ? 0.36 : 0.48)
-                    : self.interior-wall
-                        ? Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42)
-                    : self.rug
-                        ? Theme.gold.with-alpha(Theme.dark ? 0.16 : 0.20)
-                        : self.soffit
-                            ? Theme.green.with-alpha(Theme.dark ? 0.26 : 0.22)
-                            : self.treat-panel
-                                ? Theme.green.with-alpha(Theme.dark ? 0.46 : 0.38)
-                                : self.tv
-                                    ? (Theme.dark ? #1e293b : #334155)
-                                : self.wall-opening
-                                    ? (self.opening-in-wall
-                                        ? (obj-touch.has-hover || self.is-selected ? Theme.card.with-alpha(0.35) : transparent)
-                                        : Theme.amber.with-alpha(Theme.dark ? 0.18 : 0.14))
-                                : self.window
-                                    ? (self.window-in-wall
-                                        ? (obj-touch.has-hover || self.is-selected ? Theme.card.with-alpha(0.35) : transparent)
-                                        : Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.16))
-                                    : self.door ? (obj-touch.has-hover || self.is-selected ? Theme.card.with-alpha(0.35) : transparent) : Theme.card.with-alpha(0.74);
-                border-width: self.door || self.window-in-wall || self.opening-in-wall ? 0px : self.is-selected ? 2px : (it.disabled || self.rug) ? 0px : self.treatment ? 1.4px : 1px;
-                border-color: self.is-selected
-                    ? Theme.accent
-                    : obj-touch.has-hover
-                        ? Theme.accent.with-alpha(0.75)
-                        : self.treatment
-                            ? Theme.green.with-alpha(0.85)
-                            : self.wall-opening ? Theme.amber.with-alpha(0.75)
-                            : self.interior-wall ? Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45)
-                            : self.window ? Theme.accent.with-alpha(0.7) : Theme.line-strong;
-                drop-shadow-blur: (it.disabled || self.rug || self.door || self.interior-wall) ? 0px : 6px;
-                drop-shadow-color: Theme.dark ? #00000055 : #0f172a1f;
+                x: (self.cx + it.gap-x) * root.ppm - self.hit-w / 2;
+                y: (self.cy + it.gap-y) * root.ppm - self.hit-h / 2;
+                width: self.hit-w;
+                height: self.hit-h;
 
-                // The air gap behind a wall panel: a faint band from the panel back to its wall.
-                if obj.treat-panel && (it.gap-x != 0 || it.gap-y != 0): Rectangle {
-                    x: it.gap-x > 0 ? -it.gap-x * root.ppm : it.gap-x < 0 ? obj.width : 0px;
-                    y: it.gap-y > 0 ? -it.gap-y * root.ppm : it.gap-y < 0 ? obj.height : 0px;
-                    width: it.gap-x != 0 ? Math.abs(it.gap-x) * root.ppm : obj.width;
-                    height: it.gap-y != 0 ? Math.abs(it.gap-y) * root.ppm : obj.height;
-                    background: Theme.green.with-alpha(it.disabled ? 0.06 : Theme.dark ? 0.16 : 0.13);
-                }
-
-                // Disabled object: dashed grey outline & subtle diagonal slash so it reads as ignored.
-                if it.disabled && !obj.is-selected: Path {
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: obj-touch.has-hover ? Theme.accent.with-alpha(0.75) : Theme.muted;
-                    stroke-width: 1.3px;
-                    stroke-dash-array: [5px, 4px];
-                    MoveTo { x: 1.5; y: 1.5; }
-                    LineTo { x: obj.pw - 1.5; y: 1.5; }
-                    LineTo { x: obj.pw - 1.5; y: obj.ph - 1.5; }
-                    LineTo { x: 1.5; y: obj.ph - 1.5; }
-                    Close { }
-                }
-
-                // Rug: dashed fringe line just inside the edge.
-                if obj.rug && !it.disabled && !obj.is-selected: Path {
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: obj-touch.has-hover ? Theme.accent.with-alpha(0.7) : Theme.gold.with-alpha(0.75);
-                    stroke-width: 1.2px;
-                    stroke-dash-array: [4px, 3px];
-                    MoveTo { x: 3; y: 3; }
-                    LineTo { x: obj.pw - 3; y: 3; }
-                    LineTo { x: obj.pw - 3; y: obj.ph - 3; }
-                    LineTo { x: 3; y: obj.ph - 3; }
-                    Close { }
-                }
-
-                // Door, drawn as on an architect's plan, in thin lines. The doorway is a gap in
-                // the wall with the wall ends capped. Closed, the leaf lies in the gap and its
-                // swing is dashed; open, it stands at 90° with a solid swing and a threshold line
-                // across the opening, in amber (sound gets out). The leaf's two positions are the
-                // swing's ends: along the front/back wall (pw - hx, hy) or the side wall (hx, ph - hy).
-                if (obj.door || obj.window || obj.wall-opening) && it.door-wall >= 0: Rectangle {
-                    property <bool> side: it.door-wall <= 1;
-                    // From the wall line, not the edge of an enlarged box (inset is 0 for a door).
-                    x: it.door-wall == 0 ? obj.inset-w - root.wall-t - 1px : it.door-wall == 1 ? obj.width - obj.inset-w : 0px;
-                    y: it.door-wall == 2 ? obj.inset-h - root.wall-t - 1px : it.door-wall == 3 ? obj.height - obj.inset-h : 0px;
-                    width: self.side ? root.wall-t + 1px : obj.width;
-                    height: self.side ? obj.height : root.wall-t + 1px;
-                    background: Theme.card;
-                    Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        width: parent.side ? parent.width : 2.5px;
-                        height: parent.side ? 2.5px : parent.height;
-                        background: Theme.muted;
+                // Visual object body rotated smoothly to `it.rot-deg` around its own centre.
+                obj := Rectangle {
+                    // A window or wall opening runs along its longer side; in a wall, along that wall.
+                    property <bool> window-across: self.window-in-wall || self.opening-in-wall ? it.door-wall >= 2 : self.pw >= self.ph;
+                    // A window or wall opening in a wall is drawn in the wall, not as a strip in the room.
+                    property <bool> window-in-wall: slot.window && it.door-wall >= 0;
+                    property <bool> opening-in-wall: slot.wall-opening && it.door-wall >= 0;
+                    // Door hinge corner (angle): 0 top-left, 90 top-right, 180 bottom-right, 270 bottom-left.
+                    property <bool> hinge-right: it.angle > 45 && it.angle < 225;
+                    property <bool> hinge-bottom: it.angle > 135;
+                    // How far the drawn box reaches past the item on each side (a thin window or panel
+                    // when zoomed out): the wall line of a window in a wall is this far inside the box.
+                    property <length> inset-w: (slot.draw-w - slot.raw-w) / 2;
+                    property <length> inset-h: (slot.draw-h - slot.raw-h) / 2;
+                    property <float> pw: Math.max(1, self.width / 1px);
+                    property <float> ph: Math.max(1, self.height / 1px);
+                    property <float> hx: self.hinge-right ? self.pw : 0;
+                    property <float> hy: self.hinge-bottom ? self.ph : 0;
+                    // Air gap vector rotated into this object's local frame.
+                    property <float> lgx: it.gap-x * slot.cs + it.gap-y * slot.sn;
+                    property <float> lgy: -it.gap-x * slot.sn + it.gap-y * slot.cs;
+                    // Door leaf: its thickness, whether it runs front to back, and its colour.
+                    property <length> leaf-t: 1.8px;
+                    property <bool> leaf-vertical: it.open != it.side-wall;
+                    property <color> door-ink: obj-touch.has-hover || slot.is-selected ? Theme.accent : it.open ? Theme.amber : Theme.muted;
+                    // Double door, drawn in the wall's own frame: `a` along the doorway (0 to dd-a),
+                    // `n` into the room from the wall line (dd-s gives the direction); dd-gap is the
+                    // middle of the wall gap when the door is in a wall.
+                    property <float> dd-s: it.side-wall ? (self.hinge-right ? -1 : 1) : (self.hinge-bottom ? -1 : 1);
+                    property <float> dd-a: it.side-wall ? self.ph : self.pw;
+                    property <float> dd-gap: it.door-wall >= 0 ? -(root.wall-t / 1px) / 2 : 0;
+                    // Open double door: each folded leaf is half the doorway, shortened to the wall
+                    // there is beyond that end of the doorway (none past a corner).
+                    property <float> dd-fold-low: Math.min(self.dd-a / 2, it.fold-low * root.ppm / 1px);
+                    property <float> dd-fold-high: Math.min(self.dd-a / 2, it.fold-high * root.ppm / 1px);
+                    pure function dx(a: float, n: float) -> float {
+                        return it.side-wall ? obj.hx + obj.dd-s * n : a;
                     }
-                    Rectangle {
-                        x: parent.side ? 0px : parent.width - 2.5px;
-                        y: parent.side ? parent.height - 2.5px : 0px;
-                        width: parent.side ? parent.width : 2.5px;
-                        height: parent.side ? 2.5px : parent.height;
-                        background: Theme.muted;
+                    pure function dy(a: float, n: float) -> float {
+                        return it.side-wall ? a : obj.hy + obj.dd-s * n;
                     }
-                    // A window's glass: one thin line across the gap, two for double glazing.
-                    for f in (obj.window ? (it.double-glazed ? [0.32, 0.68] : [0.5]) : []): Rectangle {
-                        x: parent.side ? parent.width * f - 0.6px : 2.5px;
-                        y: parent.side ? 2.5px : parent.height * f - 0.6px;
-                        width: parent.side ? 1.2px : parent.width - 5px;
-                        height: parent.side ? parent.height - 5px : 1.2px;
-                        background: obj-touch.has-hover || obj.is-selected ? Theme.accent : Theme.accent.with-alpha(0.85);
-                    }
-                    // Open door or wall opening: dashed/solid amber threshold across the opening.
-                    if (obj.door && it.open) || (obj.wall-opening && !it.disabled): Rectangle {
-                        x: parent.side ? (parent.width - 2px) / 2 : 2.5px;
-                        y: parent.side ? 2.5px : (parent.height - 2px) / 2;
-                        width: parent.side ? 2px : parent.width - 5px;
-                        height: parent.side ? parent.height - 5px : 2px;
-                        background: obj.wall-opening ? Theme.amber.with-alpha(0.85) : obj.door-ink;
-                    }
-                }
-                if obj.door && !it.double-door && it.open: Path {
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: obj.door-ink;
-                    stroke-width: 1.4px;
-                    MoveTo { x: obj.hx; y: obj.ph - obj.hy; }
-                    ArcTo {
-                        x: obj.pw - obj.hx;
-                        y: obj.hy;
-                        radius-x: obj.pw;
-                        radius-y: obj.ph;
-                        x-rotation: 0;
-                        large-arc: false;
-                        sweep: obj.hinge-right != obj.hinge-bottom;
-                    }
-                }
-                if obj.door && !it.double-door && !it.open: Path {
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: obj.door-ink.with-alpha(0.6);
-                    stroke-width: 1.2px;
-                    stroke-dash-array: [4px, 4px];
-                    MoveTo { x: obj.hx; y: obj.ph - obj.hy; }
-                    ArcTo {
-                        x: obj.pw - obj.hx;
-                        y: obj.hy;
-                        radius-x: obj.pw;
-                        radius-y: obj.ph;
-                        x-rotation: 0;
-                        large-arc: false;
-                        sweep: obj.hinge-right != obj.hinge-bottom;
-                    }
-                }
-                if obj.door && !it.double-door: Rectangle {
-                    // Closed in a wall: in the middle of the gap.
-                    property <bool> in-gap: !it.open && it.door-wall >= 0;
-                    property <length> gap-x: it.door-wall == 0 ? -root.wall-t / 2 : obj.width + root.wall-t / 2;
-                    property <length> gap-y: it.door-wall == 2 ? -root.wall-t / 2 : obj.height + root.wall-t / 2;
-                    x: obj.leaf-vertical
-                        ? (self.in-gap ? self.gap-x - obj.leaf-t / 2 : (obj.hinge-right ? obj.width - obj.leaf-t : 0px))
-                        : 0px;
-                    y: obj.leaf-vertical
-                        ? 0px
-                        : (self.in-gap ? self.gap-y - obj.leaf-t / 2 : (obj.hinge-bottom ? obj.height - obj.leaf-t : 0px));
-                    width: obj.leaf-vertical ? obj.leaf-t : obj.width;
-                    height: obj.leaf-vertical ? obj.height : obj.leaf-t;
-                    border-radius: 1px;
-                    background: obj.door-ink;
-                }
 
-                // Double door: two leaves hinged at the two ends of the doorway. Closed, they
-                // meet in the middle of the gap and their swings are dashed; open, they lie
-                // flat against the wall on each side of the doorway.
-                if obj.door && it.double-door && !it.open: Path {
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: obj.door-ink;
-                    stroke-width: obj.leaf-t;
-                    MoveTo { x: obj.dx(0, obj.dd-gap); y: obj.dy(0, obj.dd-gap); }
-                    LineTo { x: obj.dx(obj.dd-a / 2 - 1, obj.dd-gap); y: obj.dy(obj.dd-a / 2 - 1, obj.dd-gap); }
-                    MoveTo { x: obj.dx(obj.dd-a, obj.dd-gap); y: obj.dy(obj.dd-a, obj.dd-gap); }
-                    LineTo { x: obj.dx(obj.dd-a / 2 + 1, obj.dd-gap); y: obj.dy(obj.dd-a / 2 + 1, obj.dd-gap); }
-                }
-                if obj.door && it.double-door && !it.open: Path {
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: obj.door-ink.with-alpha(0.6);
-                    stroke-width: 1.2px;
-                    stroke-dash-array: [4px, 4px];
-                    // Each leaf swings a quarter circle about its hinge, from the middle of
-                    // the doorway to where it stands when open.
-                    MoveTo { x: obj.dx(obj.dd-a / 2, 0); y: obj.dy(obj.dd-a / 2, 0); }
-                    ArcTo {
-                        x: obj.dx(0, obj.dd-a / 2);
-                        y: obj.dy(0, obj.dd-a / 2);
-                        radius-x: obj.dd-a / 2;
-                        radius-y: obj.dd-a / 2;
-                        x-rotation: 0;
-                        large-arc: false;
-                        sweep: (obj.dd-s > 0) != it.side-wall;
-                    }
-                    // On to the wall at the hinge: the leaf when open.
-                    LineTo { x: obj.dx(0, 0); y: obj.dy(0, 0); }
-                    MoveTo { x: obj.dx(obj.dd-a / 2, 0); y: obj.dy(obj.dd-a / 2, 0); }
-                    ArcTo {
-                        x: obj.dx(obj.dd-a, obj.dd-a / 2);
-                        y: obj.dy(obj.dd-a, obj.dd-a / 2);
-                        radius-x: obj.dd-a / 2;
-                        radius-y: obj.dd-a / 2;
-                        x-rotation: 0;
-                        large-arc: false;
-                        sweep: (obj.dd-s > 0) == it.side-wall;
-                    }
-                    // On to the wall at the hinge: the leaf when open.
-                    LineTo { x: obj.dx(obj.dd-a, 0); y: obj.dy(obj.dd-a, 0); }
-                }
-                if obj.door && it.double-door && it.open: Path {
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: obj.door-ink;
-                    stroke-width: obj.leaf-t;
-                    MoveTo { x: obj.dx(0, 1.5); y: obj.dy(0, 1.5); }
-                    LineTo { x: obj.dx(-obj.dd-fold-low, 1.5); y: obj.dy(-obj.dd-fold-low, 1.5); }
-                    MoveTo { x: obj.dx(obj.dd-a, 1.5); y: obj.dy(obj.dd-a, 1.5); }
-                    LineTo { x: obj.dx(obj.dd-a + obj.dd-fold-high, 1.5); y: obj.dy(obj.dd-a + obj.dd-fold-high, 1.5); }
-                }
-
-                // Door selected or under the pointer: an outline round the whole door, its
-                // doorway in the wall included (and an open double door's folded leaves).
-                if (obj.door || obj.window-in-wall || obj.opening-in-wall) && (obj.is-selected || obj-touch.has-hover): Rectangle {
-                    property <bool> side: obj.door ? it.side-wall : it.door-wall <= 1;
-                    property <length> fold-low: it.double-door && it.open ? obj.dd-fold-low * 1px : 0px;
-                    property <length> fold-high: it.double-door && it.open ? obj.dd-fold-high * 1px : 0px;
-                    property <length> pad: 2px;
-                    x: (it.door-wall == 0 ? obj.inset-w - root.wall-t : 0px) - (self.side ? 0px : self.fold-low) - self.pad;
-                    y: (it.door-wall == 2 ? obj.inset-h - root.wall-t : 0px) - (self.side ? self.fold-low : 0px) - self.pad;
-                    width: obj.width + (it.door-wall == 0 || it.door-wall == 1 ? root.wall-t - obj.inset-w : 0px)
-                        + (self.side ? 0px : self.fold-low + self.fold-high) + 2 * self.pad;
-                    height: obj.height + (it.door-wall == 2 || it.door-wall == 3 ? root.wall-t - obj.inset-h : 0px)
-                        + (self.side ? self.fold-low + self.fold-high : 0px) + 2 * self.pad;
-                    border-radius: 4px;
-                    border-width: obj.is-selected ? 2px : 1px;
-                    border-color: obj.is-selected ? Theme.accent : Theme.accent.with-alpha(0.75);
-                }
-
-                // Window: one line per pane along its length; drapes as a dashed line on the room
-                // side, along the whole length when closed, in the outer eighth at each end when
-                // open.
-                if obj.window && !obj.window-in-wall && !it.disabled: panes := Path {
-                    // Where the two glass lines are across the strip (one line when single glazed).
-                    property <float> across: obj.window-across ? obj.ph : obj.pw;
-                    property <float> p0: self.across * (it.double-glazed ? 0.35 : 0.5);
-                    property <float> p1: self.across * (it.double-glazed ? 0.65 : 0.5);
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: Theme.accent.with-alpha(0.85);
-                    stroke-width: 1.2px;
-                    MoveTo { x: obj.window-across ? 2 : panes.p0; y: obj.window-across ? panes.p0 : 2; }
-                    LineTo { x: obj.window-across ? obj.pw - 2 : panes.p0; y: obj.window-across ? panes.p0 : obj.ph - 2; }
-                    MoveTo { x: obj.window-across ? 2 : panes.p1; y: obj.window-across ? panes.p1 : 2; }
-                    LineTo { x: obj.window-across ? obj.pw - 2 : panes.p1; y: obj.window-across ? panes.p1 : obj.ph - 2; }
-                }
-                if obj.window && !it.disabled && it.drapes != 0: drapes := Path {
-                    // Not in a wall: the room side of the glass, away from the main room's nearer wall.
-                    property <bool> far: obj.window-across
-                        ? it.y < (Planner.main-y0 + Planner.main-y1) / 2
-                        : it.x < (Planner.main-x0 + Planner.main-x1) / 2;
-                    // In a wall the drapes hang just inside the wall's face: the high edge (far side
-                    // from x = 0 or y = 0) for the right or back wall, which for an inner wall of an
-                    // L or U room or a bay's side pane can be in either half. Otherwise on the room side.
-                    property <bool> high: obj.window-in-wall ? it.door-wall == 1 || it.door-wall == 3 : self.far;
-                    // The wall line is this far inside the drawn box, px.
-                    property <float> inset: obj.window-in-wall ? (obj.window-across ? obj.inset-h : obj.inset-w) / 1px : 0;
-                    property <float> extent: obj.window-across ? obj.ph : obj.pw;
-                    property <float> edge: self.high ? self.extent - self.inset - 1.5 : self.inset + 1.5;
-                    property <float> len: obj.window-across ? obj.pw : obj.ph;
-                    property <float> a1: it.drapes-closed ? self.len - 1 : self.len / 8;
-                    property <float> b0: it.drapes-closed ? 1 : self.len * 7 / 8;
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: Theme.violet.with-alpha(it.drapes == 2 ? 0.95 : 0.6);
-                    stroke-width: it.drapes == 2 ? 2.2px : 1.4px;
-                    stroke-dash-array: [3px, 2px];
-                    MoveTo { x: obj.window-across ? 1 : drapes.edge; y: obj.window-across ? drapes.edge : 1; }
-                    LineTo { x: obj.window-across ? drapes.a1 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.a1; }
-                    MoveTo { x: obj.window-across ? drapes.b0 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.b0; }
-                    LineTo { x: obj.window-across ? drapes.len - 1 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.len - 1; }
-                }
-
-                // Soffit bass trap: acoustic cross-hatching inside the square column.
-                if obj.soffit && !it.disabled: Path {
-                    viewbox-width: obj.pw;
-                    viewbox-height: obj.ph;
-                    fit: fill;
-                    stroke: Theme.green.with-alpha(0.55);
-                    stroke-width: 1.1px;
-                    MoveTo { x: 3; y: obj.ph - 3; }
-                    LineTo { x: obj.pw - 3; y: 3; }
-                    MoveTo { x: 3; y: 3; }
-                    LineTo { x: obj.pw - 3; y: obj.ph - 3; }
-                }
-
-                // Bed orientation cue in 2D: subtle pillows along the headboard edge matching 3D facing.
-                if it.kind == 3 && it.label == "Bed" && !it.disabled && obj.pw >= 28 && obj.ph >= 28: Rectangle {
-                    property <bool> horiz-head: it.angle < 45 || (it.angle > 135 && it.angle < 225);
-                    property <bool> far-edge: it.angle > 45 && it.angle < 225;
-                    x: self.horiz-head ? 4px : (self.far-edge ? obj.width - Math.min(14px, obj.width * 0.22) - 4px : 4px);
-                    y: !self.horiz-head ? 4px : (self.far-edge ? obj.height - Math.min(14px, obj.height * 0.22) - 4px : 4px);
-                    width: self.horiz-head ? obj.width - 8px : Math.min(14px, obj.width * 0.22);
-                    height: self.horiz-head ? Math.min(14px, obj.height * 0.22) : obj.height - 8px;
-                    background: transparent;
-                    for p in [0, 1]: Rectangle {
-                        x: parent.horiz-head ? (p == 0 ? 0px : parent.width * 0.54) : 0px;
-                        y: !parent.horiz-head ? (p == 0 ? 0px : parent.height * 0.54) : 0px;
-                        width: parent.horiz-head ? parent.width * 0.46 : parent.width;
-                        height: parent.horiz-head ? parent.height : parent.height * 0.46;
-                        border-radius: 2px;
-                        background: Theme.line-strong.with-alpha(Theme.dark ? 0.55 : 0.45);
-                    }
-                }
-
-                // TV screen facing highlight strip along its front edge in 2D.
-                if obj.tv && !it.disabled: Rectangle {
-                    property <bool> horiz: it.angle < 45 || (it.angle > 135 && it.angle < 225);
-                    x: self.horiz ? 2px : (it.angle > 225 ? obj.width - 2.5px : 0.5px);
-                    y: !self.horiz ? 2px : (it.angle < 45 ? obj.height - 2.5px : 0.5px);
-                    width: self.horiz ? Math.max(2px, obj.width - 4px) : 2px;
-                    height: self.horiz ? 2px : Math.max(2px, obj.height - 4px);
-                    border-radius: 1px;
-                    background: Theme.accent.with-alpha(0.85);
-                }
-
-                // Show text label when the box is large enough to read cleanly (always for furniture/soffit,
-                // and for panels/TVs when wide enough).
-                if (!obj.treat-panel && !obj.tv && !obj.wall-opening && !obj.window && !obj.interior-wall) || (obj.pw >= 26 && obj.ph >= 14): Text {
-                    text: it.disabled ? (it.label + " (off)") : it.label;
-                    font-size: obj.treatment || obj.tv ? 9px : 10px;
-                    font-weight: 650;
-                    color: obj.is-selected
+                    x: (slot.width - self.width) / 2;
+                    y: (slot.height - self.height) / 2;
+                    width: slot.draw-w;
+                    height: slot.draw-h;
+                    transform-rotation: slot.rotated ? it.rot-deg * 1deg : 0deg;
+                    opacity: it.disabled ? 0.46 : 1.0;
+                    border-radius: slot.rug ? 7px : slot.interior-wall ? 1px : slot.treat-panel || slot.window || slot.wall-opening || slot.tv ? 2.5px : 4px;
+                    background: it.disabled
+                        ? Theme.sunken.with-alpha(Theme.dark ? 0.36 : 0.48)
+                        : slot.interior-wall
+                            ? Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42)
+                        : slot.rug
+                            ? Theme.gold.with-alpha(Theme.dark ? 0.16 : 0.20)
+                            : slot.soffit
+                                ? Theme.green.with-alpha(Theme.dark ? 0.26 : 0.22)
+                                : slot.treat-panel
+                                    ? Theme.green.with-alpha(Theme.dark ? 0.46 : 0.38)
+                                    : slot.tv
+                                        ? (Theme.dark ? #2a2a2a : #334155)
+                                    : slot.wall-opening
+                                        ? (self.opening-in-wall
+                                            ? (obj-touch.has-hover || slot.is-selected ? Theme.card.with-alpha(0.35) : transparent)
+                                            : Theme.amber.with-alpha(Theme.dark ? 0.18 : 0.14))
+                                    : slot.window
+                                        ? (self.window-in-wall
+                                            ? (obj-touch.has-hover || slot.is-selected ? Theme.card.with-alpha(0.35) : transparent)
+                                            : Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.16))
+                                        : slot.door ? (obj-touch.has-hover || slot.is-selected ? Theme.card.with-alpha(0.35) : transparent) : Theme.card.with-alpha(0.74);
+                    border-width: slot.door || self.window-in-wall || self.opening-in-wall ? 0px : slot.is-selected ? 2px : (it.disabled || slot.rug) ? 0px : slot.treatment ? 1.4px : 1px;
+                    border-color: slot.is-selected
                         ? Theme.accent
-                        : it.disabled ? Theme.faint : obj.treatment ? Theme.green : obj.tv ? #e2e8f0 : Theme.muted;
+                        : obj-touch.has-hover
+                            ? Theme.accent.with-alpha(0.75)
+                            : slot.treatment
+                                ? Theme.green.with-alpha(0.85)
+                                : slot.wall-opening ? Theme.amber.with-alpha(0.75)
+                                : slot.interior-wall ? Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45)
+                                : slot.window ? Theme.accent.with-alpha(0.7) : Theme.line-strong;
+                    drop-shadow-blur: (it.disabled || slot.rug || slot.door || slot.interior-wall) ? 0px : 6px;
+                    drop-shadow-color: Theme.dark ? #00000055 : #0f172a1f;
+
+                    // The air gap behind a wall panel: a faint band from the panel back to its wall.
+                    if slot.treat-panel && (Math.abs(obj.lgx) > 0.001 || Math.abs(obj.lgy) > 0.001): Rectangle {
+                        x: obj.lgx > 0.001 ? -obj.lgx * root.ppm : obj.lgx < -0.001 ? obj.width : 0px;
+                        y: obj.lgy > 0.001 ? -obj.lgy * root.ppm : obj.lgy < -0.001 ? obj.height : 0px;
+                        width: Math.abs(obj.lgx) > 0.001 ? Math.abs(obj.lgx) * root.ppm : obj.width;
+                        height: Math.abs(obj.lgy) > 0.001 ? Math.abs(obj.lgy) * root.ppm : obj.height;
+                        background: Theme.green.with-alpha(it.disabled ? 0.06 : Theme.dark ? 0.16 : 0.13);
+                    }
+
+                    // Disabled object: dashed grey outline so it reads as ignored.
+                    if it.disabled && !slot.is-selected: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj-touch.has-hover ? Theme.accent.with-alpha(0.75) : Theme.muted;
+                        stroke-width: 1.3px;
+                        stroke-dash-array: [5px, 4px];
+                        MoveTo { x: 1.5; y: 1.5; }
+                        LineTo { x: obj.pw - 1.5; y: 1.5; }
+                        LineTo { x: obj.pw - 1.5; y: obj.ph - 1.5; }
+                        LineTo { x: 1.5; y: obj.ph - 1.5; }
+                        Close { }
+                    }
+
+                    // Rug: dashed fringe line just inside the edge.
+                    if slot.rug && !it.disabled && !slot.is-selected: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj-touch.has-hover ? Theme.accent.with-alpha(0.7) : Theme.gold.with-alpha(0.75);
+                        stroke-width: 1.2px;
+                        stroke-dash-array: [4px, 3px];
+                        MoveTo { x: 3; y: 3; }
+                        LineTo { x: obj.pw - 3; y: 3; }
+                        LineTo { x: obj.pw - 3; y: obj.ph - 3; }
+                        LineTo { x: 3; y: obj.ph - 3; }
+                        Close { }
+                    }
+
+                    // Wall cutout for doors, windows, and pass-through openings (straight or angled).
+                    if (slot.door || slot.window || slot.wall-opening) && it.door-wall >= 0: Rectangle {
+                        property <bool> side: it.door-wall <= 1;
+                        // From the wall line, not the edge of an enlarged box (inset is 0 for a door).
+                        x: it.door-wall == 0 ? obj.inset-w - root.wall-t - 1px : it.door-wall == 1 ? obj.width - obj.inset-w : 0px;
+                        y: it.door-wall == 2 ? obj.inset-h - root.wall-t - 1px : it.door-wall == 3 ? obj.height - obj.inset-h : 0px;
+                        width: self.side ? root.wall-t + 1px : obj.width;
+                        height: self.side ? obj.height : root.wall-t + 1px;
+                        background: Theme.card;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.side ? parent.width : 2.5px;
+                            height: parent.side ? 2.5px : parent.height;
+                            background: Theme.muted;
+                        }
+                        Rectangle {
+                            x: parent.side ? 0px : parent.width - 2.5px;
+                            y: parent.side ? parent.height - 2.5px : 0px;
+                            width: parent.side ? parent.width : 2.5px;
+                            height: parent.side ? 2.5px : parent.height;
+                            background: Theme.muted;
+                        }
+                        // A window's glass: one thin line across the gap, two for double glazing.
+                        for f in (slot.window ? (it.double-glazed ? [0.32, 0.68] : [0.5]) : []): Rectangle {
+                            x: parent.side ? parent.width * f - 0.6px : 2.5px;
+                            y: parent.side ? 2.5px : parent.height * f - 0.6px;
+                            width: parent.side ? 1.2px : parent.width - 5px;
+                            height: parent.side ? parent.height - 5px : 1.2px;
+                            background: obj-touch.has-hover || slot.is-selected ? Theme.accent : Theme.accent.with-alpha(0.85);
+                        }
+                        // Open door or wall opening: amber threshold across the opening.
+                        if (slot.door && it.open) || (slot.wall-opening && !it.disabled): Rectangle {
+                            x: parent.side ? (parent.width - 2px) / 2 : 2.5px;
+                            y: parent.side ? 2.5px : (parent.height - 2px) / 2;
+                            width: parent.side ? 2px : parent.width - 5px;
+                            height: parent.side ? parent.height - 5px : 2px;
+                            background: slot.wall-opening ? Theme.amber.with-alpha(0.85) : obj.door-ink;
+                        }
+                    }
+                    if slot.door && !it.double-door && it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink;
+                        stroke-width: 1.4px;
+                        MoveTo { x: obj.hx; y: obj.ph - obj.hy; }
+                        ArcTo {
+                            x: obj.pw - obj.hx;
+                            y: obj.hy;
+                            radius-x: obj.pw;
+                            radius-y: obj.ph;
+                            x-rotation: 0;
+                            large-arc: false;
+                            sweep: obj.hinge-right != obj.hinge-bottom;
+                        }
+                    }
+                    if slot.door && !it.double-door && !it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink.with-alpha(0.6);
+                        stroke-width: 1.2px;
+                        stroke-dash-array: [4px, 4px];
+                        MoveTo { x: obj.hx; y: obj.ph - obj.hy; }
+                        ArcTo {
+                            x: obj.pw - obj.hx;
+                            y: obj.hy;
+                            radius-x: obj.pw;
+                            radius-y: obj.ph;
+                            x-rotation: 0;
+                            large-arc: false;
+                            sweep: obj.hinge-right != obj.hinge-bottom;
+                        }
+                    }
+                    if slot.door && !it.double-door: Rectangle {
+                        // Closed in a wall: in the middle of the gap.
+                        property <bool> in-gap: !it.open && it.door-wall >= 0;
+                        property <length> gap-x: it.door-wall == 0 ? -root.wall-t / 2 : obj.width + root.wall-t / 2;
+                        property <length> gap-y: it.door-wall == 2 ? -root.wall-t / 2 : obj.height + root.wall-t / 2;
+                        x: obj.leaf-vertical
+                            ? (self.in-gap ? self.gap-x - obj.leaf-t / 2 : (obj.hinge-right ? obj.width - obj.leaf-t : 0px))
+                            : 0px;
+                        y: obj.leaf-vertical
+                            ? 0px
+                            : (self.in-gap ? self.gap-y - obj.leaf-t / 2 : (obj.hinge-bottom ? obj.height - obj.leaf-t : 0px));
+                        width: obj.leaf-vertical ? obj.leaf-t : obj.width;
+                        height: obj.leaf-vertical ? obj.height : obj.leaf-t;
+                        border-radius: 1px;
+                        background: obj.door-ink;
+                    }
+
+                    // Double door: two leaves hinged at the two ends of the doorway.
+                    if slot.door && it.double-door && !it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink;
+                        stroke-width: obj.leaf-t;
+                        MoveTo { x: obj.dx(0, obj.dd-gap); y: obj.dy(0, obj.dd-gap); }
+                        LineTo { x: obj.dx(obj.dd-a / 2 - 1, obj.dd-gap); y: obj.dy(obj.dd-a / 2 - 1, obj.dd-gap); }
+                        MoveTo { x: obj.dx(obj.dd-a, obj.dd-gap); y: obj.dy(obj.dd-a, obj.dd-gap); }
+                        LineTo { x: obj.dx(obj.dd-a / 2 + 1, obj.dd-gap); y: obj.dy(obj.dd-a / 2 + 1, obj.dd-gap); }
+                    }
+                    if slot.door && it.double-door && !it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink.with-alpha(0.6);
+                        stroke-width: 1.2px;
+                        stroke-dash-array: [4px, 4px];
+                        MoveTo { x: obj.dx(obj.dd-a / 2, 0); y: obj.dy(obj.dd-a / 2, 0); }
+                        ArcTo {
+                            x: obj.dx(0, obj.dd-a / 2);
+                            y: obj.dy(0, obj.dd-a / 2);
+                            radius-x: obj.dd-a / 2;
+                            radius-y: obj.dd-a / 2;
+                            x-rotation: 0;
+                            large-arc: false;
+                            sweep: (obj.dd-s > 0) != it.side-wall;
+                        }
+                        LineTo { x: obj.dx(0, 0); y: obj.dy(0, 0); }
+                        MoveTo { x: obj.dx(obj.dd-a / 2, 0); y: obj.dy(obj.dd-a / 2, 0); }
+                        ArcTo {
+                            x: obj.dx(obj.dd-a, obj.dd-a / 2);
+                            y: obj.dy(obj.dd-a, obj.dd-a / 2);
+                            radius-x: obj.dd-a / 2;
+                            radius-y: obj.dd-a / 2;
+                            x-rotation: 0;
+                            large-arc: false;
+                            sweep: (obj.dd-s > 0) == it.side-wall;
+                        }
+                        LineTo { x: obj.dx(obj.dd-a, 0); y: obj.dy(obj.dd-a, 0); }
+                    }
+                    if slot.door && it.double-door && it.open: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: obj.door-ink;
+                        stroke-width: obj.leaf-t;
+                        MoveTo { x: obj.dx(0, 1.5); y: obj.dy(0, 1.5); }
+                        LineTo { x: obj.dx(-obj.dd-fold-low, 1.5); y: obj.dy(-obj.dd-fold-low, 1.5); }
+                        MoveTo { x: obj.dx(obj.dd-a, 1.5); y: obj.dy(obj.dd-a, 1.5); }
+                        LineTo { x: obj.dx(obj.dd-a + obj.dd-fold-high, 1.5); y: obj.dy(obj.dd-a + obj.dd-fold-high, 1.5); }
+                    }
+
+                    // Door, window, or wall opening selected or hovered: outline around the whole opening.
+                    if (slot.door || obj.window-in-wall || obj.opening-in-wall) && (slot.is-selected || obj-touch.has-hover): Rectangle {
+                        property <bool> side: slot.door ? it.side-wall : it.door-wall <= 1;
+                        property <length> fold-low: it.double-door && it.open ? obj.dd-fold-low * 1px : 0px;
+                        property <length> fold-high: it.double-door && it.open ? obj.dd-fold-high * 1px : 0px;
+                        property <length> pad: 2px;
+                        x: (it.door-wall == 0 ? obj.inset-w - root.wall-t : 0px) - (self.side ? 0px : self.fold-low) - self.pad;
+                        y: (it.door-wall == 2 ? obj.inset-h - root.wall-t : 0px) - (self.side ? self.fold-low : 0px) - self.pad;
+                        width: obj.width + (it.door-wall == 0 || it.door-wall == 1 ? root.wall-t - obj.inset-w : 0px)
+                            + (self.side ? 0px : self.fold-low + self.fold-high) + 2 * self.pad;
+                        height: obj.height + (it.door-wall == 2 || it.door-wall == 3 ? root.wall-t - obj.inset-h : 0px)
+                            + (self.side ? self.fold-low + self.fold-high : 0px) + 2 * self.pad;
+                        border-radius: 4px;
+                        border-width: slot.is-selected ? 2px : 1px;
+                        border-color: slot.is-selected ? Theme.accent : Theme.accent.with-alpha(0.75);
+                    }
+
+                    // Window off-wall: pane lines across its strip.
+                    if slot.window && !obj.window-in-wall && !it.disabled: panes := Path {
+                        property <float> across: obj.window-across ? obj.ph : obj.pw;
+                        property <float> p0: self.across * (it.double-glazed ? 0.35 : 0.5);
+                        property <float> p1: self.across * (it.double-glazed ? 0.65 : 0.5);
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: Theme.accent.with-alpha(0.85);
+                        stroke-width: 1.2px;
+                        MoveTo { x: obj.window-across ? 2 : panes.p0; y: obj.window-across ? panes.p0 : 2; }
+                        LineTo { x: obj.window-across ? obj.pw - 2 : panes.p0; y: obj.window-across ? panes.p0 : obj.ph - 2; }
+                        MoveTo { x: obj.window-across ? 2 : panes.p1; y: obj.window-across ? panes.p1 : 2; }
+                        LineTo { x: obj.window-across ? obj.pw - 2 : panes.p1; y: obj.window-across ? panes.p1 : obj.ph - 2; }
+                    }
+                    // Window drapes: dashed line on the room side, full length when closed, outer eighths when open.
+                    if slot.window && !it.disabled && it.drapes != 0: drapes := Path {
+                        property <bool> far: obj.window-across
+                            ? it.y < (Planner.main-y0 + Planner.main-y1) / 2
+                            : it.x < (Planner.main-x0 + Planner.main-x1) / 2;
+                        property <bool> high: obj.window-in-wall ? it.door-wall == 1 || it.door-wall == 3 : self.far;
+                        property <float> inset: obj.window-in-wall ? (obj.window-across ? obj.inset-h : obj.inset-w) / 1px : 0;
+                        property <float> extent: obj.window-across ? obj.ph : obj.pw;
+                        property <float> edge: self.high ? self.extent - self.inset - 1.5 : self.inset + 1.5;
+                        property <float> len: obj.window-across ? obj.pw : obj.ph;
+                        property <float> a1: it.drapes-closed ? self.len - 1 : self.len / 8;
+                        property <float> b0: it.drapes-closed ? 1 : self.len * 7 / 8;
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: Theme.violet.with-alpha(it.drapes == 2 ? 0.95 : 0.6);
+                        stroke-width: it.drapes == 2 ? 2.2px : 1.4px;
+                        stroke-dash-array: [3px, 2px];
+                        MoveTo { x: obj.window-across ? 1 : drapes.edge; y: obj.window-across ? drapes.edge : 1; }
+                        LineTo { x: obj.window-across ? drapes.a1 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.a1; }
+                        MoveTo { x: obj.window-across ? drapes.b0 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.b0; }
+                        LineTo { x: obj.window-across ? drapes.len - 1 : drapes.edge; y: obj.window-across ? drapes.edge : drapes.len - 1; }
+                    }
+
+                    // Soffit bass trap: acoustic cross-hatching inside the square column.
+                    if slot.soffit && !it.disabled: Path {
+                        viewbox-width: obj.pw;
+                        viewbox-height: obj.ph;
+                        fit: fill;
+                        stroke: Theme.green.with-alpha(0.55);
+                        stroke-width: 1.1px;
+                        MoveTo { x: 3; y: obj.ph - 3; }
+                        LineTo { x: obj.pw - 3; y: 3; }
+                        MoveTo { x: 3; y: 3; }
+                        LineTo { x: obj.pw - 3; y: obj.ph - 3; }
+                    }
+
+                    // Bed orientation cue in 2D: subtle pillows along the headboard edge matching 3D facing.
+                    if it.kind == 3 && it.label == "Bed" && !it.disabled && obj.pw >= 28 && obj.ph >= 28: Rectangle {
+                        property <bool> horiz-head: it.angle < 45 || (it.angle > 135 && it.angle < 225);
+                        property <bool> far-edge: it.angle > 45 && it.angle < 225;
+                        x: self.horiz-head ? 4px : (self.far-edge ? obj.width - Math.min(14px, obj.width * 0.22) - 4px : 4px);
+                        y: !self.horiz-head ? 4px : (self.far-edge ? obj.height - Math.min(14px, obj.height * 0.22) - 4px : 4px);
+                        width: self.horiz-head ? obj.width - 8px : Math.min(14px, obj.width * 0.22);
+                        height: self.horiz-head ? Math.min(14px, obj.height * 0.22) : obj.height - 8px;
+                        background: transparent;
+                        for p in [0, 1]: Rectangle {
+                            x: parent.horiz-head ? (p == 0 ? 0px : parent.width * 0.54) : 0px;
+                            y: !parent.horiz-head ? (p == 0 ? 0px : parent.height * 0.54) : 0px;
+                            width: parent.horiz-head ? parent.width * 0.46 : parent.width;
+                            height: parent.horiz-head ? parent.height : parent.height * 0.46;
+                            border-radius: 2px;
+                            background: Theme.line-strong.with-alpha(Theme.dark ? 0.55 : 0.45);
+                        }
+                    }
+
+                    // TV screen facing highlight strip along its front edge in 2D.
+                    if slot.tv && !it.disabled: Rectangle {
+                        property <bool> horiz: it.angle < 45 || (it.angle > 135 && it.angle < 225);
+                        x: self.horiz ? 2px : (it.angle > 225 ? obj.width - 2.5px : 0.5px);
+                        y: !self.horiz ? 2px : (it.angle < 45 ? obj.height - 2.5px : 0.5px);
+                        width: self.horiz ? Math.max(2px, obj.width - 4px) : 2px;
+                        height: self.horiz ? 2px : Math.max(2px, obj.height - 4px);
+                        border-radius: 1px;
+                        background: Theme.accent.with-alpha(0.85);
+                    }
+                }
+
+                // Upright text label when large enough to read cleanly (always for furniture/soffit/door).
+                if (!slot.treat-panel && !slot.tv && !slot.wall-opening && !slot.window && !slot.interior-wall) || (obj.pw >= 26 && obj.ph >= 14): Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: it.disabled ? (it.label + " (off)") : it.label;
+                    font-size: slot.treatment || slot.tv ? 9px : 10px;
+                    font-weight: 650;
+                    color: slot.is-selected
+                        ? Theme.accent
+                        : it.disabled ? Theme.faint : slot.treatment ? Theme.green : slot.tv ? #e2e8f0 : Theme.muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
@@ -452,7 +456,9 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                 }
 
                 obj-touch := TouchArea {
-                    mouse-cursor: obj.is-dragging || RoomView.plan-panning ? grabbing : grab;
+                    private property <bool> ptr-shift: false;
+                    private property <bool> ptr-alt: false;
+                    mouse-cursor: slot.is-dragging || RoomView.plan-panning ? grabbing : grab;
 
                     changed has-hover => {
                         if (self.has-hover) {
@@ -467,15 +473,23 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                     }
 
                     pointer-event(e) => {
-                        // A right, middle or Alt + left drag pans the view; a right press released
-                        // without moving opens the object's menu, an Alt-click selects it.
-                        let pan = CanvasState.pan(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        if (e.kind == PointerEventKind.down || e.kind == PointerEventKind.move) {
+                            self.ptr-shift = e.modifiers.shift;
+                            self.ptr-alt = e.modifiers.alt;
+                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                            self.ptr-shift = false;
+                            self.ptr-alt = false;
+                        }
+                        // A right or middle drag pans the view; Alt+left passes through so Alt+drag
+                        // disables snapping. A right press released without moving opens the object's menu.
+                        let pan = CanvasState.pan-over-item(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         if (pan == 2 && e.button == PointerEventButton.right) {
                             root.request-focus();
+                            CanvasState.dist-edit-open = false;
                             Planner.item-pressed(i);
                             CanvasState.ctx-item-index = i;
-                            CanvasState.ctx-x = root.floor-x + obj.x + self.mouse-x;
-                            CanvasState.ctx-y = root.floor-y + obj.y + self.mouse-y;
+                            CanvasState.ctx-x = root.floor-x + slot.x + self.mouse-x;
+                            CanvasState.ctx-y = root.floor-y + slot.y + self.mouse-y;
                             CanvasState.ctx-open = true;
                             return;
                         }
@@ -492,7 +506,9 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                         if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                             root.request-focus();
                             CanvasState.ctx-open = false;
-                            if (root.ctrl-held) {
+                            CanvasState.dist-edit-open = false;
+                            CanvasState.display-menu-open = false;
+                            if (e.modifiers.control || root.ctrl-held) {
                                 Planner.item-toggle-select(i);
                                 return;
                             }
@@ -509,10 +525,10 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                             CanvasState.drag-y = it.y;
                             // Pointer offset from the centre of the item as it is drawn (a panel
                             // with an air gap is drawn off its wall).
-                            CanvasState.press-off-x = self.mouse-x - obj.width / 2;
-                            CanvasState.press-off-y = self.mouse-y - obj.height / 2;
-                            CanvasState.press-start-px-x = obj.x + self.mouse-x;
-                            CanvasState.press-start-px-y = obj.y + self.mouse-y;
+                            CanvasState.press-off-x = self.mouse-x - slot.width / 2;
+                            CanvasState.press-off-y = self.mouse-y - slot.height / 2;
+                            CanvasState.press-start-px-x = slot.x + self.mouse-x;
+                            CanvasState.press-start-px-y = slot.y + self.mouse-y;
                             Planner.item-pressed(i);
                         } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                             if (CanvasState.drag-pressed && CanvasState.drag-index == i) {
@@ -533,28 +549,31 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                     moved => {
                         if (self.pressed && CanvasState.drag-pressed && CanvasState.drag-index == i) {
                             if (!CanvasState.drag-moved) {
-                                if (Math.abs(obj.x + self.mouse-x - CanvasState.press-start-px-x) >= 3px
-                                    || Math.abs(obj.y + self.mouse-y - CanvasState.press-start-px-y) >= 3px)
+                                if (Math.abs(slot.x + self.mouse-x - CanvasState.press-start-px-x) >= 3px
+                                    || Math.abs(slot.y + self.mouse-y - CanvasState.press-start-px-y) >= 3px)
                                 {
                                     CanvasState.drag-moved = true;
                                 }
                             }
                             if (CanvasState.drag-moved) {
-                                // Whole object stays inside the room.
+                                // In custom polygon rooms or rotated items, pass near-wall pointer coordinates
+                                // straight to Rust so wall snapping can align items to steep/angled walls.
+                                let pad-x = Planner.is-polygon-room || slot.rotated ? 0.02 : it.width / 2;
+                                let pad-y = Planner.is-polygon-room || slot.rotated ? 0.02 : it.depth / 2;
                                 let raw-x = PlannerFmt.clamp(
-                                    (obj.x + self.mouse-x - CanvasState.press-off-x) / root.ppm,
-                                    it.width / 2,
-                                    Math.max(it.width / 2, Planner.room-w - it.width / 2)
+                                    (slot.x + self.mouse-x - CanvasState.press-off-x) / root.ppm,
+                                    pad-x,
+                                    Math.max(pad-x, Planner.room-w - pad-x)
                                 );
                                 let raw-y = PlannerFmt.clamp(
-                                    (obj.y + self.mouse-y - CanvasState.press-off-y) / root.ppm,
-                                    it.depth / 2,
-                                    Math.max(it.depth / 2, Planner.room-l - it.depth / 2)
+                                    (slot.y + self.mouse-y - CanvasState.press-off-y) / root.ppm,
+                                    pad-y,
+                                    Math.max(pad-y, Planner.room-l - pad-y)
                                 );
                                 // Where it goes for it to be drawn there: the pointer keeps hold
                                 // of a panel with an air gap as it leaves or reaches its wall.
                                 let at = Planner.drag-place(i, raw-x, raw-y);
-                                CanvasState.apply-drag-constraints(at.x, at.y, it.lock-x, it.lock-y, root.ppm, root.shift-held, root.alt-held, root.drag-axis-override);
+                                CanvasState.apply-drag-constraints(at.x, at.y, it.lock-x, it.lock-y, root.ppm, root.shift-held || self.ptr-shift, root.alt-held || self.ptr-alt, root.drag-axis-override);
                                 Planner.item-moved(i, CanvasState.drag-x, CanvasState.drag-y);
                                 CanvasState.drag-x = Planner.items[i].x;
                                 CanvasState.drag-y = Planner.items[i].y;
@@ -565,5 +584,4 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
             }
         }
     }
-
 }

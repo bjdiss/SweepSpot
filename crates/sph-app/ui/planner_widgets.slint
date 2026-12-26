@@ -8,8 +8,8 @@ export component AddItemButton inherits Rectangle {
     in property <bool> is-sub;
     callback clicked();
 
-    height: 60px;
-    border-radius: 10px;
+    height: 40px;
+    border-radius: 9px;
     background: touch.pressed
         ? Theme.accent-soft
         : touch.has-hover ? Theme.card-hover : Theme.card;
@@ -32,24 +32,24 @@ export component AddItemButton inherits Rectangle {
         }
     }
 
-    VerticalLayout {
+    HorizontalLayout {
         alignment: center;
-        spacing: 5px;
-        padding-top: 6px;
-        padding-bottom: 6px;
+        spacing: 6px;
+        padding-left: 7px;
+        padding-right: 7px;
 
-        HorizontalLayout {
+        VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 26px;
-                height: 26px;
-                border-radius: 7px;
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
                 background: touch.has-hover ? Theme.accent-soft : Theme.sunken;
                 animate background { duration: 120ms; }
 
                 if !root.is-sub: Path {
-                    width: 16px;
-                    height: 16px;
+                    width: 14px;
+                    height: 14px;
                     viewbox-width: 20;
                     viewbox-height: 20;
                     stroke: touch.has-hover ? Theme.accent : Theme.muted;
@@ -60,8 +60,8 @@ export component AddItemButton inherits Rectangle {
                 }
 
                 if root.is-sub: Path {
-                    width: 16px;
-                    height: 16px;
+                    width: 14px;
+                    height: 14px;
                     viewbox-width: 20;
                     viewbox-height: 20;
                     stroke: touch.has-hover ? Theme.accent : Theme.muted;
@@ -75,10 +75,11 @@ export component AddItemButton inherits Rectangle {
 
         Text {
             text: root.label;
-            font-size: 11.5px;
+            font-size: 11px;
             font-weight: 650;
             color: touch.has-hover ? Theme.accent : Theme.text;
-            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
             animate color { duration: 120ms; }
         }
     }

@@ -1,6 +1,6 @@
 // About SweepSpot modal overlay (rendered in the main window so tooltips align accurately).
 
-import { AboutSlint } from "std-widgets.slint";
+import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Tip, AppMark, GhostButton } from "widgets.slint";
 
 export component AboutOverlay inherits Rectangle {
@@ -12,8 +12,22 @@ export component AboutOverlay inherits Rectangle {
     callback close();
 
     background: Theme.window.with-alpha(Theme.dark ? 0.62 : 0.45);
+    init => { modal-focus.focus(); }
+
+    modal-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                Tip.dismiss();
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
 
     TouchArea {
+        scroll-event(ev) => { return accept; }
         clicked => {
             Tip.dismiss();
             root.close();
@@ -22,9 +36,10 @@ export component AboutOverlay inherits Rectangle {
 
     Rectangle {
         width: Math.min(470px, parent.width - 32px);
-        height: about-layout.preferred-height;
+        height: Math.min(about-layout.preferred-height, Math.max(120px, parent.height - 32px));
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
+        clip: true;
         background: Theme.card;
         border-radius: 10px;
         border-width: 1px;
@@ -36,7 +51,14 @@ export component AboutOverlay inherits Rectangle {
         // Absorb clicks on card interior.
         TouchArea {}
 
+        about-sv := ScrollView {
+            width: parent.width;
+            height: parent.height;
+            content-width: self.visible-width;
+            content-height: about-layout.preferred-height;
+
         about-layout := VerticalLayout {
+            width: about-sv.visible-width;
             padding: 20px;
             spacing: 12px;
             HorizontalLayout {
@@ -150,5 +172,7 @@ export component AboutOverlay inherits Rectangle {
             // Slint's badge grows to fill whatever room it gets: keep it modest.
             AboutSlint { height: 110px; }
         }
+        }
+    }
     }
 }

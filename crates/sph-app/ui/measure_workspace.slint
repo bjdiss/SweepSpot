@@ -1,52 +1,19 @@
-// Three-column Measure workspace with hands-free keyboard shortcuts.
+// Three-column Measure workspace (collapsible resizable Setup & Capture | resizable Positions |
+// Results & Graph) with hands-free keyboard shortcuts.
 
-import { Theme } from "widgets.slint";
+import { Theme, PaneSplitter } from "widgets.slint";
 import { MeasureUi } from "measure_api.slint";
 import { SetupColumn } from "measure_setup_col.slint";
 import { PositionsColumn } from "measure_positions_col.slint";
 import { ResultsColumn } from "measure_results_col.slint";
-
-component MeasureSplitter inherits Rectangle {
-    in property <bool> active: true;
-    callback dragged(length);
-    callback drag-ended();
-
-    width: root.active ? 5px : 1px;
-    background: transparent;
-    horizontal-stretch: 0;
-
-    Rectangle {
-        x: parent.width / 2 - 0.5px;
-        width: (ta.has-hover || ta.pressed) && root.active ? 2px : 1px;
-        background: (ta.has-hover || ta.pressed) && root.active ? Theme.accent : Theme.line;
-        animate background { duration: 100ms; }
-    }
-
-    ta := TouchArea {
-        enabled: root.active;
-        mouse-cursor: root.active ? col-resize : default;
-        moved => {
-            if (self.pressed) {
-                root.dragged(self.mouse-x - self.pressed-x);
-            }
-        }
-        pointer-event(ev) => {
-            if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
-                root.drag-ended();
-            }
-        }
-    }
-}
 
 export component MeasureWorkspace inherits Rectangle {
     in property <int> app-mode: 1;
     property <bool> compact: root.width < 1360px;
     property <length> user-setup-w: MeasureUi.setup-rail-width * 1px;
     property <length> user-positions-w: MeasureUi.positions-rail-width * 1px;
-    property <length> setup-w: MeasureUi.setup-rail-open
-        ? Math.max(252px, Math.min(400px, root.compact ? Math.min(root.user-setup-w, 296px) : root.user-setup-w))
-        : 36px;
-    property <length> positions-w: Math.max(228px, Math.min(380px, root.compact ? Math.min(root.user-positions-w, 256px) : root.user-positions-w));
+    property <length> setup-w: Math.max(252px, Math.min(400px, root.compact ? Math.min(Math.max(252px, root.user-setup-w), 292px) : root.user-setup-w));
+    property <length> positions-w: Math.max(228px, Math.min(380px, root.compact ? Math.min(Math.max(228px, root.user-positions-w), 262px) : root.user-positions-w));
 
     public function scroll-positions-to(i: int) {
         pos-col.scroll-positions-to(i);
@@ -75,16 +42,6 @@ export component MeasureWorkspace inherits Rectangle {
                 MeasureUi.rail-layout-changed();
                 return accept;
             }
-            if (event.text == " ") {
-                if (MeasureUi.measuring || MeasureUi.countdown-remaining > 0) {
-                    MeasureUi.cancel();
-                } else if (MeasureUi.noise-playing) {
-                    MeasureUi.check-level();
-                } else if (!MeasureUi.busy) {
-                    MeasureUi.measure();
-                }
-                return accept;
-            }
             if (event.text == Key.Escape) {
                 if (MeasureUi.measuring || MeasureUi.countdown-remaining > 0) {
                     MeasureUi.cancel();
@@ -109,7 +66,17 @@ export component MeasureWorkspace inherits Rectangle {
                 MeasureUi.stash-confirm-reset += 1;
                 return reject;
             }
-            if (!MeasureUi.busy && !MeasureUi.measuring) {
+            if (event.text == " ") {
+                if (MeasureUi.measuring || MeasureUi.countdown-remaining > 0) {
+                    MeasureUi.cancel();
+                } else if (MeasureUi.noise-playing) {
+                    MeasureUi.check-level();
+                } else if (!MeasureUi.busy) {
+                    MeasureUi.measure();
+                }
+                return accept;
+            }
+            if (!MeasureUi.busy && !MeasureUi.measuring && MeasureUi.countdown-remaining == 0) {
                 if (event.text == "0" || event.text == ")") {
                     MeasureUi.moved-shortcut(0, event.modifiers.shift);
                     return accept;
@@ -141,6 +108,10 @@ export component MeasureWorkspace inherits Rectangle {
                     MeasureUi.moved-shortcut(9, event.modifiers.shift);
                     return accept;
                 } else if (event.text == "n" || event.text == "N") {
+                    if (!MeasureUi.setup-rail-open) {
+                        MeasureUi.setup-rail-open = true;
+                        MeasureUi.rail-layout-changed();
+                    }
                     MeasureUi.pending-note-focus-request += 1;
                     return accept;
                 } else if ((event.text == "r" || event.text == "R") && MeasureUi.can-repeat && !MeasureUi.noise-playing) {
@@ -180,14 +151,14 @@ export component MeasureWorkspace inherits Rectangle {
             width: parent.width;
             height: parent.height;
 
+            // ---- 1. Collapsible, resizable Setup & Capture column ----
             SetupColumn {
-                width: root.setup-w;
-                horizontal-stretch: 0;
+                panel-width: root.setup-w;
                 compact: root.compact;
                 request-focus => { measure-focus.focus(); }
             }
 
-            MeasureSplitter {
+            PaneSplitter {
                 active: MeasureUi.setup-rail-open;
                 dragged(dx) => {
                     MeasureUi.setup-rail-width = Math.max(252, Math.min(400, MeasureUi.setup-rail-width + dx / 1px));
@@ -197,13 +168,14 @@ export component MeasureWorkspace inherits Rectangle {
                 }
             }
 
+            // ---- 2. Dedicated resizable Positions column ----
             pos-col := PositionsColumn {
                 width: root.positions-w;
                 horizontal-stretch: 0;
                 request-focus => { measure-focus.focus(); }
             }
 
-            MeasureSplitter {
+            PaneSplitter {
                 active: true;
                 dragged(dx) => {
                     MeasureUi.positions-rail-width = Math.max(228, Math.min(380, MeasureUi.positions-rail-width + dx / 1px));
@@ -213,6 +185,7 @@ export component MeasureWorkspace inherits Rectangle {
                 }
             }
 
+            // ---- 3. Results & Graph column ----
             ResultsColumn {
                 horizontal-stretch: 1;
                 min-width: 360px;

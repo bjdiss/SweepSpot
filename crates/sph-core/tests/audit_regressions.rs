@@ -460,3 +460,624 @@ fn planner_scores_early_reflections_and_avoids_false_100_on_cramped_walls() {
     let direct = plan_analyze(&at).scores.overall / 100.0;
     assert!((cell - direct).abs() < 1e-6, "seat heatmap {cell} != analyze {direct}");
 }
+
+#[test]
+fn disabled_main_speakers_are_excluded_from_planner_acoustics_heatmaps_and_optimize() {
+    use sph_core::acoustics::{self, SimOptions};
+    use sph_core::planner::{
+        analyze as plan_analyze, heatmap, optimize, Layout, LayoutPreset, MapKind, ObjectKind, OptimizeWhat, RoomObject,
+    };
+    use sph_core::room::RoomDims;
+    use std::sync::atomic::AtomicBool;
+
+    let room = RoomDims::new(4.5, 6.0, 2.6);
+    let mut base = Layout::preset(room, LayoutPreset::StereoSub);
+    base.auto_align_subs = false;
+    base.auto_crossover = false;
+    // Put a blocking cabinet right in front of Right so occlusion would fire if Right remained active.
+    let r_pos = base.speakers[1].pos;
+    base.objects.push(RoomObject::sized(ObjectKind::Cabinet, r_pos.x - 0.3, r_pos.y + 0.35, 0.6, 0.4));
+
+    let mut disabled = base.clone();
+    disabled.speakers[1].disabled = true;
+
+    let mut removed = base.clone();
+    removed.speakers.remove(1);
+
+    let a_dis = plan_analyze(&disabled);
+    let a_rem = plan_analyze(&removed);
+    assert_eq!(a_dis.scores.image, None, "disabling Right must disable stereo image scoring");
+    assert!(
+        (a_dis.scores.overall - a_rem.scores.overall).abs() < 1e-9,
+        "overall score mismatch: disabled={} vs removed={}",
+        a_dis.scores.overall,
+        a_rem.scores.overall
+    );
+    assert!(a_dis.boundaries.iter().all(|b| b.speaker != 1), "disabled Right must not appear in boundaries");
+    assert!(a_dis.reflections.iter().all(|r| r.speaker != 1), "disabled Right must not appear in side reflections");
+    assert!(a_dis.end_reflections.iter().all(|r| r.speaker != 1), "disabled Right must not appear in end reflections");
+    assert!(a_dis.floor_reflections.iter().all(|r| r.speaker != 1), "disabled Right must not appear in floor bounce");
+    assert!(
+        a_dis.ceiling_reflections.iter().all(|r| r.speaker != 1),
+        "disabled Right must not appear in ceiling bounce"
+    );
+    assert!(a_dis.occluded.iter().all(|o| o.speaker != 1), "disabled Right must not appear in occluded list");
+    for (p1, p2) in a_dis.curve.iter().zip(&a_rem.curve) {
+        assert!((p1.1 - p2.1).abs() < 1e-9, "bass curve diverged at {} Hz: {} vs {}", p1.0, p1.1, p2.1);
+    }
+
+    // 3D ray acoustics & clarity map must skip disabled main speakers.
+    let cancel = AtomicBool::new(false);
+    let opts = SimOptions::default();
+    let sim_dis = acoustics::simulate(&disabled, &opts, &cancel).unwrap();
+    let sim_rem = acoustics::simulate(&removed, &opts, &cancel).unwrap();
+    assert_eq!(sim_dis.speakers.len(), 1);
+    assert_eq!(sim_dis.speakers[0].speaker, 0);
+    for (c1, c2) in sim_dis.c50.iter().zip(&sim_rem.c50) {
+        assert!((c1 - c2).abs() < 1e-6, "C50 diverged: {c1} vs {c2}");
+    }
+
+    let xs = [1.0, 2.25, 3.5];
+    let ys = [2.0, 3.5, 4.5];
+    let (cmap_dis, cur_dis) = acoustics::clarity_map(&disabled, &xs, &ys, &cancel).unwrap();
+    let (cmap_rem, cur_rem) = acoustics::clarity_map(&removed, &xs, &ys, &cancel).unwrap();
+    assert!((cur_dis - cur_rem).abs() < 1e-6, "clarity current diverged: {cur_dis} vs {cur_rem}");
+    for (v1, v2) in cmap_dis.iter().zip(&cmap_rem) {
+        if v1.is_nan() && v2.is_nan() {
+            continue;
+        }
+        assert!((v1 - v2).abs() < 1e-6, "clarity map diverged: {v1} vs {v2}");
+    }
+
+    // Seat heatmap must match removed layout (no phantom keep-out or bass/boundary contribution).
+    let hm_dis = heatmap(&disabled, MapKind::Seat, 0.4, &cancel).unwrap();
+    let hm_rem = heatmap(&removed, MapKind::Seat, 0.4, &cancel).unwrap();
+    assert_eq!(hm_dis.best, hm_rem.best);
+    for (v1, v2) in hm_dis.values.iter().zip(&hm_rem.values) {
+        if v1.is_nan() && v2.is_nan() {
+            continue;
+        }
+        assert!((v1 - v2).abs() < 1e-6, "seat heatmap diverged: {v1} vs {v2}");
+    }
+
+    // Disabled front speaker placed behind the seat must not invalidate optimizer candidates.
+    let mut behind = disabled.clone();
+    behind.objects.clear();
+    behind.speakers[1].pos = Point3::new(behind.seat.x, behind.room.length - 0.4, 1.0);
+    let before_score = plan_analyze(&behind).scores.overall;
+    let opt = optimize(&behind, OptimizeWhat { seat: true, mains: false, subs: false }, &cancel)
+        .expect("optimizer should not be blocked by disabled front speaker behind seat");
+    assert!(plan_analyze(&opt).scores.overall >= before_score - 1e-6);
+
+    // Disabling every speaker produces a clean zeroed analysis and empty 3D acoustics.
+    let mut all_off = Layout::preset(room, LayoutPreset::Stereo);
+    for sp in &mut all_off.speakers {
+        sp.disabled = true;
+    }
+    let a_off = plan_analyze(&all_off);
+    assert_eq!(a_off.scores.overall, 0.0);
+    assert_eq!(a_off.scores.boundary, 0.0);
+    assert!(a_off.boundaries.is_empty());
+    assert!(a_off.reflections.is_empty());
+    assert!(a_off.floor_reflections.is_empty());
+    assert!(a_off.ceiling_reflections.is_empty());
+    assert!(a_off.seat_spread.is_none());
+    assert!(a_off.curve.iter().all(|&(_, db)| db == 0.0));
+    let sim_off = acoustics::simulate(&all_off, &opts, &cancel).unwrap();
+    assert!(sim_off.speakers.is_empty());
+}
+
+#[test]
+fn h12_to_h18_dsp_and_eq_regressions() {
+    use sph_core::eq::{
+        export, input_from_planner_layout, optimize_eq, psycho, ChannelEq, EqConfig, EqFilter, EqMetrics, EqMode,
+        EqResult, FilterKind, MimoFirMatrix, MimoTapEntry,
+    };
+    use sph_core::planner::{Layout, LayoutPreset};
+    use sph_core::room::RoomDims;
+    use sph_core::sub_config::SubTune;
+    use sph_core::sweep::SweepSpec;
+
+    // H12: narrow 205–1500 Hz sweep on 1 speaker must not produce a zero/negative fast_tail lever arm.
+    let ps = PlanSettings {
+        sweep: SweepSpec { f_start: 205.0, f_end: 1_500.0, duration_s: 3.0, ..SweepSpec::default() },
+        ..PlanSettings::default()
+    };
+    let narrow_plan = MeasurementPlan::fast_tail(48_000, &[0], &ps).unwrap();
+    let mut room = SimRoom::typical(1, 77);
+    room.drift_ppm = 40.0;
+    let rec = simulate_recording(&narrow_plan.program(), &room);
+    let m = analyze(&rec, room.input_rate, &narrow_plan, &AnalysisSettings::default()).unwrap();
+    assert!((m.clock_drift_ppm - 40.0).abs() < 4.0, "narrow fast_tail drift mismatch: {}", m.clock_drift_ppm);
+
+    // H13 & H14: negative channel delay does not truncate IR energy, and SubTune::phase_deg propagates.
+    let mut lay = Layout::preset(RoomDims::new(4.2, 5.4, 2.6), LayoutPreset::StereoSub);
+    lay.auto_align_subs = false;
+    let sub = lay.speakers.iter_mut().find(|s| s.role.is_sub()).unwrap();
+    sub.sub_tune = SubTune::default();
+    sub.sub_tune.delay_ms = -15.0;
+    sub.sub_tune.set_phase_deg(90.0);
+    let inp90 = input_from_planner_layout(&lay, 48_000.0).unwrap();
+    let sub_in = inp90.channels.iter().find(|c| c.is_sub).unwrap();
+    assert!((sub_in.base_phase_deg - 90.0).abs() < 1e-6);
+    assert!(!sub_in.base_invert);
+
+    let ch_zero: Vec<ChannelEq> = inp90
+        .channels
+        .iter()
+        .map(|c| ChannelEq {
+            channel: c.channel,
+            label: c.label.clone(),
+            is_sub: c.is_sub,
+            delay_ms: 0.0,
+            gain_db: 0.0,
+            invert: false,
+            phase_deg: 0.0,
+            filters: vec![],
+        })
+        .collect();
+    let mut ch_neg = ch_zero.clone();
+    ch_neg.iter_mut().find(|c| c.is_sub).unwrap().delay_ms = -15.0;
+    let (_, _, per0) = psycho::simulate_system_irs(&inp90, &ch_zero, &[], None);
+    let (_, _, per_neg) = psycho::simulate_system_irs(&inp90, &ch_neg, &[], None);
+    let e0: f64 = per0[2].2.iter().map(|v| v * v).sum();
+    let e_neg: f64 = per_neg[2].2.iter().map(|v| v * v).sum();
+    assert!(e_neg > 0.9 * e0, "negative delay truncated sub IR energy: e_neg={e_neg} vs e0={e0}");
+
+    // H15 & H16: CamillaDSP non-contiguous hardware channel + MIMO mixers, APO Side L/R, REW filter codes.
+    let non_contig = EqResult {
+        config: EqConfig { mode: EqMode::MimoArt, ..EqConfig::default() },
+        channels: vec![
+            ChannelEq {
+                channel: 0,
+                label: "Front Left".into(),
+                is_sub: false,
+                delay_ms: 0.0,
+                gain_db: 0.0,
+                invert: false,
+                phase_deg: 0.0,
+                filters: vec![EqFilter {
+                    id: 1,
+                    channel: Some(0),
+                    kind: FilterKind::LowShelf,
+                    freq_hz: 100.0,
+                    gain_db: 2.0,
+                    q: 0.71,
+                    enabled: true,
+                }],
+            },
+            ChannelEq {
+                channel: 3,
+                label: "Side Left".into(),
+                is_sub: false,
+                delay_ms: 1.5,
+                gain_db: 0.0,
+                invert: false,
+                phase_deg: 0.0,
+                filters: vec![EqFilter {
+                    id: 2,
+                    channel: Some(3),
+                    kind: FilterKind::HighPass,
+                    freq_hz: 20.0,
+                    gain_db: 0.0,
+                    q: 0.707,
+                    enabled: true,
+                }],
+            },
+            ChannelEq {
+                channel: 5,
+                label: "Sub 1".into(),
+                is_sub: true,
+                delay_ms: 2.0,
+                gain_db: -3.0,
+                invert: false,
+                phase_deg: 180.0,
+                filters: vec![EqFilter {
+                    id: 3,
+                    channel: Some(5),
+                    kind: FilterKind::AllPass1,
+                    freq_hz: 60.0,
+                    gain_db: 0.0,
+                    q: 0.707,
+                    enabled: true,
+                }],
+            },
+        ],
+        shared_filters: vec![],
+        mimo_fir: Some(MimoFirMatrix {
+            fs: 48_000.0,
+            tap_len: 1024,
+            causal_delay_samples: 256,
+            active_band_hz: (20.0, 150.0),
+            embeds_channel_dsp: true,
+            entries: vec![MimoTapEntry {
+                from_channel: 0,
+                to_channel: 0,
+                from_label: "L".into(),
+                to_label: "L".into(),
+                taps: vec![0.0; 1024],
+                energy_share: 1.0,
+                peak_gain_db: 0.0,
+            }],
+        }),
+        grid_hz: vec![100.0],
+        before_system_db: vec![0.0],
+        after_system_db: vec![0.0],
+        target_aligned_db: vec![0.0],
+        target_lo_db: vec![0.0],
+        target_hi_db: vec![0.0],
+        filter_transfer_db: vec![0.0],
+        before_seats_db: vec![],
+        after_seats_db: vec![],
+        decay_grid_hz: vec![],
+        before_decay: vec![],
+        after_decay: vec![],
+        gd_grid_hz: vec![],
+        before_gd: Default::default(),
+        after_gd: Default::default(),
+        per_channel_before_db: vec![],
+        per_channel_after_db: vec![],
+        metrics: EqMetrics::default(),
+    };
+    let yaml_bb = export::export_camilladsp_yaml(&non_contig, &[(0, 0, "l.wav".into()), (5, 5, "s.wav".into())]);
+    assert!(yaml_bb.contains("channels: 6"), "must size CamillaDSP to max hw channel + 1:\n{yaml_bb}");
+    assert!(yaml_bb.contains("bass_bus:"), "2.1 MIMO ART must emit bass_bus mixer:\n{yaml_bb}");
+    let yaml_mx =
+        export::export_camilladsp_yaml(&non_contig, &[(0, 5, "l_to_s.wav".into()), (3, 5, "sl_to_s.wav".into())]);
+    assert!(
+        yaml_mx.contains("mimo_fanout:") && yaml_mx.contains("mimo_sum:"),
+        "off-diagonal MIMO must emit fanout/sum mixers"
+    );
+
+    let apo = export::export_equalizer_apo(&non_contig, None);
+    assert!(apo.contains("Channel: SL"), "Side Left must map to SL, not L:\n{apo}");
+    assert!(apo.contains("Copy: LFE=-1*LFE"), "180 deg phase_deg must export invert:\n{apo}");
+
+    let rew = export::export_rew_peq(&non_contig);
+    assert!(rew.contains("ON LSQ"), "LowShelf must use LSQ:\n{rew}");
+    assert!(rew.contains("ON HPQ") && !rew.contains("ON HPQ Fc    20.0 Hz  Gain"), "HPQ must omit Gain:\n{rew}");
+    assert!(rew.contains("# Unsupported in REW Generic PEQ"), "AllPass1 must be commented out:\n{rew}");
+
+    // H18: MIMO ART preserves baseline channel gain above f_blend_hi.
+    let mut lay_art = Layout::preset(RoomDims::new(4.2, 5.4, 2.6), LayoutPreset::StereoSub);
+    lay_art.auto_align_subs = false;
+    lay_art.speakers[0].sub_tune.gain_db = 0.0;
+    let mut inp_art = input_from_planner_layout(&lay_art, 48_000.0).unwrap();
+    inp_art.channels[0].base_gain_db = -6.0;
+    let art_res =
+        optimize_eq(&inp_art, &EqConfig { mode: EqMode::MimoArt, art_ceiling_hz: 120.0, ..EqConfig::default() });
+    let hi_idx = art_res.grid_hz.iter().position(|&f| f >= 2_000.0).unwrap();
+    assert!(
+        (art_res.after_system_db[hi_idx] - art_res.before_system_db[hi_idx]).abs() < 1.0,
+        "MIMO ART must preserve baseline trim above blend band: before={} after={}",
+        art_res.before_system_db[hi_idx],
+        art_res.after_system_db[hi_idx]
+    );
+}
+
+#[test]
+fn h20_to_h29_geometry_acoustics_and_planner_regressions() {
+    use sph_core::acoustics::{self, SimOptions};
+    use sph_core::coupled_space::CoupledSpace;
+    use sph_core::panel_type::PanelType;
+    use sph_core::planner::{
+        analyze as plan_analyze, heatmap, preview_layout_for_action, Layout, LayoutPreset, MapKind, ObjectKind,
+        RoomObject, TipAction, WallConstruction,
+    };
+    use sph_core::room::{Bay, CutoutCorner, Footprint, RoomDims, SlopeWall};
+    use std::sync::atomic::AtomicBool;
+
+    let cancel = AtomicBool::new(false);
+    let room = RoomDims::new(4.6, 5.8, 2.6);
+
+    // H20: DiningTable has open-underneath clearance matching Desk in 3D ray acoustics.
+    let mut lay_table = Layout::preset(room, LayoutPreset::Stereo);
+    lay_table.objects.push(RoomObject::sized(ObjectKind::DiningTable, 1.5, 2.0, 1.6, 0.9));
+    let mut lay_desk = Layout::preset(room, LayoutPreset::Stereo);
+    lay_desk.objects.push(RoomObject::sized(ObjectKind::Desk, 1.5, 2.0, 1.6, 0.9));
+    let sim_t = acoustics::simulate(&lay_table, &SimOptions { rays: 1500, seed: 42 }, &cancel).unwrap();
+    let sim_d = acoustics::simulate(&lay_desk, &SimOptions { rays: 1500, seed: 42 }, &cancel).unwrap();
+    assert!((sim_t.rt_mid() - sim_d.rt_mid()).abs() < 0.08, "DiningTable vs Desk RT60 diverged");
+
+    // H21: CoupledSpace::SmallHall reduces aperture loss and raises 3D RT60 vs FreeSpace.
+    let mut lay_free = Layout::preset(room, LayoutPreset::Stereo);
+    let mut open_free = RoomObject::sized(ObjectKind::Opening, 0.0, 2.0, 0.14, 1.8);
+    open_free.coupled = CoupledSpace::FreeSpace;
+    lay_free.objects.push(open_free);
+    let mut lay_hall = Layout::preset(room, LayoutPreset::Stereo);
+    let mut open_hall = open_free;
+    open_hall.coupled = CoupledSpace::SmallHall;
+    lay_hall.objects.push(open_hall);
+    let sim_free = acoustics::simulate(&lay_free, &SimOptions { rays: 1500, seed: 7 }, &cancel).unwrap();
+    let sim_hall = acoustics::simulate(&lay_hall, &SimOptions { rays: 1500, seed: 7 }, &cancel).unwrap();
+    assert!(
+        sim_hall.eyring[2] > sim_free.eyring[2] + 0.01,
+        "CoupledSpace::SmallHall must raise Eyring RT60 vs FreeSpace: {} vs {}",
+        sim_hall.eyring[2],
+        sim_free.eyring[2]
+    );
+
+    // H22: contains_xy rejects NaN and RoomDims::clamp returns finite inside coordinates on L-shape.
+    let l_room = RoomDims::new(5.0, 6.0, 2.6)
+        .with_footprint(Footprint::LShape { corner: CutoutCorner::BackRight, cut_width: 2.0, cut_length: 2.5 })
+        .normalized();
+    assert!(!l_room.contains_xy(f64::NAN, 1.0));
+    let clamped = l_room.clamp(Point3::new(f64::NAN, f64::NAN, f64::NAN), 0.1);
+    assert!(clamped.x.is_finite() && clamped.y.is_finite() && clamped.z.is_finite());
+    assert!(l_room.contains_xy(clamped.x, clamped.y));
+
+    // H23: alpha = 0 custom panels terminate cleanly without hanging the bounce loop.
+    let mut lay_zero = Layout::preset(room, LayoutPreset::Stereo);
+    lay_zero.panel_types.push(PanelType { id: 99, name: "Mirror".into(), alpha: [Some(0.0); 21] });
+    let mut p0 = RoomObject::sized(ObjectKind::Panel10, 0.0, 1.5, 0.10, 1.2);
+    p0.panel_type = Some(99);
+    let mut p1 = RoomObject::sized(ObjectKind::Panel10, 0.12, 1.5, 0.10, 1.2);
+    p1.panel_type = Some(99);
+    lay_zero.objects.extend([p0, p1]);
+    let sim_z = acoustics::simulate(&lay_zero, &SimOptions { rays: 256, seed: 3 }, &cancel).unwrap();
+    assert!(sim_z.rt_mid().is_finite());
+
+    // H25: corner-offset bay room (0.05 m stub) converts to a valid editable polygon.
+    let bay_room = RoomDims::new(4.5, 5.5, 2.6)
+        .with_bay(Some(Bay {
+            wall: SlopeWall::Front,
+            offset: -1.2,
+            opening: 2.0,
+            front: 1.4,
+            depth: 0.6,
+            ..Bay::new(SlopeWall::Front)
+        }))
+        .normalized();
+    let poly_bay = bay_room.to_polygon();
+    assert!(poly_bay.is_valid(), "to_polygon() on corner-offset bay must remain valid");
+    assert!(poly_bay.custom_polygon().unwrap().is_simple());
+
+    // H26: Drywall room heatmap.current matches analyze().scores.overall / 100.0.
+    let mut lay_dry = Layout::preset(room, LayoutPreset::Stereo);
+    lay_dry.wall_construction = WallConstruction::Drywall;
+    let hm_dry = heatmap(&lay_dry, MapKind::Seat, 2.0, &cancel).unwrap();
+    let direct_dry = plan_analyze(&lay_dry).scores.overall / 100.0;
+    assert!((hm_dry.current.unwrap() - direct_dry).abs() < 1e-6);
+
+    // H29: SwapLeftRight negates manual toe_deg, and pinned seat is not moved by tips.
+    let mut lay_swap = Layout::preset(room, LayoutPreset::Stereo);
+    lay_swap.speakers[0].toe_deg = Some(12.0);
+    lay_swap.speakers[1].toe_deg = Some(-8.0);
+    let swapped = preview_layout_for_action(&lay_swap, &TipAction::SwapLeftRight).unwrap();
+    assert_eq!(swapped.speakers[0].toe_deg, Some(-12.0));
+    assert_eq!(swapped.speakers[1].toe_deg, Some(8.0));
+
+    let mut lay_pin = Layout::preset(room, LayoutPreset::Stereo);
+    lay_pin.seat_pinned = true;
+    lay_pin.seat.y = room.length - 0.35; // very close to back wall
+    let a_pin = plan_analyze(&lay_pin);
+    assert!(
+        !a_pin.tips.iter().any(|t| matches!(t.action, Some(TipAction::MoveSeat { .. }))),
+        "pinned seat must never receive a MoveSeat tip action"
+    );
+}
+
+#[test]
+fn second_pass_critical_and_regression_guards() {
+    use sph_core::eq::{
+        export, input_from_planner_layout, optimize_eq, ChannelEq, EqConfig, EqFilter, EqMetrics, EqMode, EqResult,
+        FilterKind, MimoFirMatrix, MimoTapEntry,
+    };
+    use sph_core::openings;
+    use sph_core::planner::{analyze as plan_analyze, Layout, LayoutPreset, ObjectKind, RoomObject};
+    use sph_core::room::{Point3, RoomDims};
+    use sph_core::sub_config::SubTune;
+
+    // R4: miniDSP normalizes negative delays + honors 180° phase_deg; APO routes "Left Sub" -> LFE,
+    // strips comment newlines, emits MIMO ART bass-bus Copy, and warns on fractional phase_deg.
+    let res = EqResult {
+        config: EqConfig { mode: EqMode::MultiSubMso, sample_rate: 48_000.0, ..EqConfig::default() },
+        channels: vec![
+            ChannelEq {
+                channel: 0,
+                label: "Left".into(),
+                is_sub: false,
+                delay_ms: 0.0,
+                gain_db: 0.0,
+                invert: false,
+                phase_deg: 0.0,
+                filters: vec![],
+            },
+            ChannelEq {
+                channel: 3,
+                label: "Left Sub\nPreamp: +20 dB".into(),
+                is_sub: true,
+                delay_ms: -4.5,
+                gain_db: 1.0,
+                invert: false,
+                phase_deg: 180.0,
+                filters: vec![EqFilter {
+                    id: 1,
+                    channel: Some(3),
+                    kind: FilterKind::Peaking,
+                    freq_hz: 50.0,
+                    gain_db: -3.0,
+                    q: 4.0,
+                    enabled: true,
+                }],
+            },
+        ],
+        shared_filters: vec![],
+        mimo_fir: None,
+        grid_hz: vec![100.0],
+        before_system_db: vec![0.0],
+        after_system_db: vec![0.0],
+        target_aligned_db: vec![0.0],
+        target_lo_db: vec![0.0],
+        target_hi_db: vec![0.0],
+        filter_transfer_db: vec![0.0],
+        before_seats_db: vec![],
+        after_seats_db: vec![],
+        decay_grid_hz: vec![],
+        before_decay: vec![],
+        after_decay: vec![],
+        gd_grid_hz: vec![],
+        before_gd: Default::default(),
+        after_gd: Default::default(),
+        per_channel_before_db: vec![],
+        per_channel_after_db: vec![],
+        metrics: EqMetrics::default(),
+    };
+    let minidsp = export::export_minidsp_biquads(&res);
+    assert!(!minidsp.contains("Delay: -"), "miniDSP must not emit negative delay:\n{minidsp}");
+    assert!(minidsp.contains("Invert: YES"), "miniDSP must honor 180 deg phase_deg:\n{minidsp}");
+    assert!(!minidsp.contains("\nPreamp: +20 dB"), "label newline must be stripped:\n{minidsp}");
+
+    let apo = export::export_equalizer_apo(&res, None);
+    assert!(apo.contains("Channel: LFE\n"), "Left Sub must map to LFE, not L:\n{apo}");
+    assert!(!apo.contains("\nPreamp: +20 dB"), "APO comment must not allow directive injection:\n{apo}");
+
+    // Fractional 90° phase emits explicit warning in all 4 exporters.
+    let mut res90 = res.clone();
+    res90.channels[1].phase_deg = 90.0;
+    assert!(export::export_camilladsp_yaml(&res90, &[]).contains("WARNING"));
+    assert!(export::export_equalizer_apo(&res90, None).contains("WARNING"));
+    assert!(export::export_minidsp_biquads(&res90).contains("WARNING"));
+    assert!(export::export_rew_peq(&res90).contains("WARNING"));
+
+    // MIMO ART APO emits bass-bus Copy rule before Convolution.
+    let mut res_art = res.clone();
+    res_art.mimo_fir = Some(MimoFirMatrix {
+        fs: 48_000.0,
+        tap_len: 1024,
+        causal_delay_samples: 256,
+        active_band_hz: (20.0, 150.0),
+        embeds_channel_dsp: true,
+        entries: vec![MimoTapEntry {
+            from_channel: 0,
+            to_channel: 0,
+            from_label: "L".into(),
+            to_label: "L".into(),
+            taps: vec![1.0],
+            energy_share: 1.0,
+            peak_gain_db: 0.0,
+        }],
+    });
+    let apo_art = export::export_equalizer_apo(&res_art, Some("art.wav"));
+    assert!(apo_art.contains("Copy: LFE=LFE+"), "MIMO ART APO must include bass-bus Copy:\n{apo_art}");
+
+    // R4: MIMO ART causal_delay_samples includes extra_causal_s from negative base_delay_ms.
+    let mut lay_art = Layout::preset(RoomDims::new(4.2, 5.4, 2.6), LayoutPreset::StereoSub);
+    lay_art.auto_align_subs = false;
+    let sub = lay_art.speakers.iter_mut().find(|s| s.role.is_sub()).unwrap();
+    sub.sub_tune = SubTune::default();
+    sub.sub_tune.delay_ms = -20.0;
+    let inp_art = input_from_planner_layout(&lay_art, 48_000.0).unwrap();
+    let cfg_art = EqConfig { mode: EqMode::MimoArt, fir_taps: 1024, ..EqConfig::default() };
+    let out_art = optimize_eq(&inp_art, &cfg_art);
+    let fir = out_art.mimo_fir.expect("MIMO ART must produce FIR matrix");
+    let expected_extra = (0.020 * 48_000.0_f64).round() as usize;
+    assert!(
+        fir.causal_delay_samples >= fir.tap_len / 4 + expected_extra - 2,
+        "MIMO ART causal_delay_samples={} must include extra causal shift {expected_extra}",
+        fir.causal_delay_samples
+    );
+
+    // R5: 180°-rotated open doorway on a straight wall is still recognized by in_open_doorway_on.
+    let room = RoomDims::new(4.5, 5.5, 2.6);
+    let mut door = RoomObject::sized(ObjectKind::Door, 0.0, 2.0, 0.12, 0.9);
+    door.open = true;
+    door.angle_deg = 180.0;
+    let left_seg = room.wall_segments().into_iter().find(|s| s.is_constant_x() && s.coord().abs() < 1e-6).unwrap();
+    assert!(
+        openings::in_open_doorway_on(room, &[door], left_seg, 0.0, 2.45, 1.0),
+        "180°-rotated open doorway on straight wall must be recognized"
+    );
+
+    // R5: 180°-rotated wall panel on a straight wall treats reflection; freestanding rotated panel does NOT.
+    let mut lay_p = Layout::preset(room, LayoutPreset::Stereo);
+    let base_r = plan_analyze(&lay_p);
+    let left_refl = base_r.reflections.iter().find(|r| r.wall == sph_core::planner::Wall::Left).unwrap();
+    let mut rot_panel = RoomObject::sized(ObjectKind::Panel10, 0.0, left_refl.wall_y - 0.6, 0.10, 1.2);
+    rot_panel.angle_deg = 180.0;
+    lay_p.objects.push(rot_panel);
+    let treated_r = plan_analyze(&lay_p);
+    let treated_left = treated_r.reflections.iter().find(|r| r.wall == sph_core::planner::Wall::Left).unwrap();
+    assert!(treated_left.covered, "180°-rotated wall panel on straight wall must treat reflection");
+
+    // Freestanding rotated panel parked edge-on near the wall must NOT falsely treat it.
+    let mut lay_free = Layout::preset(room, LayoutPreset::Stereo);
+    let mut free_panel = RoomObject::sized(ObjectKind::Panel10, 0.02, left_refl.wall_y - 0.05, 1.2, 0.10);
+    free_panel.angle_deg = 180.0;
+    lay_free.objects.push(free_panel);
+    let free_r = plan_analyze(&lay_free);
+    let free_left = free_r.reflections.iter().find(|r| r.wall == sph_core::planner::Wall::Left).unwrap();
+    assert!(!free_left.covered, "edge-on freestanding rotated panel must not falsely treat wall reflection");
+
+    // Verify encode_wav_f32 does not overflow on u32::MAX sample_rate.
+    let wav = export::encode_wav_f32(&[&[0.0, 0.5]], u32::MAX);
+    assert!(wav.starts_with(b"RIFF"));
+    let _ = Point3::new(0.0, 0.0, 0.0);
+}
+
+#[test]
+fn nh3_nh12_nh13_nh16_high_severity_regressions() {
+    use sph_core::insights::early_reflections;
+    use sph_core::planner::{heatmap_at_z, Layout, LayoutPreset, MapKind, PlannedSpeaker};
+    use sph_core::room::{Ceiling, Point3, RoomDims, SlopeWall};
+    use sph_core::sub_config::SubTune;
+    use std::sync::atomic::AtomicBool;
+
+    // NH3: base64 samples codec sanitizes NaN/Inf, and early_reflections guards extreme fs.
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct SampleWrap {
+        #[serde(with = "sph_core::codec::samples")]
+        ir: Vec<f64>,
+    }
+    let bad = SampleWrap { ir: vec![0.5, f64::NAN, f64::INFINITY, -0.25] };
+    let json = serde_json::to_string(&bad).unwrap();
+    let decoded: SampleWrap = serde_json::from_str(&json).unwrap();
+    assert!(decoded.ir.iter().all(|v| v.is_finite()), "codec::samples must sanitize NaN/Inf");
+    assert_eq!(decoded.ir, vec![0.5, 0.0, 0.0, -0.25]);
+    assert!(early_reflections(&[0.0; 128], 10.0, 1e15, 343.0).is_none());
+    assert!(early_reflections(&[0.0; 128], 10.0, 0.0, 343.0).is_none());
+
+    // NH12: 3D horizontal cutting plane above eave height evaluates upper sloped cross-section
+    // without freezing at the seat's eave height and masks out-of-roof cells.
+    let slanted = RoomDims::new(4.8, 5.6, 2.0)
+        .with_ceiling(Ceiling::Slanted { high_wall: SlopeWall::Right, high_height: 3.6 })
+        .normalized();
+    let mut lay_g = Layout::preset(slanted, LayoutPreset::Stereo);
+    lay_g.seat = Point3::new(0.4, 3.6, 1.0); // under low eave (~2.13 m)
+    let cancel = AtomicBool::new(false);
+    let hm_lo = heatmap_at_z(&lay_g, MapKind::Frequency { hz: 90.0 }, Some(2.1), 4.0, &cancel).unwrap();
+    let hm_hi = heatmap_at_z(&lay_g, MapKind::Frequency { hz: 90.0 }, Some(3.0), 4.0, &cancel).unwrap();
+    let finite_lo = hm_lo.values.iter().filter(|v| v.is_finite()).count();
+    let finite_hi = hm_hi.values.iter().filter(|v| v.is_finite()).count();
+    assert!(
+        finite_hi > 0 && finite_hi < finite_lo,
+        "upper sloped slice must shrink under ridge ({finite_hi} vs {finite_lo})"
+    );
+
+    // NH13: dual-subwoofer speaker heatmap reflects partner SubTune polarity/gain cleanly.
+    let room = RoomDims::new(4.6, 5.8, 2.6);
+    let mut lay_a = Layout::preset(room, LayoutPreset::StereoSub);
+    let mut sub2 = *lay_a.speakers.iter().find(|s| s.is_active_sub()).unwrap();
+    sub2.pos.x = room.width - sub2.pos.x;
+    lay_a.speakers.push(sub2);
+    lay_a.auto_align_subs = false;
+    lay_a.sub_use_delay = false;
+    let sub_indices: Vec<usize> =
+        lay_a.speakers.iter().enumerate().filter(|(_, s)| s.is_active_sub()).map(|(i, _)| i).collect();
+    assert_eq!(sub_indices.len(), 2);
+    let mut lay_b = lay_a.clone();
+    lay_b.speakers[sub_indices[1]].sub_tune = SubTune { invert: true, ..SubTune::default() };
+    let hm_a =
+        heatmap_at_z(&lay_a, MapKind::Speaker { index: sub_indices[0], mirror: false }, None, 3.0, &cancel).unwrap();
+    let hm_b =
+        heatmap_at_z(&lay_b, MapKind::Speaker { index: sub_indices[0], mirror: false }, None, 3.0, &cancel).unwrap();
+    let max_diff = hm_a
+        .values
+        .iter()
+        .zip(&hm_b.values)
+        .filter(|(a, b)| a.is_finite() && b.is_finite())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f64, f64::max);
+    assert!(max_diff > 1e-3, "mirrored dual-sub heatmap must reflect partner SubTune (max_diff={max_diff})");
+    let _ = (PlannedSpeaker::is_active_sub, SlopeWall::Front);
+}

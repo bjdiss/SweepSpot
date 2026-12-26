@@ -368,6 +368,11 @@ impl Renderer {
         }
     }
 
+    /// Release MSAA/depth/resolve GPU textures while keeping compiled shader pipelines resident.
+    pub(super) fn release_targets(&mut self) {
+        self.targets = None;
+    }
+
     fn upload_2d(
         device: &Device,
         queue: &Queue,

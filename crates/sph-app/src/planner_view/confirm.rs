@@ -1,7 +1,8 @@
 //! The pop-up that asks before Reset or Import replaces a room holding the user's work, and
 //! that shows a message the user needs to read before going on.
 
-use super::{commit_edit, item_ops, Controller, PlannerTip};
+use super::snapshots_guard::LoadGuardPrompt;
+use super::{commit_edit, item_ops, Controller, PlannerTip, SavedPlanner};
 use crate::{AppWindow, Planner};
 use slint::{ComponentHandle, SharedString};
 use sph_core::planner::Layout;
@@ -12,6 +13,9 @@ use std::rc::Rc;
 pub(super) enum PendingConfirm {
     Reset,
     Import { layout: Box<Layout>, tip: PlannerTip },
+    DeleteSnapshot { id: String, name: String },
+    LoadSnapshot { id: String, name: String, saved: Box<SavedPlanner>, autosave_name: String },
+    NewBlankRoom { autosave_name: String },
 }
 
 /// What the pop-up says and offers.
@@ -21,6 +25,8 @@ struct ConfirmText {
     label: String,
     danger: bool,
     can_cancel: bool,
+    alt_label: String,
+    alt_danger: bool,
 }
 
 fn count_phrase(n: usize, one: &str, many: &str) -> String {
@@ -33,7 +39,7 @@ fn count_phrase(n: usize, one: &str, many: &str) -> String {
 
 /// What Reset or Import takes away with the room: "3 objects", "8 wall panels", "3 objects and
 /// 8 wall panels", or "" when the room holds neither.
-fn removed_phrase(current: &Layout) -> String {
+pub(super) fn removed_phrase(current: &Layout) -> String {
     let mut parts = Vec::new();
     if !current.objects.is_empty() {
         parts.push(count_phrase(current.objects.len(), "object", "objects"));
@@ -55,7 +61,7 @@ fn join_with_and(parts: &[&str]) -> String {
 }
 
 /// The default room Reset puts back (the preference curve, rating limits, and panel types stay).
-fn fresh_layout(current: &Layout) -> Layout {
+pub(super) fn fresh_layout(current: &Layout) -> Layout {
     Layout {
         bass_shelf_db: current.bass_shelf_db,
         rating_limits: current.rating_limits,
@@ -69,7 +75,12 @@ fn fresh_layout(current: &Layout) -> Layout {
 /// once).
 pub(super) fn reset_warning(current: &Layout, fresh: &Layout) -> Option<String> {
     let mut resets = Vec::new();
-    if current.room != fresh.room || current.floor_covering != fresh.floor_covering {
+    if current.room != fresh.room
+        || current.floor_covering != fresh.floor_covering
+        || current.wall_construction != fresh.wall_construction
+        || (current.rt60_s - fresh.rt60_s).abs() > 1e-4
+        || current.calibration != fresh.calibration
+    {
         resets.push("the room");
     }
     if current.speakers != fresh.speakers {
@@ -124,13 +135,27 @@ fn show(ctrl: &Rc<RefCell<Controller>>, pending: Option<PendingConfirm>, t: Conf
         p.set_confirm_label(SharedString::from(t.label));
         p.set_confirm_danger(t.danger);
         p.set_confirm_can_cancel(t.can_cancel);
+        p.set_confirm_alt_label(SharedString::from(t.alt_label));
+        p.set_confirm_alt_danger(t.alt_danger);
         p.set_confirm_title(SharedString::from(t.title));
     }
 }
 
 /// Show a message the user needs to read, with only an OK button.
 pub(super) fn show_message(ctrl: &Rc<RefCell<Controller>>, title: &str, text: String) {
-    show(ctrl, None, ConfirmText { title: title.into(), text, label: "OK".into(), danger: false, can_cancel: false });
+    show(
+        ctrl,
+        None,
+        ConfirmText {
+            title: title.into(),
+            text,
+            label: "OK".into(),
+            danger: false,
+            can_cancel: false,
+            alt_label: String::new(),
+            alt_danger: false,
+        },
+    );
 }
 
 /// Close the pop-up and hand back what it was asking about.
@@ -140,7 +165,10 @@ fn hide(ctrl: &Rc<RefCell<Controller>>) -> Option<PendingConfirm> {
         (c.ui.upgrade(), c.pending_confirm.take())
     };
     if let Some(ui) = ui {
-        ui.global::<Planner>().set_confirm_title(SharedString::default());
+        let p = ui.global::<Planner>();
+        p.set_confirm_title(SharedString::default());
+        p.set_confirm_alt_label(SharedString::default());
+        p.set_confirm_alt_danger(false);
     }
     pending
 }
@@ -163,6 +191,8 @@ pub(super) fn request_reset(ctrl: &Rc<RefCell<Controller>>) {
                 label: "Reset".into(),
                 danger: true,
                 can_cancel: true,
+                alt_label: String::new(),
+                alt_danger: false,
             },
         ),
     }
@@ -183,6 +213,8 @@ pub(super) fn request_import(ctrl: &Rc<RefCell<Controller>>, imported: Layout, f
                 label: "Replace".into(),
                 danger: true,
                 can_cancel: true,
+                alt_label: String::new(),
+                alt_danger: false,
             },
         ),
     }
@@ -204,18 +236,101 @@ fn apply_import(ctrl: &Rc<RefCell<Controller>>, imported: Layout, tip: PlannerTi
     });
 }
 
+/// Ask before deleting a saved snapshot.
+pub(super) fn request_delete_snapshot(ctrl: &Rc<RefCell<Controller>>, id: String, name: String) {
+    show(
+        ctrl,
+        Some(PendingConfirm::DeleteSnapshot { id, name: name.clone() }),
+        ConfirmText {
+            title: format!("Delete snapshot \"{name}\"?"),
+            text: "This removes the saved snapshot file. The currently open room is not changed.".into(),
+            label: "Delete".into(),
+            danger: true,
+            can_cancel: true,
+            alt_label: String::new(),
+            alt_danger: false,
+        },
+    );
+}
+
+/// Ask whether to save the current room first before loading another snapshot.
+pub(super) fn request_load_snapshot(
+    ctrl: &Rc<RefCell<Controller>>,
+    id: String,
+    name: String,
+    saved: SavedPlanner,
+    prompt: LoadGuardPrompt,
+) {
+    show(
+        ctrl,
+        Some(PendingConfirm::LoadSnapshot { id, name, saved: Box::new(saved), autosave_name: prompt.autosave_name }),
+        ConfirmText {
+            title: prompt.title,
+            text: prompt.text,
+            label: prompt.save_label,
+            danger: false,
+            can_cancel: true,
+            alt_label: prompt.discard_label,
+            alt_danger: true,
+        },
+    );
+}
+
+/// Ask whether to save the current room first before starting a blank default room.
+pub(super) fn request_new_blank_room(ctrl: &Rc<RefCell<Controller>>, prompt: LoadGuardPrompt) {
+    show(
+        ctrl,
+        Some(PendingConfirm::NewBlankRoom { autosave_name: prompt.autosave_name }),
+        ConfirmText {
+            title: prompt.title,
+            text: prompt.text,
+            label: prompt.save_label,
+            danger: false,
+            can_cancel: true,
+            alt_label: prompt.discard_label,
+            alt_danger: true,
+        },
+    );
+}
+
 pub(super) fn connect_confirm_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
-    let weak = Rc::downgrade(ctrl);
-    ui.global::<Planner>().on_confirm_chosen(move |confirmed| {
-        let Some(ctrl) = weak.upgrade() else { return };
-        let pending = hide(&ctrl);
-        if !confirmed {
-            return;
-        }
-        match pending {
-            Some(PendingConfirm::Reset) => item_ops::reset_room(&ctrl),
-            Some(PendingConfirm::Import { layout, tip }) => apply_import(&ctrl, *layout, tip),
-            None => {}
-        }
-    });
+    let p = ui.global::<Planner>();
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_confirm_chosen(move |confirmed| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let pending = hide(&ctrl);
+            if !confirmed {
+                return;
+            }
+            match pending {
+                Some(PendingConfirm::Reset) => item_ops::reset_room(&ctrl),
+                Some(PendingConfirm::Import { layout, tip }) => apply_import(&ctrl, *layout, tip),
+                Some(PendingConfirm::DeleteSnapshot { id, name }) => {
+                    super::snapshots::finish_delete_snapshot(&ctrl, &id, &name)
+                }
+                Some(PendingConfirm::LoadSnapshot { id, name, saved, autosave_name }) => {
+                    super::snapshots::finish_load_snapshot(&ctrl, id, name, *saved, Some(&autosave_name))
+                }
+                Some(PendingConfirm::NewBlankRoom { autosave_name }) => {
+                    super::snapshots::finish_new_blank_room(&ctrl, Some(&autosave_name))
+                }
+                None => {}
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_confirm_alt_chosen(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let pending = hide(&ctrl);
+            match pending {
+                Some(PendingConfirm::LoadSnapshot { id, name, saved, .. }) => {
+                    super::snapshots::finish_load_snapshot(&ctrl, id, name, *saved, None)
+                }
+                Some(PendingConfirm::NewBlankRoom { .. }) => super::snapshots::finish_new_blank_room(&ctrl, None),
+                _ => {}
+            }
+        });
+    }
 }

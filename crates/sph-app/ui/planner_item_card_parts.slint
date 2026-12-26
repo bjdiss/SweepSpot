@@ -30,6 +30,7 @@ export component PropField inherits VerticalLayout {
     private property <int> scrub-last-steps;
     in property <bool> has-tab-next: false;
     in property <bool> has-tab-prev: false;
+    in property <bool> auto-focus: false;
     in property <int> focus-request: 0;
     callback commit();
     // Enter or Esc ended the edit (not sent when the field only lost the focus).
@@ -97,7 +98,12 @@ export component PropField inherits VerticalLayout {
             edit.text = root.value;
         }
     }
-    init => { edit.text = root.value; }
+    init => {
+        edit.text = root.value;
+        if (self.auto-focus) {
+            self.focus-field();
+        }
+    }
 
     if root.show-label: Rectangle {
         height: lbl.preferred-height;

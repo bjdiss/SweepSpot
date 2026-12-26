@@ -7,6 +7,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Compute a heatmap at `cells_per_m` resolution (clamped so neither side exceeds 96 cells).
 /// Returns `None` if `cancel` was set meanwhile.
 pub fn heatmap(layout: &Layout, kind: MapKind, cells_per_m: f64, cancel: &AtomicBool) -> Option<Heatmap> {
+    heatmap_at_z(layout, kind, None, cells_per_m, cancel)
+}
+
+/// Like [`heatmap`], but evaluates horizontal `Seat`, `Frequency`, and `Clarity` cutting planes
+/// at an explicit `slice_z` height (m) without mutating the physical seat position or clamping
+/// upper slices to the seat's eave ceiling height.
+pub fn heatmap_at_z(
+    layout: &Layout,
+    kind: MapKind,
+    slice_z: Option<f64>,
+    cells_per_m: f64,
+    cancel: &AtomicBool,
+) -> Option<Heatmap> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
@@ -18,11 +31,11 @@ pub fn heatmap(layout: &Layout, kind: MapKind, cells_per_m: f64, cancel: &Atomic
     let ys: Vec<f64> = (0..ny).map(|j| (j as f64 + 0.5) * room.length / ny as f64).collect();
 
     match kind {
-        MapKind::Seat => heatmap_seat(layout, room, &xs, &ys, cancel),
+        MapKind::Seat => heatmap_seat(layout, room, slice_z, &xs, &ys, cancel),
         MapKind::Speaker { index, mirror } => heatmap_speaker(layout, room, index, mirror, &xs, &ys, cancel),
-        MapKind::Frequency { hz } => heatmap_frequency(layout, room, hz, &xs, &ys, cancel),
+        MapKind::Frequency { hz } => heatmap_frequency(layout, room, hz, slice_z, &xs, &ys, cancel),
         MapKind::Clarity => {
-            let (values, at_seat) = crate::acoustics::clarity_map(layout, &xs, &ys, cancel)?;
+            let (values, at_seat) = crate::acoustics::clarity_map_at_z(layout, slice_z, &xs, &ys, cancel)?;
             Some(Heatmap { kind, nx, ny, values, phase: None, best: None, current: Some(at_seat) })
         }
     }
@@ -71,13 +84,18 @@ impl MapMask {
             MapKind::Seat => Some(Self {
                 room,
                 wall_gap_m: 0.3,
-                keep_out: layout.speakers.iter().map(|sp| (sp.pos.x, sp.pos.y, 0.6)).collect(),
+                keep_out: layout
+                    .speakers
+                    .iter()
+                    .filter(|sp| !sp.disabled)
+                    .map(|sp| (sp.pos.x, sp.pos.y, 0.6))
+                    .collect(),
                 mirror: None,
                 objects: layout
                     .objects
                     .iter()
                     .copied()
-                    .filter(|o| o.blocks_seat_for(layout.seat.z, layout.seat_style))
+                    .filter(|o| o.blocks_seat_for_in(room, layout.seat.z, layout.seat_style))
                     .map(|o| crate::mounting::occupied(room, &o))
                     .collect(),
                 object_gap_m: OBJECT_SEAT_GAP_M,
@@ -105,7 +123,7 @@ impl MapMask {
                     objects: layout
                         .objects
                         .iter()
-                        .filter(|o| o.blocks_speaker_at(sup_z))
+                        .filter(|o| o.blocks_speaker_at_in(room, sup_z))
                         .map(|o| crate::mounting::occupied(room, o))
                         .collect(),
                     object_gap_m: OBJECT_SPEAKER_GAP_M,
@@ -324,7 +342,15 @@ fn build_seat_modal_spectra(
     let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) = planner_sub::source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, 0.0);
+        let (gm, gs) = super::calibration::source_factors_for_cal(
+            layout.calibration.as_ref(),
+            f,
+            n_mains,
+            n_subs,
+            eff_xo,
+            layout.crossover_mode,
+            0.0,
+        );
         g_main[fi] = gm;
         g_sub_base[fi] = gs;
     }
@@ -413,6 +439,7 @@ struct SeatChunkCtx<'a> {
     layout: &'a Layout,
     room: RoomDims,
     seat_z: f64,
+    clip_ceiling: bool,
     xs: &'a [f64],
     ys: &'a [f64],
     nx_count: usize,
@@ -489,6 +516,9 @@ fn eval_seat_chunk(ctx: &SeatChunkCtx<'_>, j_start: usize, chunk: &mut [f64], ca
         }
 
         for (i, &x) in ctx.xs.iter().enumerate() {
+            if ctx.clip_ceiling && !ctx.room.fits_under_ceiling(x, y, ctx.seat_z, 0.05) {
+                continue;
+            }
             if !ctx.has_speakers {
                 row[i] = 0.0;
                 continue;
@@ -542,6 +572,7 @@ fn eval_seat_chunk(ctx: &SeatChunkCtx<'_>, j_start: usize, chunk: &mut [f64], ca
 pub(super) fn heatmap_seat(
     layout: &Layout,
     room: RoomDims,
+    slice_z: Option<f64>,
     xs: &[f64],
     ys: &[f64],
     cancel: &AtomicBool,
@@ -549,6 +580,8 @@ pub(super) fn heatmap_seat(
     let nx = xs.len();
     let ny = ys.len();
     let seat = room.clamp(layout.seat, 0.05);
+    let eval_z = slice_z.map(|z| z.clamp(0.05, (room.max_height() - 0.05).max(0.05))).unwrap_or(seat.z);
+    let clip_ceiling = slice_z.is_some();
     let grid = BassGrid::for_limits(layout.rating_limits);
     let kernel = RoomKernel::for_layout(room, layout, &grid);
 
@@ -556,17 +589,18 @@ pub(super) fn heatmap_seat(
         return None;
     }
     if !kernel.model.is_separable_xy() {
-        return heatmap_seat_general(layout, room, seat, &kernel, &grid, xs, ys, cancel);
+        return heatmap_seat_general(layout, room, seat, eval_z, clip_ceiling, &kernel, &grid, xs, ys, cancel);
     }
 
     let (b_roles, n_mains, n_subs) = bass_roles(&layout.speakers);
-    let (spectra, eff_xo) = build_seat_modal_spectra(layout, &kernel, &grid, seat.z, &b_roles, n_mains, n_subs);
+    let (spectra, eff_xo) = build_seat_modal_spectra(layout, &kernel, &grid, eval_z, &b_roles, n_mains, n_subs);
 
     let b_band = effective_boundary_band(layout, eff_xo);
-    let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
+    let rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
+    let boundary_pow = boundary_powers(room, &layout.speakers, layout.wall_construction, rear_is_x, b_band);
     let n_area = area_count(layout.area);
     let n_offs = area_offs_needed(n_area);
-    let cos_xo = build_seat_cos_x(&kernel, room, xs, seat.z, n_offs);
+    let cos_xo = build_seat_cos_x(&kernel, room, xs, eval_z, n_offs);
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));
     let obstacles = direct_obstacles(room, &layout.objects);
     let refl = ReflectionCache::new(room, layout);
@@ -575,7 +609,8 @@ pub(super) fn heatmap_seat(
     let ctx = SeatChunkCtx {
         layout,
         room,
-        seat_z: seat.z,
+        seat_z: eval_z,
+        clip_ceiling,
         xs,
         ys,
         nx_count: kernel.nx_count,

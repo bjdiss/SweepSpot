@@ -43,9 +43,17 @@ fn connect_shape_and_cutout_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Control
                 if kind == 2 {
                     c.active_notch_wall = SlopeWall::from_index(orient.clamp(0, 3) as usize);
                 }
+                if kind == 3 {
+                    c.wall_edit.active = true;
+                } else {
+                    c.wall_edit.active = false;
+                    c.wall_edit.selected_vert = None;
+                    c.wall_edit.selected_edge = None;
+                }
                 c.layout.room
             };
             commit_room(&ctrl, apply_shape_edit(cur, kind, orient, cw_text.as_str(), cl_text.as_str()));
+            wall_editor::push_wall_state_only(&ctrl);
         });
     }
 
@@ -296,6 +304,7 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                 }
                 let opt_stopped = c.cancel_optimize();
                 c.layout.bass_shelf_db = shelf as f64;
+                snapshots::refresh_compare_globals(&mut c);
                 c.run_analyze();
                 let mut patch = UiPatch::empty();
                 patch.analysis = Some(prepare_analysis_patch(&c));
@@ -351,18 +360,10 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                     let path = crate::file_dialog::ensure_extension(path, LAYOUT_FILE_EXT);
                     let layout = ctrl.borrow().layout.clone();
                     let tip = match LayoutFile::new(layout).save(&path) {
-                        Ok(()) => PlannerTip {
-                            kind: 1,
-                            text: format!("Room layout exported to {}.", path.display()).into(),
-                            detail: "".into(),
-                            lab_id: -1,
-                        },
-                        Err(e) => PlannerTip {
-                            kind: 2,
-                            text: format!("Could not export the room layout: {e}").into(),
-                            detail: "".into(),
-                            lab_id: -1,
-                        },
+                        Ok(()) => {
+                            tip_actions::banner_tip(1, format!("Room layout exported to {}.", path.display()), "")
+                        }
+                        Err(e) => tip_actions::banner_tip(2, format!("Could not export the room layout: {e}"), ""),
                     };
                     show_banner(&ctrl, tip);
                 },
@@ -387,22 +388,16 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                     match LayoutFile::load(&path) {
                         Ok(imported) => {
                             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            let tip = PlannerTip {
-                                kind: 1,
-                                text: format!("Imported {name}: {}.", room_summary(imported.room)).into(),
-                                detail: "".into(),
-                                lab_id: -1,
-                            };
+                            let tip = tip_actions::banner_tip(
+                                1,
+                                format!("Imported {name}: {}.", room_summary(imported.room)),
+                                "",
+                            );
                             confirm::request_import(&ctrl, imported, &name, tip);
                         }
                         Err(e) => show_banner(
                             &ctrl,
-                            PlannerTip {
-                                kind: 2,
-                                text: format!("Could not import that file: {e}").into(),
-                                detail: "".into(),
-                                lab_id: -1,
-                            },
+                            tip_actions::banner_tip(2, format!("Could not import that file: {e}"), ""),
                         ),
                     }
                 },
@@ -438,12 +433,7 @@ fn connect_io_and_arrange_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controlle
                 Some(_) => format!("Speakers set up along the {}, the seat facing them.", anchor.name()),
                 None => format!("Speakers set up across the {} at 45°, the seat on its diagonal.", anchor.name()),
             };
-            let tip = PlannerTip {
-                kind: 1,
-                text: what.into(),
-                detail: "Auto-place can fine-tune the positions from here.".into(),
-                lab_id: -1,
-            };
+            let tip = tip_actions::banner_tip(1, what, "Auto-place can fine-tune the positions from here.");
             start_move_animation(&ctrl, target, AUTO_PLACE_ANIM_MS, Some(tip));
         });
     }

@@ -106,22 +106,32 @@ pub fn detect_shared_sub(m: &Measurement, left_ch: usize, right_ch: usize) -> Op
     // Use 25–46 Hz for the deep-bass common-mode check: when a single channel is swept into a
     // stereo-summing sub (gain 0.5 per channel), the single-channel crossover sits ~1/4 octave
     // below the stereo crossover, so 25–46 Hz remains sub-dominated even for a 50–60 Hz crossover.
-    let common_mode_db = ratio_db(25.0, 46.0);
-    let upper_diff_db = ratio_db(160.0, 400.0);
+    if let Some((sw_lo, sw_hi)) = m.sweep_band_hz {
+        if sw_lo > 40.0 || sw_hi < 220.0 {
+            return None;
+        }
+    }
+    let deep_lo = m.sweep_band_hz.map_or(25.0, |r| r.0.max(25.0)).min(40.0);
+    let deep_hi = m.sweep_band_hz.map_or(46.0, |r| r.1.min(46.0)).max(deep_lo + 4.0);
+    let upper_lo = m.sweep_band_hz.map_or(160.0, |r| r.0.max(160.0));
+    let upper_hi = m.sweep_band_hz.map_or(400.0, |r| r.1.min(400.0)).max(upper_lo * 1.1);
+    let common_mode_db = ratio_db(deep_lo, deep_hi);
+    let upper_diff_db = ratio_db(upper_lo, upper_hi);
 
     // Check that deep bass actually has energy relative to the midrange (avoid triggering on
     // subsonic noise when tiny speakers roll off early).
+    let (mid_lo, mid_hi) = effective_ref_band(m, m, m.fs, 300.0, 3_000.0);
     let mid_l = {
         let l = m.capture(left_ch)?;
         let sp = Spectrum::from_ir(&l.ir, m.fs, 32_768);
-        let g = log_grid(300.0, 3_000.0, 24);
+        let g = log_grid(mid_lo, mid_hi, 24);
         let db = sp.smoothed_db(&g, 3.0, None);
         db.iter().sum::<f64>() / db.len().max(1) as f64
     };
     let mid_r = {
         let r = m.capture(right_ch)?;
         let sp = Spectrum::from_ir(&r.ir, m.fs, 32_768);
-        let g = log_grid(300.0, 3_000.0, 24);
+        let g = log_grid(mid_lo, mid_hi, 24);
         let db = sp.smoothed_db(&g, 3.0, None);
         db.iter().sum::<f64>() / db.len().max(1) as f64
     };
@@ -178,11 +188,11 @@ pub enum SeparateSubError {
     #[error("the two passes were recorded at different sample rates")]
     SampleRateMismatch,
     #[error(
-        "the main speakers or microphone changed between Pass 1 and Pass 2 (500 Hz–8 kHz: \
+        "the main speakers or microphone changed between Pass 1 and Pass 2 ({band_lo_hz:.0}–{band_hi_hz:.0} Hz: \
          ±{rms_db:.1} dB shape, {level_diff_db:+.1} dB level). Keep the microphone, speakers \
          and amplifier volume untouched while switching only the subwoofer."
     )]
-    MainsChanged { rms_db: f64, level_diff_db: f64 },
+    MainsChanged { rms_db: f64, level_diff_db: f64, band_lo_hz: f64, band_hi_hz: f64 },
     #[error(
         "no subwoofer difference was heard between Pass 1 and Pass 2. Make sure the subwoofer \
          is turned off or turned all the way down for Step 1, and back on at normal listening \
@@ -243,8 +253,9 @@ pub fn extract_stereo_sub(
     let lb = full_21.capture(left_ch).ok_or(SeparateSubError::MissingChannel(left_ch))?;
     let rb = full_21.capture(right_ch).ok_or(SeparateSubError::MissingChannel(right_ch))?;
 
-    // 1. Verify mains and microphone did not move (nor volume change) in 500 Hz–8 kHz.
-    let hf_grid = log_grid(500.0, 8_000.0, 96);
+    // 1. Verify mains and microphone did not move (nor volume change) across the measured HF band.
+    let (hf_lo, hf_hi) = effective_ref_band(mains_only, full_21, fs, 500.0, 8_000.0);
+    let hf_grid = log_grid(hf_lo, hf_hi, 96);
     let hf_compare = |a: &SpeakerCapture, b: &SpeakerCapture| -> (f64, f64) {
         let ya = Spectrum::from_ir(&a.ir, fs, 32_768).smoothed_db(&hf_grid, 6.0, None);
         let yb = Spectrum::from_ir(&b.ir, fs, 32_768).smoothed_db(&hf_grid, 6.0, None);
@@ -258,13 +269,18 @@ pub fn extract_stereo_sub(
     let hf_match_rms_db = rms_l.max(rms_r);
     let hf_level_diff_db = if lvl_l.abs() >= lvl_r.abs() { lvl_l } else { lvl_r };
     if hf_match_rms_db > 2.0 || hf_level_diff_db.abs() > 1.5 {
-        return Err(SeparateSubError::MainsChanged { rms_db: hf_match_rms_db, level_diff_db: hf_level_diff_db });
+        return Err(SeparateSubError::MainsChanged {
+            rms_db: hf_match_rms_db,
+            level_diff_db: hf_level_diff_db,
+            band_lo_hz: hf_lo,
+            band_hi_hz: hf_hi,
+        });
     }
     let mut warnings = Vec::new();
     if hf_match_rms_db > 1.0 || hf_level_diff_db.abs() > 0.7 {
         warnings.push(format!(
             "Slight difference in the main speakers between Pass 1 and Pass 2 (±{hf_match_rms_db:.1} dB, \
-             {hf_level_diff_db:+.1} dB above 500 Hz); subwoofer extraction may be slightly less precise."
+             {hf_level_diff_db:+.1} dB across {hf_lo:.0}–{hf_hi:.0} Hz); subwoofer extraction may be slightly less precise."
         ));
     }
 
@@ -290,7 +306,7 @@ pub fn extract_stereo_sub(
     let (ref_a, ref_b) = if mains_only.reference_channel == right_ch { (ra, rb) } else { (la, lb) };
     let spec_ref_a = place(ref_a, 0.0);
     let spec_ref_b = place(ref_b, 0.0);
-    let tau_s = hf_time_offset_s(&spec_ref_a, &spec_ref_b, fs, n);
+    let tau_s = hf_time_offset_s(&spec_ref_a, &spec_ref_b, fs, n, hf_lo, hf_hi);
 
     // 4. Coherent complex subtraction on the aligned common axis:
     //    H_sub_eff = (g_L M_L − H_L) + (g_R M_R − H_R) = (α_L + α_R) H_sub.
@@ -324,10 +340,11 @@ pub fn extract_stereo_sub(
     let noise = sub_noise_floor(&sub_ir_full, arr.position, fs);
     let sub_snr_db = lin_to_db(arr.amplitude / noise.max(1e-300));
 
-    // Also check in-band bass energy (25–120 Hz) relative to the mains' midrange (300–3000 Hz).
+    // Also check in-band bass energy (25–120 Hz) relative to the mains' measured midrange.
+    let (mid_lo, mid_hi) = effective_ref_band(mains_only, full_21, fs, 300.0, 3_000.0);
     let sub_bass_p = band_mean_power(&sub_spec, df, 25.0, 120.0);
     let mains_mid_p =
-        0.5 * (band_mean_power(&spec_la, df, 300.0, 3_000.0) + band_mean_power(&spec_ra, df, 300.0, 3_000.0));
+        0.5 * (band_mean_power(&spec_la, df, mid_lo, mid_hi) + band_mean_power(&spec_ra, df, mid_lo, mid_hi));
     let sub_rel_db = 10.0 * (sub_bass_p / mains_mid_p.max(1e-30)).max(1e-12).log10();
 
     if arr.amplitude <= 1e-12 || sub_snr_db < 12.0 || sub_rel_db < -35.0 {
@@ -406,14 +423,23 @@ pub fn phase_deg_at_hz(delay_ms: f64, fc_hz: f64) -> f64 {
     delay_ms * 1e-3 * fc_hz * 360.0
 }
 
-/// Sub-sample time offset `τ` (s) such that `B(t) ≈ A(t − τ)` in 500 Hz–8 kHz.
-fn hf_time_offset_s(spec_a: &[Complex64], spec_b: &[Complex64], fs: f64, n: usize) -> f64 {
+fn effective_ref_band(a: &Measurement, b: &Measurement, fs: f64, default_lo: f64, default_hi: f64) -> (f64, f64) {
+    let nyq = (0.45 * fs).max(200.0);
+    let sw_lo = a.sweep_band_hz.map_or(20.0, |r| r.0).max(b.sweep_band_hz.map_or(20.0, |r| r.0));
+    let sw_hi = a.sweep_band_hz.map_or(nyq, |r| r.1).min(b.sweep_band_hz.map_or(nyq, |r| r.1)).min(nyq);
+    let hi = default_hi.min(sw_hi).max(220.0);
+    let lo = default_lo.max(sw_lo).min(hi * 0.75).max(160.0);
+    (lo, hi.max(lo * 1.1))
+}
+
+/// Sub-sample time offset `τ` (s) such that `B(t) ≈ A(t − τ)` in `[f_lo, f_hi]`.
+fn hf_time_offset_s(spec_a: &[Complex64], spec_b: &[Complex64], fs: f64, n: usize, f_lo: f64, f_hi: f64) -> f64 {
     let df = fs / n as f64;
     let mut x = vec![Complex64::new(0.0, 0.0); spec_a.len()];
     for k in 1..spec_a.len() {
         let f = k as f64 * df;
-        let hp = 1.0 / (1.0 + (500.0 / f).powi(8));
-        let lp = 1.0 / (1.0 + (f / 8_000.0).powi(8));
+        let hp = 1.0 / (1.0 + (f_lo / f).powi(8));
+        let lp = 1.0 / (1.0 + (f / f_hi).powi(8));
         let w = hp * lp;
         x[k] = spec_a[k].conj() * spec_b[k] * (w * w);
     }
@@ -472,8 +498,12 @@ fn sub_noise_floor(ir: &[f64], arr_pos: f64, fs: f64) -> f64 {
 }
 
 fn band_mean_power(spec: &[Complex64], df: f64, f_lo: f64, f_hi: f64) -> f64 {
-    let lo = ((f_lo / df).floor() as usize).max(1);
-    let hi = ((f_hi / df).ceil() as usize).min(spec.len().saturating_sub(1)).max(lo);
+    if spec.is_empty() || !df.is_finite() || df <= 0.0 {
+        return 0.0;
+    }
+    let last = spec.len() - 1;
+    let lo = ((f_lo / df).floor() as usize).clamp(1.min(last), last);
+    let hi = ((f_hi / df).ceil() as usize).clamp(lo, last);
     spec[lo..=hi].iter().map(|v| v.norm_sqr()).sum::<f64>() / (hi - lo + 1) as f64
 }
 

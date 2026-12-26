@@ -20,6 +20,8 @@ mod band_lanczos;
 mod floor2d;
 mod modal3d_gable;
 mod modal3d_hybrid;
+mod tri2d;
+mod tri_mesh;
 
 pub(crate) use floor2d::FloorModes2D;
 pub(crate) use modal3d_hybrid::Modal3D;
@@ -68,6 +70,7 @@ fn footprint_key(fp: Footprint) -> (u8, u8, u64, u64, u64) {
         Footprint::UShape { side, notch_width, notch_depth, notch_offset } => {
             (2, side.index() as u8, notch_width.to_bits(), notch_depth.to_bits(), notch_offset.to_bits())
         }
+        Footprint::Polygon(poly) => (3, poly.len, poly.cache_hash(), poly.area().to_bits(), poly.verts[0][0].to_bits()),
     }
 }
 

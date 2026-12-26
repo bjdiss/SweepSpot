@@ -9,6 +9,7 @@ import { RoomView, Planner, PlannerScore, PlannerTip } from "planner_api.slint";
 import { Learning } from "soundlab_api.slint";
 import { PlannerFmt, CollapsibleHeader } from "planner_utils.slint";
 import { PlannerBassCard } from "planner_bass_plot.slint";
+import { PlannerLiveStrip } from "planner_live_strip.slint";
 import { PlannerPropertiesPanel } from "planner_properties.slint";
 import { RtBars, EchoPlot, ReflectionRow, ModeRow } from "planner_acoustics_widgets.slint";
 import { PlannerScoreRow, PlannerTipRow } from "planner_inspector_rows.slint";
@@ -117,7 +118,7 @@ export component PlannerInspector inherits Rectangle {
             }
             Rectangle { horizontal-stretch: 1; }
 
-            VerticalLayout {
+            if Planner.acoustics-busy || Planner.heatmap-busy || Planner.optimizing || Planner.sim-cost-level >= 3: VerticalLayout {
                 alignment: center;
                 cost-pill := Rectangle {
                     property <bool> busy: Planner.acoustics-busy || Planner.heatmap-busy || Planner.optimizing;
@@ -134,53 +135,74 @@ export component PlannerInspector inherits Rectangle {
                     border-color: self.busy || Planner.sim-cost-level >= 3
                         ? self.cost-color.with-alpha(cost-tip.has-hover ? 0.65 : 0.35)
                         : (cost-tip.has-hover ? Theme.line-strong : Theme.line);
+                    animate background, border-color { duration: 220ms; easing: ease-out; }
 
                     cost-row := HorizontalLayout {
                         padding-left: 6px;
                         padding-right: 7px;
                         spacing: 5px;
                         alignment: center;
-                        if !cost-pill.busy: VerticalLayout {
+                        // Fixed-width icon slot with cross-fade so toggling busy never shifts the pill width.
+                        VerticalLayout {
                             alignment: center;
-                            Path {
-                                width: 11px;
-                                height: 11px;
-                                viewbox-width: 16;
-                                viewbox-height: 16;
-                                commands: "M 12.8 9.8 A 5.4 5.4 0 1 1 6.2 3.2 A 4.2 4.2 0 0 0 12.8 9.8 Z";
-                                stroke: cost-pill.cost-color;
-                                stroke-width: 1.5px;
-                                stroke-line-cap: round;
-                                stroke-line-join: round;
-                                fill: cost-pill.cost-color.with-alpha(0.22);
-                            }
-                        }
-                        if cost-pill.busy: HorizontalLayout {
-                            spacing: 1.5px;
-                            alignment: center;
-                            for b in [0, 1, 2, 3]: VerticalLayout {
-                                alignment: end;
-                                padding-bottom: 4px;
+                            Rectangle {
+                                width: 15px;
+                                height: 14px;
+
+                                Path {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 11px;
+                                    height: 11px;
+                                    viewbox-width: 16;
+                                    viewbox-height: 16;
+                                    commands: "M 12.8 9.8 A 5.4 5.4 0 1 1 6.2 3.2 A 4.2 4.2 0 0 0 12.8 9.8 Z";
+                                    stroke: cost-pill.cost-color;
+                                    stroke-width: 1.5px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    fill: cost-pill.cost-color.with-alpha(0.22);
+                                    opacity: cost-pill.busy ? 0.0 : 1.0;
+                                    animate opacity { duration: 180ms; easing: ease-out; }
+                                    animate stroke, fill { duration: 220ms; easing: ease-out; }
+                                }
+
                                 Rectangle {
-                                    width: 2.5px;
-                                    height: (4 + b * 2) * 1px;
-                                    border-radius: 1px;
-                                    background: b <= Planner.sim-cost-level ? cost-pill.cost-color : Theme.line-strong;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    opacity: cost-pill.busy ? 1.0 : 0.0;
+                                    animate opacity { duration: 180ms; easing: ease-out; }
+
+                                    HorizontalLayout {
+                                        spacing: 1.5px;
+                                        alignment: center;
+                                        for b in [0, 1, 2, 3]: VerticalLayout {
+                                            alignment: end;
+                                            padding-bottom: 2px;
+                                            Rectangle {
+                                                width: 2.5px;
+                                                height: (4 + b * 2) * 1px;
+                                                border-radius: 1px;
+                                                background: b <= Planner.sim-cost-level ? cost-pill.cost-color : Theme.line-strong;
+                                                animate background { duration: 220ms; easing: ease-out; }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                         Text {
-                            text: cost-pill.busy
-                                ? ("Sim: " + Planner.sim-cost-label + "…")
-                                : ("Sim: " + Planner.sim-cost-label);
+                            text: "Sim: " + Planner.sim-cost-label;
                             font-size: Theme.fs-xs;
                             font-weight: 700;
                             color: cost-pill.cost-color;
                             vertical-alignment: center;
+                            animate color { duration: 220ms; easing: ease-out; }
                         }
                     }
                     cost-tip := TipArea {
-                        tip: Planner.sim-cost-detail + (cost-pill.busy ? "" : "\n\nIdle — nothing is currently being calculated.");
+                        tip: Planner.sim-cost-detail
+                            + (cost-pill.busy ? "\n\nUpdating simulation…" : "\n\nIdle — nothing is currently being calculated.");
                         mouse-cursor: help;
                     }
                 }
@@ -296,6 +318,12 @@ export component PlannerInspector inherits Rectangle {
             background: Theme.line;
         }
 
+        // Sticky live score + bass sparkline whenever Analysis is not the visible tab.
+        if Planner.inspector-tab == 2
+            || (Planner.inspector-tab == 1 && !(Planner.properties-pinned-split && root.allow-pin-split)): PlannerLiveStrip {
+            open-analysis => { Planner.inspector-tab = 0; }
+        }
+
         // ---- TAB 1: EMBEDDED PROPERTIES ----
         if Planner.inspector-tab == 1 && !(Planner.properties-pinned-split && root.allow-pin-split): PlannerPropertiesPanel {
             vertical-stretch: 1;
@@ -310,14 +338,14 @@ export component PlannerInspector inherits Rectangle {
 
             col-a := VerticalLayout {
                 width: scroll-a.visible-width;
-                padding: 13px;
-                spacing: 12px;
+                padding: 10px;
+                spacing: 10px;
                 alignment: start;
 
                 Card {
                     VerticalLayout {
-                        padding: 13px;
-                        spacing: 10px;
+                        padding: 11px;
+                        spacing: 8px;
 
                         CollapsibleHeader {
                             title: "PLACEMENT SCORE";
@@ -327,10 +355,10 @@ export component PlannerInspector inherits Rectangle {
                         }
 
                         if !Planner.score-collapsed: HorizontalLayout {
-                            spacing: 14px;
+                            spacing: 12px;
                             ScoreRing {
-                                size: 76px;
-                                thickness: 8px;
+                                size: 70px;
+                                thickness: 7.5px;
                                 anim-duration: 180ms;
                                 value: Planner.overall;
                                 caption: "/ 100";
@@ -348,6 +376,36 @@ export component PlannerInspector inherits Rectangle {
                                     wrap: word-wrap;
                                     animate color { duration: 220ms; }
                                 }
+                                if Planner.compare-active && Planner.compare-overall-delta-text != "": HorizontalLayout {
+                                    spacing: 5px;
+                                    Rectangle {
+                                        height: 17px;
+                                        width: ov-d.preferred-width + 10px;
+                                        border-radius: 4.5px;
+                                        background: Planner.compare-overall-delta >= 0.5
+                                            ? Theme.green.with-alpha(Theme.dark ? 0.22 : 0.14)
+                                            : Planner.compare-overall-delta <= -0.5
+                                                ? Theme.red.with-alpha(Theme.dark ? 0.22 : 0.14)
+                                                : Theme.sunken;
+                                        ov-d := Text {
+                                            text: Planner.compare-overall-delta-text + " vs A";
+                                            font-size: Theme.fs-xs;
+                                            font-weight: 800;
+                                            color: Planner.compare-overall-delta >= 0.5
+                                                ? Theme.green
+                                                : Planner.compare-overall-delta <= -0.5 ? Theme.red : Theme.muted;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    Text {
+                                        text: Planner.compare-name + (Planner.compare-room-differs ? " (diff room)" : "");
+                                        font-size: Theme.fs-xs;
+                                        color: Theme.amber;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
                                 Text {
                                     text: Planner.room-summary;
                                     font-size: 11px;
@@ -363,8 +421,22 @@ export component PlannerInspector inherits Rectangle {
                         }
 
                         if !Planner.score-collapsed && Planner.scores.length > 0: VerticalLayout {
-                            spacing: 7px;
-                            for s in Planner.scores: PlannerScoreRow { score: s; }
+                            spacing: 5px;
+                            for s in Planner.scores: PlannerScoreRow {
+                                score: s;
+                                delta-text: !Planner.compare-active ? ""
+                                    : s.label == "Bass at seat" ? Planner.compare-bass-delta
+                                    : s.label == "Seat-to-seat" ? Planner.compare-consistency-delta
+                                    : s.label == "Stereo image" ? Planner.compare-image-delta
+                                    : s.label == "Wall & floor bounce" ? Planner.compare-boundary-delta
+                                    : Planner.compare-reflections-delta;
+                                delta-sign: !Planner.compare-active ? 0
+                                    : s.label == "Bass at seat" ? Planner.compare-bass-sign
+                                    : s.label == "Seat-to-seat" ? Planner.compare-consistency-sign
+                                    : s.label == "Stereo image" ? Planner.compare-image-sign
+                                    : s.label == "Wall & floor bounce" ? Planner.compare-boundary-sign
+                                    : Planner.compare-reflections-sign;
+                            }
                         }
                     }
                 }
@@ -375,7 +447,7 @@ export component PlannerInspector inherits Rectangle {
 
                 Card {
                     VerticalLayout {
-                        padding: 13px;
+                        padding: 12px;
                         spacing: 8px;
 
                         CollapsibleHeader {
@@ -392,46 +464,13 @@ export component PlannerInspector inherits Rectangle {
                         }
 
                         if !Planner.tips-collapsed: VerticalLayout {
-                            spacing: 8px;
-                            for t in Planner.tips: PlannerTipRow { item: t; }
+                            spacing: 7px;
+                            for t[i] in Planner.tips: PlannerTipRow {
+                                item: t;
+                                tip-source: 0;
+                                tip-index: i;
+                            }
                         }
-                    }
-                }
-
-                // Bridge CTA: move seamlessly from simulated plan to real-room measurement.
-                if Planner.has-any-speaker: Rectangle {
-                    height: 36px;
-                    border-radius: 9px;
-                    background: meas-ta.pressed
-                        ? Theme.accent.with-alpha(Theme.dark ? 0.26 : 0.18)
-                        : meas-ta.has-hover ? Theme.accent-soft : Theme.card;
-                    border-width: 1px;
-                    border-color: meas-ta.has-hover ? Theme.accent.with-alpha(0.65) : Theme.line-strong;
-                    animate background, border-color { duration: 110ms; }
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 8px;
-                        alignment: center;
-                        Text {
-                            text: "Verify with microphone in Measure";
-                            font-size: 11.5px;
-                            font-weight: 650;
-                            color: Theme.accent;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: "→";
-                            font-size: 12px;
-                            font-weight: 700;
-                            color: Theme.accent;
-                            vertical-alignment: center;
-                        }
-                    }
-                    meas-ta := TipArea {
-                        tip: "Switch to Measure mode (Ctrl+2) to verify this placement with a microphone (or Demo mode).";
-                        mouse-cursor: pointer;
-                        clicked => { Planner.open-measure(); }
                     }
                 }
             }
@@ -529,7 +568,11 @@ export component PlannerInspector inherits Rectangle {
                                 }
                             }
 
-                            for t in Planner.acoustic-tips: PlannerTipRow { item: t; }
+                            for t[i] in Planner.acoustic-tips: PlannerTipRow {
+                                item: t;
+                                tip-source: 1;
+                                tip-index: i;
+                            }
 
                             Text {
                                 text: Planner.acoustics-note;
@@ -571,6 +614,54 @@ export component PlannerInspector inherits Rectangle {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ---- Sticky bridge footer: 1 click to Measure (Setup Sheet now lives in Title Bar) ----
+        if Planner.has-any-speaker: Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+        if Planner.has-any-speaker: HorizontalLayout {
+            padding: 8px;
+            padding-left: 10px;
+            padding-right: 10px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 30px;
+                border-radius: 8px;
+                background: meas-ta.pressed
+                    ? Theme.accent.with-alpha(Theme.dark ? 0.26 : 0.18)
+                    : meas-ta.has-hover ? Theme.accent-soft : Theme.card;
+                border-width: 1px;
+                border-color: meas-ta.has-hover ? Theme.accent.with-alpha(0.65) : Theme.line-strong;
+                animate background, border-color { duration: 110ms; }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 5px;
+                    alignment: center;
+                    Text {
+                        text: "Verify in Measure";
+                        font-size: 11.5px;
+                        font-weight: 650;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "→";
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                }
+                meas-ta := TipArea {
+                    tip: "Switch to Measure mode (Ctrl+2) to verify this placement with a microphone (or Demo mode).";
+                    mouse-cursor: pointer;
+                    clicked => { Planner.open-measure(); }
                 }
             }
         }

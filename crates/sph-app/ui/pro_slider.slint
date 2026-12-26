@@ -59,6 +59,13 @@ export component ProSlider inherits Rectangle {
     opacity: root.enabled ? 1.0 : 0.44;
     background: transparent;
 
+    changed enabled => {
+        if (!self.enabled) {
+            root.dragging = false;
+            root.fine-mode = false;
+        }
+    }
+
     fs := FocusScope {
         width: 0px;
         height: 0px;
@@ -142,6 +149,7 @@ export component ProSlider inherits Rectangle {
         changed has-hover => {
             if (self.has-hover && !root.dragging && root.tip != "") {
                 Tip.text = root.tip;
+                Tip.hint = "";
                 Tip.x = root.absolute-position.x;
                 Tip.y = root.absolute-position.y;
                 Tip.w = root.width;
@@ -166,6 +174,7 @@ export component ProSlider inherits Rectangle {
             }
             if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                 Tip.dismiss();
+                root.drag-val = root.value;
                 root.dragging = true;
                 root.fine-mode = ev.modifiers.shift;
                 root.drag-anchor-x = self.mouse-x;
@@ -173,12 +182,10 @@ export component ProSlider inherits Rectangle {
                 let target = root.minimum + u * root.span;
                 // In Shift-fine mode, anchor from current value instead of jumping.
                 if (ev.modifiers.shift) {
-                    root.drag-val = root.value;
                     root.drag-anchor-val = root.value;
                 } else {
-                    root.drag-val = root.quantize(target);
-                    root.drag-anchor-val = root.drag-val;
                     root.apply-val(target, false);
+                    root.drag-anchor-val = root.drag-val;
                 }
             } else if (ev.kind == PointerEventKind.move && root.dragging) {
                 if (ev.modifiers.shift != root.fine-mode) {

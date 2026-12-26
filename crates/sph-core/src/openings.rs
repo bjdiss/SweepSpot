@@ -33,6 +33,12 @@
 //! ([`window_material`], [`crate::acoustics::WINDOWS`]).
 
 use crate::acoustics::{Bands, Material, BANDS_HZ, DOOR, NB, OPEN_DOORWAY, WALLS, WINDOWS};
+pub use crate::openings_angled::{
+    angled_door_fold_beyond, angled_door_hinge_high, angled_door_in_corner, angled_door_local_hinge,
+    angled_opening_fallback, angled_opening_mount, angled_standing_mount, angled_window_patch_hit, door_leaf_obb,
+    doorway_obb, in_open_doorway_on, is_mounted_opening, is_standing_door, opening_obb, same_wall_segment,
+    wall_material_at, wall_opening_obb, window_glass, window_obb, OpeningMount, WindowGlass,
+};
 use crate::planner::{ObjectKind, RoomObject, Wall, WindowSpec};
 use crate::room::{RoomDims, SlopeWall, WallSegment};
 use crate::treatment::WALL_FLUSH_M;
@@ -40,7 +46,7 @@ use crate::treatment::WALL_FLUSH_M;
 /// Height of a doorway, m (a typical interior door is about 2.0–2.1 m).
 pub const DOOR_HEIGHT_M: f64 = 2.0;
 /// Thickness of the patch that stands for the doorway in the 3D scene, m.
-const PATCH_DEPTH_M: f64 = 0.02;
+pub(crate) const PATCH_DEPTH_M: f64 = 0.02;
 
 /// How far under the ceiling the top of a window's glass stops, m.
 pub const GLASS_CEILING_GAP_M: f64 = 0.02;
@@ -49,7 +55,7 @@ pub const GLASS_CEILING_GAP_M: f64 = 0.02;
 pub const MIN_GLASS_M: f64 = 0.1;
 
 /// How far the ends of a doorway or window may reach past the ends of its wall segment, m.
-const ALONG_WALL_TOL_M: f64 = 0.01;
+pub(crate) const ALONG_WALL_TOL_M: f64 = 0.01;
 
 /// For each side `[left, right, front, back]` of the clamped door or window `c`, the span
 /// `(lo, hi)` along the wall of the wall segment that edge lies on: flush with it, and with both
@@ -80,6 +86,9 @@ fn wall_spans(room: RoomDims, c: &RoomObject) -> [Option<(f64, f64)>; 4] {
 /// first (left in the left half, front in the front half), then the other (an inner wall of an L
 /// or U room can face either way from either half).
 fn near_walls(room: RoomDims, o: &RoomObject) -> (Option<Wall>, Option<Wall>) {
+    if o.is_rotated() {
+        return (None, None);
+    }
     let c = o.clamped(room);
     let (cx, cy) = c.centre();
     let spans = wall_spans(room, &c);
@@ -129,11 +138,14 @@ pub fn door_wall(room: RoomDims, o: &RoomObject) -> Option<Wall> {
     standing_wall(room, o)
 }
 
-/// Whether a door is in a corner: flush with a side wall and with the front or back wall, so
+/// Whether a door is in a corner: flush with two perpendicular walls, so
 /// [`RoomObject::side_wall`] picks which of the two its doorway is in.
 pub fn door_in_corner(room: RoomDims, o: &RoomObject) -> bool {
     if o.kind != ObjectKind::Door {
         return false;
+    }
+    if o.is_rotated() {
+        return angled_door_in_corner(room, o);
     }
     let spans = wall_spans(room, &o.clamped(room));
     (spans[0].is_some() || spans[1].is_some()) && (spans[2].is_some() || spans[3].is_some())
@@ -149,6 +161,9 @@ pub fn turned_in_corner(room: RoomDims, o: &RoomObject) -> Option<RoomObject> {
         return None;
     }
     let c = o.clamped(room);
+    if c.is_rotated() {
+        return Some(RoomObject { side_wall: !c.side_wall, ..c });
+    }
     let spans = wall_spans(room, &c);
     let (right, back) = (spans[0].is_none(), spans[2].is_none());
     let switched = RoomObject { side_wall: !c.side_wall, ..c };
@@ -218,7 +233,7 @@ pub const LEAF_THICKNESS_M: f64 = 0.04;
 /// Top of a doorway over the clamped door `c`: its configured height (default [`DOOR_HEIGHT_M`]),
 /// or just under a lower ceiling.
 pub fn door_top(room: RoomDims, c: &RoomObject) -> f64 {
-    c.height().min(room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d) - 0.02).max(0.1)
+    c.height().min(c.min_ceiling_in(room) - 0.02).max(0.1)
 }
 
 /// 3D box `(lo, hi)` of the leaf of an open single door on a wall: at 90° to the wall, at the
@@ -256,7 +271,7 @@ pub fn doorway_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3]
 /// Top of a wall opening (`ObjectKind::Opening`) over the clamped opening `c`: its configured
 /// height (default [`DOOR_HEIGHT_M`]), allowed up to the ceiling over it.
 pub fn opening_top(room: RoomDims, c: &RoomObject) -> f64 {
-    c.height().min(room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d)).max(0.1)
+    c.height().min(c.min_ceiling_in(room)).max(0.1)
 }
 
 /// The wall a doorless wall opening is in, if active and flush with one ([`near_walls`]): the
@@ -347,7 +362,7 @@ pub fn window_wall(room: RoomDims, o: &RoomObject) -> Option<Wall> {
 /// Bottom and top of a window's glass in `room`, m.
 pub fn window_z(room: RoomDims, o: &RoomObject) -> (f64, f64) {
     let c = o.clamped(room);
-    let ceil = room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d) - GLASS_CEILING_GAP_M;
+    let ceil = c.min_ceiling_in(room) - GLASS_CEILING_GAP_M;
     let top = c.height().min(ceil).max(0.2);
     let sill = if o.window.sill.is_finite() { o.window.sill } else { WindowSpec::DEFAULT.sill };
     (sill.clamp(0.0, top - MIN_GLASS_M), top)
@@ -387,6 +402,21 @@ pub fn opening_material(o: &RoomObject) -> Option<&'static Material> {
     }
 }
 
+/// Effective 3D material of a door, opening, or window of aperture area `open_area_m2`, applying
+/// Sabine/Kuttruff [`crate::coupled_space::CoupledSpace`] return-energy scaling to open apertures.
+pub fn opening_material_for_area(o: &RoomObject, open_area_m2: f64) -> Option<Material> {
+    let mut mat = *opening_material(o)?;
+    let is_open_aperture = o.kind == ObjectKind::Opening || (o.kind == ObjectKind::Door && o.open);
+    if is_open_aperture && !o.coupled.is_free_space() {
+        for b in 0..NB {
+            let loss = o.coupled.transmission_loss_factor(open_area_m2, BANDS_HZ[b]);
+            mat.alpha[b] = (mat.alpha[b] * loss).clamp(0.0, 1.0);
+        }
+        mat.scattering = 0.50;
+    }
+    Some(mat)
+}
+
 /// Bottom and top of a bay's glass at `(x, y)`, m: from its sill to [`crate::room::Bay::head_gap`]
 /// below the ceiling there; `None` without a bay or when that leaves no glass.
 pub fn bay_glass_z(room: RoomDims, x: f64, y: f64) -> Option<(f64, f64)> {
@@ -415,17 +445,16 @@ pub fn bay_lf_alpha(b: &crate::room::Bay, f_hz: f64) -> f64 {
 /// band, as m² of open window (negative where it reflects more than the wall); `None` for
 /// anything else or one that is not on a wall.
 pub fn opening_absorption(room: RoomDims, o: &RoomObject) -> Option<Bands> {
-    let (lo, hi) = opening_box(room, o)?;
-    let mat = opening_material(o)?;
+    let (lo, hi, _) = opening_obb(room, o)?;
     let area = (hi[0] - lo[0]).max(hi[1] - lo[1]) * (hi[2] - lo[2]);
+    let mat = opening_material_for_area(o, area)?;
     Some(std::array::from_fn(|b| area * (mat.alpha[b] - WALLS.alpha[b])))
 }
 
 /// Whether any active, wall-mounted door in `objects` stands open or any wall opening is active.
 pub fn any_open_door(room: RoomDims, objects: &[RoomObject]) -> bool {
     objects.iter().any(|o| {
-        (o.kind == ObjectKind::Door && o.open && door_wall(room, o).is_some())
-            || (o.kind == ObjectKind::Opening && wall_opening_wall(room, o).is_some())
+        ((o.kind == ObjectKind::Door && o.open) || o.kind == ObjectKind::Opening) && is_mounted_opening(room, o)
     })
 }
 

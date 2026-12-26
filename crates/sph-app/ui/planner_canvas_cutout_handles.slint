@@ -51,6 +51,7 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
                     Tip.text = "Drag inner corner to resize L-shape cutout (snap 5 cm)";
+                    Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
@@ -138,6 +139,7 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
                     Tip.text = "Drag to adjust U-notch depth (snap 5 cm)";
+                    Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
@@ -218,6 +220,7 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
                     Tip.text = "Drag to adjust U-notch width (snap 5 cm)";
+                    Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
@@ -301,6 +304,7 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
             changed has-hover => {
                 if (self.has-hover && CanvasState.resize-mode == 0) {
                     Tip.text = "Drag to slide notch along the wall (snap 5 cm)";
+                    Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;

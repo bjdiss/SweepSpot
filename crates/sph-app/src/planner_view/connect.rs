@@ -10,6 +10,7 @@ pub(super) fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) 
     connect_ceiling_callbacks(&p, ctrl);
     connect_shape_and_selection(ui, ctrl);
     connect_maps_and_actions(ui, ctrl);
+    wall_editor::connect(&p, ctrl);
 }
 
 fn connect_canvas_drag_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
@@ -169,6 +170,7 @@ fn connect_canvas_drag_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
         let weak = Rc::downgrade(ctrl);
         p.on_background_clicked(move || {
             let Some(ctrl) = weak.upgrade() else { return };
+            wall_editor::clear_wall_selection(&ctrl);
             let (ui, patch, need_hm) = {
                 let mut c = ctrl.borrow_mut();
                 c.drag_analyze_timer.stop();

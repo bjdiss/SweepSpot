@@ -33,7 +33,11 @@ pub(super) fn safe_room(room: RoomDims) -> RoomDims {
             RoomDims::double_gable(width, length, clamp(room.height, 1.5), clamp(flat_height, 2.8), run).normalized()
         }
     };
-    base.with_shape_from(room).normalized()
+    let mut out = base.with_shape_from(room).normalized();
+    if matches!(out.footprint, crate::room::Footprint::Polygon(p) if !p.is_simple() || p.triangulate().is_empty()) {
+        out.footprint = crate::room::Footprint::Rectangle;
+    }
+    out
 }
 
 pub(super) fn safe_rt60(rt60: f64) -> f64 {
@@ -111,8 +115,8 @@ pub(super) fn bass_roles(speakers: &[PlannedSpeaker]) -> (Vec<BassRole>, usize, 
         n_mains = 2;
     } else if let Some(i) = speakers
         .iter()
-        .position(|s| !s.role.is_sub() && matches!(s.role, Role::Center | Role::Other | Role::Left | Role::Right))
-        .or_else(|| speakers.iter().position(|s| !s.role.is_sub()))
+        .position(|s| s.is_active_main() && matches!(s.role, Role::Center | Role::Other | Role::Left | Role::Right))
+        .or_else(|| speakers.iter().position(PlannedSpeaker::is_active_main))
     {
         roles[i] = BassRole::Main;
         n_mains = 1;
@@ -349,6 +353,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub(super) struct KernelCacheKey {
     room: RoomDims,
     rt60_bits: u64,
+    wall: WallConstruction,
     damping_objects: Vec<RoomObject>,
     /// The values of each panel type those objects use, in the order they first use it.
     panel_types: Vec<(u32, PanelAlpha)>,
@@ -356,15 +361,20 @@ pub(super) struct KernelCacheKey {
 
 type PanelAlpha = [Option<f64>; crate::panel_type::PANEL_TYPE_POINTS];
 
-pub(super) fn kernel_cache_key(
+pub(super) fn kernel_cache_key_with_wall(
     room: RoomDims,
     rt60_s: f64,
+    wall: WallConstruction,
     objects: &[RoomObject],
     types: &[PanelType],
 ) -> KernelCacheKey {
     let damping_objects: Vec<RoomObject> = objects
         .iter()
-        .filter(|o| !o.disabled && (o.kind.is_treatment() || matches!(o.kind, ObjectKind::Door | ObjectKind::Window)))
+        .filter(|o| {
+            !o.disabled
+                && (o.kind.is_treatment()
+                    || matches!(o.kind, ObjectKind::Door | ObjectKind::Window | ObjectKind::Opening))
+        })
         .cloned()
         .collect();
     let mut panel_types: Vec<(u32, PanelAlpha)> = Vec::new();
@@ -373,7 +383,17 @@ pub(super) fn kernel_cache_key(
             panel_types.push((t.id, t.alpha));
         }
     }
-    KernelCacheKey { room: safe_room(room), rt60_bits: safe_rt60(rt60_s).to_bits(), damping_objects, panel_types }
+    KernelCacheKey { room: safe_room(room), rt60_bits: safe_rt60(rt60_s).to_bits(), wall, damping_objects, panel_types }
+}
+
+#[cfg(test)]
+pub(super) fn kernel_cache_key(
+    room: RoomDims,
+    rt60_s: f64,
+    objects: &[RoomObject],
+    types: &[PanelType],
+) -> KernelCacheKey {
+    kernel_cache_key_with_wall(room, rt60_s, WallConstruction::Standard, objects, types)
 }
 
 /// Precomputed modal kernel for a room and RT60 on [`BassGrid`].
@@ -392,7 +412,9 @@ impl RoomKernel {
         type Entry = (KernelCacheKey, Arc<RoomKernel>);
         static CACHE: OnceLock<Mutex<Vec<Entry>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
-        let key = kernel_cache_key(room, layout.rt60_s, &layout.objects, &layout.panel_types);
+        let eff_rt = super::calibration::effective_rt60_s(layout);
+        let key =
+            kernel_cache_key_with_wall(room, eff_rt, layout.wall_construction, &layout.objects, &layout.panel_types);
         if let Ok(mut guard) = cache.lock() {
             if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
                 let entry = guard.remove(pos);
@@ -401,7 +423,14 @@ impl RoomKernel {
                 return hit;
             }
         }
-        let built = Arc::new(Self::new_with_types(room, layout.rt60_s, &layout.objects, &layout.panel_types, grid));
+        let built = Arc::new(Self::new_with_wall_and_types(
+            room,
+            eff_rt,
+            layout.wall_construction,
+            &layout.objects,
+            &layout.panel_types,
+            grid,
+        ));
         if let Ok(mut guard) = cache.lock() {
             if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
                 guard.remove(pos);
@@ -416,12 +445,13 @@ impl RoomKernel {
     /// [`Self::new_with_types`] with every treatment piece at the built-in values of its kind.
     #[cfg(test)]
     pub(super) fn new_with_objects(room: RoomDims, rt60_s: f64, objects: &[RoomObject], grid: &BassGrid) -> Self {
-        Self::new_with_types(room, rt60_s, objects, &[], grid)
+        Self::new_with_wall_and_types(room, rt60_s, WallConstruction::Standard, objects, &[], grid)
     }
 
-    pub(super) fn new_with_types(
+    pub(super) fn new_with_wall_and_types(
         room: RoomDims,
         rt60_s: f64,
+        wall: WallConstruction,
         objects: &[RoomObject],
         types: &[PanelType],
         grid: &BassGrid,
@@ -429,6 +459,7 @@ impl RoomKernel {
         let room = safe_room(room);
         let rt60 = safe_rt60(rt60_s);
         let mut model = ModalModel::new(room, MODAL_MAX_HZ, rt60, SPEED_OF_SOUND);
+        super::wall_construction::apply_wall_model(&mut model, wall);
         crate::treatment::apply_modal_damping_typed(&mut model, objects, types);
         let n_modes = model.modes.len();
         let nx_count = model.ix_count();
@@ -601,8 +632,15 @@ pub(super) fn standing_wave_mode_weights(
     }
     let (eff_xo, tunes) = resolved_sub_state(room, layout);
     let align_dt = if layout.sub_use_delay { sub_align_dt(room, seat, &layout.speakers) } else { 0.0 };
-    let (g_main, g_sub) =
-        planner_sub::source_factors_for_mode(freq, n_mains, n_subs, eff_xo, layout.crossover_mode, align_dt);
+    let (g_main, g_sub) = super::calibration::source_factors_for_cal(
+        layout.calibration.as_ref(),
+        freq,
+        n_mains,
+        n_subs,
+        eff_xo,
+        layout.crossover_mode,
+        align_dt,
+    );
     let axis = snap8(listener_facing(seat, &layout.speakers));
     let walls = if room.is_rectangular() { Vec::new() } else { room.wall_segments() };
     let mut shp = vec![0.0; n_modes];

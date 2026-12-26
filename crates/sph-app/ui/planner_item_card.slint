@@ -24,10 +24,16 @@ export component PlannerItemCard inherits Rectangle {
     private property <int> req-panel-bottom: 0;
     private property <int> req-panel-gap: 0;
     private property <int> req-sill: 0;
+    private property <int> req-angle: 0;
+    private property <bool> renaming: false;
+    private property <int> req-name: 0;
+    property <int> item-id-watch: root.card.item-index;
+    changed item-id-watch => { root.renaming = false; }
     property <color> dot-tint: root.card.color == transparent ? Theme.accent : root.card.color;
     property <string> mount-aim-badge: root.card.is-sub
         ? (root.card.lift-m > 0.005 ? (root.card.lift-label + " · " + root.card.sub-facing-label) : root.card.sub-facing-label)
         : ((root.card.kind-index == 0 ? root.card.stand-summary + " · " : "") + root.card.toe-label + " · " + root.card.tilt-label);
+    property <string> specs-badge: root.card.speaker-height-text + " × " + root.card.speaker-width-text + " × " + root.card.speaker-depth-text;
 
     height: col.preferred-height;
     border-radius: 10px;
@@ -156,6 +162,44 @@ export component PlannerItemCard inherits Rectangle {
                 }
             }
 
+            if !root.card.collapsed: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 5px;
+                    background: root.renaming
+                        ? Theme.accent-soft
+                        : (ren-touch.has-hover ? Theme.line : transparent);
+                    animate background { duration: 100ms; }
+
+                    Path {
+                        width: 10px;
+                        height: 10px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        stroke: root.renaming
+                            ? Theme.accent
+                            : (ren-touch.has-hover ? Theme.text : Theme.muted);
+                        stroke-width: 1.6px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        commands: "M 11.2 2.4 L 13.6 4.8 L 5.6 12.8 L 2.4 13.6 L 3.2 10.4 Z";
+                    }
+
+                    ren-touch := TipArea {
+                        tip: root.renaming ? "Close rename field" : "Rename this item (leave blank to restore default)";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.renaming = !root.renaming;
+                            if (root.renaming) {
+                                root.req-name += 1;
+                            }
+                        }
+                    }
+                }
+            }
+
             if root.card.detail != "" || root.card.lab-id >= 0: VerticalLayout {
                 alignment: center;
                 InfoTip {
@@ -210,14 +254,20 @@ export component PlannerItemCard inherits Rectangle {
                 background: Theme.line;
             }
 
-            // Optional custom name (leave blank to use the default generated name).
-            PropField {
-                label: "NAME";
+            // Inline custom name editor (toggled from the pencil icon in the card header).
+            if root.renaming: PropField {
+                label: "CUSTOM NAME";
                 unit: "";
                 scrubbable: false;
-                tip: "Assign a custom name used throughout the plan, 3D view, bass graphs, and tips (leave blank for default)";
+                auto-focus: true;
+                focus-request: root.req-name;
+                tip: "Assign a custom name used throughout the plan, 3D view, bass graphs, and tips (leave blank for default; Enter to save, Esc to cancel)";
                 value: root.card.custom-name;
-                commit => { Planner.item-name-entered(root.card.item-index, self.text); }
+                commit => {
+                    Planner.item-name-entered(root.card.item-index, self.text);
+                    root.renaming = false;
+                }
+                done => { root.renaming = false; }
             }
 
             // Position & dimensions fields (3-col for Seat, 2×2 grid for 4-field Speakers & Objects).
@@ -468,8 +518,72 @@ export component PlannerItemCard inherits Rectangle {
                 }
             }
 
-            if root.card.is-speaker: SpeakerSpecsSection {
-                card: root.card;
+            // Progressive disclosure for external cabinet dimensions & front-baffle acoustic axis (#34).
+            if root.card.is-speaker: Rectangle {
+                border-radius: 7px;
+                background: Theme.sunken.with-alpha(0.65);
+                border-width: 1px;
+                border-color: Theme.line;
+                height: sp-col.preferred-height;
+
+                sp-col := VerticalLayout {
+                    padding: 7px;
+                    spacing: 7px;
+
+                    Rectangle {
+                        height: 20px;
+                        HorizontalLayout {
+                            spacing: 5px;
+                            VerticalLayout {
+                                alignment: center;
+                                Path {
+                                    width: 8.5px;
+                                    height: 8.5px;
+                                    viewbox-width: 10;
+                                    viewbox-height: 10;
+                                    stroke: sp-ta.has-hover ? Theme.text : Theme.muted;
+                                    stroke-width: 1.6px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    commands: Planner.speaker-specs-open
+                                        ? "M 2 3.5 L 5 7 L 8 3.5"
+                                        : "M 3.5 2 L 7 5 L 3.5 8";
+                                }
+                            }
+                            Text {
+                                text: "CABINET & AXIS";
+                                font-size: Theme.fs-xs;
+                                font-weight: 750;
+                                letter-spacing: 0.4px;
+                                color: sp-ta.has-hover ? Theme.text : Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                ElideText {
+                                    text: root.specs-badge;
+                                    font-size: Theme.fs-xs;
+                                    font-weight: 600;
+                                    text-color: Theme.muted;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                        sp-ta := TipArea {
+                            tip: Planner.speaker-specs-open
+                                ? "Collapse external cabinet dimensions and front-baffle acoustic axis offsets"
+                                : "Expand external cabinet dimensions (H × W × D), baffle acoustic axis offsets (X, Y), and cabinet bottom height";
+                            mouse-cursor: pointer;
+                            clicked => { Planner.speaker-specs-open = !Planner.speaker-specs-open; }
+                        }
+                    }
+
+                    if Planner.speaker-specs-open: SpeakerSpecsSection {
+                        card: root.card;
+                    }
+                }
             }
 
             // Wall panel thickness selector (5/10/15 cm or 2"/4"/6").
@@ -778,12 +892,47 @@ export component PlannerItemCard inherits Rectangle {
                 }
             }
 
-            // Quick alignment & axis-lock actions.
+            // Quick alignment & axis-lock actions (single compact row when no inline Rotate button).
             VerticalLayout {
+                property <bool> inline-rotate: root.card.rotatable
+                    && (root.card.height-text == "" || (root.card.has-bottom-height && !root.card.is-wall-panel))
+                    && !root.card.is-sub;
                 spacing: 4px;
                 opacity: root.card.disabled ? 0.62 : 1.0;
 
-                HorizontalLayout {
+                if !self.inline-rotate: HorizontalLayout {
+                    spacing: 4px;
+                    if root.card.can-center-x: PropChip {
+                        horizontal-stretch: 1;
+                        label: "Ctr";
+                        trailing-icon: Icons.arrows-h;
+                        tip: "Center horizontally on the room's left–right centre line";
+                        clicked => { Planner.item-center(root.card.item-index, 0); }
+                    }
+                    if root.card.can-center-y: PropChip {
+                        horizontal-stretch: 1;
+                        label: "Ctr";
+                        trailing-icon: Icons.arrows-v;
+                        tip: "Center front-to-back on the room's centre line";
+                        clicked => { Planner.item-center(root.card.item-index, 1); }
+                    }
+                    PropChip {
+                        horizontal-stretch: 1;
+                        label: root.card.lock-x ? "X ✓" : "Lock X";
+                        active: root.card.lock-x;
+                        tip: "Lock left–right (X) position while dragging or nudging (Hotkey: X)";
+                        clicked => { Planner.item-toggle-axis-lock(root.card.item-index, 0); }
+                    }
+                    PropChip {
+                        horizontal-stretch: 1;
+                        label: root.card.lock-y ? "Y ✓" : "Lock Y";
+                        active: root.card.lock-y;
+                        tip: "Lock front–back (Y) position while dragging or nudging (Hotkey: Y)";
+                        clicked => { Planner.item-toggle-axis-lock(root.card.item-index, 1); }
+                    }
+                }
+
+                if self.inline-rotate: HorizontalLayout {
                     spacing: 4px;
                     if root.card.can-center-x: PropChip {
                         horizontal-stretch: 1;
@@ -799,7 +948,7 @@ export component PlannerItemCard inherits Rectangle {
                         tip: "Snap front-to-back to the room's centre line";
                         clicked => { Planner.item-center(root.card.item-index, 1); }
                     }
-                    if root.card.rotatable && (root.card.height-text == "" || (root.card.has-bottom-height && !root.card.is-wall-panel)) && !root.card.is-sub: PropChip {
+                    PropChip {
                         horizontal-stretch: 1;
                         label: "Rotate 90°";
                         tip: root.card.openable
@@ -809,7 +958,7 @@ export component PlannerItemCard inherits Rectangle {
                     }
                 }
 
-                HorizontalLayout {
+                if self.inline-rotate: HorizontalLayout {
                     spacing: 4px;
                     PropChip {
                         horizontal-stretch: 1;
@@ -885,6 +1034,41 @@ export component PlannerItemCard inherits Rectangle {
                 clicked => { Planner.item-flip-hinge(root.card.item-index); }
             }
 
+            // Coupled adjacent volume for wall openings and open doors.
+            if root.card.is-opening || (root.card.openable && root.card.open): VerticalLayout {
+                spacing: 4px;
+                opacity: root.card.disabled ? 0.62 : 1.0;
+                HorizontalLayout {
+                    spacing: 5px;
+                    Text {
+                        text: "OPENS TO";
+                        font-size: Theme.fs-xs;
+                        font-weight: 700;
+                        letter-spacing: 0.4px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    InfoTip {
+                        text: "Adjacent volume behind this opening (Sabine energy balance). Free space absorbs 100%; smaller hallways or lively stairwells return part of the energy back into the room.";
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    items: ["Free", "Hall", "Room", "Stairs", "Open"];
+                    tips: [
+                        "Free space (open-window α = 1.0)",
+                        "Small hallway or vestibule (~12 m³)",
+                        "Adjacent furnished room (~45 m³)",
+                        "Open stairwell (~35 m³, lively reverb tail)",
+                        "Large open-plan space / kitchen (~100 m³)"
+                    ];
+                    current: root.card.coupled-index;
+                    changed(i) => { Planner.item-coupled-chosen(root.card.item-index, i); }
+                }
+            }
+
             // TV: bottom elevation above the floor.
             if root.card.is-tv: VerticalLayout {
                 spacing: 6px;
@@ -922,6 +1106,48 @@ export component PlannerItemCard inherits Rectangle {
                     double-glazed-toggled => { Planner.item-toggle-double-glazed(root.card.item-index); }
                     drapes-chosen(i) => { Planner.item-drapes-chosen(root.card.item-index, i); }
                     drapes-closed-toggled => { Planner.item-toggle-drapes-closed(root.card.item-index); }
+                }
+            }
+
+            // Plan rotation angle for interior walls, panels, soffits, and furniture (supports 45° & arbitrary angles).
+            if root.card.has-angle: VerticalLayout {
+                spacing: 4px;
+                opacity: root.card.disabled ? 0.62 : 1.0;
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    PropField {
+                        width: 72px;
+                        label: "ANGLE (°)";
+                        unit: "°";
+                        scrubbable: false;
+                        tip: "Clockwise plan rotation angle in degrees (0°, 45°, 90°, 135°, or any angle; Enter to apply)";
+                        value: root.card.angle-text;
+                        dimmed: root.card.disabled;
+                        focus-request: root.req-angle;
+                        commit => { Planner.item-angle-entered(root.card.item-index, self.text); }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: end;
+                        HorizontalLayout {
+                            spacing: 3px;
+                            for deg in [0, 45, 90, 135]: PropChip {
+                                height: 24px;
+                                label: deg + "°";
+                                active: Math.abs(root.card.angle-deg - deg) < 1.5;
+                                tip: "Rotate to " + deg + "°";
+                                clicked => { Planner.item-angle-picked(root.card.item-index, deg); }
+                            }
+                        }
+                    }
+                }
+
+                if root.card.can-snap-wall: PropChip {
+                    height: 23px;
+                    label: "Align flush to nearest angled wall";
+                    tip: "Snap this item flush against the nearest custom angled wall segment";
+                    clicked => { Planner.item-snap-wall(root.card.item-index); }
                 }
             }
 

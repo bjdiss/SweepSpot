@@ -219,6 +219,48 @@ pub(super) fn build_items(layout: &Layout, selected: Option<usize>) -> Vec<Plann
     build_items_with_locks(layout, &sel, &HashMap::new())
 }
 
+fn opening_plan_fields(room: RoomDims, o: &RoomObject) -> (f32, bool, i32, (f64, f64)) {
+    if o.kind.is_opening() {
+        if let Some(m) = sph_core::openings::angled_standing_mount(room, o) {
+            let door_wall = if o.disabled { -1 } else { m.local_wall as i32 };
+            if o.kind == ObjectKind::Door {
+                let (right, bottom) = sph_core::openings::angled_door_local_hinge(room, &m, o);
+                let angle = match (right, bottom) {
+                    (false, false) => 0.0,
+                    (true, false) => 90.0,
+                    (true, true) => 180.0,
+                    (false, true) => 270.0,
+                };
+                let side_wall = matches!(m.local_wall, Wall::Left | Wall::Right);
+                let fold = sph_core::openings::angled_door_fold_beyond(room, &m, o);
+                return (angle, side_wall, door_wall, fold);
+            }
+            return (f32::from(o.facing_steps()) * 90.0, false, door_wall, (100.0, 100.0));
+        }
+    }
+    let angle = if o.kind == ObjectKind::Door {
+        let (right, bottom) = sph_core::openings::door_hinge(room, o);
+        match (right, bottom) {
+            (false, false) => 0.0,
+            (true, false) => 90.0,
+            (true, true) => 180.0,
+            (false, true) => 270.0,
+        }
+    } else {
+        f32::from(o.facing_steps()) * 90.0
+    };
+    let side_wall = o.kind == ObjectKind::Door && sph_core::openings::leaf_on_side_wall(room, o);
+    let door_wall = match o.kind {
+        ObjectKind::Door => sph_core::openings::door_wall(room, o),
+        ObjectKind::Opening => sph_core::openings::wall_opening_wall(room, o),
+        ObjectKind::Window => sph_core::openings::window_wall(room, o),
+        _ => None,
+    }
+    .map_or(-1, |w| w as i32);
+    let fold = sph_core::openings::wall_beyond_doorway(room, o).unwrap_or((100.0, 100.0));
+    (angle, side_wall, door_wall, fold)
+}
+
 pub(super) fn build_items_with_locks(
     layout: &Layout,
     selection: &SelectionState,
@@ -274,17 +316,7 @@ pub(super) fn build_items_with_locks(
         let idx = object_item(layout, k);
         let (lx, ly) = item_locks(axis_locks, idx);
         let (cx, cy) = o.centre();
-        let angle = if o.kind == ObjectKind::Door {
-            let (right, bottom) = sph_core::openings::door_hinge(layout.room, o);
-            match (right, bottom) {
-                (false, false) => 0.0,
-                (true, false) => 90.0,
-                (true, true) => 180.0,
-                (false, true) => 270.0,
-            }
-        } else {
-            f32::from(o.facing_steps()) * 90.0
-        };
+        let (angle, side_wall, door_wall, fold) = opening_plan_fields(layout.room, o);
         let name = {
             let n = layout.object_display_name(k);
             if o.disabled {
@@ -294,8 +326,6 @@ pub(super) fn build_items_with_locks(
             }
         };
         let (gap_x, gap_y) = plan_gap_offset(layout.room, o);
-        // Wall beyond each end of a door's doorway, for its folded leaves; off a wall, no limit.
-        let fold = sph_core::openings::wall_beyond_doorway(layout.room, o).unwrap_or((100.0, 100.0));
         let color = if o.kind.is_treatment() {
             Color::from_rgb_u8(16, 185, 129)
         } else if o.kind == ObjectKind::Rug {
@@ -332,15 +362,8 @@ pub(super) fn build_items_with_locks(
             ceiling_soffit: o.is_ceiling_soffit(),
             disabled: o.disabled,
             open: o.kind == ObjectKind::Door && o.open,
-            side_wall: o.kind == ObjectKind::Door && sph_core::openings::leaf_on_side_wall(layout.room, o),
-            // Left, right, front, back as 0 to 3 (their order in `Wall`).
-            door_wall: match o.kind {
-                ObjectKind::Door => sph_core::openings::door_wall(layout.room, o),
-                ObjectKind::Opening => sph_core::openings::wall_opening_wall(layout.room, o),
-                ObjectKind::Window => sph_core::openings::window_wall(layout.room, o),
-                _ => None,
-            }
-            .map_or(-1, |w| w as i32),
+            side_wall,
+            door_wall,
             double_door: o.kind == ObjectKind::Door && o.double_door,
             fold_low: fold.0 as f32,
             fold_high: fold.1 as f32,
@@ -349,6 +372,7 @@ pub(super) fn build_items_with_locks(
             drapes_closed: o.window.drapes_closed,
             lock_x: lx,
             lock_y: ly,
+            rot_deg: o.angle_deg as f32,
         });
     }
     items
@@ -511,7 +535,13 @@ pub(super) fn build_scores(layout: &Layout, analysis: &Analysis) -> Vec<PlannerS
     let boundary_detail = match pick_worst_boundary(&analysis.boundaries) {
         Some(b) => {
             let floor = analysis.boundaries.iter().map(|b| b.floor_hz).fold(f64::INFINITY, f64::min);
-            format!("dip {} dB at {:.0} Hz · floor bounce {:.0} Hz", signed_db(b.dip_db), b.dip_hz, floor)
+            format!(
+                "dip {} dB at {:.0} Hz · floor {:.0} Hz · baffle ~{:.0} Hz",
+                signed_db(b.dip_db),
+                b.dip_hz,
+                floor,
+                b.baffle_step_hz
+            )
         }
         None if layout.speakers.iter().any(|s| !s.role.is_sub()) && !layout.rating_limits.is_auto() => {
             "Outside rating range".to_string()

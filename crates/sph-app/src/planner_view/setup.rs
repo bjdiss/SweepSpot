@@ -44,6 +44,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         show_reflections: saved.show_reflections,
         show_ceiling: saved.show_ceiling,
         show_end_reflections: !saved.hide_end_reflections,
+        tape_measure_mode: false,
         show_intro: saved.show_intro,
         last_bay: saved.last_bay,
         auto_rules: saved.auto_rules,
@@ -52,6 +53,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         active_bay_wall: initial_bay_wall,
         l_ext_mode: false,
         canvas_ppm: 0.0,
+        wall_edit: wall_editor::WallEditState::default(),
         items_model: items_model.clone(),
         cards_model: cards_model.clone(),
         properties_show_all: false,
@@ -62,6 +64,12 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         ghost_curve: String::new(),
         banner_tip: None,
         pending_confirm: None,
+        snapshot_index: snapshots::SnapshotIndex::default(),
+        compare: None,
+        last_snapshot_switch: None,
+        toast_action: None,
+        auto_place_before: None,
+        auto_place_offer_compare: false,
         dragging: None,
         drag_start_layout: None,
         sub_drag_start_layout: None,
@@ -101,6 +109,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         toast_timer: Timer::default(),
         last_drag_analyze: Instant::now() - Duration::from_secs(1),
         drag_analyze_timer: Timer::default(),
+        busy_ui: busy_ui::BusyUi::default(),
     }));
 
     ACTIVE.with(|slot| *slot.borrow_mut() = Rc::downgrade(&ctrl));
@@ -170,8 +179,14 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
     distance_ops::connect_distance_callbacks(ui, &ctrl);
     pill_layout::connect_pill_layout_callbacks(ui, &ctrl);
     auto_rules::connect(ui, &ctrl);
+    calibration::connect(ui, &ctrl);
+    snapshots::connect(ui, &ctrl);
+    snapshots::init_at_startup(&ctrl, ui);
     speaker_edits::connect_speaker_and_name_callbacks(ui, &ctrl);
+    tip_actions::connect(ui, &ctrl);
     ux_helpers::connect_ux_callbacks(ui, &ctrl);
+    quick_start::connect(ui, &ctrl);
+    tape_guides::connect(ui, &ctrl);
 
     if let Some(note) = unreadable {
         confirm::show_message(&ctrl, "The saved room could not be read", note.message());
@@ -282,6 +297,7 @@ pub(crate) fn room_summary(r: RoomDims) -> String {
         Footprint::LShape { .. } => "L-shape · ".to_string(),
         Footprint::UShape { .. } if notch_count > 1 => format!("{notch_count}-notch · "),
         Footprint::UShape { .. } => "U-shape · ".to_string(),
+        Footprint::Polygon(p) => format!("Custom ({}-wall) · ", p.len()),
     };
     let dims = match r.ceiling {
         Ceiling::Flat => format!("{} × {} × {}", units::len(w), units::len(l), units::len(r.height)),
@@ -359,6 +375,7 @@ pub(super) fn push_unit_texts(ui: &AppWindow) {
 pub fn refresh_units(ui: &AppWindow) {
     ui.global::<Planner>().set_length_unit(units::field_unit().into());
     push_unit_texts(ui);
+    quick_start::refresh_units(ui, !units::imperial());
     with_active(|ctrl| {
         let (ui, patch) = {
             let mut c = ctrl.borrow_mut();
@@ -378,22 +395,27 @@ pub fn refresh_units(ui: &AppWindow) {
 /// another workspace (Measure, Bass Analysis, EQ), and resume them when returning to Planner.
 pub fn on_app_mode_changed(ui: &AppWindow, planner_active: bool) {
     if !planner_active {
+        tip_actions::clear_spotlight(ui);
         spatial::pause();
     }
     with_active(|ctrl| {
         if !planner_active {
-            let mut c = ctrl.borrow_mut();
-            c.wave_timer.stop();
-            if c.heatmap_running || c.heatmap_pending.is_some() {
-                c.heatmap_cancel.store(true, Ordering::Relaxed);
-                c.heatmap_pending = None;
-                c.sim_dirty_while_hidden = true;
-            }
-            if c.ac_running || c.ac_pending.is_some() {
-                c.ac_cancel.store(true, Ordering::Relaxed);
-                c.ac_pending = None;
-                c.sim_dirty_while_hidden = true;
-            }
+            let was_shown = {
+                let mut c = ctrl.borrow_mut();
+                c.wave_timer.stop();
+                if c.heatmap_running || c.heatmap_pending.is_some() {
+                    c.heatmap_cancel.store(true, Ordering::Relaxed);
+                    c.heatmap_pending = None;
+                    c.sim_dirty_while_hidden = true;
+                }
+                if c.ac_running || c.ac_pending.is_some() {
+                    c.ac_cancel.store(true, Ordering::Relaxed);
+                    c.ac_pending = None;
+                    c.sim_dirty_while_hidden = true;
+                }
+                c.busy_ui.reset()
+            };
+            busy_ui::clear_hidden_ui(ui, was_shown);
             return;
         }
         let (need_refresh, resume_wave) = {
@@ -471,6 +493,7 @@ pub fn set_bass_shelf_db(ui: &AppWindow, shelf_db: i32) {
             }
             let opt_stopped = c.cancel_optimize();
             c.layout.bass_shelf_db = shelf as f64;
+            snapshots::refresh_compare_globals(&mut c);
             c.run_analyze();
             let mut patch = UiPatch::empty();
             patch.analysis = Some(prepare_analysis_patch(&c));
@@ -513,6 +536,7 @@ pub fn set_rating_limits(ui: &AppWindow, limits: sph_core::freq_limits::RatingFr
                 c.heatmap_for = None;
             }
             c.layout.rating_limits = lim;
+            snapshots::refresh_compare_globals(&mut c);
             c.run_analyze();
             let mut patch = UiPatch::empty();
             patch.analysis = Some(prepare_analysis_patch(&c));

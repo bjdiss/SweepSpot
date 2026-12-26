@@ -107,7 +107,8 @@ export component ScoreBar inherits VerticalLayout {
     in property <bool> compact;
     property <float> shown: root.available ? root.value : 0;
     animate shown { duration: 500ms; easing: ease-out; }
-    spacing: 4px;
+    spacing: root.compact ? 2.5px : 3px;
+    vertical-stretch: 0;
     HorizontalLayout {
         spacing: 6px;
         ElideText {
@@ -204,7 +205,10 @@ export component LevelMeter inherits VerticalLayout {
         return Math.max(0, Math.min(1, (db - root.min-db) / (0 - root.min-db)));
     }
     spacing: 3px;
+    vertical-stretch: 0;
     HorizontalLayout {
+        height: 16px;
+        vertical-stretch: 0;
         spacing: 10px;
         VerticalLayout {
             horizontal-stretch: 1;
@@ -266,6 +270,7 @@ export component LevelMeter inherits VerticalLayout {
     }
     Rectangle {
         height: 13px;
+        vertical-stretch: 0;
         for v in [-60, -48, -36, -24, -12, -6, 0]: Text {
             x: Math.max(0px, Math.min(track.width - self.width, root.frac(v) * track.width - self.width / 2));
             text: v;

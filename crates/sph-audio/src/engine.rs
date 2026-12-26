@@ -7,7 +7,7 @@
 //! analysis finds the latency and the clock drift from the recording itself.
 
 use crate::devices::{
-    build_stream_with_fallback, choose_input_config, choose_output_config, find_device, is_demo_id, DEMO_ID,
+    build_stream_with_fallback, choose_input_configs, choose_output_config, find_device, is_demo_id, DEMO_ID,
 };
 use crate::meter::InputMeter;
 use crate::{demo, AudioError};
@@ -48,7 +48,12 @@ impl Status {
             cpal::ErrorKind::Xrun => {
                 self.xruns.fetch_add(1, Ordering::Relaxed);
             }
-            cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged => {}
+            cpal::ErrorKind::RealtimeDenied => {}
+            cpal::ErrorKind::DeviceChanged => {
+                if let Ok(mut f) = self.fatal.lock() {
+                    f.get_or_insert_with(|| "audio device configuration changed or disconnected".into());
+                }
+            }
             _ => {
                 if let Ok(mut f) = self.fatal.lock() {
                     f.get_or_insert_with(|| e.to_string());
@@ -100,6 +105,9 @@ pub fn play_and_record_with(
     let in_dev = find_device(input_id)?;
     let out_dev = find_device(output_id)?;
     let out_cfg = choose_output_config(&out_dev)?;
+    if out_cfg.sample_rate() == 0 {
+        return Err(AudioError::Backend("output device reported 0 Hz sample rate".into()));
+    }
     if out_cfg.sample_rate() != program.fs {
         return Err(AudioError::Backend(format!(
             "the output device now runs at {} Hz (expected {} Hz); refresh devices and try again",
@@ -113,15 +121,25 @@ pub fn play_and_record_with(
             return Err(AudioError::NotEnoughChannels { requested: max + 1, available: out_channels });
         }
     }
-    let in_cfg = choose_input_config(&in_dev, program.fs)?;
-    let in_rate = in_cfg.sample_rate();
-    if in_rate == 0 {
-        return Err(AudioError::Backend("input device reported 0 Hz sample rate".into()));
-    }
-
+    let (in_cfg, in_fallback) = choose_input_configs(&in_dev, program.fs)?;
     let status = Arc::new(Status::default());
-    let (in_stream, mut consumer) =
-        build_input(&in_dev, &in_cfg, in_rate as usize * 30, status.clone(), options.meter.clone())?;
+    let (in_cfg, (in_stream, mut consumer)) = {
+        let try_open = |cfg: &cpal::SupportedStreamConfig| -> Result<(cpal::Stream, rtrb::Consumer<f32>), AudioError> {
+            let r = cfg.sample_rate();
+            if r == 0 {
+                return Err(AudioError::Backend("input device reported 0 Hz sample rate".into()));
+            }
+            build_input(&in_dev, cfg, r as usize * 30, status.clone(), options.meter.clone())
+        };
+        match try_open(&in_cfg) {
+            Ok(pair) => (in_cfg, pair),
+            Err(err) => match in_fallback {
+                Some(fb) => (fb, try_open(&fb)?),
+                None => return Err(err),
+            },
+        }
+    };
+    let in_rate = in_cfg.sample_rate();
     in_stream.play()?;
 
     let mut samples: Vec<f32> = Vec::with_capacity(((program.duration_s() + 4.0) * in_rate as f64) as usize);

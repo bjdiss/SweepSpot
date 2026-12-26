@@ -30,6 +30,9 @@ mod ceiling;
 mod fit;
 mod modal;
 mod multi;
+mod polygon;
+mod polygon_clamp;
+mod polygon_ops;
 mod shape;
 mod validate;
 mod volume;
@@ -46,6 +49,8 @@ pub use fit::{
     Suggestion, FIT_BAND, NEAR_M,
 };
 pub use modal::{mode_damping_factor, ModalModel, BOUNDARY_ABSORPTION_SHARE};
+pub use polygon::{RoomPolygon, MAX_POLY_VERTS, MIN_POLY_AREA_M2, MIN_POLY_EDGE_M};
+pub use polygon_ops::VertexSnap;
 pub use shape::{ray_hit_walls_2d, FloorBlockers, RoomShape, WallSegment};
 
 use bay::{BayParts, MIN_MAIN_M};
@@ -184,6 +189,7 @@ impl CutoutCorner {
 }
 
 /// Floor-plan shape inside the `[0, width] × [0, length]` bounding box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum Footprint {
@@ -209,6 +215,8 @@ pub enum Footprint {
         #[serde(default)]
         notch_offset: f64,
     },
+    /// General simple closed 2D polygon room (cut corners, 45° / angled walls, custom floor plans).
+    Polygon(RoomPolygon),
 }
 
 /// A rectangular recess (notch) cut into one outer wall of the main room.
@@ -435,8 +443,26 @@ impl RoomDims {
         self
     }
 
+    /// True if this room uses a custom polygon floor plan ([`Footprint::Polygon`]).
+    #[inline]
+    pub const fn is_polygon(&self) -> bool {
+        matches!(self.footprint, Footprint::Polygon(_))
+    }
+
+    /// The custom polygon floor plan, if this room uses [`Footprint::Polygon`].
+    #[inline]
+    pub const fn custom_polygon(&self) -> Option<&RoomPolygon> {
+        match &self.footprint {
+            Footprint::Polygon(p) => Some(p),
+            _ => None,
+        }
+    }
+
     /// All active wall notches indexed by `SlopeWall::index()` (`[Front, Back, Left, Right]`).
     pub fn all_notches(&self) -> [Option<WallNotch>; 4] {
+        if self.is_polygon() {
+            return [None; 4];
+        }
         let mut out = self.extra_notches;
         if let Footprint::UShape { side, notch_width, notch_depth, notch_offset } = self.footprint {
             out[side.index()] = Some(WallNotch { width: notch_width, depth: notch_depth, offset: notch_offset });
@@ -460,6 +486,9 @@ impl RoomDims {
         let mut all = self.all_notches();
         all[wall.index()] = notch;
         match self.footprint {
+            Footprint::Polygon(_) => {
+                self.extra_notches = [None; 4];
+            }
             Footprint::LShape { .. } => {
                 self.extra_notches = all;
             }

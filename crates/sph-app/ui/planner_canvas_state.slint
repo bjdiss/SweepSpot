@@ -15,6 +15,8 @@ export global CanvasState {
     in-out property <length> ctx-x: 0px;
     in-out property <length> ctx-y: 0px;
 
+    in-out property <bool> display-menu-open: false;
+
     in-out property <bool> dist-edit-open: false;
     in-out property <int> dist-edit-kind: 0;
     in-out property <int> dist-edit-item: -1;
@@ -70,6 +72,22 @@ export global CanvasState {
         if (reply == 1 && ev.kind == PointerEventKind.down) {
             self.ctx-open = false;
             self.dist-edit-open = false;
+            self.display-menu-open = false;
+        }
+        return reply;
+    }
+
+    // Pan handler for draggable items and wall handles: right/middle drag still pans,
+    // while Alt+left passes through so Alt+drag can disable snapping.
+    public function pan-over-item(ev: PointerEvent, x: length, y: length) -> int {
+        if (ev.kind == PointerEventKind.down && (self.drag-pressed || self.resize-mode > 0 || self.marquee-active)) {
+            return 0;
+        }
+        let reply = RoomView.plan-event-no-alt(ev, x, y);
+        if (reply == 1 && ev.kind == PointerEventKind.down) {
+            self.ctx-open = false;
+            self.dist-edit-open = false;
+            self.display-menu-open = false;
         }
         return reply;
     }

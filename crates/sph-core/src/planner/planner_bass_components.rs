@@ -1,7 +1,8 @@
 //! Fast per-component bass curves for [`super::analyze`].
 
+use super::calibration::source_factors_for_cal;
 use super::planner_bass::PlannerBassComponent;
-use super::planner_sub::{source_factors_for_mode, sub_align_dt, PlannedSubAlignment};
+use super::planner_sub::{sub_align_dt, PlannedSubAlignment};
 use super::{
     bass_roles, listener_facing, smooth_sixth_oct, snap8, speaker_bass_pos_in, sub_driver_wall_gap_in,
     sub_wall_loading_factor, BassGrid, BassRole, Layout, RoomKernel, BOOKSHELF_SCORE_LO_HZ, CURVE_LO_HZ, FINE_POINTS,
@@ -54,7 +55,15 @@ pub(super) fn compute_planner_components(
     let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) = source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, align_dt);
+        let (gm, gs) = source_factors_for_cal(
+            layout.calibration.as_ref(),
+            f,
+            n_mains,
+            n_subs,
+            eff_xo,
+            layout.crossover_mode,
+            align_dt,
+        );
         g_main[fi] = gm;
         g_sub_base[fi] = gs;
     }

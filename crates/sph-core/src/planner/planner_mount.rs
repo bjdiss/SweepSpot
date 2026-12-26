@@ -295,7 +295,7 @@ impl Layout {
     /// Clamped top height (m) of object `o` inside this room, matching `acoustics::Scene` and 3D view.
     pub fn object_top_z(&self, o: &RoomObject) -> f64 {
         let c = o.clamped(self.room);
-        let max_h = self.room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d);
+        let max_h = c.min_ceiling_in(self.room);
         c.height().min((max_h - 0.05).max(0.05))
     }
 

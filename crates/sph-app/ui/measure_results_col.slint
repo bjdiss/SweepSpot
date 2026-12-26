@@ -10,8 +10,8 @@ import { ResultsSystemSection } from "measure_results_system.slint";
 export component ResultsColumn inherits Rectangle {
     in property <bool> compact: false;
     callback request-focus();
-    property <length> graph-inner-w: root.width - 66px;
-    property <int> graph-rows: root.graph-inner-w >= (MeasureUi.compare-active ? 1280px : 990px) ? 1 : root.graph-inner-w >= 640px ? 2 : 3;
+    property <length> graph-inner-w: root.width - 48px;
+    property <int> graph-rows: root.graph-inner-w >= (MeasureUi.compare-active ? 980px : 900px) ? 1 : root.graph-inner-w >= 560px ? 2 : 3;
 
     // ===================== 3. Results =====================
     if MeasureUi.positions.length == 0 && MeasureUi.stashed-positions.length > 0: Rectangle {
@@ -93,11 +93,38 @@ export component ResultsColumn inherits Rectangle {
                             wrap: word-wrap;
                             color: Theme.muted;
                         }
+                        // Live pre-flight checklist: reflects real mic, speaker, and test-level readiness.
                         for step[i] in [
-                            { t: "Place the microphone", d: "Listening position, ear height, pointing at the ceiling." },
-                            { t: "Choose the speakers", d: "Output device and channels, in Setup." },
-                            { t: "Set the volume", d: "Test noise into the meter's green zone." },
-                            { t: "Measure, move, repeat", d: "Note each placement to find it again." },
+                            {
+                                t: "Place the microphone",
+                                d: MeasureUi.mic-ok
+                                    ? (MeasureUi.calibration-loaded ? "Microphone ready · calibrated." : "Microphone ready (calibration file optional).")
+                                    : "Listening position, ear height, pointing at the ceiling.",
+                                done: MeasureUi.mic-ok,
+                                action: MeasureUi.mic-ok ? "" : "Setup",
+                            },
+                            {
+                                t: "Choose the speakers",
+                                d: MeasureUi.speakers.length > 0
+                                    ? "Output device configured — check speaker roles in Audio Setup."
+                                    : "Pick your output device and channels in Audio Setup.",
+                                done: MeasureUi.speakers.length > 0,
+                                action: MeasureUi.speakers.length > 0 ? "" : "Setup",
+                            },
+                            {
+                                t: "Set the volume",
+                                d: MeasureUi.level-ok
+                                    ? "Level verified in the green zone."
+                                    : "Play test noise and set amp volume into the meter's green zone.",
+                                done: MeasureUi.level-ok,
+                                action: MeasureUi.speakers.length > 0 ? (MeasureUi.noise-playing ? "Stop" : "Test volume") : "",
+                            },
+                            {
+                                t: "Measure, move, repeat",
+                                d: "Move a speaker between takes and note each placement to find it again.",
+                                done: false,
+                                action: (MeasureUi.mic-ok && MeasureUi.speakers.length > 0 && !MeasureUi.noise-playing) ? "Measure" : "",
+                            },
                         ]: HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
@@ -106,12 +133,24 @@ export component ResultsColumn inherits Rectangle {
                                     width: 26px;
                                     height: 26px;
                                     border-radius: 13px;
-                                    background: Theme.accent-soft;
-                                    Text {
+                                    background: step.done ? Theme.green : Theme.accent-soft;
+                                    animate background { duration: 180ms; }
+                                    if !step.done: Text {
                                         text: i + 1;
                                         font-size: 12px;
                                         font-weight: 800;
                                         color: Theme.accent;
+                                    }
+                                    if step.done: Path {
+                                        width: 13px;
+                                        height: 13px;
+                                        viewbox-width: 16;
+                                        viewbox-height: 16;
+                                        stroke: Theme.on-green;
+                                        stroke-width: 2.2px;
+                                        stroke-line-cap: round;
+                                        stroke-line-join: round;
+                                        commands: Icons.check;
                                     }
                                 }
                             }
@@ -126,9 +165,38 @@ export component ResultsColumn inherits Rectangle {
                                 }
                                 Text {
                                     text: step.d;
-                                    font-size: 12.5px;
+                                    font-size: 12px;
                                     wrap: word-wrap;
-                                    color: Theme.muted;
+                                    color: step.done ? Theme.green : Theme.muted;
+                                }
+                            }
+                            if step.action != "": VerticalLayout {
+                                alignment: center;
+                                if step.action == "Measure": PrimaryButton {
+                                    text: "Measure";
+                                    btn-height: 26px;
+                                    enabled: !MeasureUi.busy && !MeasureUi.measuring && MeasureUi.countdown-remaining == 0;
+                                    tip: "Start measuring Position 1 (Space)";
+                                    clicked => {
+                                        MeasureUi.measure();
+                                        root.request-focus();
+                                    }
+                                }
+                                if step.action != "Measure": GhostButton {
+                                    text: step.action;
+                                    tint: step.action == "Stop" ? Theme.red : Theme.accent;
+                                    enabled: !MeasureUi.busy || step.action == "Stop";
+                                    clicked => {
+                                        if (i <= 1) {
+                                            MeasureUi.setup-rail-open = true;
+                                            MeasureUi.setup-collapsed = false;
+                                            MeasureUi.setup-collapsed-toggled(false);
+                                            MeasureUi.rail-layout-changed();
+                                        } else {
+                                            MeasureUi.check-level();
+                                        }
+                                        root.request-focus();
+                                    }
                                 }
                             }
                         }
@@ -142,11 +210,27 @@ export component ResultsColumn inherits Rectangle {
                                 spacing: 10px;
                                 Text {
                                     horizontal-stretch: 1;
-                                    text: "No microphone handy? Explore with the simulated Demo room.";
+                                    text: "Configure your microphone & speakers, or explore with the Demo room.";
                                     font-size: 12px;
                                     wrap: word-wrap;
                                     color: Theme.text;
                                     vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    PrimaryButton {
+                                        text: "Audio Setup…";
+                                        subtle: true;
+                                        btn-height: 28px;
+                                        tip: "Expand full Microphone, Speakers & Scoring Setup in the left column (Hotkey: [)";
+                                        clicked => {
+                                            MeasureUi.setup-rail-open = true;
+                                            MeasureUi.setup-collapsed = false;
+                                            MeasureUi.setup-collapsed-toggled(false);
+                                            MeasureUi.rail-layout-changed();
+                                            root.request-focus();
+                                        }
+                                    }
                                 }
                                 VerticalLayout {
                                     alignment: center;
@@ -174,14 +258,14 @@ export component ResultsColumn inherits Rectangle {
     // never feeds back into the window's own size.
     if MeasureUi.positions.length > 0: results-area := Rectangle {
       horizontal-stretch: 1;
-      // At least 160px of scores, and enough graph for its toolbar rows and plot(s).
+      // At least 150px of scores, and enough graph for its toolbar rows and plot(s).
       property <bool> split-compare: MeasureUi.compare-active && MeasureUi.compare-mode == 2 && MeasureUi.graph-tab <= 1;
       property <length> graph-min: self.split-compare
-          ? (root.graph-rows >= 3 ? 405px : 375px)
-          : (root.graph-rows >= 3 ? 330px : 300px);
-      property <length> top-h: Math.max(160px, Math.min(self.height - self.graph-min, self.height * MeasureUi.results-split));
+          ? (root.graph-rows >= 3 ? 370px : 340px)
+          : (root.graph-rows >= 3 ? 300px : 265px);
+      property <length> top-h: Math.max(150px, Math.min(self.height - self.graph-min, self.height * MeasureUi.results-split));
       results := ScrollView {
-        property <bool> wide: root.width >= 842px;
+        property <bool> wide: root.width >= 660px;
         x: 0px;
         y: 0px;
         width: parent.width;
@@ -190,55 +274,52 @@ export component ResultsColumn inherits Rectangle {
         content-height: res-col.preferred-height;
         res-col := VerticalLayout {
             width: Math.max(results.visible-width, self.min-width);
-            padding: 16px;
-            padding-top: 12px;
-            padding-right: 20px;
-            spacing: 12px;
+            padding: 12px;
+            padding-top: 10px;
+            padding-right: 14px;
+            spacing: 10px;
+            alignment: start;
 
-            // ---- Clean Results sub-tabs (Overview | Bass & Sub | Speakers | All) ----
+            // ---- Clean Results sub-tabs (Overview | Speakers & AVR) ----
             HorizontalLayout {
                 spacing: 8px;
                 Segmented {
                     small: true;
                     controlled: true;
-                    items: MeasureUi.has-system
-                        ? ["Overview", "Bass & Sub", "Speakers", "All"]
-                        : ["Overview", "Speakers", "All"];
-                    tips: MeasureUi.has-system
-                        ? [
-                            "Score ring, breakdown, next move, and what changed",
-                            "Bass summation, recommended crossover, and per-subwoofer alignment",
-                            "Per-speaker breakdown cards, receiver delays/trims, and measurement quality",
-                            "Show all results cards stacked in one scroll view"
-                        ]
-                        : [
-                            "Score ring, breakdown, next move, and what changed",
-                            "Per-speaker breakdown cards, receiver delays/trims, and measurement quality",
-                            "Show all results cards stacked in one scroll view"
-                        ];
-                    current: MeasureUi.has-system
-                        ? MeasureUi.results-tab
-                        : (MeasureUi.results-tab == 0 ? 0 : MeasureUi.results-tab == 3 ? 2 : 1);
+                    items: ["Overview", "Speakers & AVR"];
+                    tips: [
+                        "Score ring, breakdown, next move, what changed, and bass/crossover summary",
+                        "Receiver delays/trims, per-speaker breakdown cards, and measurement quality"
+                    ];
+                    current: MeasureUi.results-tab == 0 ? 0 : 1;
                     changed(i) => {
-                        if (MeasureUi.has-system) {
-                            MeasureUi.results-tab = i;
-                        } else {
-                            MeasureUi.results-tab = i == 0 ? 0 : i == 1 ? 2 : 3;
-                        }
+                        MeasureUi.results-tab = i;
                         root.request-focus();
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Tune & EQ →";
+                        tint: Theme.accent;
+                        enabled: !MeasureUi.busy;
+                        tip: "Open Tune (EQ & DSP, Ctrl+4) using this measured position to optimize PEQ, MSO, ART or export DSP.";
+                        clicked => {
+                            MeasureUi.next-move-action-clicked(7);
+                        }
+                    }
+                }
             }
 
 
-                ResultsOverviewSection {
+                if MeasureUi.results-tab == 0: ResultsOverviewSection {
                     wide: results.wide;
                     compact: root.compact;
                     request-focus => { root.request-focus(); }
                 }
 
-                ResultsSystemSection {
+                if MeasureUi.results-tab != 0 || MeasureUi.has-system: ResultsSystemSection {
                     wide: results.wide;
                     request-focus => { root.request-focus(); }
                 }
@@ -249,20 +330,20 @@ export component ResultsColumn inherits Rectangle {
       Rectangle {
         y: results-area.top-h;
         width: parent.width;
-        height: 12px;
+        height: 10px;
         Rectangle {
-            x: 18px;
-            y: 5px;
-            width: parent.width - 38px;
+            x: 12px;
+            y: 4px;
+            width: parent.width - 26px;
             height: 1px;
             background: Theme.line;
         }
         Rectangle {
             x: (parent.width - self.width) / 2;
-            y: 3px;
+            y: 2.5px;
             width: 44px;
-            height: 5px;
-            border-radius: 2.5px;
+            height: 4px;
+            border-radius: 2px;
             background: split-touch.pressed || split-touch.has-hover ? Theme.accent : Theme.faint;
         }
         split-touch := TouchArea {
@@ -283,12 +364,12 @@ export component ResultsColumn inherits Rectangle {
       // ---- Graph: fills the rest, never scrolls away ----
       VerticalLayout {
         x: 0px;
-        y: results-area.top-h + 12px;
+        y: results-area.top-h + 10px;
         width: parent.width;
-        height: parent.height - results-area.top-h - 12px;
-        padding-left: 18px;
-        padding-right: 20px;
-        padding-bottom: 14px;
+        height: parent.height - results-area.top-h - 10px;
+        padding-left: 12px;
+        padding-right: 14px;
+        padding-bottom: 10px;
         GraphCard {
             rows: root.graph-rows;
             graph-tab <=> MeasureUi.graph-tab;
@@ -347,6 +428,8 @@ export component ResultsColumn inherits Rectangle {
             map-index <=> MeasureUi.map-index;
             room-fit-label: MeasureUi.room-fit-label;
             room-fit-kind: MeasureUi.room-fit-kind;
+            room-has-calibration: MeasureUi.room-has-calibration;
+            room-calibration-summary: MeasureUi.room-calibration-summary;
             room-move-title: MeasureUi.room-move-title;
             room-move-detail: MeasureUi.room-move-detail;
             room-text: MeasureUi.room-text;
@@ -354,6 +437,7 @@ export component ResultsColumn inherits Rectangle {
             room-legend: MeasureUi.room-legend;
             import-planner-room => { MeasureUi.import-planner-room(); root.request-focus(); }
             open-room-planner => { MeasureUi.open-room-planner(); }
+            apply-room-calibration => { MeasureUi.apply-room-calibration(); root.request-focus(); }
             room-show-ceiling-toggled(s) => { MeasureUi.room-show-ceiling-toggled(s); }
             room-clicked(x, y) => { MeasureUi.room-clicked(x, y); }
             place-changed(i) => { MeasureUi.place-changed(i); }

@@ -36,7 +36,7 @@ pub fn room_image(
     let h = (room.length * ROOM_PX_PER_M).round().clamp(80.0, 1600.0) as usize;
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32);
     let px = buf.make_mut_slice();
-    let floor = if dark { (38u8, 41u8, 48u8) } else { (241u8, 243u8, 246u8) };
+    let floor = if dark { (41u8, 41u8, 41u8) } else { (241u8, 243u8, 246u8) };
     for p in px.iter_mut() {
         *p = Rgba8Pixel { r: floor.0, g: floor.1, b: floor.2, a: 255 };
     }
@@ -85,7 +85,7 @@ pub fn room_image(
             }
         }
     };
-    let ink = if dark { (230, 232, 236) } else { (30, 34, 42) };
+    let ink = if dark { (232, 232, 232) } else { (30, 34, 42) };
     // Suggested move: a dotted trail and a ring at the target.
     if let Some(s) = map.and_then(|m| m.suggestion) {
         let (ax, ay) = to_px(&map.map_or(s.to, |m| m.current));
@@ -130,14 +130,34 @@ pub fn room_image(
             blend(&mut px[y * w + w - 1 - t], ink, 0.5);
         }
     }
-    let void_bg = if dark { (22u8, 25u8, 30u8) } else { (248u8, 250u8, 252u8) };
-    // Bay window(s): everything outside the room footprint is background.
-    if room.has_any_bay() {
+    let void_bg = if dark { (24u8, 24u8, 24u8) } else { (248u8, 250u8, 252u8) };
+    // Bay window(s) or custom polygon: blank exterior and draw polygon wall segments cleanly.
+    if room.has_any_bay() || room.is_polygon() {
         for y in 0..h {
             for x in 0..w {
                 let (mx, my) = ((x as f64 + 0.5) / w as f64 * room.width, (y as f64 + 0.5) / h as f64 * room.length);
                 if !room.contains_xy(mx, my) {
                     px[y * w + x] = Rgba8Pixel { r: void_bg.0, g: void_bg.1, b: void_bg.2, a: 255 };
+                }
+            }
+        }
+        if room.is_polygon() {
+            for seg in room.wall_segments() {
+                let (ax, ay) = (seg.x0 / room.width * (w - 1) as f64, seg.y0 / room.length * (h - 1) as f64);
+                let (bx, by) = (seg.x1 / room.width * (w - 1) as f64, seg.y1 / room.length * (h - 1) as f64);
+                let steps = ((bx - ax).hypot(by - ay) * 2.0).ceil().max(1.0) as usize;
+                for s in 0..=steps {
+                    let t = s as f64 / steps as f64;
+                    let cx = (ax + (bx - ax) * t).round() as isize;
+                    let cy = (ay + (by - ay) * t).round() as isize;
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            let (pxi, pyi) = (cx + dx, cy + dy);
+                            if pxi >= 0 && (pxi as usize) < w && pyi >= 0 && (pyi as usize) < h {
+                                blend(&mut px[pyi as usize * w + pxi as usize], ink, 0.72);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -162,7 +182,7 @@ fn draw_ceiling_overlay(px: &mut [Rgba8Pixel], w: usize, h: usize, room: &RoomDi
     let shade_col = if dark { (0, 0, 0) } else { (30, 41, 59) };
     let amber = (245, 158, 11);
     let accent = if dark { (106, 168, 255) } else { (37, 99, 235) };
-    let contour_col = if dark { (226, 232, 240) } else { (30, 41, 59) };
+    let contour_col = if dark { (232, 232, 232) } else { (30, 41, 59) };
     let shade_max = if has_map { 0.14 } else { 0.22 };
 
     // Full-room elevation shading + < 2.0 m headroom tint using true bay-aware ceiling height.

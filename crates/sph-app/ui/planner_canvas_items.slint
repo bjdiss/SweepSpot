@@ -182,6 +182,9 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
         item-touch := TouchArea {
             mouse-cursor: item-box.is-dragging || RoomView.plan-panning ? grabbing : grab;
 
+            private property <bool> ptr-shift: false;
+            private property <bool> ptr-alt: false;
+
             changed has-hover => {
                 if (self.has-hover) {
                     CanvasState.hovered-index = i;
@@ -199,9 +202,16 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
             }
 
             pointer-event(e) => {
-                // A right, middle or Alt + left drag pans the view; a right press released
-                // without moving opens the item's menu, an Alt-click selects the item.
-                let pan = CanvasState.pan(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                if (e.kind == PointerEventKind.down || e.kind == PointerEventKind.move) {
+                    self.ptr-shift = e.modifiers.shift;
+                    self.ptr-alt = e.modifiers.alt;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    self.ptr-shift = false;
+                    self.ptr-alt = false;
+                }
+                // A right or middle drag pans the view; Alt+left passes through so Alt+drag
+                // disables snapping. A right press released without moving opens the item's menu.
+                let pan = CanvasState.pan-over-item(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 if (pan == 2 && e.button == PointerEventButton.right) {
                     root.request-focus();
                     CanvasState.dist-edit-open = false;
@@ -226,7 +236,8 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
                     root.request-focus();
                     CanvasState.ctx-open = false;
                     CanvasState.dist-edit-open = false;
-                    if (root.ctrl-held) {
+                    CanvasState.display-menu-open = false;
+                    if (e.modifiers.control || root.ctrl-held) {
                         Planner.item-toggle-select(i);
                         return;
                     }
@@ -283,7 +294,7 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
                             0.05,
                             Math.max(0.10, Planner.room-l - 0.05)
                         );
-                        CanvasState.apply-drag-constraints(raw-x, raw-y, it.lock-x, it.lock-y, root.ppm, root.shift-held, root.alt-held, root.drag-axis-override);
+                        CanvasState.apply-drag-constraints(raw-x, raw-y, it.lock-x, it.lock-y, root.ppm, root.shift-held || self.ptr-shift, root.alt-held || self.ptr-alt, root.drag-axis-override);
                         Planner.item-moved(i, CanvasState.drag-x, CanvasState.drag-y);
                         CanvasState.drag-x = Planner.items[i].x;
                         CanvasState.drag-y = Planner.items[i].y;
@@ -347,10 +358,11 @@ export component PlannerCanvasItemsTop inherits Rectangle {
         }
     }
 
-    // ---- Heatmap busy shimmer badge (only instantiated in 2D Plan view so hidden spinner idles) ----
-    if Planner.heatmap-busy && RoomView.mode == 0: Rectangle {
+    // ---- Heatmap busy badge (smooth glide/fade; spinner only mounted while visible so idle uses zero CPU) ----
+    if RoomView.mode == 0: map-busy-pill := Rectangle {
+        property <bool> active: Planner.heatmap-busy;
         x: parent.width - self.width - 8px;
-        y: 8px;
+        y: self.active ? 8px : 4px;
         width: busy-row.preferred-width;
         height: 24px;
         border-radius: 12px;
@@ -359,6 +371,10 @@ export component PlannerCanvasItemsTop inherits Rectangle {
         border-color: Theme.line-strong;
         drop-shadow-blur: 8px;
         drop-shadow-color: #00000028;
+        opacity: self.active ? 1.0 : 0.0;
+        visible: self.active || self.opacity > 0.01;
+        animate opacity { duration: 180ms; easing: ease-out; }
+        animate y { duration: 180ms; easing: ease-out; }
 
         busy-row := HorizontalLayout {
             padding-left: 8px;
@@ -367,9 +383,13 @@ export component PlannerCanvasItemsTop inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                PlannerSpinner {
-                    size: 12px;
-                    tint: Theme.accent;
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    if map-busy-pill.visible: PlannerSpinner {
+                        size: 12px;
+                        tint: Theme.accent;
+                    }
                 }
             }
 

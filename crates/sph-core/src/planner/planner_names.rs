@@ -301,7 +301,18 @@ impl Layout {
                 live.insert(s.speaker.name_id);
             }
         }
-        self.names.retain(|id, val| live.contains(id) && !val.trim().is_empty());
+        self.names.retain(|id, val| {
+            if !live.contains(id) {
+                return false;
+            }
+            match sanitize_custom_name(val) {
+                Some(clean) => {
+                    *val = clean;
+                    true
+                }
+                None => false,
+            }
+        });
         for s in &mut self.speakers {
             if s.name_id != 0 && !self.names.contains_key(&s.name_id) {
                 s.name_id = 0;

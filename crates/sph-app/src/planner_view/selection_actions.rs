@@ -62,7 +62,7 @@ pub(super) fn select_in_box(c: &mut Controller, x0: f64, y0: f64, x1: f64, y1: f
     }
     let base = 1 + c.layout.speakers.len();
     for (k, obj) in c.layout.objects.iter().enumerate() {
-        if obj.x + obj.w >= lo_x && obj.x <= hi_x && obj.y + obj.d >= lo_y && obj.y <= hi_y {
+        if obj.intersects_rect(lo_x, lo_y, hi_x, hi_y) {
             c.selection.toggle_item(base + k);
         }
     }

@@ -1,0 +1,43 @@
+// Unified Tune workspace: shares one top Source & Sub-view header (`TuneHeaderBar`) across
+// Bass & Subs (`BassAnalysis`, app-mode 2) and EQ & DSP (`EqPage`, app-mode 3).
+
+import { Theme } from "widgets.slint";
+import { TuneHeaderBar } from "eq_source_bar.slint";
+import { BassAnalysis } from "bass_analysis.slint";
+import { EqPage } from "eq_panel.slint";
+
+export component TuneWorkspace inherits Rectangle {
+    // 0 = Bass & Subs (app-mode 2), 1 = EQ & DSP (app-mode 3)
+    in property <int> tune-submode: 0;
+    in property <int> focus-request: 0;
+    callback switch-tune-submode(int);
+
+    background: Theme.window;
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        spacing: 0px;
+
+        TuneHeaderBar {
+            tune-submode: root.tune-submode;
+            switch-tune-submode(sub) => { root.switch-tune-submode(sub); }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            if root.tune-submode == 0: BassAnalysis {
+                width: parent.width;
+                height: parent.height;
+                focus-request: root.focus-request;
+            }
+
+            if root.tune-submode == 1: EqPage {
+                width: parent.width;
+                height: parent.height;
+                focus-request: root.focus-request;
+            }
+        }
+    }
+}

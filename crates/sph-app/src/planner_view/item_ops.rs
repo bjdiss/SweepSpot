@@ -18,17 +18,54 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const TOAST_MS: u64 = 3800;
+const ACTION_TOAST_MS: u64 = 7500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ToastAction {
+    AutoPlaceCompare,
+    Undo,
+}
 
 /// Show a transient canvas toast that auto-dismisses after a few seconds.
 pub(super) fn show_toast(ctrl: &Rc<RefCell<Controller>>, kind: i32, text: impl Into<String>) {
+    show_toast_inner(ctrl, kind, text, "", None);
+}
+
+/// Show a transient canvas toast with a clickable Undo button.
+pub(super) fn show_undo_toast(ctrl: &Rc<RefCell<Controller>>, kind: i32, text: impl Into<String>) {
+    show_toast_inner(ctrl, kind, text, "Undo", Some(ToastAction::Undo));
+}
+
+/// Show a transient canvas toast with an optional clickable action button pill.
+pub(super) fn show_toast_with_action(
+    ctrl: &Rc<RefCell<Controller>>,
+    kind: i32,
+    text: impl Into<String>,
+    action_label: impl Into<String>,
+) {
+    let label = action_label.into();
+    let action = (!label.is_empty()).then_some(ToastAction::AutoPlaceCompare);
+    show_toast_inner(ctrl, kind, text, label, action);
+}
+
+fn show_toast_inner(
+    ctrl: &Rc<RefCell<Controller>>,
+    kind: i32,
+    text: impl Into<String>,
+    action_label: impl Into<String>,
+    action: Option<ToastAction>,
+) {
     let text = text.into();
     if text.is_empty() {
         return;
     }
+    let action_label = action_label.into();
+    let timeout_ms = if action_label.is_empty() { TOAST_MS } else { ACTION_TOAST_MS };
     let ui = {
-        let c = ctrl.borrow();
+        let mut c = ctrl.borrow_mut();
+        c.toast_action = action;
         let weak = Rc::downgrade(ctrl);
-        c.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(TOAST_MS), move || {
+        c.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(timeout_ms), move || {
             if let Some(ctrl) = weak.upgrade() {
                 dismiss_toast(&ctrl);
             }
@@ -39,23 +76,33 @@ pub(super) fn show_toast(ctrl: &Rc<RefCell<Controller>>, kind: i32, text: impl I
         let p = ui.global::<Planner>();
         p.set_toast_kind(kind);
         p.set_toast_text(SharedString::from(text));
+        p.set_toast_action_label(SharedString::from(action_label));
     }
 }
 
 /// Immediately hide the active canvas toast.
 pub(super) fn dismiss_toast(ctrl: &Rc<RefCell<Controller>>) {
     let ui = {
-        let c = ctrl.borrow();
+        let mut c = ctrl.borrow_mut();
+        c.toast_action = None;
         c.toast_timer.stop();
         c.ui.upgrade()
     };
     if let Some(ui) = ui {
-        ui.global::<Planner>().set_toast_text(SharedString::default());
+        let p = ui.global::<Planner>();
+        p.set_toast_text(SharedString::default());
+        p.set_toast_action_label(SharedString::default());
     }
 }
 
-/// Resize a wall panel's thickness while keeping any wall edge it touches flush.
+/// Resize a wall panel's thickness while keeping any straight or angled wall edge it touches flush.
 fn resize_panel_thickness(room: RoomDims, o: RoomObject, kind: ObjectKind, new_thick: f64) -> RoomObject {
+    if let Some(seg) = sph_core::mounting::angled_backing_segment(room, &o) {
+        let span = o.w.max(o.d);
+        let (cx, cy) = o.centre();
+        let cand = RoomObject { kind, x: cx - 0.5 * span, y: cy - 0.5 * new_thick, w: span, d: new_thick, ..o };
+        return cand.snap_to_wall_segment(room, seg).unwrap_or_else(|| cand.clamped(room));
+    }
     let (lo, hi) = treatment_box(room, &o);
     let [flush_l, flush_r, flush_f, flush_b] = flush_walls(room, lo, hi);
     let (nx, ny, nw, nd) = if o.w <= o.d {
@@ -126,6 +173,13 @@ fn duplicate_object_in_layout(layout: &Layout, src: RoomObject) -> RoomObject {
     }
     if src.kind.is_treatment() && !src.is_ceiling_panel() {
         let placed = layout.new_object(src.kind);
+        if let Some(seg) = sph_core::mounting::angled_backing_segment(room, &placed) {
+            let (nw, nd) = if src.kind.is_wall_panel() { (src.w.max(src.d), src.w.min(src.d)) } else { (src.w, src.d) };
+            let (cx, cy) = placed.centre();
+            let cand =
+                RoomObject { x: cx - 0.5 * nw, y: cy - 0.5 * nd, w: nw, d: nd, angle_deg: placed.angle_deg, ..src };
+            return cand.snap_to_wall_segment(room, seg).unwrap_or_else(|| cand.clamped(room));
+        }
         let (lo, hi) = treatment_box(room, &placed);
         let [flush_l, flush_r, flush_f, flush_b] = flush_walls(room, lo, hi);
         let (nw, nd) = if src.kind.is_wall_panel() {
@@ -153,7 +207,18 @@ fn duplicate_object_in_layout(layout: &Layout, src: RoomObject) -> RoomObject {
         } else {
             placed.y + 0.5 * (placed.d - nd)
         };
-        return RoomObject { x: nx, y: ny, w: nw, d: nd, ..src }.clamped(room);
+        return RoomObject { x: nx, y: ny, w: nw, d: nd, angle_deg: placed.angle_deg, ..src }.clamped(room);
+    }
+    if let Some(m) = sph_core::openings::angled_standing_mount(room, &src) {
+        let step = 0.25;
+        for dir in [1.0, -1.0] {
+            let cand = RoomObject { x: src.x + m.tangent[0] * step * dir, y: src.y + m.tangent[1] * step * dir, ..src };
+            if let Some(snapped) = cand.snap_to_wall_segment(room, m.seg) {
+                if (snapped.centre().0 - src.centre().0).hypot(snapped.centre().1 - src.centre().1) > 0.05 {
+                    return snapped;
+                }
+            }
+        }
     }
     let step = 0.25;
     let dx = if src.x + src.w + step <= room.width { step } else { -step };
@@ -211,6 +276,18 @@ fn wall_panel_copy_step(layout: &Layout, sources: &[RoomObject]) -> Option<(f64,
         best_shared_step(room, &panels, &[(0.0, step), (0.0, -step)])
     } else if all_end {
         best_shared_step(room, &panels, &[(step, 0.0), (-step, 0.0)])
+    } else if let Some(first_seg) = sph_core::mounting::angled_backing_segment(room, panels[0]) {
+        let all_parallel = panels.iter().all(|p| {
+            sph_core::mounting::angled_backing_segment(room, p)
+                .is_some_and(|s| (s.normal[0] * first_seg.normal[0] + s.normal[1] * first_seg.normal[1]).abs() > 0.98)
+        });
+        if all_parallel {
+            let len = first_seg.len().max(1e-6);
+            let (tx, ty) = ((first_seg.x1 - first_seg.x0) / len, (first_seg.y1 - first_seg.y0) / len);
+            best_shared_step(room, &panels, &[(tx * step, ty * step), (-tx * step, -ty * step)])
+        } else {
+            None
+        }
     } else {
         None
     }
@@ -377,20 +454,10 @@ pub(super) fn toggle_reflection_panel_in_layout(
         layout.objects.remove(obj_k);
         return PanelToggle::RemovedObject { obj_k, name };
     }
-    let kind = ObjectKind::Panel10;
-    let (def_w, def_d) = kind.default_size();
-    let span = def_w.max(def_d);
-    let thick = def_w.min(def_d);
-    let (px, py, pw, pd) = match wall {
-        Wall::Left => (wall_coord, y - 0.5 * span, thick, span),
-        Wall::Right => (wall_coord - thick, y - 0.5 * span, thick, span),
-        Wall::Front => (x - 0.5 * span, wall_coord, span, thick),
-        Wall::Back => (x - 0.5 * span, wall_coord - thick, span, thick),
-    };
-    let panel = RoomObject::sized(kind, px, py, pw, pd).clamped(room);
+    let panel = sph_core::planner::wall_panel_object(room, wall, coord, x, y);
     let obj_k = layout.objects.len();
     layout.objects.push(panel);
-    PanelToggle::AddedObject { obj_k, name: kind.name().to_string() }
+    PanelToggle::AddedObject { obj_k, name: ObjectKind::Panel10.name().to_string() }
 }
 
 pub(super) fn toggle_reflection_panel(
@@ -480,8 +547,7 @@ pub(super) fn floor_object_under(layout: &Layout, x: f64, y: f64, tol: f64) -> O
             return false;
         }
         let (gx, gy) = super::items::plan_gap_offset(layout.room, o);
-        let (ox, oy) = (o.x + gx, o.y + gy);
-        x >= ox - tol && x <= ox + o.w + tol && y >= oy - tol && y <= oy + o.d + tol
+        o.gap(x - gx, y - gy) <= tol
     };
     let top = |rug: bool| layout.objects.iter().rposition(|o| (o.kind == ObjectKind::Rug) == rug && hit(o));
     top(false).or_else(|| top(true)).map(|k| object_item(layout, k))

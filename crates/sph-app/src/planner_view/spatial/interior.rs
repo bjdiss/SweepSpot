@@ -10,20 +10,38 @@ fn underside(plane: &RoomPlane, p: Vec2) -> f32 {
     (-(plane.normal[0] * p.x as f64 + plane.normal[1] * p.y as f64 + plane.offset) / plane.normal[2]) as f32
 }
 
+fn base_floor_polys(room: RoomDims) -> Vec<Vec<Vec2>> {
+    if let Some(poly) = room.custom_polygon() {
+        let pts = poly.as_slice();
+        return poly
+            .triangulate()
+            .into_iter()
+            .map(|[a, b, c]| {
+                vec![
+                    vec2(pts[a][0] as f32, pts[a][1] as f32),
+                    vec2(pts[b][0] as f32, pts[b][1] as f32),
+                    vec2(pts[c][0] as f32, pts[c][1] as f32),
+                ]
+            })
+            .collect();
+    }
+    room.floor_rects()
+        .into_iter()
+        .map(|[x, y, r, b]| {
+            vec![vec2(x as f32, y as f32), vec2(r as f32, y as f32), vec2(r as f32, b as f32), vec2(x as f32, b as f32)]
+        })
+        .collect()
+}
+
 fn ceiling_edges(room: RoomDims) -> Vec<[Vec3; 2]> {
     let planes = openings::main_ceiling_planes(room);
     let mut seams = Vec::new();
     if planes.len() < 2 {
         return seams;
     }
-    for [x, y, r, b] in room.floor_rects() {
+    for base in base_floor_polys(room) {
         for (i, p) in planes.iter().enumerate() {
-            let mut poly = vec![
-                vec2(x as f32, y as f32),
-                vec2(r as f32, y as f32),
-                vec2(r as f32, b as f32),
-                vec2(x as f32, b as f32),
-            ];
+            let mut poly = base.clone();
             for other in &planes {
                 if p.kind == other.kind {
                     continue;
@@ -71,13 +89,30 @@ pub(super) fn floor_colour(covering: FloorCovering, dark: bool) -> Vec3 {
 pub fn shell(m: &mut Mesh, objects: &[RoomObject], dark: bool, side_slice: Option<f64>) {
     let r = m.room;
     let floor = floor_colour(m.covering, dark);
-    let wall = rgb(if dark { 0x748298 } else { 0xdde5ee });
-    let trim = rgb(if dark { 0x9caec2 } else { 0xf6f7fa });
-    let outline = rgb(if dark { 0x99a9c2 } else { 0x7d8da5 });
-    for [x, y, x1, y1] in r.floor_rects() {
-        let base = Block::aligned(vec3(x as f32, y as f32, -0.13), vec3(x1 as f32, y1 as f32, 0.));
-        m.block_mat(base, outline, MAT_FLAT);
-        m.floor_face(base.corners(1.), floor);
+    let wall = rgb(if dark { 0x808080 } else { 0xdde5ee });
+    let trim = rgb(if dark { 0xababab } else { 0xf6f7fa });
+    let outline = rgb(if dark { 0xa6a6a6 } else { 0x7d8da5 });
+    if let Some(poly) = r.custom_polygon() {
+        let pts = poly.as_slice();
+        for [a, b, c] in poly.triangulate() {
+            let tri = [
+                vec3(pts[a][0] as f32, pts[a][1] as f32, 0.),
+                vec3(pts[b][0] as f32, pts[b][1] as f32, 0.),
+                vec3(pts[c][0] as f32, pts[c][1] as f32, 0.),
+            ];
+            m.floor_tri(tri, floor);
+        }
+        for seg in r.wall_segments() {
+            let (a0, b0) = (vec3(seg.x0 as f32, seg.y0 as f32, -0.13), vec3(seg.x1 as f32, seg.y1 as f32, -0.13));
+            let (a1, b1) = (vec3(seg.x0 as f32, seg.y0 as f32, 0.), vec3(seg.x1 as f32, seg.y1 as f32, 0.));
+            m.face([a0, b0, b1, a1], outline * 0.85, MAT_FLAT);
+        }
+    } else {
+        for [x, y, x1, y1] in r.floor_rects() {
+            let base = Block::aligned(vec3(x as f32, y as f32, -0.13), vec3(x1 as f32, y1 as f32, 0.));
+            m.block_mat(base, outline, MAT_FLAT);
+            m.floor_face(base.corners(1.), floor);
+        }
     }
     openings::bay_floor(m, floor, outline);
     let seams = ceiling_edges(r);
@@ -194,13 +229,7 @@ fn clip_poly_2d(poly: &[Vec2], signed_dist: impl Fn(Vec2) -> f32) -> Vec<Vec2> {
 fn horiz_slice_polys(room: RoomDims, z: f32) -> Vec<Vec<Vec2>> {
     let planes = openings::main_ceiling_planes(room);
     let mut out = Vec::new();
-    for [x0, y0, x1, y1] in room.floor_rects() {
-        let mut poly = vec![
-            vec2(x0 as f32, y0 as f32),
-            vec2(x1 as f32, y0 as f32),
-            vec2(x1 as f32, y1 as f32),
-            vec2(x0 as f32, y1 as f32),
-        ];
+    for mut poly in base_floor_polys(room) {
         for p in &planes {
             poly = clip_poly_2d(&poly, |pt| underside(p, pt) - z);
             if poly.len() < 3 {
@@ -219,9 +248,24 @@ fn vert_slice_polys(room: RoomDims, x_slice: f64) -> Vec<Vec<Vec2>> {
     let rects = room.maximal_rects();
     let planes = openings::main_ceiling_planes(room);
     let mut cuts = vec![0.0_f64, room.length];
-    for rect in &rects {
-        cuts.push(rect[1]);
-        cuts.push(rect[3]);
+    if room.is_polygon() {
+        for seg in room.wall_segments() {
+            let (dx, dy) = (seg.x1 - seg.x0, seg.y1 - seg.y0);
+            if dx.abs() > 1e-9 {
+                let t = (x_slice - seg.x0) / dx;
+                if (0.0..=1.0).contains(&t) {
+                    cuts.push(seg.y0 + t * dy);
+                }
+            } else if (seg.x0 - x_slice).abs() < 1e-6 {
+                cuts.push(seg.y0);
+                cuts.push(seg.y1);
+            }
+        }
+    } else {
+        for rect in &rects {
+            cuts.push(rect[1]);
+            cuts.push(rect[3]);
+        }
     }
     openings::push_bay_vert_cuts(room, x_slice, &mut cuts);
     for i in 0..planes.len() {
@@ -263,8 +307,8 @@ fn vert_slice_polys(room: RoomDims, x_slice: f64) -> Vec<Vec<Vec2>> {
 /// every camera orbit angle.
 pub fn cutting_planes(m: &mut Mesh, dark: bool, slice_z: Option<f64>, slice_x: Option<f64>) {
     let r = m.room;
-    let tint = rgb(if dark { 0x64748b } else { 0x94a3b8 });
-    let border = rgb(if dark { 0xe2e8f0 } else { 0x1e293b });
+    let tint = rgb(if dark { 0x737373 } else { 0x94a3b8 });
+    let border = rgb(if dark { 0xe6e6e6 } else { 0x1e293b });
     let seam = Vec3::ONE;
     let toward = m.projection.toward;
 

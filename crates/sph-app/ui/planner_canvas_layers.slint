@@ -1,0 +1,417 @@
+// Compact bottom-right floor-plan tools bar (Display menu, Walls, Tape)
+// and its unified Display & Constraints upward popover.
+
+import { Theme, Icons, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+import { CanvasFloat } from "planner_canvas_hud.slint";
+
+component LayerBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <string> icon;
+    in property <string> trailing-icon: "";
+    in property <bool> active: false;
+    in property <bool> highlighted: false;
+    in property <bool> enabled: true;
+    in property <color> active-color: Theme.accent;
+    callback clicked();
+
+    property <bool> lit: root.active && root.enabled;
+    height: 24px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    opacity: root.enabled ? 1.0 : 0.45;
+    background: self.lit
+        ? root.active-color.with-alpha(Theme.dark ? 0.24 : 0.14)
+        : (root.highlighted || (ta.has-hover && root.enabled) ? Theme.card-hover : Theme.sunken);
+    border-width: 1px;
+    border-color: self.lit
+        ? root.active-color.with-alpha(0.65)
+        : (root.highlighted ? Theme.accent.with-alpha(0.55) : Theme.line);
+    animate background, border-color { duration: 100ms; }
+
+    row := HorizontalLayout {
+        padding-left: root.text == "" && root.trailing-icon == "" ? 7px : 6px;
+        padding-right: root.text == "" && root.trailing-icon == "" ? 7px : 6px;
+        spacing: 4px;
+        alignment: center;
+
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 11px;
+                height: 11px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.lit ? root.active-color : Theme.muted;
+                stroke-width: 1.65px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.icon;
+            }
+        }
+
+        if root.text != "": Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: root.lit ? 700 : 550;
+            color: root.lit ? root.active-color : Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        if root.trailing-icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 9px;
+                height: 9px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.lit ? root.active-color : Theme.faint;
+                stroke-width: 1.8px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.trailing-icon;
+            }
+        }
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MenuToggleRow inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut: "";
+    in property <string> icon: "";
+    in property <string> tip: "";
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <color> active-color: Theme.accent;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 6px;
+    opacity: root.enabled ? 1.0 : 0.45;
+    background: ta.has-hover && root.enabled ? Theme.accent-soft : transparent;
+    animate background { duration: 90ms; }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 7px;
+
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 11px;
+                height: 11px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.active && root.enabled ? root.active-color : Theme.muted;
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.icon;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 11.5px;
+            font-weight: root.active && root.enabled ? 650 : 500;
+            color: root.active && root.enabled ? Theme.text : Theme.muted;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.shortcut != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 16px;
+                width: sc-lbl.preferred-width + 8px;
+                border-radius: 4px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: Theme.line;
+                sc-lbl := Text {
+                    text: root.shortcut;
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    color: Theme.faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 15px;
+                height: 15px;
+                border-radius: 4px;
+                background: root.active && root.enabled ? root.active-color : Theme.sunken;
+                border-width: 1px;
+                border-color: root.active && root.enabled ? root.active-color : Theme.line-strong;
+
+                if root.active && root.enabled: Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    stroke: white;
+                    stroke-width: 2.2px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: Icons.check;
+                }
+            }
+        }
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CanvasLayersBar inherits CanvasFloat {
+    in property <bool> compact: false;
+    out property <length> display-center-x: display-btn.x + display-btn.width / 2;
+    callback request-focus();
+
+    property <bool> any-lock: Planner.lr-distance-lock || Planner.head-distance-lock;
+    property <bool> slope-on: Planner.ceiling-kind != 0 && Planner.show-ceiling;
+    property <int> active-count: (Planner.mirror-lock ? 1 : 0)
+        + (self.any-lock ? 1 : 0)
+        + (Planner.show-reflections ? 1 : 0)
+        + (self.slope-on ? 1 : 0);
+
+    width: row.preferred-width;
+
+    row := HorizontalLayout {
+        padding: 4px;
+        spacing: root.compact ? 3px : 4px;
+        alignment: center;
+
+        display-btn := LayerBtn {
+            icon: "M 2 4 L 14 4 M 2 8 L 14 8 M 2 12 L 14 12 M 5.5 2.5 L 5.5 5.5 M 10.5 6.5 L 10.5 9.5 M 6.5 10.5 L 6.5 13.5";
+            text: root.compact
+                ? ""
+                : (root.active-count > 0 ? ("Display · " + root.active-count) : "Display");
+            trailing-icon: CanvasState.display-menu-open ? Icons.chevron-up : Icons.chevron-down;
+            active: root.active-count > 0;
+            highlighted: CanvasState.display-menu-open;
+            tip: "Display & constraints (Mirror L/R, distance locks, reflection rays"
+                + (Planner.ceiling-kind != 0 ? ", ceiling slope contours" : "") + ")";
+            clicked => {
+                root.request-focus();
+                CanvasState.ctx-open = false;
+                CanvasState.dist-edit-open = false;
+                CanvasState.display-menu-open = !CanvasState.display-menu-open;
+            }
+        }
+
+        LayerBtn {
+            icon: "M 2.5 3.5 L 10 3.5 L 13.5 7 L 13.5 13 L 2.5 13 Z";
+            text: root.compact ? "" : "Walls";
+            active: Planner.wall-edit-mode;
+            active-color: Theme.accent;
+            tip: Planner.wall-edit-mode
+                ? "Exit Wall Editor (W or Esc)"
+                : "Edit room walls & 45° corners (W): drag corners (snaps 45°/90°), slide walls, split walls, or cut 45° corners";
+            clicked => {
+                root.request-focus();
+                CanvasState.display-menu-open = false;
+                Planner.wall-edit-toggled(!Planner.wall-edit-mode);
+            }
+        }
+
+        LayerBtn {
+            icon: "M 1.5 5 L 14.5 5 L 14.5 11 L 1.5 11 Z M 4.5 5 L 4.5 8 M 8 5 L 8 9 M 11.5 5 L 11.5 8";
+            text: root.compact ? "" : "Tape";
+            active: Planner.tape-measure-mode;
+            active-color: Theme.green;
+            tip: Planner.tape-measure-mode
+                ? "Exit Tape-measure mode (T)"
+                : "Tape-measure mode (T): show nearest-wall distances for every speaker, seat, and panel—plus move deltas when comparing snapshots";
+            clicked => {
+                root.request-focus();
+                CanvasState.display-menu-open = false;
+                Planner.tape-measure-mode = !Planner.tape-measure-mode;
+                Planner.tape-measure-toggled(Planner.tape-measure-mode);
+            }
+        }
+    }
+}
+
+export component CanvasDisplayMenu inherits Rectangle {
+    in property <length> anchor-x;
+    in property <length> anchor-top-y;
+    in property <length> canvas-w;
+    callback request-focus();
+
+    property <string> lock-closed: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5";
+    property <string> lock-open: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 3.6";
+    property <length> menu-w: 236px;
+    property <length> menu-h: col.preferred-height;
+
+    x: Math.max(8px, Math.min(root.anchor-x - self.menu-w / 2, root.canvas-w - self.menu-w - 8px));
+    y: Math.max(8px, root.anchor-top-y - self.menu-h - 6px);
+    width: self.menu-w;
+    height: self.menu-h;
+    border-radius: 10px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+
+    TouchArea { }
+
+    col := VerticalLayout {
+        padding: 5px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 3px;
+            padding-bottom: 3px;
+            Text {
+                text: "CONSTRAINTS";
+                font-size: 10px;
+                font-weight: 750;
+                letter-spacing: 0.6px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+        }
+
+        MenuToggleRow {
+            label: "Mirror L/R";
+            icon: "M 8 2.2 L 8 13.8 M 2 8 L 5.2 5.4 L 5.2 10.6 Z M 14 8 L 10.8 5.4 L 10.8 10.6 Z";
+            active: Planner.mirror-lock;
+            tip: "Mirror L/R: moving Left moves Right symmetrically about the listening axis";
+            clicked => {
+                root.request-focus();
+                Planner.mirror-lock = !Planner.mirror-lock;
+                Planner.options-changed();
+            }
+        }
+
+        MenuToggleRow {
+            label: "L–R spacing";
+            icon: Planner.lr-distance-lock ? root.lock-closed : root.lock-open;
+            active: Planner.lr-distance-lock;
+            enabled: Planner.has-lr-pair;
+            tip: !Planner.has-lr-pair
+                ? "Add Left and Right speakers to lock L–R spacing"
+                : "Keep L–R distance fixed — drag L or R to move the pair together";
+            clicked => {
+                root.request-focus();
+                Planner.distance-locks-changed(!Planner.lr-distance-lock, Planner.head-distance-lock);
+            }
+        }
+
+        MenuToggleRow {
+            label: "Head–Speaker";
+            icon: Planner.head-distance-lock ? root.lock-closed : root.lock-open;
+            active: Planner.head-distance-lock;
+            enabled: Planner.has-any-speaker;
+            tip: !Planner.has-any-speaker
+                ? "Add a speaker to lock Head–Speaker distance"
+                : "Keep listening distance fixed — drag Seat to move the whole group";
+            clicked => {
+                root.request-focus();
+                Planner.distance-locks-changed(Planner.lr-distance-lock, !Planner.head-distance-lock);
+            }
+        }
+
+        MenuToggleRow {
+            label: "Lock stereo group";
+            shortcut: "G";
+            active: Planner.lr-distance-lock && Planner.head-distance-lock;
+            enabled: Planner.has-lr-pair;
+            tip: "Lock or unlock both L–R and Head–Speaker distances together (Hotkey: G)";
+            clicked => {
+                root.request-focus();
+                Planner.toggle-group-lock();
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.line; }
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 4px;
+            padding-bottom: 3px;
+            Text {
+                text: "OVERLAYS";
+                font-size: 10px;
+                font-weight: 750;
+                letter-spacing: 0.6px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+        }
+
+        MenuToggleRow {
+            label: "Side walls & ceiling rays";
+            icon: "M 2 3.2 L 14 3.2 M 2.8 12.8 L 8 3.6 L 13.2 12.8";
+            active: Planner.show-reflections;
+            tip: "Show first-reflection rays and clickable wall/ceiling panel markers";
+            clicked => {
+                root.request-focus();
+                Planner.show-reflections = !Planner.show-reflections;
+                Planner.options-changed();
+            }
+        }
+
+        MenuToggleRow {
+            label: "Front & back rays";
+            active: Planner.show-reflections && Planner.show-end-reflections;
+            enabled: Planner.show-reflections;
+            tip: !Planner.show-reflections
+                ? "Turn on Side walls & ceiling rays first to inspect front/back reflections"
+                : "Also show reflections off the front wall and the wall behind you";
+            clicked => {
+                root.request-focus();
+                Planner.show-end-reflections = !Planner.show-end-reflections;
+                Planner.options-changed();
+            }
+        }
+
+        if Planner.ceiling-kind != 0: MenuToggleRow {
+            label: (Planner.ceiling-kind == 3 ? "Attic" : Planner.ceiling-kind == 2 ? "Gable" : "Slope")
+                + " contours"
+                + (Planner.ceiling-angle-label != "" ? (" · " + Planner.ceiling-angle-label) : "");
+            icon: Planner.ceiling-kind == 3
+                ? "M 2 13 L 2 9 L 5.5 4 L 10.5 4 L 14 9 L 14 13 Z"
+                : Planner.ceiling-kind == 2
+                    ? "M 2 13 L 2 8 L 8 3 L 14 8 L 14 13 Z"
+                    : "M 2 13 L 2 9 L 14 3 L 14 13 Z";
+            active: Planner.show-ceiling;
+            tip: Planner.show-ceiling
+                ? "Hide ceiling slope overlay on the floor plan (" + Planner.ceiling-low-label + " → " + Planner.ceiling-high-label
+                    + (Planner.ceiling-angle-label != "" ? ", " + Planner.ceiling-angle-label : "") + ")"
+                : "Show ceiling slope contours, rise arrows, low-headroom zone and heights on the floor plan";
+            clicked => {
+                root.request-focus();
+                Planner.show-ceiling = !Planner.show-ceiling;
+                Planner.options-changed();
+            }
+        }
+    }
+}

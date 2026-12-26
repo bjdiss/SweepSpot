@@ -109,6 +109,7 @@ impl WaveVol {
         self.cancel.store(true, Ordering::Relaxed);
         self.pending = None;
         self.anim_timer.stop();
+        self.last_drag_dur = Duration::ZERO;
         if self.running {
             self.gen = self.gen.wrapping_add(1);
             self.requested_key = None;
@@ -116,7 +117,7 @@ impl WaveVol {
     }
 
     pub(super) fn sync(&mut self, ui: &AppWindow, c: &Controller, hz: f64) -> Option<(VolumeData, f32)> {
-        if c.layout.speakers.is_empty() {
+        if !c.layout.speakers.iter().any(|s| !s.disabled) {
             self.deactivate();
             self.requested_key = None;
             self.cached = None;
@@ -126,6 +127,15 @@ impl WaveVol {
         let coarse = c.dragging.is_some();
         let key = Key::new(&c.layout, hz, coarse);
         if self.requested_key.as_ref() != Some(&key) {
+            let geom_or_freq_changed = self
+                .requested_key
+                .as_ref()
+                .is_some_and(|prev| prev.hz_bits != key.hz_bits || prev.layout.room != key.layout.room);
+            if geom_or_freq_changed {
+                self.cached = None;
+                self.paused_phase = None;
+                self.last_drag_dur = Duration::ZERO;
+            }
             let cells_per_m = if coarse || self.last_drag_dur > VOL_SLOW_THRESHOLD {
                 VOL_DRAG_CELLS_PER_M
             } else {
@@ -183,12 +193,15 @@ impl WaveVol {
         std::thread::spawn(move || {
             sph_core::threads::lower_current_thread_priority();
             let t0 = Instant::now();
-            let packed =
+            let packed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 wave_volume(&job.layout, job.hz, job.cells_per_m, &cancel).map(|vol: WaveVolume| PackedVolume {
                     dims: (vol.nx as u32, vol.ny as u32, vol.nz as u32),
                     rgba8: Arc::new(vol.pack_rgba8()),
                     peak_phase: vol.peak_phase,
-                });
+                })
+            }))
+            .ok()
+            .flatten();
             let elapsed = t0.elapsed();
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 with_state(|state_rc| {

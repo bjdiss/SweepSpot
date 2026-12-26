@@ -116,7 +116,7 @@ impl GroupFields {
         // back wall: one width for both would make one of them a different panel.
         let same_way = !all_wall || objects.iter().all(|o| (o.w <= o.d) == (first.w <= first.d));
         Self {
-            air_gap: all_ceiling || (all_wall && objects.iter().all(|o| backing_wall(room, o).is_some())),
+            air_gap: all_ceiling || (all_wall && objects.iter().all(|o| crate::mounting::is_wall_mounted(room, o))),
             panel_type: objects.iter().all(|o| o.kind.is_treatment()),
             thickness: all_ceiling,
             thickness_choice: all_wall,
@@ -227,13 +227,12 @@ pub fn height_limits(room: RoomDims, o: &RoomObject) -> Option<(f64, f64)> {
     }
     let (base_lo, hi) = OBJECT_HEIGHT_RANGE_M;
     let c = o.clamped(room);
-    let (x0, y0, x1, y1) = if c.is_wall_panel() {
+    let ceiling = if c.is_wall_panel() {
         let (lo3, hi3) = mounting(room, &c).solid;
-        (lo3[0], lo3[1], hi3[0], hi3[1])
+        crate::treatment::min_ceiling_over_box_obb(room, lo3, hi3, c.yaw_rad())
     } else {
-        (c.x, c.y, c.x + c.w, c.y + c.d)
+        c.min_ceiling_in(room)
     };
-    let ceiling = room.min_ceiling_over_rect(x0, y0, x1, y1);
     let lo = if matches!(c.kind, ObjectKind::Window | ObjectKind::Tv) {
         base_lo.max(crate::planner::MIN_TV_HEIGHT_M)
     } else {
@@ -297,22 +296,26 @@ pub fn shared_offset_held<'a>(
     let objects: Vec<(&RoomObject, (bool, bool))> = objects.into_iter().collect();
     let mut reach = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY];
     for &(o, (held_x, held_y)) in &objects {
+        let [x0, y0, x1, y1] = o.obb_aabb();
         if !held_x {
-            reach[0] = reach[0].max(-o.x);
-            reach[2] = reach[2].min(room.width - o.x - o.w);
+            reach[0] = reach[0].max(-x0);
+            reach[2] = reach[2].min(room.width - x1);
         }
         if !held_y {
-            reach[1] = reach[1].max(-o.y);
-            reach[3] = reach[3].min(room.length - o.y - o.d);
+            reach[1] = reach[1].max(-y0);
+            reach[3] = reach[3].min(room.length - y1);
         }
     }
     let within = |v: f64, lo: f64, hi: f64| if lo <= hi { v.clamp(lo, hi) } else { 0.0 };
     let (dx, dy) = (within(dx, reach[0], reach[2]), within(dy, reach[1], reach[3]));
-    if room.is_rectangular() {
+    if room.is_rectangular() && objects.iter().all(|(o, _)| !o.is_rotated()) {
         return (dx, dy);
     }
     let stays = |o: &RoomObject, (held_x, held_y): (bool, bool), mx: f64, my: f64| {
         let (x, y) = (if held_x { o.x } else { o.x + mx }, if held_y { o.y } else { o.y + my });
+        if o.is_rotated() {
+            return (RoomObject { x, y, ..*o }).fits_rotated(room);
+        }
         let (cx, cy, cw, cd) = room.clamp_rect(x, y, o.w, o.d);
         (cx - x).abs() < 1e-9 && (cy - y).abs() < 1e-9 && (cw - o.w).abs() < 1e-9 && (cd - o.d).abs() < 1e-9
     };
@@ -352,11 +355,39 @@ pub fn resized(room: RoomDims, o: &RoomObject, w: Option<f64>, d: Option<f64>) -
     let (min, max_w, max_d) = size_limits(room, o);
     let nw = w.map_or(o.w, |w| w.clamp(min, max_w.max(min)));
     let nd = d.map_or(o.d, |d| d.clamp(min, max_d.max(min)));
-    let wall = if o.is_wall_panel() { backing_wall(room, o) } else { None };
+    let wall = if o.is_wall_panel() {
+        backing_wall(room, o)
+    } else if !o.is_rotated() && o.kind.is_opening() {
+        match o.kind {
+            ObjectKind::Door => crate::openings::door_wall(room, o),
+            ObjectKind::Window => crate::openings::window_wall(room, o),
+            ObjectKind::Opening => crate::openings::wall_opening_wall(room, o),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let angled_seg = if o.is_rotated() {
+        crate::openings::angled_standing_mount(room, o)
+            .map(|m| m.seg)
+            .or_else(|| crate::planner::angled_wall_backing(room, o))
+            .or_else(|| o.flush_angled_wall(room))
+    } else {
+        None
+    };
     // With a size unchanged the panel stays exactly where it is on that axis.
     let x = if wall == Some(Wall::Right) && nw != o.w { o.x + o.w - nw } else { o.x };
     let y = if wall == Some(Wall::Back) && nd != o.d { o.y + o.d - nd } else { o.y };
-    let next = RoomObject { kind: o.kind_for_footprint(nw, nd), x, y, w: nw, d: nd, ..*o }.clamped(room);
+    let candidate = if angled_seg.is_some() {
+        let (cx, cy) = o.centre();
+        RoomObject { kind: o.kind_for_footprint(nw, nd), x: cx - 0.5 * nw, y: cy - 0.5 * nd, w: nw, d: nd, ..*o }
+    } else {
+        RoomObject { kind: o.kind_for_footprint(nw, nd), x, y, w: nw, d: nd, ..*o }
+    };
+    let next = match angled_seg {
+        Some(seg) => candidate.snap_to_wall_segment(room, seg).unwrap_or_else(|| candidate.clamped(room)),
+        None => candidate.clamped(room),
+    };
     // A panel hung at a set height whose new size puts it under a lower ceiling hangs lower.
     if (next.w, next.d) != (o.w, o.d) {
         next.with_bottom_under_ceiling(room)

@@ -64,21 +64,31 @@ export global EqStudio {
     in-out property <int> measured-select-mode: 0;
     in property <bool> busy: false;
     in-out property <bool> bypass: false;
+    in-out property <bool> audition-playing: false;
+    // 0 = Full Pink (25 Hz–16 kHz), 1 = Bass Pink (25–250 Hz)
+    in-out property <int> audition-signal: 1;
+    in property <string> audition-label: "";
     in property <string> status-text: "";
     // 0 info, 1 ok (green), 2 warn (amber), 3 err (red)
     in property <int> status-kind: 0;
 
     // ---- 3-Zone Rail Visibility & Sizes ----
     in-out property <bool> left-rail-open: true;
-    in-out property <length> left-rail-width: 312px;
-    in-out property <bool> right-rail-open: true;
+    in-out property <length> left-rail-width: 304px;
+    in-out property <bool> right-rail-open: false;
     in-out property <length> right-rail-width: 344px;
     in-out property <bool> target-details-expanded: false;
+    in-out property <bool> diagnostics-open: false;
+    // 0 CamillaDSP, 1 EqualizerAPO, 2 miniDSP, 3 REW, 4 WAV/FIR WAV
+    in-out property <int> export-format-index: 0;
+    in property <bool> has-subs: false;
 
     // ---- SOTA Engine & Simple Controls ----
     // 0 Auto PEQ, 1 Multi-Sub MSO, 2 MIMO ART, 3 Mixed-Phase
     in-out property <int> mode-index: 0;
+    in property <int> recommended-mode: 0;
     in property <string> mode-description: "";
+    in property <string> mode-hardware-hint: "";
     // 0 Bass Only (< f_S), 1 Bass + Broad Tilt, 2 Full Range
     in-out property <int> scope-index: 0;
     // 0 Cut-Only, 1 Balanced (+3 dB), 2 Full (+6 dB)
@@ -185,6 +195,8 @@ export global EqStudio {
     callback open-source-tab();
     callback optimize-clicked();
     callback toggle-bypass(bool);
+    callback toggle-audition();
+    callback audition-signal-changed(int);
     callback reset-filters();
     callback mode-changed(int);
     callback scope-changed(int);

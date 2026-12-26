@@ -15,8 +15,10 @@ export component BassProbeCard inherits Rectangle {
     in property <bool> has-sim;
     in property <bool> has-tgt;
     in property <bool> has-delta;
+    in property <bool> has-cmp: false;
     in property <float> sim-val;
     in property <float> tgt-val;
+    in property <float> cmp-val: 0.0;
     in property <float> delta-db;
     in property <color> primary-color;
     in property <length> area-width;
@@ -130,6 +132,24 @@ export component BassProbeCard inherits Rectangle {
                 text: "· Ref " + PlannerFmt.fmt-db(root.tgt-val);
                 font-size: Theme.fs-xs;
                 font-weight: 550;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.has-cmp && root.has-sim: HorizontalLayout {
+            spacing: 5px;
+            Text {
+                text: "A " + PlannerFmt.fmt-db(root.cmp-val);
+                font-size: Theme.fs-xs;
+                font-weight: 650;
+                color: Theme.amber;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "· vs A " + PlotProbe.fmt-delta(root.sim-val - root.cmp-val);
+                font-size: Theme.fs-xs;
+                font-weight: 650;
                 color: Theme.muted;
                 vertical-alignment: center;
             }

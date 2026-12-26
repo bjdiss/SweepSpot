@@ -32,7 +32,7 @@ pub(super) fn wall_door_cutouts(
     objects: &[RoomObject],
 ) -> Vec<(f32, f32, f32, bool)> {
     if !seg.is_axis() {
-        return Vec::new();
+        return super::openings_angled::angled_wall_door_cutouts(room, seg, objects);
     }
     let seg_wall = match seg.side {
         SlopeWall::Left => Wall::Left,
@@ -103,7 +103,7 @@ pub(super) fn doorway_jamb(
     plain: bool,
 ) {
     let jamb =
-        if plain { rgb(if dark { 0x627084 } else { 0xc8d2de }) } else { rgb(if dark { 0x8f7153 } else { 0xb78f68 }) };
+        if plain { rgb(if dark { 0x6e6e6e } else { 0xc8d2de }) } else { rgb(if dark { 0x8f7153 } else { 0xb78f68 }) };
     let trim = rgb(if dark { 0x9b7c5d } else { 0xc7a078 });
     let mat = if plain { MAT_WALL } else { MAT_WOOD };
     let hs = start + Vec3::Z * door_h;
@@ -185,7 +185,7 @@ pub(super) fn bay_pane_glass(m: &mut Mesh, seg: WallSegment, dark: bool) {
     } else {
         0x9bd4f5
     });
-    let frame = rgb(if dark { 0x8d9eb4 } else { 0xe5ebf2 });
+    let frame = rgb(if dark { 0x9c9c9c } else { 0xe5ebf2 });
     let z0f = z0 as f32;
     let z1f = z1 as f32;
 
@@ -226,7 +226,7 @@ pub(super) fn bay_pane_glass(m: &mut Mesh, seg: WallSegment, dark: bool) {
 
     // Curtain rod + twin pleated drapes (two distinct panels even when closed!).
     if bay.glass.drapes != Drapes::None {
-        let rod = rgb(if dark { 0x9aa6b8 } else { 0x4d596b });
+        let rod = rgb(if dark { 0xa6a6a6 } else { 0x4d596b });
         let rz = z1f + 0.055;
         let r0 = f0 + n * 0.034 + Vec3::Z * rz;
         let r1 = f1 + n * 0.034 + Vec3::Z * rz;
@@ -353,7 +353,7 @@ fn box_block(lo: [f64; 3], hi: [f64; 3]) -> Block {
 }
 
 /// Draw a paneled wooden door slab (used for both closed doors and open standing single-door leaves).
-fn wooden_door_slab(m: &mut Mesh, slab: Block, color: Option<Vec3>, handle_near_hi: bool) {
+pub(super) fn wooden_door_slab(m: &mut Mesh, slab: Block, color: Option<Vec3>, handle_near_hi: bool) {
     let wood = color.unwrap_or(rgb(0xad7e52));
     let trim = wood * 0.86;
     let panel_col = wood * 1.08;
@@ -381,7 +381,7 @@ fn wooden_door_slab(m: &mut Mesh, slab: Block, color: Option<Vec3>, handle_near_
 }
 
 /// Draw a discrete quarter-arc on the floor showing the door's opening swing profile (no solid floor square).
-fn door_swing_arc(m: &mut Mesh, center: Vec3, r_a: Vec3, r_b: Vec3, color: Vec3, dashed: bool) {
+pub(super) fn door_swing_arc(m: &mut Mesh, center: Vec3, r_a: Vec3, r_b: Vec3, color: Vec3, dashed: bool) {
     const STEPS: usize = 16;
     let pt = |i: usize| {
         let t = std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32;
@@ -399,6 +399,9 @@ fn door_swing_arc(m: &mut Mesh, center: Vec3, r_a: Vec3, r_b: Vec3, color: Vec3,
 /// any solid floor square, plus a detailed closed wooden door or a standing 90° open wooden leaf
 /// (the through-wall opening itself is cut directly in `interior::shell`).
 pub(super) fn door(m: &mut Mesh, o: &RoomObject, b: Block, color: Option<Vec3>) -> Block {
+    if o.is_rotated() {
+        return super::openings_angled::angled_door(m, o, b, color);
+    }
     let (hinge_right, hinge_back) = door_hinge(m.room, o);
     let arc_col = color.unwrap_or(rgb(if o.open { 0xd97706 } else { 0x8f6b48 }));
     let z_arc = 0.012;
@@ -505,6 +508,9 @@ pub(super) fn door(m: &mut Mesh, o: &RoomObject, b: Block, color: Option<Vec3>) 
 /// center mullion, sill ledge, metallic curtain rod, and TWO distinct pleated drapes (meeting at a
 /// center parting seam when closed, or gathered to the sides when open).
 pub(super) fn window(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
+    if o.is_rotated() {
+        return super::openings_angled::angled_window(m, o, color);
+    }
     let (lo, hi) = window_box(m.room, o).unwrap_or_else(|| {
         let (z0, z1) = window_z(m.room, o);
         // Clamp thin axis to 2 cm (matching PATCH_DEPTH_M) so disabled/off-wall windows keep

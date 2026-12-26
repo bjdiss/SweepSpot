@@ -51,6 +51,14 @@ pub(super) fn install_session(
             set_status(ui, WARN, "Wait for the current measurement to finish.");
             return;
         }
+        if !restored && !st.positions.is_empty() {
+            autosave(&st);
+            session::archive_autosave(st.demo_session);
+        }
+        if !restored {
+            st.demo_session = false;
+        }
+        resume_media(&mut st);
         st.busy = true;
         st.reanalysing = true;
         st.version += 1;
@@ -90,34 +98,50 @@ pub(super) fn install_session(
     let weak = ui.as_weak();
     let shared = shared.clone();
     std::thread::spawn(move || {
-        let mut positions: Vec<Position> = file
-            .positions
-            .into_iter()
-            .filter_map(|d: PositionData| Position::from_data(d, cal.as_ref(), &opts))
-            .collect();
-        relink(&mut positions, cal.as_ref(), &opts);
-        let ranking = evaluate(&mut positions, cal.as_ref(), &opts, version);
+        let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut positions: Vec<Position> = file
+                .positions
+                .into_iter()
+                .filter_map(|d: PositionData| Position::from_data(d, cal.as_ref(), &opts))
+                .collect();
+            relink(&mut positions, cal.as_ref(), &opts);
+            let ranking = evaluate(&mut positions, cal.as_ref(), &opts, version);
+            (positions, ranking)
+        }));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let again = {
                 let mut st = shared.lock().unwrap();
-                let n = positions.len();
-                st.positions = positions;
-                st.ranking = ranking;
-                st.selected =
-                    st.ranking.ranked.as_ref().map(|r| r.leader).or_else(|| view::active_indices(&st).last().copied());
                 st.busy = false;
                 st.reanalysing = false;
                 ui.set_busy(false);
                 ui.set_reanalysing(false);
-                if view::active_count(&st) == 0 && !st.positions.is_empty() {
-                    ui.set_stash_expanded(true);
-                }
-                view::push_all(&ui, &st);
-                push_speakers(&ui, &st);
-                let what = if restored { "Restored your last session" } else { "Session opened" };
-                set_status(&ui, OK, format!("{what}: {n} position{}.", if n == 1 { "" } else { "s" }));
-                if let Some(vis) = st.selected.and_then(|s| view::visible_index(&st, s)) {
-                    ui.invoke_scroll_positions_to(vis as i32);
+                match loaded {
+                    Ok((positions, ranking)) => {
+                        let n = positions.len();
+                        st.positions = positions;
+                        st.ranking = ranking;
+                        st.selected = st
+                            .ranking
+                            .ranked
+                            .as_ref()
+                            .map(|r| r.leader)
+                            .or_else(|| view::active_indices(&st).last().copied());
+                        if view::active_count(&st) == 0 && !st.positions.is_empty() {
+                            ui.set_stash_expanded(true);
+                        }
+                        view::push_all(&ui, &st);
+                        push_speakers(&ui, &st);
+                        let what = if restored { "Restored your last session" } else { "Session opened" };
+                        set_status(&ui, OK, format!("{what}: {n} position{}.", if n == 1 { "" } else { "s" }));
+                        if let Some(vis) = st.selected.and_then(|s| view::visible_index(&st, s)) {
+                            ui.invoke_scroll_positions_to(vis as i32);
+                        }
+                    }
+                    Err(_) => {
+                        view::push_all(&ui, &st);
+                        push_speakers(&ui, &st);
+                        set_status(&ui, ERROR, "Failed to load session data.");
+                    }
                 }
                 std::mem::take(&mut st.reanalyse_again)
             };
@@ -188,9 +212,16 @@ pub(super) fn open_session(ui: &AppWindow, shared: &Shared) {
 }
 
 pub(super) fn save_session_as(ui: &AppWindow, shared: &Shared) {
-    if shared.lock().unwrap().positions.is_empty() {
-        set_status(ui, INFO, "Nothing to save yet.");
-        return;
+    {
+        let st = shared.lock().unwrap();
+        if st.reanalysing {
+            set_status(ui, WARN, "Wait for re-analysis to finish before saving.");
+            return;
+        }
+        if st.positions.is_empty() {
+            set_status(ui, INFO, "Nothing to save yet.");
+            return;
+        }
     }
     let shared = shared.clone();
     crate::file_dialog::save_file(
@@ -204,6 +235,10 @@ pub(super) fn save_session_as(ui: &AppWindow, shared: &Shared) {
             let path = crate::file_dialog::ensure_extension(path, session::EXTENSION);
             let file = {
                 let st = shared.lock().unwrap();
+                if st.reanalysing {
+                    set_status(&ui, WARN, "Wait for re-analysis to finish before saving.");
+                    return;
+                }
                 if st.positions.is_empty() {
                     set_status(&ui, INFO, "Nothing to save yet.");
                     return;

@@ -211,6 +211,59 @@ impl ModalModel {
         out
     }
 
+    /// Rescale each mode's boundary-to-volume damping factor for a different `boundary_share`
+    /// without re-solving room eigenmodes. Must be called once on a fresh model constructed with
+    /// [`BOUNDARY_ABSORPTION_SHARE`].
+    pub fn apply_boundary_share(&mut self, boundary_share: f64) {
+        let share = boundary_share.clamp(0.0, 1.0);
+        let delta0 = 6.91 / self.rt60_s.max(0.05);
+        for m in &mut self.modes {
+            let one_minus_kappa = (1.0 - m.damp_factor) / BOUNDARY_ABSORPTION_SHARE;
+            m.damp_factor = (1.0 - share * one_minus_kappa).clamp(0.25, 1.5);
+            m.delta = delta0 * m.damp_factor;
+        }
+    }
+
+    /// True only when mode `idx` is an unambiguously pure vertical axial mode (`[0, 0, nz]`).
+    pub(crate) fn is_pure_vertical_mode(&self, idx: usize) -> bool {
+        let Some(m) = self.modes.get(idx) else { return false };
+        match self.basis {
+            ModalBasis::Box => m.n[0] == 0 && m.n[1] == 0 && m.n[2] > 0,
+            ModalBasis::Floor2D { .. } => m.n[0] == 0 && m.n[2] > 0,
+            _ => false,
+        }
+    }
+
+    /// Relative Morse & Ingard vertical-wall pressure coupling factor (`0.5..=1.0`) for mode `idx`
+    /// compared against a horizontal/oblique mode striking both wall pairs (`eps_x = eps_y = 2`).
+    pub(crate) fn vertical_wall_coupling(&self, idx: usize) -> f64 {
+        if self.is_pure_vertical_mode(idx) {
+            return 0.5;
+        }
+        let Some(m) = self.modes.get(idx) else { return 1.0 };
+        match &self.basis {
+            ModalBasis::Box => {
+                let eps_x = if m.n[0] > 0 { 2.0 } else { 1.0 };
+                let eps_y = if m.n[1] > 0 { 2.0 } else { 1.0 };
+                let sx = self.room.length;
+                let sy = self.room.width;
+                (0.5 * (eps_x * sx + eps_y * sy) / (sx + sy).max(1e-6)).clamp(0.5, 1.0)
+            }
+            ModalBasis::Floor2D { floor } => {
+                let m2d = m.n[0] as usize;
+                if let Some(fm) = floor.modes.get(m2d) {
+                    let perim: f64 = self.room.wall_segments().into_iter().map(|s| s.len()).sum();
+                    let area = self.room.floor_area().max(1e-6);
+                    if perim > 1e-6 {
+                        return (0.5 * fm.gamma * area / perim).clamp(0.5, 1.0);
+                    }
+                }
+                1.0
+            }
+            _ => 1.0,
+        }
+    }
+
     pub fn mode_count(&self) -> usize {
         self.modes.len()
     }
@@ -460,6 +513,7 @@ impl ModalModel {
                 let shape_tag = match self.room.footprint {
                     Footprint::LShape { .. } => "L-room",
                     Footprint::UShape { .. } => "U-room",
+                    Footprint::Polygon(_) => "Custom",
                     Footprint::Rectangle => "Room",
                 };
                 let xf = floor.modes.get(m2d).map_or(0.5, |md| md.x_energy_frac);

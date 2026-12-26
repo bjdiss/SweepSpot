@@ -1,6 +1,7 @@
 //! Exact room volume, ceiling surface area, and wall area integration.
 
-use super::{signed_area2, Ceiling, RidgeAxis, RoomDims, SlopeWall, WallSegment};
+use super::polygon_clamp::integrate_ceiling_over_polygon;
+use super::{signed_area2, Ceiling, Footprint, RidgeAxis, RoomDims, SlopeWall, WallSegment};
 
 impl RoomDims {
     /// Integrate `(volume, ceiling_surface_area)` over an axis-aligned rectangle `[x0, y0, x1, y1]`
@@ -158,6 +159,13 @@ impl RoomDims {
     /// Area of the ceiling (sloped surface area, not projected floor area), m². With bay(s) it
     /// includes each bay's flat ceiling and vertical header face above its opening.
     pub fn ceiling_area(&self) -> f64 {
+        if let Footprint::Polygon(poly) = &self.footprint {
+            let r = self.normalized();
+            if let Footprint::Polygon(np) = &r.footprint {
+                return integrate_ceiling_over_polygon(&r, np).1;
+            }
+            return integrate_ceiling_over_polygon(self, poly).1;
+        }
         if let Some(p) = self.bay_parts() {
             let s = p.split;
             let mut area = s.main.ceiling_area();
@@ -274,6 +282,13 @@ impl RoomDims {
     }
 
     pub fn volume(&self) -> f64 {
+        if let Footprint::Polygon(poly) = &self.footprint {
+            let r = self.normalized();
+            if let Footprint::Polygon(np) = &r.footprint {
+                return integrate_ceiling_over_polygon(&r, np).0;
+            }
+            return integrate_ceiling_over_polygon(self, poly).0;
+        }
         if let Some(p) = self.bay_parts() {
             let s = p.split;
             let mut vol = s.main.volume();

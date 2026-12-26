@@ -56,15 +56,15 @@ pub(super) struct UiPatch {
     pub(super) optimizing: Option<bool>,
     pub(super) legend: Option<LegendPatch>,
     pub(super) heatmap_image: Option<Image>,
-    pub(super) heatmap_busy: Option<bool>,
     pub(super) acoustics: Option<AcousticsPatch>,
-    pub(super) acoustics_busy: Option<bool>,
     pub(super) sync_options: Option<(i32, i32, i32, i32, i32)>,
     pub(super) sync_map: Option<(i32, f32)>,
     pub(super) sync_wave: Option<bool>,
     pub(super) sync_intro: Option<bool>,
     /// The tip of the switch that adds a bay ([`bay::bay_add_tip`]), set with `room`.
     pub(super) bay_add_tip: Option<String>,
+    /// Polygon paths & interactive Wall Editor state update.
+    pub(super) wall_editor: Option<(RoomDims, wall_editor::WallEditState)>,
 }
 
 pub(super) enum ItemsUpdate {
@@ -87,6 +87,8 @@ pub(super) struct AnalysisPatch {
     pub(super) sim_cost: sim_cost::SimCost,
     pub(super) constraints_summary: String,
     pub(super) auto_place_why: &'static str,
+    pub(super) cal_layout: Option<Layout>,
+    pub(super) compare_diff: Option<snapshots_compare::CompareDiff>,
 }
 
 pub(super) struct LegendPatch {
@@ -120,14 +122,13 @@ impl UiPatch {
             optimizing: None,
             legend: None,
             heatmap_image: None,
-            heatmap_busy: None,
             acoustics: None,
-            acoustics_busy: None,
             sync_options: None,
             sync_map: None,
             sync_wave: None,
             sync_intro: None,
             bay_add_tip: None,
+            wall_editor: None,
         }
     }
 
@@ -135,6 +136,9 @@ impl UiPatch {
         let p = ui.global::<Planner>();
         if let Some((r, active_notch_wall, active_bay_wall, l_ext_mode)) = self.room {
             apply_room_patch(&p, r, active_notch_wall, active_bay_wall, l_ext_mode, self.bay_add_tip);
+        }
+        if let Some((r, st)) = self.wall_editor {
+            wall_editor::push_wall_editor(&p, r, &st);
         }
         if let Some(upd) = self.items_update {
             match upd {
@@ -186,6 +190,7 @@ impl UiPatch {
             sync_model(p.get_markers(), |m| p.set_markers(m), markers);
         }
         if let Some(a) = self.analysis {
+            tip_actions::clear_spotlight(ui);
             p.set_overall(a.overall);
             p.set_verdict(a.verdict.into());
             sync_model(p.get_scores(), |m| p.set_scores(m), a.scores);
@@ -200,6 +205,13 @@ impl UiPatch {
             sim_cost::apply_sim_cost(&p, a.sim_cost);
             p.set_constraints_summary(a.constraints_summary.into());
             p.set_auto_place_why(a.auto_place_why.into());
+            if let Some(cal_lay) = a.cal_layout {
+                calibration::push_calibration_ui(&p, &cal_lay);
+            }
+            match a.compare_diff {
+                Some(d) => snapshots_compare::push_compare_ui(&p, d),
+                None => snapshots_compare::clear_compare_ui(&p),
+            }
         }
         if let Some(sp) = self.sub_panel {
             sub_controls::apply_sub_panel(&p, sp);
@@ -229,9 +241,6 @@ impl UiPatch {
         if let Some(img) = self.heatmap_image {
             p.set_heatmap(img);
         }
-        if let Some(busy) = self.heatmap_busy {
-            p.set_heatmap_busy(busy);
-        }
         if let Some(a) = self.acoustics {
             p.set_acoustics_empty(a.empty);
             p.set_acoustics_headline(a.headline.into());
@@ -246,9 +255,6 @@ impl UiPatch {
             sync_model(p.get_reflections(), |m| p.set_reflections(m), a.reflections);
             sync_model(p.get_acoustic_tips(), |m| p.set_acoustic_tips(m), a.tips);
             p.set_acoustics_note(a.note.into());
-        }
-        if let Some(busy) = self.acoustics_busy {
-            p.set_acoustics_busy(busy);
         }
         if let Some((area, seat_style, eq, live, shelf)) = self.sync_options {
             p.set_area_index(area);

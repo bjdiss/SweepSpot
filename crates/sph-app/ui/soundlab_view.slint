@@ -11,6 +11,7 @@ import { LearningGuidePanel } from "soundlab_guide.slint";
 
 export component LearningView inherits Rectangle {
     background: Theme.window;
+    in property <int> focus-request: 0;
     // 0 = auto (show side guide on wide windows >= 1200px), 1 = force open, 2 = force hidden
     property <int> guide-pref: 0;
     property <bool> guide-wide: root.width >= 1200px;
@@ -23,6 +24,9 @@ export component LearningView inherits Rectangle {
         running: root.last-scroll-req != Learning.scroll-request;
         triggered => {
             root.last-scroll-req = Learning.scroll-request;
+            if (Learning.filter-query != "") {
+                return;
+            }
             let idx = Learning.selected-lab;
             let groups-before = (idx >= 8 ? 28px : 0px)
                 + (idx >= 13 ? 28px : 0px)
@@ -41,26 +45,38 @@ export component LearningView inherits Rectangle {
     init => {
         focus-scope.focus();
     }
+    changed focus-request => {
+        if (self.focus-request > 0) {
+            focus-scope.focus();
+        }
+    }
 
     focus-scope := FocusScope {
         width: parent.width;
         height: parent.height;
         key-pressed(ev) => {
-            if (ev.text == Key.Escape && Learning.return-label != "") {
-                Tip.dismiss();
-                Learning.go-back();
-                return accept;
+            if (ev.text == Key.Escape) {
+                if (Learning.filter-query != "") {
+                    Learning.filter-query = "";
+                    Learning.filter-query-changed("");
+                    return accept;
+                }
+                if (Learning.return-label != "") {
+                    Tip.dismiss();
+                    Learning.go-back();
+                    return accept;
+                }
             }
             if (ev.text == " ") {
                 Learning.toggle-play();
                 return accept;
             }
-            if (ev.text == Key.UpArrow && Learning.selected-lab > 0) {
-                Learning.select-lab(Learning.selected-lab - 1);
+            if (ev.text == Key.UpArrow) {
+                Learning.step-lab(-1);
                 return accept;
             }
-            if (ev.text == Key.DownArrow && Learning.selected-lab + 1 < Learning.labs.length) {
-                Learning.select-lab(Learning.selected-lab + 1);
+            if (ev.text == Key.DownArrow) {
+                Learning.step-lab(1);
                 return accept;
             }
             return reject;
@@ -100,8 +116,124 @@ export component LearningView inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             Badge {
-                                text: Learning.labs.length + " LABS";
+                                text: Learning.filter-query != ""
+                                    ? (Learning.filtered-labs.length + "/" + Learning.labs.length)
+                                    : (Learning.labs.length + " LABS");
                                 tint: Theme.accent;
+                            }
+                        }
+                    }
+
+                    // Inline lab filter box
+                    Rectangle {
+                        height: 28px;
+                        border-radius: 7px;
+                        background: lab-search.has-focus ? Theme.card : Theme.sunken;
+                        border-width: 1px;
+                        border-color: lab-search.has-focus ? Theme.accent : Theme.line;
+                        animate background, border-color { duration: 100ms; }
+
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 6px;
+                            spacing: 6px;
+
+                            VerticalLayout {
+                                alignment: center;
+                                Path {
+                                    width: 12px;
+                                    height: 12px;
+                                    viewbox-width: 16;
+                                    viewbox-height: 16;
+                                    commands: "M 7 2.5 A 4.5 4.5 0 1 0 7 11.5 A 4.5 4.5 0 1 0 7 2.5 Z M 10.4 10.4 L 14 14";
+                                    stroke: Theme.faint;
+                                    stroke-width: 1.7px;
+                                    stroke-line-cap: round;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: parent.height;
+                                clip: true;
+
+                                if Learning.filter-query == "": Text {
+                                    x: 0px;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    text: "Filter labs (e.g. sub, phase, eq)…";
+                                    font-size: 11.5px;
+                                    color: Theme.faint;
+                                    vertical-alignment: center;
+                                }
+
+                                lab-search := TextInput {
+                                    x: 0px;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    text <=> Learning.filter-query;
+                                    font-size: 11.5px;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    edited => {
+                                        picker-sv.content-y = 0px;
+                                        Learning.filter-query-changed(self.text);
+                                    }
+                                    key-pressed(ev) => {
+                                        if (ev.text == Key.Escape) {
+                                            if (Learning.filter-query != "") {
+                                                Learning.filter-query = "";
+                                                Learning.filter-query-changed("");
+                                            }
+                                            focus-scope.focus();
+                                            return accept;
+                                        }
+                                        if (ev.text == Key.UpArrow) {
+                                            Learning.step-lab(-1);
+                                            return accept;
+                                        }
+                                        if (ev.text == Key.DownArrow) {
+                                            Learning.step-lab(1);
+                                            return accept;
+                                        }
+                                        if (ev.text == Key.Return && Learning.filtered-labs.length > 0) {
+                                            Learning.step-lab(0);
+                                            focus-scope.focus();
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+                                }
+                            }
+
+                            if Learning.filter-query != "": VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 18px;
+                                    height: 18px;
+                                    border-radius: 4px;
+                                    background: clr-ta.has-hover ? Theme.line : transparent;
+                                    Path {
+                                        width: 8px;
+                                        height: 8px;
+                                        viewbox-width: 16;
+                                        viewbox-height: 16;
+                                        stroke: Theme.muted;
+                                        stroke-width: 2px;
+                                        stroke-line-cap: round;
+                                        commands: Icons.close;
+                                    }
+                                    clr-ta := TipArea {
+                                        tip: "Clear lab filter";
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            Learning.filter-query = "";
+                                            Learning.filter-query-changed("");
+                                            focus-scope.focus();
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -119,11 +251,23 @@ export component LearningView inherits Rectangle {
                             spacing: 3px;
                             padding-right: 4px;
 
-                            for lab in Learning.labs: VerticalLayout {
+                            if Learning.filtered-labs.length == 0: VerticalLayout {
+                                padding: 14px;
+                                spacing: 6px;
+                                Text {
+                                    text: "No labs match \"" + Learning.filter-query + "\".";
+                                    font-size: 11.5px;
+                                    color: Theme.muted;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            for lab[idx] in Learning.filtered-labs: VerticalLayout {
                                 spacing: 3px;
                                 if lab.group != "": HorizontalLayout {
                                     padding-left: 8px;
-                                    padding-top: lab.id == 0 ? 2px : 10px;
+                                    padding-top: idx == 0 ? 2px : 10px;
                                     padding-bottom: 2px;
                                     Overline {
                                         text: lab.group;
@@ -133,7 +277,10 @@ export component LearningView inherits Rectangle {
                                 LabRow {
                                     item: lab;
                                     selected: lab.id == Learning.selected-lab;
-                                    clicked => { Learning.select-lab(lab.id); }
+                                    clicked => {
+                                        Learning.select-lab(lab.id);
+                                        focus-scope.focus();
+                                    }
                                 }
                             }
                         }
@@ -246,7 +393,7 @@ export component LearningView inherits Rectangle {
                     stage-card := Card {
                         horizontal-stretch: 1;
                         min-height: 220px;
-                        background: Theme.dark ? #11161f : #f6f8fc;
+                        background: Theme.dark ? #161616 : #f6f8fc;
                         clip: true;
 
                     property <float> asp: 760.0 / 440.0;
@@ -297,7 +444,7 @@ export component LearningView inherits Rectangle {
                         // Crisp architectural edge labels
                         if Learning.stage-top-label != "": Text {
                             x: stage.width - 180px;
-                            y: 8px;
+                            y: Learning.stage-badge != "" ? 36px : 8px;
                             width: 168px;
                             text: Learning.stage-top-label;
                             font-size: 10.5px;
@@ -406,7 +553,7 @@ export component LearningView inherits Rectangle {
                     // Left: Reusable `Real + Other = Sum` wave ribbon
                     Card {
                         horizontal-stretch: 1;
-                        background: Theme.dark ? #11161f : #f6f8fc;
+                        background: Theme.dark ? #161616 : #f6f8fc;
                         VerticalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
@@ -474,7 +621,7 @@ export component LearningView inherits Rectangle {
                     // Right: Lab-specific response / decay chart
                     Card {
                         horizontal-stretch: 1;
-                        background: Theme.dark ? #11161f : #f6f8fc;
+                        background: Theme.dark ? #161616 : #f6f8fc;
                         VerticalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
@@ -550,7 +697,7 @@ export component LearningView inherits Rectangle {
                                     pointer-event(ev) => {
                                         if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                                             self.scrubbing = true;
-                                            let u = Math.max(0.0, Math.min(1.0, (self.mouse-x - 32px) / Math.max(1px, parent.width - 42px)));
+                                            let u = Math.max(0.0, Math.min(1.0, (self.mouse-x / Math.max(1px, parent.width) - 34.0 / 440.0) / (396.0 / 440.0)));
                                             Learning.chart-scrubbed(u);
                                         } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
                                             self.scrubbing = false;
@@ -558,7 +705,7 @@ export component LearningView inherits Rectangle {
                                     }
                                     moved => {
                                         if (self.scrubbing) {
-                                            let u = Math.max(0.0, Math.min(1.0, (self.mouse-x - 32px) / Math.max(1px, parent.width - 42px)));
+                                            let u = Math.max(0.0, Math.min(1.0, (self.mouse-x / Math.max(1px, parent.width) - 34.0 / 440.0) / (396.0 / 440.0)));
                                             Learning.chart-scrubbed(u);
                                         }
                                     }
@@ -633,6 +780,7 @@ export component LearningView inherits Rectangle {
                                     bipolar: sl.bipolar;
                                     has-reset: true;
                                     reset-value: sl.reset-val;
+                                    tip: sl.tip;
                                     changed(v) => { Learning.slider-changed(sl.id, v); }
                                 }
                             }

@@ -1,0 +1,101 @@
+// EQ Method selector with hardware compatibility hint and setup-aware recommendation.
+// Extracted from `eq_panel.slint` to keep the main EQ rail modular and concise.
+
+import { Theme, Overline, Badge, Segmented, GhostButton, InfoTip } from "widgets.slint";
+import { EqStudio } from "eq_api.slint";
+import { Learning } from "soundlab_api.slint";
+
+export component EqMethodSection inherits VerticalLayout {
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Overline { text: "EQ METHOD"; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            InfoTip {
+                text: "• Auto PEQ: Toole-safe IIR with FDW, complex smoothing & CAPZ null guard.\n• Sub MSO (when subs present): Joint per-sub delay, gain, all-pass & PEQ across all seats (Welti).\n• Active decay (MIMO ART): Multi-speaker active modal absorption FIR collapsing bass decay (Brännmark et al. 2013).\n• Phase+EQ (Mixed-Phase): Minimum-phase IIR + excess-phase linearizing FIR.";
+                lab-id: Learning.lab-cut-vs-boost-eq;
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if EqStudio.has-data && EqStudio.mode-index == EqStudio.recommended-mode: VerticalLayout {
+            alignment: center;
+            Badge {
+                text: "Recommended";
+                tint: Theme.green;
+            }
+        }
+        if EqStudio.has-data && EqStudio.mode-index != EqStudio.recommended-mode: VerticalLayout {
+            alignment: center;
+            GhostButton {
+                text: EqStudio.recommended-mode == 1 ? "Use Sub MSO" : "Use Auto PEQ";
+                tint: Theme.accent;
+                enabled: !EqStudio.busy;
+                tip: EqStudio.recommended-mode == 1
+                    ? "Multiple subwoofers detected — Sub MSO jointly aligns delay, phase & PEQ across all subs."
+                    : "Auto PEQ works on almost every AVR, streamer, miniDSP, and software EQ.";
+                clicked => { EqStudio.mode-changed(EqStudio.recommended-mode); }
+            }
+        }
+    }
+
+    Segmented {
+        small: true;
+        controlled: true;
+        enabled: EqStudio.has-data && !EqStudio.busy;
+        items: EqStudio.has-subs
+            ? ["Auto PEQ", "Sub MSO", "Decay", "Phase+EQ"]
+            : ["Auto PEQ", "Decay", "Phase+EQ"];
+        tips: EqStudio.has-subs
+            ? [
+                "Toole-safe Minimum-Phase Parametric EQ with FDW & CAPZ spatial guard.",
+                "Multi-Subwoofer Optimizer (MSO): per-sub delay, gain, all-pass biquads & PEQ + global target EQ.",
+                "MIMO Active Room Treatment (ART): cooperating speakers actively cancel room modes and collapse ringing.",
+                "Mixed-Phase: Minimum-phase IIR magnitude + regularized excess-phase linearizing FIR."
+            ]
+            : [
+                "Toole-safe Minimum-Phase Parametric EQ with FDW & CAPZ spatial guard.",
+                "MIMO Active Room Treatment (ART): cooperating speakers actively cancel room modes and collapse ringing.",
+                "Mixed-Phase: Minimum-phase IIR magnitude + regularized excess-phase linearizing FIR."
+            ];
+        current: EqStudio.has-subs
+            ? EqStudio.mode-index
+            : (EqStudio.mode-index == 0 ? 0 : EqStudio.mode-index == 2 ? 1 : 2);
+        changed(i) => {
+            let real-mode = EqStudio.has-subs ? i : (i == 0 ? 0 : i == 1 ? 2 : 3);
+            EqStudio.mode-changed(real-mode);
+        }
+    }
+
+    if EqStudio.mode-description != "": Text {
+        text: EqStudio.mode-description;
+        font-size: 11px;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+
+    if EqStudio.mode-hardware-hint != "": Rectangle {
+        border-radius: 6px;
+        background: EqStudio.mode-index >= 2
+            ? Theme.violet.with-alpha(Theme.dark ? 0.14 : 0.08)
+            : Theme.sunken;
+        border-width: 1px;
+        border-color: EqStudio.mode-index >= 2
+            ? Theme.violet.with-alpha(0.35)
+            : Theme.line;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 5px;
+            padding-bottom: 5px;
+            Text {
+                text: EqStudio.mode-hardware-hint;
+                font-size: Theme.fs-xs;
+                font-weight: 600;
+                color: EqStudio.mode-index >= 2 ? Theme.violet : Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

@@ -44,6 +44,7 @@ pub fn optimize_mso(input: &EqInput, cfg: &EqConfig) -> EqResult {
             delay_ms: c.base_delay_ms,
             gain_db: c.base_gain_db,
             invert: c.base_invert,
+            phase_deg: c.base_phase_deg,
             filters: Vec::new(),
         })
         .collect();
@@ -128,6 +129,7 @@ fn stage_align_delays(ctx: &MsoCtx<'_>, subs: &[usize], ch_eqs: &mut [ChannelEq]
                     let delay_ms = step as f64 * 0.375;
                     for &gain_db in &[-6.0, -3.0, 0.0, 2.0, 4.0] {
                         ch_eqs[si].invert = invert;
+                        ch_eqs[si].phase_deg = 0.0;
                         ch_eqs[si].delay_ms = delay_ms;
                         ch_eqs[si].gain_db = gain_db;
                         let c = mso_cost(ctx, ch_eqs) + delay_pen(ch_eqs);

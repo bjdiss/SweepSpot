@@ -71,7 +71,7 @@ impl SavedPlanner {
     pub fn load() -> Self {
         let mut s: Self = Self::path()
             .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .and_then(|raw| serde_json::from_str(raw.trim_start_matches('\u{FEFF}')).ok())
             .unwrap_or_default();
         s.sanitize();
         s
@@ -92,7 +92,9 @@ impl SavedPlanner {
         let parsed = match std::fs::read(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::sanitized_default(), None),
             Err(_) => None,
-            Ok(bytes) => String::from_utf8(bytes).ok().and_then(|raw| serde_json::from_str::<Self>(&raw).ok()),
+            Ok(bytes) => String::from_utf8(bytes)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<Self>(raw.trim_start_matches('\u{FEFF}')).ok()),
         };
         if let Some(mut s) = parsed {
             let _ = std::fs::copy(path, sibling(path, "backup"));
@@ -118,10 +120,11 @@ impl SavedPlanner {
     pub fn load_from(path: &std::path::Path) -> Result<Self, String> {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("could not read planner file {}: {e}", path.display()))?;
-        let mut s: Self = match serde_json::from_str::<Self>(&raw) {
+        let trimmed = raw.trim_start_matches('\u{FEFF}');
+        let mut s: Self = match serde_json::from_str::<Self>(trimmed) {
             Ok(saved) => saved,
             Err(_) => {
-                let layout = super::LayoutFile::parse(&raw)
+                let layout = super::LayoutFile::parse(trimmed)
                     .map_err(|e| format!("invalid planner file {}: {e}", path.display()))?;
                 Self { area_index: layout.area as i32, eq_index: layout.eq.index(), layout, ..Self::default() }
             }
@@ -134,8 +137,25 @@ impl SavedPlanner {
         if !self.layout.room.is_valid() {
             self.layout.room = living_room_dims();
         }
-        self.layout.room.width = self.layout.room.width.clamp(1.5, 15.0);
-        self.layout.room.length = self.layout.room.length.clamp(1.5, 15.0);
+        if !self.layout.room.is_polygon() {
+            self.layout.room.width = self.layout.room.width.clamp(1.5, 15.0);
+            self.layout.room.length = self.layout.room.length.clamp(1.5, 15.0);
+        } else if self.layout.room.width > 15.0 || self.layout.room.length > 15.0 {
+            let scale = (15.0 / self.layout.room.width).min(15.0 / self.layout.room.length);
+            if let sph_core::room::Footprint::Polygon(mut poly) = self.layout.room.footprint {
+                for p in &mut poly.verts[..poly.len as usize] {
+                    p[0] *= scale;
+                    p[1] *= scale;
+                }
+                if let Some((norm, w, l, _, _)) = poly.normalized_with_shift() {
+                    self.layout.room.footprint = sph_core::room::Footprint::Polygon(norm);
+                    self.layout.room.width = w.clamp(1.5, 15.0);
+                    self.layout.room.length = l.clamp(1.5, 15.0);
+                } else {
+                    self.layout.room = living_room_dims();
+                }
+            }
+        }
         // A rebuilt ceiling keeps the room's floor shape, wall notches, and bays.
         let orig = self.layout.room;
         let keep = |r: RoomDims| r.with_shape_from(orig).normalized();
@@ -172,6 +192,9 @@ impl SavedPlanner {
                     slope_run.clamp(0.05, max_run),
                 ));
             }
+        }
+        if !self.layout.room.is_valid() {
+            self.layout.room = living_room_dims();
         }
         if !self.layout.seat.x.is_finite() || !self.layout.seat.y.is_finite() || !self.layout.seat.z.is_finite() {
             self.layout.seat = Point3::new(self.layout.room.width * 0.5, self.layout.room.length * 0.62, 1.1);
@@ -225,6 +248,7 @@ impl SavedPlanner {
             sph_core::planner::DEFAULT_BASS_SHELF_DB
         };
         self.layout.rating_limits = self.layout.rating_limits.sanitized();
+        self.layout.calibration = self.layout.calibration.take().map(|c| c.sanitized());
     }
 
     pub fn save(&self) {

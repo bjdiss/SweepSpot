@@ -143,7 +143,8 @@ fn side_heatmap_seat(
         heatmap_general::build_seat_basis_spectra(layout, room, &kernel, &grid, &b_roles, n_mains, n_subs, None);
 
     let b_band = effective_boundary_band(layout, eff_xo);
-    let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
+    let rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
+    let boundary_pow = boundary_powers(room, &layout.speakers, layout.wall_construction, rear_is_x, b_band);
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));
     let obstacles = direct_obstacles(room, &layout.objects);
     let has_sub = n_subs > 0;
@@ -286,8 +287,9 @@ fn side_heatmap_frequency(
 
     let freq = if hz.is_finite() { hz.clamp(10.0, 500.0) } else { 60.0 };
     let f_max = MODAL_MAX_HZ.max(freq * 1.35).min(600.0);
-    let rt60 = safe_rt60(layout.rt60_s);
+    let rt60 = super::calibration::effective_rt60_s(layout);
     let mut model = ModalModel::new(room, f_max, rt60, SPEED_OF_SOUND);
+    super::wall_construction::apply_wall_model(&mut model, layout.wall_construction);
     crate::treatment::apply_modal_damping_typed(&mut model, &layout.objects, &layout.panel_types);
     if cancel.load(Ordering::Relaxed) {
         return None;

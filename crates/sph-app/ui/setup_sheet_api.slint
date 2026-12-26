@@ -1,0 +1,88 @@
+// Data contract between Rust (`src/setup_sheet/`) and the in-app Setup Sheet overlay.
+
+export struct SheetMoveItem {
+    name: string,
+    color: color,
+    instruction: string,
+    total-dist: string,
+}
+
+export struct SheetPlacementItem {
+    tag: string,
+    name: string,
+    kind-label: string,
+    color: color,
+    wall-side: string,
+    wall-fb: string,
+    height-note: string,
+    aim-note: string,
+    seat-dist: string,
+    extra-note: string,
+}
+
+export struct SheetTreatmentItem {
+    tag: string,
+    name: string,
+    size-text: string,
+    material-text: string,
+    location-text: string,
+    mount-text: string,
+}
+
+export struct SheetSubItem {
+    label: string,
+    color: color,
+    delay-text: string,
+    phase-text: string,
+    gain-text: string,
+    avr-text: string,
+}
+
+export struct SheetReceiverItem {
+    label: string,
+    distance: string,
+    delay: string,
+    trim: string,
+}
+
+export struct SheetEqItem {
+    band: string,
+    scope: string,
+    kind-code: string,
+    freq-text: string,
+    gain-text: string,
+    q-text: string,
+}
+
+export global SetupSheetUi {
+    in-out property <bool> open: false;
+    in property <string> room-dims;
+    in property <string> room-arch;
+    in property <string> units-label;
+    in property <float> score;
+    in property <string> verdict;
+    in property <string> triangle-summary;
+    in property <string> acoustics-summary;
+    in property <string> compare-title;
+    in property <string> compare-delta;
+    in property <[SheetMoveItem]> moves;
+    in property <[SheetPlacementItem]> placements;
+    in property <[string]> shopping-list;
+    in property <[SheetTreatmentItem]> treatments;
+    in property <string> hardware-source;
+    in property <bool> hardware-from-measure;
+    in property <string> crossover-text;
+    in property <[SheetSubItem]> subs;
+    in property <[SheetReceiverItem]> receivers;
+    in property <bool> receiver-has-distances;
+    in property <string> eq-header;
+    in property <[SheetEqItem]> eq-bands;
+    in property <string> status-text;
+    in property <int> status-kind;
+
+    callback open-printable();
+    callback save-html();
+    callback save-svg();
+    callback copy-checklist();
+    callback show-tape-mode();
+}

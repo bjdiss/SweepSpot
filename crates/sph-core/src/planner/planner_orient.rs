@@ -581,8 +581,11 @@ pub(super) fn speaker_clear_of_objects(
     let p = sp.pos;
     let sup_z = sp.support_z();
     // The floor each blocking object takes up, worked out once for all the points below.
-    let blocking: Vec<RoomObject> =
-        objects.iter().filter(|o| o.blocks_speaker_at(sup_z)).map(|o| crate::mounting::occupied(room, o)).collect();
+    let blocking: Vec<RoomObject> = objects
+        .iter()
+        .filter(|o| o.blocks_speaker_at_in(room, sup_z))
+        .map(|o| crate::mounting::occupied(room, o))
+        .collect();
     let clear = |x: f64, y: f64, r: f64| blocking.iter().all(|o| o.gap(x, y) >= r - 1e-9);
     if sp.role.is_sub() {
         return clear(p.x, p.y, (0.5 * sp.depth()).max(OBJECT_SPEAKER_GAP_M));

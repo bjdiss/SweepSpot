@@ -92,7 +92,7 @@ pub(super) fn listener_facing_by(seat: Point3, speakers: &[PlannedSpeaker], pos_
     if let Some((li, ri)) = find_lr(speakers) {
         return facing_lr(seat, pos_of(li), pos_of(ri));
     }
-    if let Some(ci) = speakers.iter().position(|s| s.role == Role::Center) {
+    if let Some(ci) = speakers.iter().position(|s| !s.disabled && s.role == Role::Center) {
         let c = pos_of(ci);
         if let Some(d) = unit(c.x - seat.x, c.y - seat.y).filter(|_| (c.x - seat.x).hypot(c.y - seat.y) >= LEVEL_M) {
             return d;
@@ -100,7 +100,7 @@ pub(super) fn listener_facing_by(seat: Point3, speakers: &[PlannedSpeaker], pos_
     }
     let (mut sx, mut sy, mut n) = (0.0, 0.0, 0usize);
     for (i, sp) in speakers.iter().enumerate() {
-        if is_front_main(sp.role) {
+        if !sp.disabled && is_front_main(sp.role) {
             let p = pos_of(i);
             sx += p.x;
             sy += p.y;
@@ -350,6 +350,15 @@ impl Frame {
                 };
                 Footprint::UShape { side: rot_side(side), notch_width, notch_depth, notch_offset: off }
             }
+            (frame, Footprint::Polygon(poly)) => {
+                let fk = match frame {
+                    Frame::Front => 0,
+                    Frame::Back => 1,
+                    Frame::Left => 2,
+                    Frame::Right => 3,
+                };
+                Footprint::Polygon(poly.rotate_frame(room.width, room.length, fk))
+            }
         };
         // Rotate extra wall notches and all bay windows alongside the room.
         let rot_offset = |wall: SlopeWall, off: f64| match (self, wall) {
@@ -447,6 +456,23 @@ impl Frame {
             Frame::Right => 3,
         };
         for (o, src) in out.objects.iter_mut().zip(&layout.objects) {
+            if o.is_rotated() {
+                let (cx, cy) = o.centre();
+                let c = self.point_to(Point3::new(cx, cy, 0.0), layout.room);
+                let d_ang = match self {
+                    Frame::Front => 0.0,
+                    Frame::Left => 90.0,
+                    Frame::Back => 180.0,
+                    Frame::Right => -90.0,
+                };
+                *o = RoomObject {
+                    x: c.x - 0.5 * o.w,
+                    y: c.y - 0.5 * o.d,
+                    angle_deg: super::normalize_angle_deg(o.angle_deg + d_ang),
+                    ..*o
+                };
+                continue;
+            }
             let a = self.point_to(Point3::new(o.x, o.y, 0.0), layout.room);
             let b = self.point_to(Point3::new(o.x + o.w, o.y + o.d, 0.0), layout.room);
             *o = RoomObject {
@@ -478,8 +504,19 @@ impl Frame {
                 }
             }
         }
-        // Panels only affect the reflection tips, never the score the optimiser compares.
-        out.panels.clear();
+        for p in &mut out.panels {
+            let (wx, wy) = match p.wall {
+                Wall::Left => (p.coord.unwrap_or(0.0), p.at),
+                Wall::Right => (p.coord.unwrap_or(layout.room.width), p.at),
+                Wall::Front => (p.at, p.coord.unwrap_or(0.0)),
+                Wall::Back => (p.at, p.coord.unwrap_or(layout.room.length)),
+            };
+            let tp = self.point_to(Point3::new(wx, wy, 0.0), layout.room);
+            let nw = self.wall_to(p.wall);
+            p.wall = nw;
+            p.at = if matches!(nw, Wall::Left | Wall::Right) { tp.y } else { tp.x };
+            p.coord = p.coord.map(|_| if matches!(nw, Wall::Left | Wall::Right) { tp.x } else { tp.y });
+        }
         out
     }
 

@@ -1,0 +1,166 @@
+// Compact sticky live-feedback strip pinned above the Properties and Acoustics inspector tabs
+// so users never edit coordinates, speaker specs, sub alignment, or panel settings blind.
+
+import { Theme, ScoreRing, TipArea, ElideText } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+
+export component PlannerLiveStrip inherits Rectangle {
+    callback open-analysis();
+
+    height: 60px;
+    background: strip-ta.has-hover ? Theme.card-hover : Theme.sunken;
+    animate background { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 9px;
+
+        // Compact animated score ring.
+        VerticalLayout {
+            alignment: center;
+            ScoreRing {
+                size: 40px;
+                thickness: 4.5px;
+                anim-duration: 180ms;
+                value: Planner.overall;
+                caption: "";
+                empty: Planner.overall <= 0 && Planner.verdict == "";
+            }
+        }
+
+        // Verdict, optional A/B compare delta pill, and roughness readout.
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 2px;
+
+            HorizontalLayout {
+                spacing: 5px;
+                ElideText {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: Planner.verdict != "" ? Planner.verdict : "Ready";
+                    font-size: 11.5px;
+                    font-weight: 700;
+                    text-color: Planner.verdict != "" ? Theme.score-color(Planner.overall) : Theme.muted;
+                }
+                if Planner.compare-active && Planner.compare-overall-delta-text != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 15px;
+                        width: d-txt.preferred-width + 8px;
+                        border-radius: 4px;
+                        background: Planner.compare-overall-delta >= 0.5
+                            ? Theme.green.with-alpha(Theme.dark ? 0.24 : 0.15)
+                            : Planner.compare-overall-delta <= -0.5
+                                ? Theme.red.with-alpha(Theme.dark ? 0.24 : 0.15)
+                                : Theme.card;
+                        d-txt := Text {
+                            text: Planner.compare-overall-delta-text;
+                            font-size: Theme.fs-xs;
+                            font-weight: 800;
+                            color: Planner.compare-overall-delta >= 0.5
+                                ? Theme.green
+                                : Planner.compare-overall-delta <= -0.5 ? Theme.red : Theme.muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            ElideText {
+                text: Planner.curve-caption != "" ? Planner.curve-caption : "Live bass & score";
+                font-size: Theme.fs-xs;
+                text-color: Theme.muted;
+            }
+        }
+
+        // Live Bass-at-Seat mini sparkline (20–250 Hz, ±15 dB in 1000 × 300 viewbox).
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 96px;
+                height: 40px;
+                border-radius: 6px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: strip-ta.has-hover ? Theme.accent.with-alpha(0.50) : Theme.line;
+                clip: true;
+
+                // ±3 dB target band.
+                if Planner.target-band-commands != "": Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.target-band-commands;
+                    fill: Theme.green.with-alpha(Theme.dark ? 0.13 : 0.10);
+                }
+
+                // 0 dB reference line.
+                Rectangle {
+                    y: parent.height / 2;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.line-strong;
+                }
+
+                // Faded before-drag ghost curve.
+                if Planner.curve-ghost-commands != "": Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.curve-ghost-commands;
+                    stroke: Theme.muted.with-alpha(0.45);
+                    stroke-width: 1.2px;
+                }
+
+                // A/B reference curve when comparing.
+                if Planner.compare-active && Planner.compare-curve-commands != "": Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.compare-curve-commands;
+                    stroke: Theme.amber.with-alpha(0.75);
+                    stroke-width: 1.3px;
+                }
+
+                // Live combined (or soloed) bass response curve.
+                if Planner.curve-commands != "": Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1000;
+                    viewbox-height: 300;
+                    fit: fill;
+                    commands: Planner.curve-commands;
+                    stroke: Planner.bass-view-mode >= 2 ? Planner.curve-color : Theme.accent;
+                    stroke-width: 1.8px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+
+    strip-ta := TipArea {
+        tip: "Live placement score & 20–250 Hz bass at seat. Click to jump to full Analysis.";
+        mouse-cursor: pointer;
+        clicked => { root.open-analysis(); }
+    }
+}

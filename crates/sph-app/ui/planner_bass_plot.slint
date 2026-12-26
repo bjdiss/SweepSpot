@@ -69,8 +69,8 @@ export component PlannerBassCard inherits Card {
     in-out property <bool> collapsed: false;
 
     VerticalLayout {
-        padding: 13px;
-        spacing: 8px;
+        padding: 11px;
+        spacing: 7px;
 
         // Header row (collapsible)
         HorizontalLayout {
@@ -100,6 +100,30 @@ export component PlannerBassCard inherits Card {
                         color: Theme.green;
                         horizontal-alignment: center;
                         vertical-alignment: center;
+                    }
+                }
+            }
+            if !root.collapsed: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 18px;
+                    width: tn-lbl.preferred-width + 10px;
+                    border-radius: 5px;
+                    background: tn-ta.has-hover ? Theme.accent-soft : Theme.sunken;
+                    border-width: 1px;
+                    border-color: tn-ta.has-hover ? Theme.accent.with-alpha(0.65) : Theme.line;
+                    tn-lbl := Text {
+                        text: "Tune ↗";
+                        font-size: Theme.fs-xs;
+                        font-weight: 700;
+                        color: tn-ta.has-hover ? Theme.accent : Theme.muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    tn-ta := TipArea {
+                        tip: "Open full-window Bass & Subs breakdown and EQ in Tune (Ctrl+3)";
+                        mouse-cursor: pointer;
+                        clicked => { Planner.open-tune(); }
                     }
                 }
             }
@@ -162,7 +186,7 @@ export component PlannerBassCard inherits Card {
         if !root.collapsed: VerticalLayout {
             spacing: 3px;
 
-            if Planner.curve-caption != "" || Planner.curve-ghost-commands != "": HorizontalLayout {
+            if Planner.curve-caption != "" || Planner.curve-ghost-commands != "" || Planner.compare-active: HorizontalLayout {
                 spacing: 8px;
 
                 Text {
@@ -172,6 +196,30 @@ export component PlannerBassCard inherits Card {
                     wrap: word-wrap;
                     horizontal-stretch: 1;
                     vertical-alignment: center;
+                }
+
+                if Planner.compare-active && Planner.compare-curve-commands != "": HorizontalLayout {
+                    spacing: 4px;
+                    alignment: end;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 12px;
+                            height: 2px;
+                            background: Theme.amber.with-alpha(0.85);
+                        }
+                    }
+                    Text {
+                        text: Planner.bass-view-mode >= 2
+                            ? "A (solo)"
+                            : (Planner.compare-rough-delta != ""
+                                ? ("A " + Planner.compare-rough-delta)
+                                : ("vs " + Planner.compare-name));
+                        font-size: Theme.fs-xs;
+                        font-weight: 650;
+                        color: Theme.amber;
+                        vertical-alignment: center;
+                    }
                 }
 
                 if Planner.curve-ghost-commands != "": HorizontalLayout {

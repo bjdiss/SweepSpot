@@ -93,7 +93,7 @@ pub(super) fn find_near_suggestion(
 /// the first wall each way. From the main room, a guide through a bay's opening stops at the main
 /// room's wall line across it (what the cards measure from). From inside the bay, every guide
 /// stops at the first wall or pane it meets.
-pub(super) fn wall_reach(room: RoomDims, ix: f64, iy: f64) -> [f64; 4] {
+pub(crate) fn wall_reach(room: RoomDims, ix: f64, iy: f64) -> [f64; 4] {
     let [mx0, my0, mx1, my1] = room.main_box();
     let in_bay = room.all_bays().into_iter().flatten().any(|b| match b.wall {
         SlopeWall::Left => ix < mx0 - 1e-9,
@@ -156,9 +156,11 @@ pub(super) fn build_guides_and_markers(
         false,
         active_map,
         DistanceLocks::default(),
+        false,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_guides_and_markers_with_locks(
     layout: &Layout,
     analysis: &Analysis,
@@ -167,6 +169,7 @@ pub(super) fn build_guides_and_markers_with_locks(
     show_end_reflections: bool,
     active_map: Option<&Heatmap>,
     locks: DistanceLocks,
+    tape_measure_mode: bool,
 ) -> (Vec<PlannerGuide>, Vec<PlannerMarker>, Vec<MarkerAction>) {
     let mut guides = Vec::new();
     let mut markers = Vec::new();
@@ -175,7 +178,14 @@ pub(super) fn build_guides_and_markers_with_locks(
     add_stereo_triangle_guides(layout, analysis, locks, &mut guides);
     let ends = show_reflections && show_end_reflections;
     add_stereo_and_reflection_guides(layout, analysis, show_reflections, ends, &mut guides, &mut markers, &mut actions);
-    add_selected_and_map_guides(layout, selected, active_map, &mut guides, &mut markers, &mut actions);
+    let wall_sel = if tape_measure_mode {
+        selected.filter(|&idx| {
+            object_index(layout, idx).and_then(|k| layout.objects.get(k)).is_some_and(|o| !o.kind.is_wall_panel())
+        })
+    } else {
+        selected
+    };
+    add_selected_and_map_guides(layout, selected, wall_sel, active_map, &mut guides, &mut markers, &mut actions);
     set_ceiling_marker_neighbours(&mut markers);
     (guides, markers, actions)
 }
@@ -211,8 +221,8 @@ fn add_stereo_triangle_guides(
         .speakers
         .iter()
         .enumerate()
-        .find(|(_, s)| s.role == Role::Left)
-        .zip(layout.speakers.iter().enumerate().find(|(_, s)| s.role == Role::Right));
+        .find(|(_, s)| !s.disabled && s.role == Role::Left)
+        .zip(layout.speakers.iter().enumerate().find(|(_, s)| !s.disabled && s.role == Role::Right));
     let Some(((li, l), (ri, r))) = lr_pair else { return };
     let good = analysis.scores.image.is_some_and(|v| v >= 80.0);
     let col = if good { color_rgb(QUALITY_HI) } else { color_rgb(QUALITY_MID) };
@@ -290,8 +300,8 @@ fn add_stereo_and_reflection_guides(
         .speakers
         .iter()
         .enumerate()
-        .find(|(_, s)| s.role == Role::Left)
-        .zip(layout.speakers.iter().enumerate().find(|(_, s)| s.role == Role::Right));
+        .find(|(_, s)| !s.disabled && s.role == Role::Left)
+        .zip(layout.speakers.iter().enumerate().find(|(_, s)| !s.disabled && s.role == Role::Right));
     // 1b. Non-L/R main speakers blocked by a room wall (L/U cutout or notch).
     for occ in &analysis.occluded {
         if occ.by_object.is_some() {
@@ -323,10 +333,13 @@ fn add_stereo_and_reflection_guides(
             // The wall behind the bounce: the bounce itself is on a panel's front face where a
             // wall panel takes the reflection.
             let seg = reflection_segment(&walls, refl.wall, refl.wall_x, refl.wall_y);
-            // A panel cannot go on a bay window's glass pane (flat or angled): only show the point.
-            let no_panel = seg.is_some_and(|s| s.bay || !s.is_axis());
+            // A panel cannot go on a bay window's glass pane (flat or angled), but solid custom
+            // angled walls accept wall panels just like straight walls.
+            let no_panel = seg.is_some_and(|s| s.bay);
             let off = if seg.is_some_and(|s| s.bay) {
                 "bay window".to_string()
+            } else if seg.is_some_and(|s| !s.is_axis()) {
+                "angled wall".to_string()
             } else {
                 format!("{} wall", wall_name(refl.wall))
             };
@@ -413,18 +426,20 @@ fn add_stereo_and_reflection_guides(
 fn add_selected_and_map_guides(
     layout: &Layout,
     selected: Option<usize>,
+    wall_selected: Option<usize>,
     active_map: Option<&Heatmap>,
     guides: &mut Vec<PlannerGuide>,
     markers: &mut Vec<PlannerMarker>,
     actions: &mut Vec<MarkerAction>,
 ) {
     // 3. Wall-distance guides (kind 0) for the selected item.
-    if let Some(idx) = selected {
+    if let Some(idx) = wall_selected {
         let pos = if idx == 0 {
             Some((layout.seat.x, layout.seat.y))
         } else if let Some(k) = object_index(layout, idx) {
-            // An object: to its front-left corner (what its fields say).
-            layout.objects.get(k).map(|o| (o.x, o.y))
+            // An axis-aligned object: to its front-left corner (what its fields say); a rotated
+            // object: to its centre, which stays strictly inside polygon rooms.
+            layout.objects.get(k).map(|o| if o.is_rotated() { o.centre() } else { (o.x, o.y) })
         } else {
             layout.speakers.get(idx - 1).map(|s| (s.pos.x, s.pos.y))
         };

@@ -144,6 +144,57 @@ component RoomCompass inherits Rectangle {
     }
 }
 
+export component SideWallControls inherits HorizontalLayout {
+    in property <bool> show-compass: true;
+    in property <bool> show-label: true;
+    callback request-focus();
+
+    spacing: 6px;
+    alignment: center;
+
+    if root.show-compass: VerticalLayout {
+        alignment: center;
+        RoomCompass {
+            wall-picked(w) => {
+                root.request-focus();
+                if RoomView.side-wall != w {
+                    RoomView.side-wall = w;
+                    RoomView.side-wall-changed();
+                }
+            }
+        }
+    }
+
+    if root.show-label: Text {
+        text: "Wall";
+        font-size: 11px;
+        font-weight: 600;
+        color: Theme.muted;
+        vertical-alignment: center;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        Segmented {
+            small: true;
+            controlled: true;
+            items: ["Left", "Right", "Front", "Back"];
+            tips: [
+                "See the Left wall (Back on left · Front on right)",
+                "See the Right wall (Front on left · Back on right)",
+                "See the Front wall (Left on left · Right on right)",
+                "See the Back wall (Right on left · Left on right)",
+            ];
+            current: RoomView.side-wall;
+            changed(i) => {
+                root.request-focus();
+                RoomView.side-wall = i;
+                RoomView.side-wall-changed();
+            }
+        }
+    }
+}
+
 export component SideWallBar inherits CanvasFloat {
     in property <length> max-w;
     callback request-focus();
@@ -156,49 +207,12 @@ export component SideWallBar inherits CanvasFloat {
         padding-right: 5px;
         padding-top: 4px;
         padding-bottom: 4px;
-        spacing: 6px;
         alignment: center;
 
-        if root.max-w >= 310px: VerticalLayout {
-            alignment: center;
-            RoomCompass {
-                wall-picked(w) => {
-                    root.request-focus();
-                    if RoomView.side-wall != w {
-                        RoomView.side-wall = w;
-                        RoomView.side-wall-changed();
-                    }
-                }
-            }
-        }
-
-        if root.max-w >= 340px: Text {
-            text: "Wall";
-            font-size: 11px;
-            font-weight: 600;
-            color: Theme.muted;
-            vertical-alignment: center;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Segmented {
-                small: true;
-                controlled: true;
-                items: ["Left", "Right", "Front", "Back"];
-                tips: [
-                    "See the Left wall (Back on left · Front on right)",
-                    "See the Right wall (Front on left · Back on right)",
-                    "See the Front wall (Left on left · Right on right)",
-                    "See the Back wall (Right on left · Left on right)",
-                ];
-                current: RoomView.side-wall;
-                changed(i) => {
-                    root.request-focus();
-                    RoomView.side-wall = i;
-                    RoomView.side-wall-changed();
-                }
-            }
+        SideWallControls {
+            show-compass: root.max-w >= 310px;
+            show-label: root.max-w >= 340px;
+            request-focus => { root.request-focus(); }
         }
     }
 }

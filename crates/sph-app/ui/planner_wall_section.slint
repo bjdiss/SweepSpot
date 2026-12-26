@@ -1,0 +1,352 @@
+// Custom polygon walls & 45° corner cuts section for the Room planner left rail.
+
+import { Theme, InfoTip, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { DimField } from "planner_control_parts.slint";
+
+component QuickWallChip inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 23px;
+    horizontal-stretch: 1;
+    border-radius: 6px;
+    background: root.danger
+        ? (ta.has-hover ? Theme.red.with-alpha(0.18) : Theme.sunken)
+        : root.active
+            ? Theme.accent
+            : (ta.has-hover ? Theme.accent-soft : Theme.sunken);
+    border-width: 1px;
+    border-color: root.danger
+        ? Theme.red.with-alpha(ta.has-hover ? 0.75 : 0.35)
+        : (root.active || ta.has-hover ? Theme.accent : Theme.line);
+    animate background, border-color { duration: 90ms; }
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: root.danger
+            ? Theme.red
+            : (root.active ? white : (ta.has-hover ? Theme.accent : Theme.text));
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PlannerWallSection inherits Rectangle {
+    border-radius: 9px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Planner.wall-edit-mode ? Theme.accent.with-alpha(0.55) : Theme.line;
+
+    private property <int> req-leg: 0;
+    private property <int> req-elen: 0;
+    private property <int> req-eang: 0;
+    private property <int> req-vx: 0;
+    private property <int> req-vy: 0;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 7px;
+
+        // ---- Header + Area badge ----
+        HorizontalLayout {
+            spacing: 5px;
+            Text {
+                text: "CUSTOM WALLS";
+                font-size: Theme.fs-xs;
+                font-weight: 800;
+                letter-spacing: 0.5px;
+                color: Theme.muted;
+                vertical-alignment: center;
+                min-width: 0px;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                InfoTip {
+                    text: "Model cut corners, 45° angled walls, splayed rooms, or any custom floor polygon.\n\n• Click Edit walls on plan (or press W) to drag corners (snaps to 45°/90°), slide walls, split walls with +, or click any corner to cut it at 45°.\n• Bass modes use an exact conformal triangular finite-element mesh with zero staircase error.\n• Need a 45° partition wall inside the room? Add → Walls & openings → Wall, then set its angle to 45° (or press R).";
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if Planner.shape-area-label != "": VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 17px;
+                    width: w-area.preferred-width + 10px;
+                    border-radius: 5px;
+                    background: Theme.accent-soft;
+                    border-width: 1px;
+                    border-color: Theme.accent.with-alpha(0.35);
+                    w-area := Text {
+                        text: Planner.shape-area-label;
+                        font-size: Theme.fs-xs;
+                        font-weight: 750;
+                        color: Theme.accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // ---- Primary Edit Walls toggle + Snap 45° ----
+        HorizontalLayout {
+            spacing: 5px;
+            QuickWallChip {
+                horizontal-stretch: 2;
+                text: Planner.wall-edit-mode ? "Editing walls · Done" : "Edit walls on plan";
+                active: Planner.wall-edit-mode;
+                tip: "Toggle interactive Wall Editor on the floor plan (Hotkey: W)";
+                clicked => { Planner.wall-edit-toggled(!Planner.wall-edit-mode); }
+            }
+            QuickWallChip {
+                horizontal-stretch: 1;
+                text: "Snap 45°";
+                active: Planner.wall-snap-angle;
+                tip: "Snap dragged corners to 45° & 90° wall angles (hold Alt for free angle)";
+                clicked => { Planner.wall-snap-toggled(!Planner.wall-snap-angle); }
+            }
+        }
+
+        // ---- One-click 45° Corner Cuts ----
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 5px;
+                Text {
+                    text: "CUT A CORNER (45°)";
+                    font-size: Theme.fs-xs;
+                    font-weight: 700;
+                    letter-spacing: 0.4px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                leg-field := DimField {
+                    width: 68px;
+                    label: "CUT LEG";
+                    dot-color: Theme.amber;
+                    tip: "Distance cut along each wall from the corner (equal legs = exact 45° chamfer)";
+                    value: Planner.wall-cut-leg-text;
+                    focus-request: root.req-leg;
+                    commit => { Planner.wall-cut-leg-text = self.text; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: end;
+                    HorizontalLayout {
+                        spacing: 3px;
+                        for lbl[ci] in ["FL", "FR", "BL", "BR"]: QuickWallChip {
+                            text: lbl;
+                            tip: ci == 0 ? "Cut Front-left corner at 45°"
+                                : ci == 1 ? "Cut Front-right corner at 45°"
+                                : ci == 2 ? "Cut Back-left corner at 45°"
+                                : "Cut Back-right corner at 45°";
+                            clicked => { Planner.wall-quick-corner-cut(ci, leg-field.text); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- Starter polygon templates ----
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: "STARTER SHAPES";
+                font-size: Theme.fs-xs;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: Theme.muted;
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                QuickWallChip {
+                    text: "1 Cut";
+                    tip: "Rectangle with one 45° front-left cut corner";
+                    clicked => { Planner.wall-preset-picked(0); }
+                }
+                QuickWallChip {
+                    text: "Front 2";
+                    tip: "Studio layout: both front corners cut at 45°";
+                    clicked => { Planner.wall-preset-picked(1); }
+                }
+                QuickWallChip {
+                    text: "4 Cuts";
+                    tip: "Octagonal room with all four corners cut at 45°";
+                    clicked => { Planner.wall-preset-picked(2); }
+                }
+                QuickWallChip {
+                    text: "Splayed";
+                    tip: "Non-parallel splayed side walls (narrower front wall)";
+                    clicked => { Planner.wall-preset-picked(3); }
+                }
+            }
+        }
+
+        // ---- Selected Wall exact tape-measure controls ----
+        if Planner.wall-selected-edge >= 0: Rectangle {
+            border-radius: 7px;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: Theme.accent.with-alpha(0.45);
+
+            VerticalLayout {
+                padding: 7px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "SELECTED WALL #" + (Planner.wall-selected-edge + 1);
+                        font-size: Theme.fs-xs;
+                        font-weight: 800;
+                        letter-spacing: 0.4px;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if Planner.wall-edge-can-split: QuickWallChip {
+                        horizontal-stretch: 0;
+                        width: 68px;
+                        text: "+ Split";
+                        tip: "Insert a new corner at this wall's midpoint";
+                        clicked => { Planner.wall-split-edge(Planner.wall-selected-edge); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    DimField {
+                        horizontal-stretch: 1;
+                        label: "LENGTH";
+                        dot-color: Theme.accent;
+                        tip: "Exact tape-measured length of this wall (Enter to apply)";
+                        value: Planner.wall-edge-len-text;
+                        focus-request: root.req-elen;
+                        has-tab-next: true;
+                        tab-next => { root.req-eang += 1; }
+                        commit => { Planner.wall-edge-len-entered(self.text); }
+                    }
+                    DimField {
+                        horizontal-stretch: 1;
+                        label: "ANGLE (°)";
+                        unit-override: "°";
+                        dot-color: Theme.amber;
+                        tip: "Wall direction angle in degrees: 0° horizontal, 45° diagonal, 90° vertical, 135° diagonal (Enter to apply)";
+                        value: Planner.wall-edge-angle-text;
+                        focus-request: root.req-eang;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-elen += 1; }
+                        commit => { Planner.wall-edge-angle-entered(self.text); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    for a in [0, 45, 90, 135]: QuickWallChip {
+                        text: a + "°";
+                        active: Math.abs(Planner.wall-edge-angle-deg - a) < 1.5;
+                        tip: "Set this wall's angle to exactly " + a + "°";
+                        clicked => { Planner.wall-edge-angle-picked(a); }
+                    }
+                }
+            }
+        }
+
+        // ---- Selected Corner exact controls ----
+        if Planner.wall-selected-vert >= 0: Rectangle {
+            border-radius: 7px;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: Theme.amber.with-alpha(0.55);
+
+            VerticalLayout {
+                padding: 7px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "SELECTED CORNER #" + (Planner.wall-selected-vert + 1) + " · " + Planner.wall-vert-angle-text;
+                        font-size: Theme.fs-xs;
+                        font-weight: 800;
+                        letter-spacing: 0.4px;
+                        color: Theme.amber;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    vx-f := DimField {
+                        horizontal-stretch: 1;
+                        label: "X (LEFT)";
+                        tip: "Corner distance from left edge (Enter to apply)";
+                        value: Planner.wall-vert-x-text;
+                        focus-request: root.req-vx;
+                        has-tab-next: true;
+                        tab-next => { root.req-vy += 1; }
+                        commit => { Planner.wall-vert-pos-entered(self.text, vy-f.text); }
+                    }
+                    vy-f := DimField {
+                        horizontal-stretch: 1;
+                        label: "Y (FRONT)";
+                        tip: "Corner distance from front edge (Enter to apply)";
+                        value: Planner.wall-vert-y-text;
+                        focus-request: root.req-vy;
+                        has-tab-prev: true;
+                        tab-prev => { root.req-vx += 1; }
+                        commit => { Planner.wall-vert-pos-entered(vx-f.text, self.text); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    if Planner.wall-vert-can-cut: QuickWallChip {
+                        text: "Cut corner 45°";
+                        active: true;
+                        tip: "Chamfer this corner into a 45° wall using Cut Leg above";
+                        clicked => { Planner.wall-cut-corner(Planner.wall-selected-vert, leg-field.text); }
+                    }
+                    if Planner.wall-vert-can-delete: QuickWallChip {
+                        text: "Delete corner";
+                        danger: true;
+                        tip: "Remove this corner vertex and join its adjacent walls";
+                        clicked => { Planner.wall-delete-vert(Planner.wall-selected-vert); }
+                    }
+                }
+            }
+        }
+
+        if Planner.shape-hint != "": Text {
+            text: Planner.shape-hint;
+            font-size: 10.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+
+        if Planner.is-polygon-room: QuickWallChip {
+            text: "Reset to rectangle";
+            tip: "Simplify this custom polygon back to a plain rectangle";
+            clicked => { Planner.wall-reset-rect(); }
+        }
+    }
+}

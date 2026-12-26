@@ -113,6 +113,12 @@ export component PlannerBassChart inherits Rectangle {
             ? PlotProbe.range-mean(Planner.curve-sum-ref-samples, self.sel-u0, self.sel-u1, false)
             : PlotProbe.sample(Planner.curve-sum-ref-samples, self.probe-u))
         : -10000.0;
+    property <float> cmp-val: Planner.compare-active
+        ? (self.range-active
+            ? PlotProbe.range-mean(Planner.compare-curve-samples, self.sel-u0, self.sel-u1, false)
+            : PlotProbe.sample(Planner.compare-curve-samples, self.probe-u))
+        : -10000.0;
+    property <bool> has-cmp: self.cmp-val > -9999.0;
     property <bool> has-sim: self.sim-val > -9999.0;
     property <bool> has-tgt: self.tgt-val > -9999.0;
     property <float> delta-db: (self.has-sim && self.has-tgt) ? (self.sim-val - self.tgt-val) : -10000.0;
@@ -333,6 +339,22 @@ export component PlannerBassChart inherits Rectangle {
             opacity: 0.48;
         }
 
+        // Persistent A/B reference snapshot curve.
+        if Planner.compare-active && Planner.compare-curve-commands != "": Path {
+            x: 0px;
+            y: root.path-y;
+            width: area.width;
+            height: root.path-h;
+            viewbox-width: 1000;
+            viewbox-height: 300;
+            fit: fill;
+            commands: Planner.compare-curve-commands;
+            stroke: Theme.amber;
+            stroke-width: 1.6px;
+            stroke-dash-array: [6px, 3px];
+            opacity: 0.85;
+        }
+
         // Primary live response curve (Sum or soloed component).
         if root.has-curve: Path {
             x: 0px;
@@ -361,6 +383,59 @@ export component PlannerBassChart inherits Rectangle {
             commands: Planner.rating-limit-commands;
             stroke: #f59e0b.with-alpha(0.67);
             stroke-width: 1.3px;
+        }
+
+        // Hovered tip frequency spotlight band + crisp line + curve marker.
+        if Planner.tip-spotlight-freq-hz >= 20.0 && Planner.tip-spotlight-freq-hz <= 250.0: tip-freq-spot := Rectangle {
+            property <float> u: PlannerFmt.clamp(Math.log(Planner.tip-spotlight-freq-hz / 20.0, 12.5), 0, 1);
+            property <length> sx: self.u * area.width;
+            property <float> cv: PlotProbe.sample(Planner.curve-samples, self.u);
+            property <length> cy: ((root.eff-top - self.cv) / root.eff-span) * area.height;
+            width: parent.width;
+            height: parent.height;
+
+            Rectangle {
+                x: tip-freq-spot.sx - 8px;
+                y: 0px;
+                width: 16px;
+                height: parent.height;
+                background: Planner.tip-spotlight-color.with-alpha(Theme.dark ? 0.20 : 0.15);
+            }
+            Rectangle {
+                x: tip-freq-spot.sx - 1px;
+                y: 0px;
+                width: 2px;
+                height: parent.height;
+                background: Planner.tip-spotlight-color.with-alpha(0.88);
+            }
+            if tip-freq-spot.cv > -9999.0 && tip-freq-spot.cy >= -4px && tip-freq-spot.cy <= area.height + 4px: Rectangle {
+                x: tip-freq-spot.sx - 4.5px;
+                y: tip-freq-spot.cy - 4.5px;
+                width: 9px;
+                height: 9px;
+                border-radius: 4.5px;
+                background: Planner.tip-spotlight-color;
+                border-width: 1.5px;
+                border-color: Theme.card;
+            }
+            if Planner.tip-spotlight-freq-label != "": Rectangle {
+                x: Math.max(3px, Math.min(parent.width - self.width - 3px, tip-freq-spot.sx - self.width / 2));
+                y: 4px;
+                width: f-lbl.preferred-width + 10px;
+                height: 17px;
+                border-radius: 5px;
+                background: Planner.tip-spotlight-color;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: #00000040;
+                f-lbl := Text {
+                    text: Planner.tip-spotlight-freq-label;
+                    font-size: Theme.fs-xs;
+                    font-weight: 750;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
         }
 
         if !root.has-curve: Text {
@@ -463,10 +538,10 @@ export component PlannerBassChart inherits Rectangle {
         mouse-cursor: crosshair;
         scroll-event(ev) => {
             if (ev.delta-y != 0px) {
-                if (root.ctrl-held) {
+                if (ev.modifiers.control || root.ctrl-held) {
                     root.zoom-y(ev.delta-y > 0px);
                     return accept;
-                } else if (root.shift-held) {
+                } else if (ev.modifiers.shift || root.shift-held) {
                     root.pan-y(ev.delta-y > 0px ? -5.0 : 5.0);
                     return accept;
                 }
@@ -535,8 +610,10 @@ export component PlannerBassChart inherits Rectangle {
         has-sim: root.has-sim;
         has-tgt: root.has-tgt;
         has-delta: root.has-delta;
+        has-cmp: root.has-cmp;
         sim-val: root.sim-val;
         tgt-val: root.tgt-val;
+        cmp-val: root.cmp-val;
         delta-db: root.delta-db;
         primary-color: root.primary-color;
         area-width: area.width;

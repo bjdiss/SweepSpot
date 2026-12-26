@@ -31,7 +31,7 @@ pub(super) struct SpeakerMapSetup {
     pub(super) g_sp: [Complex64; FINE_POINTS],
     pub(super) g_mir: [Complex64; FINE_POINTS],
     pub(super) b_band: Option<(f64, f64)>,
-    pub(super) fixed_bq_sum: f64,
+    pub(super) fixed_bq_sum: [f64; 2],
     pub(super) total_non_sub: usize,
     pub(super) lr_idx: Option<(usize, usize)>,
     pub(super) obstacles: Vec<DirectObstacle>,
@@ -64,7 +64,11 @@ impl SpeakerMapSetup {
         let sp_bass = b_roles[index];
         let mir_bass = partner.map_or(BassRole::None, |p| b_roles[p]);
         let both_groups = n_mains > 0 && n_subs > 0;
-        let same_mir = mir_sp.is_some_and(|m| (m.bass_z() - sp.bass_z()).abs() < 1e-9 && mir_bass == sp_bass);
+        // Subwoofers can carry distinct SubTunes, acoustic driver offsets, and per-wall loading,
+        // so evaluate mirrored partner subwoofers separately rather than sharing `b_sp`.
+        let same_mir = mir_sp.is_some_and(|m| {
+            !sp.role.is_sub() && !m.role.is_sub() && (m.bass_z() - sp.bass_z()).abs() < 1e-9 && mir_bass == sp_bass
+        });
         let sp_bass_z = sp.bass_z();
         let mir_bass_z = mir_sp.map_or(sp_bass_z, |m| m.bass_z());
 
@@ -73,7 +77,15 @@ impl SpeakerMapSetup {
         let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
         let g_zero = [Complex64::new(0.0, 0.0); FINE_POINTS];
         for (fi, &f) in grid.fine.iter().enumerate() {
-            let (gm, gs) = planner_sub::source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, 0.0);
+            let (gm, gs) = super::calibration::source_factors_for_cal(
+                layout.calibration.as_ref(),
+                f,
+                n_mains,
+                n_subs,
+                eff_xo,
+                layout.crossover_mode,
+                0.0,
+            );
             g_main[fi] = gm;
             g_sub[fi] = gs;
         }
@@ -91,14 +103,24 @@ impl SpeakerMapSetup {
         let g_mir = partner.map_or(g_zero, |p| sp_filter(mir_bass, p));
 
         let b_band = effective_boundary_band(layout, eff_xo);
-        let mut fixed_bq_sum = 0.0;
+        let mut fixed_bq_sum = [0.0; 2];
         let mut total_non_sub = 0usize;
         if let Some((b_lo, b_hi)) = b_band {
             for (idx, s) in layout.speakers.iter().enumerate() {
-                if !s.role.is_sub() {
+                if s.is_active_main() {
                     total_non_sub += 1;
                     if idx != index && Some(idx) != partner {
-                        fixed_bq_sum += speaker_boundary_q(room, s.pos, s.bass_z(), seat, b_lo, b_hi);
+                        for rear_is_x in [false, true] {
+                            fixed_bq_sum[usize::from(rear_is_x)] += speaker_boundary_q_for(
+                                room,
+                                s.pos,
+                                s.bass_z(),
+                                seat,
+                                b_lo,
+                                b_hi,
+                                BoundarySource::from_speaker_facing(s, layout.wall_construction, rear_is_x),
+                            );
+                        }
                     }
                 }
             }
@@ -210,7 +232,13 @@ impl SpeakerMapSetup {
         if !(self.both_groups && layout.sub_use_delay) {
             return 0.0;
         }
-        let p_mir_bass = p_mir.map(|pm| Point3::new(pm.x, pm.y, self.mir_bass_z));
+        let p_mir_bass = p_mir.map(|pm| {
+            if let Some(m) = self.mir_sp.filter(|m| m.role.is_sub()) {
+                speaker_bass_pos_in(room, &self.room_walls, axis, &PlannedSpeaker { pos: pm, ..m })
+            } else {
+                Point3::new(pm.x, pm.y, self.mir_bass_z)
+            }
+        });
         sub_align_dt_by(self.seat, &layout.speakers, |idx| {
             if idx == self.index {
                 p_new_bass
@@ -253,13 +281,30 @@ impl SpeakerMapSetup {
             self.lr_idx.map(|(li, ri)| image_from_lr(room, self.seat, pos_of(li), pos_of(ri), &self.obstacles).0);
         let los_01 = direct_los_factor(room, self.seat, &layout.speakers, pos_of, &self.obstacles);
         let boundary_01 = if let (Some((b_lo, b_hi)), true) = (self.b_band, self.total_non_sub > 0) {
-            let mut bsum = self.fixed_bq_sum;
-            if !self.sp.role.is_sub() {
-                bsum += speaker_boundary_q(room, p_new, self.sp_bass_z, self.seat, b_lo, b_hi);
+            let rear_is_x = speakers_rear_is_x(&layout.speakers, pos_of);
+            let mut bsum = self.fixed_bq_sum[usize::from(rear_is_x)];
+            if self.sp.is_active_main() {
+                bsum += speaker_boundary_q_for(
+                    room,
+                    p_new,
+                    self.sp_bass_z,
+                    self.seat,
+                    b_lo,
+                    b_hi,
+                    BoundarySource::from_speaker_facing(&self.sp, layout.wall_construction, rear_is_x),
+                );
             }
             if let (Some(m), Some(pm)) = (self.mir_sp, p_mir) {
-                if !m.role.is_sub() {
-                    bsum += speaker_boundary_q(room, pm, m.bass_z(), self.seat, b_lo, b_hi);
+                if m.is_active_main() {
+                    bsum += speaker_boundary_q_for(
+                        room,
+                        pm,
+                        m.bass_z(),
+                        self.seat,
+                        b_lo,
+                        b_hi,
+                        BoundarySource::from_speaker_facing(&m, layout.wall_construction, rear_is_x),
+                    );
                 }
             }
             Some(bsum / self.total_non_sub as f64)
@@ -419,18 +464,25 @@ fn eval_general_class(
                         let (p_sp_bass, sp_load) = setup.moved_bass_state(room, cls_axis, p_new, &grid.fine);
                         let align_dt = setup.align_dt(layout, room, cls_axis, p_sp_bass, p_mir);
 
+                        let p_mir_bass = p_mir.map(|pm| {
+                            if let Some(m) = setup.mir_sp.filter(|m| m.role.is_sub()) {
+                                speaker_bass_pos_in(room, room_walls, cls_axis, &PlannedSpeaker { pos: pm, ..m })
+                            } else {
+                                Point3::new(pm.x, pm.y, setup.mir_bass_z)
+                            }
+                        });
                         if use_f2d {
                             model_ref.eval_floor2d_into(p_sp_bass.x, p_sp_bass.y, &mut w_sp);
-                            if let Some(pm) = p_mir {
-                                let pmc = room.clamp(pm, 0.02);
+                            if let Some(pmb) = p_mir_bass {
+                                let pmc = room.clamp(pmb, 0.02);
                                 model_ref.eval_floor2d_into(pmc.x, pmc.y, &mut w_mir);
                             }
                         } else {
                             let bz =
                                 p_sp_bass.z.min((room.ceiling_height_at(p_sp_bass.x, p_sp_bass.y) - 0.02).max(0.02));
                             model_ref.shapes_into(&Point3::new(p_sp_bass.x, p_sp_bass.y, bz), &mut w_sp);
-                            if let Some(pm) = p_mir {
-                                let pmc = room.clamp(Point3::new(pm.x, pm.y, setup.mir_bass_z), 0.02);
+                            if let Some(pmb) = p_mir_bass {
+                                let pmc = room.clamp(pmb, 0.02);
                                 model_ref.shapes_into(&pmc, &mut w_mir);
                             }
                         }

@@ -52,8 +52,8 @@ pub(super) fn sync_meter_timer(ui: &AppWindow, shared: &Shared) {
             } else {
                 None
             };
-            if let Some((repeat, force_full)) = launch {
-                launch_measure(&ui, &shared, repeat, force_full);
+            if let Some((repeat, repeat_pos, force_full)) = launch {
+                launch_measure_target(&ui, &shared, repeat, repeat_pos, force_full);
             }
         });
     });
@@ -77,14 +77,16 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        let (monitor, paused) = if let Ok(mut st) = self._shared.lock() {
+        let (monitor, paused) = {
+            let mut st = self._shared.lock().unwrap_or_else(|e| e.into_inner());
             st.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            if st.autosave_due.take().is_some() && !st.positions.is_empty() {
+            // Flush pending autosave (including removing autosave.sphs when the final position
+            // was just deleted), but skip while `reanalysing` temporarily took `st.positions`
+            // (which `options_changed` already flushed before moving them onto the worker).
+            if st.autosave_due.take().is_some() && !st.reanalysing {
                 autosave(&st);
             }
             (st.monitor.take(), st.paused.take())
-        } else {
-            (None, None)
         };
         drop(monitor);
         if let Some(p) = paused {

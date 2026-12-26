@@ -397,7 +397,7 @@ fn air_gap_fields(o: &RoomObject, m: &sph_core::mounting::Mounting) -> (String, 
     if m.ceiling {
         return (units::small(m.gap), true, format!("Underside at {}", units::len(m.panel.0[2])));
     }
-    if m.backing.is_none() {
+    if !m.is_wall_mounted() {
         let set = o.air_gap.filter(|g| g.is_finite()).map_or(0.0, |g| g.clamp(0.0, sph_core::planner::AIR_GAP_MAX_M));
         return (units::small(set), false, "Not on a wall".to_string());
     }
@@ -419,6 +419,7 @@ pub(super) fn build_selected_cards(
 ) -> Vec<PlannerSelectedCard> {
     let count = item_count(layout);
     let indices: Vec<usize> = if show_all { (0..count).collect() } else { selection.items().to_vec() };
+    let has_angled_walls = layout.room.wall_segments().iter().any(|s| !s.is_axis() && !s.bay);
     let mut out = Vec::with_capacity(indices.len());
     for idx in indices {
         if idx >= count {
@@ -577,6 +578,7 @@ pub(super) fn build_selected_cards(
             is_ceiling_soffit,
             has_bottom_height,
             is_opening,
+            coupled_index: obj.map_or(0, |o| o.coupled.index()),
             speaker_height_text: card.specs.height_text.into(),
             speaker_width_text: card.specs.width_text.into(),
             speaker_depth_text: card.specs.depth_text.into(),
@@ -584,6 +586,10 @@ pub(super) fn build_selected_cards(
             axis_y_text: card.specs.axis_y_text.into(),
             woofer_offset_text: card.specs.woofer_offset_text.into(),
             speaker_bottom_text: card.specs.bottom_text.into(),
+            has_angle: obj.is_some_and(|o| !o.kind.is_opening() || has_angled_walls || o.is_rotated()),
+            angle_deg: obj.map_or(0.0, |o| o.angle_deg as f32),
+            angle_text: obj.map(|o| format!("{:.0}", o.angle_deg)).unwrap_or_default().into(),
+            can_snap_wall: has_angled_walls && obj.is_some_and(|o| o.can_snap_to_wall()),
         });
     }
     out

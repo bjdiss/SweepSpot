@@ -3,44 +3,13 @@
 // - Middle zone: uncluttered multi-plot visualiser (`eq_workspace.slint`)
 // - Right zone: dedicated collapsible resizable PEQ Points rail (`eq_right_rail.slint`, Hotkey: ])
 
-import { ComboBox, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { EqStudio } from "eq_api.slint";
-import { Learning } from "soundlab_api.slint";
 import { EqWorkspace } from "eq_workspace.slint";
 import { EqRightRail } from "eq_right_rail.slint";
 import { EqPeqBudgetControl } from "eq_peq_budget.slint";
-import { Theme, Icons, Card, Overline, Badge, Segmented, BigButton, GhostButton, ProSlider, InfoTip, TipArea } from "widgets.slint";
-
-component RailStepBtn inherits Rectangle {
-    in property <string> icon;
-    in property <string> tip;
-    callback clicked();
-
-    width: 24px;
-    height: 28px;
-    border-radius: 6px;
-    background: ta.pressed ? Theme.line-strong : ta.has-hover ? Theme.line : Theme.sunken;
-    border-width: 1px;
-    border-color: Theme.line;
-
-    Path {
-        width: 12px;
-        height: 12px;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        commands: root.icon;
-        stroke: Theme.text;
-        stroke-width: 1.8px;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-    }
-
-    ta := TipArea {
-        tip: root.tip;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
+import { EqMethodSection } from "eq_method_section.slint";
+import { Theme, Icons, Card, Overline, Badge, Segmented, BigButton, ProSlider, InfoTip, TipArea, PaneSplitter } from "widgets.slint";
 
 component EqSliderRow inherits VerticalLayout {
     in property <string> label;
@@ -50,6 +19,7 @@ component EqSliderRow inherits VerticalLayout {
     in property <float> step: 1;
     in-out property <float> value: 0;
     in property <bool> bipolar: false;
+    in property <bool> enabled: true;
     in property <float> reset-value: 0;
     in property <string> tip;
     callback committed(float);
@@ -76,6 +46,7 @@ component EqSliderRow inherits VerticalLayout {
         maximum: root.maximum;
         step: root.step;
         value <=> root.value;
+        enabled: root.enabled;
         bipolar: root.bipolar;
         has-reset: true;
         reset-value: root.reset-value;
@@ -86,11 +57,17 @@ component EqSliderRow inherits VerticalLayout {
 
 export component EqPage inherits Rectangle {
     background: Theme.window;
+    in property <int> focus-request: 0;
     property <bool> compact: root.width < 1340px;
     private property <length> eff-rail-w: Math.max(270px, Math.min(410px, root.compact ? Math.min(EqStudio.left-rail-width, 294px) : EqStudio.left-rail-width));
     private property <length> eff-right-w: Math.max(296px, Math.min(460px, root.compact ? Math.min(EqStudio.right-rail-width, 316px) : EqStudio.right-rail-width));
 
     init => { eq-focus.focus(); }
+    changed focus-request => {
+        if (self.focus-request > 0) {
+            eq-focus.focus();
+        }
+    }
 
     eq-focus := FocusScope {
         width: parent.width;
@@ -103,8 +80,17 @@ export component EqPage inherits Rectangle {
                 } else if (ev.text == "]") {
                     EqStudio.right-rail-open = !EqStudio.right-rail-open;
                     return accept;
-                } else if (ev.text == " " && EqStudio.has-data) {
+                } else if (ev.text == " " && EqStudio.has-data && !EqStudio.busy) {
                     EqStudio.toggle-bypass(!EqStudio.bypass);
+                    return accept;
+                } else if ((ev.text == "a" || ev.text == "A") && EqStudio.has-data && !EqStudio.busy) {
+                    EqStudio.toggle-audition();
+                    return accept;
+                } else if (ev.text == Key.Escape && EqStudio.audition-playing) {
+                    EqStudio.toggle-audition();
+                    return accept;
+                } else if (ev.text == Key.Escape && eq-ws.export-menu-open) {
+                    eq-ws.export-menu-open = false;
                     return accept;
                 } else if (ev.text == Key.Escape && EqStudio.highlighted-filter-id >= 0) {
                     EqStudio.highlighted-filter-id = -1;
@@ -169,127 +155,25 @@ export component EqPage inherits Rectangle {
                         spacing: 12px;
                         alignment: start;
 
-                        // ---- SOURCE ----
-                        VerticalLayout {
-                            spacing: 7px;
-                            HorizontalLayout {
-                                height: 24px;
-                                spacing: 6px;
-                                Overline { text: "SOURCE"; vertical-alignment: center; }
-                                Rectangle { horizontal-stretch: 1; }
-                                Rectangle {
-                                    width: 22px; height: 22px; border-radius: 5px;
-                                    background: fold-ta.has-hover ? Theme.line : transparent;
-                                    Path {
-                                        width: 11px; height: 11px; viewbox-width: 16; viewbox-height: 16;
-                                        stroke: fold-ta.has-hover ? Theme.text : Theme.muted;
-                                        stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
-                                        commands: Icons.chevron-left;
-                                    }
-                                    fold-ta := TipArea {
-                                        tip: "Collapse EQ controls rail (Hotkey: [)";
-                                        mouse-cursor: pointer;
-                                        clicked => { EqStudio.left-rail-open = false; }
-                                    }
+                        // ---- RAIL HEADER ----
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 6px;
+                            Overline { text: "EQUALISATION"; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Rectangle {
+                                width: 22px; height: 22px; border-radius: 5px;
+                                background: fold-ta.has-hover ? Theme.line : transparent;
+                                Path {
+                                    width: 11px; height: 11px; viewbox-width: 16; viewbox-height: 16;
+                                    stroke: fold-ta.has-hover ? Theme.text : Theme.muted;
+                                    stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+                                    commands: Icons.chevron-left;
                                 }
-                            }
-
-                            Segmented {
-                                small: true;
-                                items: ["Room planner", "Measured"];
-                                tips: [
-                                    "Synthesize and test SOTA EQ / MSO / MIMO ART directly on your Room planner modal model (no mic needed).",
-                                    EqStudio.has-measured
-                                        ? "Equalise your real microphone measurements from Measure."
-                                        : "No measurements recorded yet — measure a position first or use Room planner."
-                                ];
-                                current <=> EqStudio.source-mode;
-                                changed(i) => { EqStudio.source-changed(i); }
-                            }
-
-                            if EqStudio.has-data: Rectangle {
-                                height: sync-row.preferred-height;
-                                border-radius: 7px;
-                                background: EqStudio.source-is-measured
-                                    ? (sync-ta.has-hover ? Theme.green.with-alpha(Theme.dark ? 0.24 : 0.16) : Theme.green.with-alpha(Theme.dark ? 0.14 : 0.09))
-                                    : (sync-ta.has-hover ? Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.14) : Theme.accent-soft);
-                                border-width: 1px;
-                                border-color: EqStudio.source-is-measured
-                                    ? Theme.green.with-alpha(0.45)
-                                    : Theme.accent.with-alpha(0.32);
-                                sync-row := HorizontalLayout {
-                                    padding: 6px;
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    spacing: 6px;
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Rectangle {
-                                            width: 7px;
-                                            height: 7px;
-                                            border-radius: 3.5px;
-                                            background: EqStudio.source-is-measured ? Theme.green : Theme.accent;
-                                        }
-                                    }
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        text: EqStudio.source-label;
-                                        font-size: 11px;
-                                        font-weight: 650;
-                                        color: Theme.text;
-                                        overflow: elide;
-                                        vertical-alignment: center;
-                                    }
-                                    Text {
-                                        text: "Open ↗";
-                                        font-size: 10.5px;
-                                        font-weight: 700;
-                                        color: EqStudio.source-is-measured ? Theme.green : Theme.accent;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                sync-ta := TipArea {
-                                    tip: "Click to jump back to the active source tab. Switch Measured follow mode or position right below.";
+                                fold-ta := TipArea {
+                                    tip: "Collapse EQ controls rail (Hotkey: [)";
                                     mouse-cursor: pointer;
-                                    clicked => { EqStudio.open-source-tab(); }
-                                }
-                            }
-
-                            if EqStudio.source-mode == 1 && EqStudio.has-measured: VerticalLayout {
-                                spacing: 5px;
-                                Segmented {
-                                    small: true;
-                                    items: ["Selected", "Best", "Latest", "Manual"];
-                                    tips: [
-                                        "Follow the position selected in the Measure tab.",
-                                        EqStudio.has-best-rank
-                                            ? "Follow the #1 ranked best position."
-                                            : "Follow #1 ranked position (needs 2+ measured positions).",
-                                        "Always follow the most recently measured position.",
-                                        "Lock to the position chosen in the dropdown."
-                                    ];
-                                    current <=> EqStudio.measured-select-mode;
-                                    changed(i) => { EqStudio.measured-select-mode-changed(i); }
-                                }
-                                HorizontalLayout {
-                                    spacing: 5px;
-                                    if EqStudio.measured-count > 1: RailStepBtn {
-                                        icon: Icons.chevron-left;
-                                        tip: "Previous measured position (switches to Manual)";
-                                        clicked => { EqStudio.step-measured-position(-1); }
-                                    }
-                                    ComboBox {
-                                        height: 28px;
-                                        horizontal-stretch: 1;
-                                        model: EqStudio.measured-positions;
-                                        current-index <=> EqStudio.measured-position-index;
-                                        selected => { EqStudio.measured-position-changed(self.current-index); }
-                                    }
-                                    if EqStudio.measured-count > 1: RailStepBtn {
-                                        icon: Icons.chevron-right;
-                                        tip: "Next measured position (switches to Manual)";
-                                        clicked => { EqStudio.step-measured-position(1); }
-                                    }
+                                    clicked => { EqStudio.left-rail-open = false; }
                                 }
                             }
                         }
@@ -299,48 +183,15 @@ export component EqPage inherits Rectangle {
                             text: EqStudio.busy ? "Optimizing DSP…" : "Optimize EQ";
                             subtext: EqStudio.busy
                                 ? "Solving multi-seat acoustic filters"
-                                : ("Run " + (EqStudio.mode-index == 0 ? "Auto PEQ (smooths room modes)" : EqStudio.mode-index == 1 ? "Multi-Sub optimization (all seats)" : EqStudio.mode-index == 2 ? "Active decay control (reduces ringing)" : "Mixed-Phase (magnitude + phase)"));
+                                : ("Run " + (EqStudio.mode-index == 0 ? "Auto PEQ (smooths room modes)" : EqStudio.mode-index == 1 ? "Sub MSO (aligns sub + mains)" : EqStudio.mode-index == 2 ? "Active decay control (reduces ringing)" : "Mixed-Phase (magnitude + phase)"));
                             enabled: EqStudio.has-data && !EqStudio.busy;
                             running: EqStudio.busy;
                             progress: 0.65;
                             clicked => { EqStudio.optimize-clicked(); }
                         }
 
-                        // ---- SOTA ENGINE MODE ----
-                        VerticalLayout {
-                            spacing: 6px;
-                            HorizontalLayout {
-                                spacing: 6px;
-                                Overline { text: "EQ METHOD"; vertical-alignment: center; }
-                                VerticalLayout {
-                                    alignment: center;
-                                    InfoTip {
-                                        text: "• Auto PEQ: Toole-safe IIR with FDW, complex smoothing & CAPZ null guard.\n• Multi-Sub (MSO): Joint per-sub delay, gain, all-pass & PEQ across all seats (Welti).\n• Active decay (MIMO ART): Multi-speaker active modal absorption FIR collapsing bass decay (Brännmark et al. 2013).\n• Phase+EQ (Mixed-Phase): Minimum-phase IIR + excess-phase linearizing FIR.";
-                                        lab-id: Learning.lab-cut-vs-boost-eq;
-                                    }
-                                }
-                            }
-
-                            Segmented {
-                                small: true;
-                                items: ["Auto PEQ", "Multi-Sub", "Decay", "Phase+EQ"];
-                                tips: [
-                                    "Toole-safe Minimum-Phase Parametric EQ with FDW & CAPZ spatial guard.",
-                                    "Multi-Subwoofer Optimizer (MSO): per-sub delay, gain, all-pass biquads & PEQ + global target EQ.",
-                                    "MIMO Active Room Treatment (ART): cooperating speakers actively cancel room modes and collapse ringing.",
-                                    "Mixed-Phase: Minimum-phase IIR magnitude + regularized excess-phase linearizing FIR."
-                                ];
-                                current <=> EqStudio.mode-index;
-                                changed(i) => { EqStudio.mode-changed(i); }
-                            }
-
-                            if EqStudio.mode-description != "": Text {
-                                text: EqStudio.mode-description;
-                                font-size: 11px;
-                                color: Theme.muted;
-                                wrap: word-wrap;
-                            }
-                        }
+                        // ---- SOTA ENGINE MODE (Sub MSO shown only when a subwoofer is present) ----
+                        EqMethodSection {}
 
                         Rectangle { height: 1px; background: Theme.line; }
 
@@ -356,6 +207,7 @@ export component EqPage inherits Rectangle {
 
                             Segmented {
                                 small: true;
+                                enabled: EqStudio.has-data && !EqStudio.busy;
                                 items: ["Harman +4", "Harman +6", "Studio", "Warm +8"];
                                 tips: [
                                     "Harman preferred in-room curve (+4 dB bass shelf, −0.8 dB/oct tilt).",
@@ -408,6 +260,7 @@ export component EqPage inherits Rectangle {
                                     maximum: 10;
                                     step: 0.5;
                                     reset-value: 4.0;
+                                    enabled: EqStudio.has-data && !EqStudio.busy;
                                     value <=> EqStudio.bass-shelf-db;
                                     tip: "Harman target low-frequency bass shelf (+4 dB default). Double-click to reset.";
                                     committed(v) => { EqStudio.bass-shelf-changed(v); }
@@ -420,6 +273,7 @@ export component EqPage inherits Rectangle {
                                     maximum: 0.0;
                                     step: 0.1;
                                     reset-value: -0.8;
+                                    enabled: EqStudio.has-data && !EqStudio.busy;
                                     value <=> EqStudio.tilt-db-oct;
                                     tip: "Preferred in-room downward spectral slope (−0.8 dB/oct Harman default). Double-click to reset.";
                                     committed(v) => { EqStudio.tilt-changed(v); }
@@ -430,6 +284,7 @@ export component EqPage inherits Rectangle {
                                     Text { text: "Correction range"; font-size: 11px; color: Theme.muted; }
                                     Segmented {
                                         small: true;
+                                        enabled: EqStudio.has-data && !EqStudio.busy;
                                         items: ["Bass only", "Bass + Tilt", "Full Range"];
                                         tips: [
                                             "Recommended (Toole 2006): fix room modes below Schroeder frequency f_S; keep direct sound untouched above.",
@@ -446,6 +301,7 @@ export component EqPage inherits Rectangle {
                                     Text { text: "Boost limit"; font-size: 11px; color: Theme.muted; }
                                     Segmented {
                                         small: true;
+                                        enabled: EqStudio.has-data && !EqStudio.busy;
                                         items: ["No boost", "Mild +3", "Full +6"];
                                         tips: [
                                             "Safest (Cut-Only): never boost dips (0 dB boost, −12 dB max cut).",
@@ -486,6 +342,7 @@ export component EqPage inherits Rectangle {
                                         Segmented {
                                             small: true;
                                             horizontal-stretch: 0;
+                                            enabled: EqStudio.has-data && !EqStudio.busy;
                                             items: ["100 Hz", "150 Hz", "200 Hz"];
                                             current <=> EqStudio.art-ceiling-index;
                                             changed => { EqStudio.pro-setting-changed(); }
@@ -497,6 +354,7 @@ export component EqPage inherits Rectangle {
                                         Segmented {
                                             small: true;
                                             horizontal-stretch: 0;
+                                            enabled: EqStudio.has-data && !EqStudio.busy;
                                             items: ["Safe", "Balanced", "Strong"];
                                             current <=> EqStudio.art-strength-index;
                                             changed => { EqStudio.pro-setting-changed(); }
@@ -509,6 +367,7 @@ export component EqPage inherits Rectangle {
                                         maximum: 9;
                                         step: 1;
                                         bipolar: true;
+                                        enabled: EqStudio.has-data && !EqStudio.busy;
                                         reset-value: 3;
                                         value <=> EqStudio.art-headroom-db;
                                         tip: "Max gain a support speaker may contribute relative to primary (water-filling excursion guard).";
@@ -519,6 +378,7 @@ export component EqPage inherits Rectangle {
                                     for ch in EqStudio.channels: Rectangle {
                                         height: 26px;
                                         border-radius: 6px;
+                                        opacity: EqStudio.has-data && !EqStudio.busy ? 1.0 : 0.48;
                                         background: ch.art-active ? Theme.accent-soft : Theme.sunken;
                                         border-width: 1px;
                                         border-color: ch.art-active ? Theme.accent.with-alpha(0.35) : Theme.line;
@@ -542,7 +402,8 @@ export component EqPage inherits Rectangle {
                                         }
                                         TipArea {
                                             tip: "Include or exclude " + ch.label + " as an active low-frequency support absorber (protected below its roll-off).";
-                                            mouse-cursor: pointer;
+                                            enabled: EqStudio.has-data && !EqStudio.busy;
+                                            mouse-cursor: EqStudio.has-data && !EqStudio.busy ? pointer : default;
                                             clicked => { EqStudio.toggle-art-channel(ch.channel); }
                                         }
                                     }
@@ -554,6 +415,7 @@ export component EqPage inherits Rectangle {
                                     Segmented {
                                         small: true;
                                         horizontal-stretch: 0;
+                                        enabled: EqStudio.has-data && !EqStudio.busy;
                                         items: ["2048", "4096", "8192"];
                                         current <=> EqStudio.fir-taps-index;
                                         changed => { EqStudio.pro-setting-changed(); }
@@ -594,6 +456,7 @@ export component EqPage inherits Rectangle {
                                     Rectangle { horizontal-stretch: 1; }
                                     Segmented {
                                         small: true; horizontal-stretch: 0;
+                                        enabled: EqStudio.has-data && !EqStudio.busy;
                                         items: ["Off", "6", "10", "15"];
                                         current <=> EqStudio.fdw-index;
                                         changed => { EqStudio.pro-setting-changed(); }
@@ -604,6 +467,7 @@ export component EqPage inherits Rectangle {
                                     Rectangle { horizontal-stretch: 1; }
                                     Segmented {
                                         small: true; horizontal-stretch: 0;
+                                        enabled: EqStudio.has-data && !EqStudio.busy;
                                         items: ["1/12", "1/6", "1/3"];
                                         current <=> EqStudio.smoothing-index;
                                         changed => { EqStudio.pro-setting-changed(); }
@@ -614,6 +478,7 @@ export component EqPage inherits Rectangle {
                                     Text { text: "Spatial pooling"; font-size: 11px; color: Theme.muted; }
                                     Segmented {
                                         small: true;
+                                        enabled: EqStudio.has-data && !EqStudio.busy;
                                         items: ["Center", "Power Avg", "CAPZ Guard"];
                                         current <=> EqStudio.spatial-index;
                                         changed => { EqStudio.pro-setting-changed(); }
@@ -624,25 +489,18 @@ export component EqPage inherits Rectangle {
                                     Rectangle { horizontal-stretch: 1; }
                                     Segmented {
                                         small: true; horizontal-stretch: 0;
+                                        enabled: EqStudio.has-data && !EqStudio.busy;
                                         items: ["Off", "15", "20", "25", "30"];
                                         current <=> EqStudio.hpf-index;
                                         changed => { EqStudio.pro-setting-changed(); }
                                     }
-                                }
-                                if !EqStudio.peq-limit-mode: EqSliderRow {
-                                    label: "Max PEQ bands";
-                                    value-text: EqStudio.max-filters + "";
-                                    minimum: 1; maximum: 16; step: 1;
-                                    reset-value: 10;
-                                    value: EqStudio.max-filters;
-                                    tip: "Maximum number of automatic parametric biquad bands.";
-                                    committed(v) => { EqStudio.max-filters = Math.round(v); EqStudio.pro-setting-changed(); }
                                 }
                                 EqSliderRow {
                                     label: "Max Q factor";
                                     value-text: (Math.round(EqStudio.max-q * 10) / 10) + "";
                                     minimum: 2; maximum: 12; step: 0.5;
                                     reset-value: 8.0;
+                                    enabled: EqStudio.has-data && !EqStudio.busy;
                                     value <=> EqStudio.max-q;
                                     tip: "Upper Q limit for auto PEQ filters (lower Q = gentler phase shift).";
                                     committed => { EqStudio.pro-setting-changed(); }
@@ -670,47 +528,21 @@ export component EqPage inherits Rectangle {
             }
 
             // ---- Left resizable splitter ----
-            Rectangle {
-                width: EqStudio.left-rail-open ? 5px : 1px;
-                background: transparent;
-                horizontal-stretch: 0;
-                Rectangle {
-                    x: parent.width / 2 - 0.5px;
-                    width: (split-ta.has-hover || split-ta.pressed) && EqStudio.left-rail-open ? 2px : 1px;
-                    background: (split-ta.has-hover || split-ta.pressed) && EqStudio.left-rail-open ? Theme.accent : Theme.line;
-                }
-                split-ta := TouchArea {
-                    enabled: EqStudio.left-rail-open;
-                    mouse-cursor: EqStudio.left-rail-open ? col-resize : default;
-                    moved => {
-                        if (self.pressed) {
-                            EqStudio.left-rail-width = Math.max(270px, Math.min(410px, EqStudio.left-rail-width + self.mouse-x - self.pressed-x));
-                        }
-                    }
+            PaneSplitter {
+                active: EqStudio.left-rail-open;
+                dragged(dx) => {
+                    EqStudio.left-rail-width = Math.max(270px, Math.min(410px, EqStudio.left-rail-width + dx));
                 }
             }
 
             // ===================== Middle Zone: Visualiser =====================
-            EqWorkspace {}
+            eq-ws := EqWorkspace {}
 
             // ---- Right resizable splitter ----
-            Rectangle {
-                width: EqStudio.right-rail-open ? 5px : 1px;
-                background: transparent;
-                horizontal-stretch: 0;
-                Rectangle {
-                    x: parent.width / 2 - 0.5px;
-                    width: (rsplit-ta.has-hover || rsplit-ta.pressed) && EqStudio.right-rail-open ? 2px : 1px;
-                    background: (rsplit-ta.has-hover || rsplit-ta.pressed) && EqStudio.right-rail-open ? Theme.accent : Theme.line;
-                }
-                rsplit-ta := TouchArea {
-                    enabled: EqStudio.right-rail-open;
-                    mouse-cursor: EqStudio.right-rail-open ? col-resize : default;
-                    moved => {
-                        if (self.pressed) {
-                            EqStudio.right-rail-width = Math.max(296px, Math.min(460px, EqStudio.right-rail-width - (self.mouse-x - self.pressed-x)));
-                        }
-                    }
+            PaneSplitter {
+                active: EqStudio.right-rail-open;
+                dragged(dx) => {
+                    EqStudio.right-rail-width = Math.max(296px, Math.min(460px, EqStudio.right-rail-width - dx));
                 }
             }
 

@@ -5,16 +5,16 @@ import { Learning } from "soundlab_api.slint";
 
 export global Theme {
     out property <bool> dark: Palette.background.to-hsv().value < 0.5;
-    out property <color> window: root.dark ? #121419 : #eef0f4;
-    out property <color> panel: root.dark ? #181b21 : #f8f9fb;
-    out property <color> card: root.dark ? #1f232b : #ffffff;
-    out property <color> card-hover: root.dark ? #262b34 : #f4f6fa;
-    out property <color> sunken: root.dark ? #15181d : #f1f3f7;
+    out property <color> window: root.dark ? #141414 : #eef0f4;
+    out property <color> panel: root.dark ? #1b1b1b : #f8f9fb;
+    out property <color> card: root.dark ? #232323 : #ffffff;
+    out property <color> card-hover: root.dark ? #2b2b2b : #f4f6fa;
+    out property <color> sunken: root.dark ? #181818 : #f1f3f7;
     out property <color> line: root.dark ? #ffffff19 : #0f172a1c;
     out property <color> line-strong: root.dark ? #ffffff2e : #0f172a32;
     out property <color> text: Palette.foreground;
-    out property <color> muted: root.dark ? #a8b2c1 : #475569;
-    out property <color> faint: root.dark ? #8893a5 : #526075;
+    out property <color> muted: root.dark ? #b8b8b8 : #475569;
+    out property <color> faint: root.dark ? #a0a0a0 : #4b586e;
     out property <color> accent: root.dark ? #6aa8ff : #2563eb;
     out property <color> accent-fill: #2563eb;
     out property <color> accent-soft: root.accent.with-alpha(root.dark ? 0.16 : 0.10);
@@ -25,6 +25,9 @@ export global Theme {
     out property <color> violet: root.dark ? #b197fc : #7048e8;
     out property <color> on-green: root.dark ? #071b0e : #ffffff;
     out property <color> on-amber: root.dark ? #1c1203 : #ffffff;
+    out property <color> on-gold: root.dark ? #1c1403 : #ffffff;
+    out property <color> on-accent: root.dark ? #081529 : #ffffff;
+    out property <color> on-red: root.dark ? #260707 : #ffffff;
 
     // Semantic type scale tokens (enforces readable >= 10.5px floor on desktop DPI).
     out property <length> fs-xs: 10.5px;
@@ -260,7 +263,7 @@ export component TipBubble inherits Rectangle {
     x: Math.max(8px, Math.min(Tip.x + Tip.w / 2 - self.bw / 2, root.win-width - self.bw - 8px));
     y: Math.max(8px, Tip.y + Tip.h + 8px + self.bh > root.win-height - 8px ? Tip.y - self.bh - 8px : Tip.y + Tip.h + 8px);
     border-radius: 8px;
-    background: Theme.dark ? #2b303a : #ffffff;
+    background: Theme.dark ? #303030 : #ffffff;
     border-width: 1px;
     border-color: Theme.dark ? #ffffff1f : #0f172a26;
     drop-shadow-blur: 14px;
@@ -275,7 +278,7 @@ export component TipBubble inherits Rectangle {
             text: Tip.text;
             wrap: word-wrap;
             font-size: 12px;
-            color: Theme.dark ? #eef1f6 : #1f2430;
+            color: Theme.dark ? #efefef : #1f2430;
             width: Math.min(316px, self.preferred-width);
         }
         if Tip.hint != "": hint-lbl := Text {

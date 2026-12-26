@@ -87,6 +87,8 @@ impl Layout {
             set_aside: Vec::new(),
             seat_name: String::new(),
             names: std::collections::BTreeMap::new(),
+            calibration: None,
+            wall_construction: WallConstruction::Standard,
         };
         layout.clamp_into_room();
         layout
@@ -540,7 +542,19 @@ impl Layout {
             o.h = last.h;
             o.window = last.window;
         }
-        o.clamped(self.room)
+        let mut o = o.clamped(self.room);
+        // In a custom polygon room with no matching straight wall, align new openings flush onto a
+        // free solid angled wall instead of leaving them floating off-wall.
+        if kind.is_opening() && !crate::openings::is_mounted_opening(self.room, &o) {
+            if let Some(mut angled) =
+                crate::openings::angled_opening_fallback(self.room, kind, self.object_size(kind), &self.objects)
+            {
+                angled.h = o.h;
+                angled.window = o.window;
+                o = angled;
+            }
+        }
+        o
     }
 
     /// Where a new window goes and the floor area it takes: `(centre x, centre y, width, depth)`,

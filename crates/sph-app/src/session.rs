@@ -191,6 +191,7 @@ pub fn load(path: &Path) -> Result<SessionFile, SessionError> {
 }
 
 pub fn parse(bytes: &[u8]) -> Result<SessionFile, SessionError> {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     #[derive(Deserialize)]
     struct Header {
         format: Option<String>,
@@ -210,7 +211,23 @@ pub fn parse(bytes: &[u8]) -> Result<SessionFile, SessionError> {
         }
         None => return Err(SessionError::Format("session without a version".to_string())),
     }
-    serde_json::from_slice(bytes).map_err(|e| SessionError::Format(format!("damaged session file ({e})")))
+    let mut file: SessionFile =
+        serde_json::from_slice(bytes).map_err(|e| SessionError::Format(format!("damaged session file ({e})")))?;
+    if let Some(cal) = file.calibration.as_mut() {
+        cal.sanitize();
+        if cal.points.is_empty() {
+            file.calibration = None;
+        }
+    }
+    for pos in &file.positions {
+        for take in &pos.takes {
+            let fs = take.measurement.fs;
+            if !fs.is_finite() || !(1_000.0..=768_000.0).contains(&fs) {
+                return Err(SessionError::Format(format!("invalid sample rate in session take ({fs})")));
+            }
+        }
+    }
+    Ok(file)
 }
 
 /// Where the autosave lives. `--demo` runs keep theirs apart, so trying the demo never

@@ -33,19 +33,19 @@ impl Pal {
     pub fn new(dark: bool) -> Self {
         if dark {
             Self {
-                bg: (17, 22, 31),
-                mirror_bg: (28, 36, 50),
+                bg: (22, 22, 22),
+                mirror_bg: (35, 35, 35),
                 blue: Color::from_rgb_u8(96, 165, 250),
                 red: Color::from_rgb_u8(248, 113, 113),
                 violet: Color::from_rgb_u8(177, 151, 252),
                 green: Color::from_rgb_u8(74, 222, 128),
                 amber: Color::from_rgb_u8(251, 191, 36),
-                wall: Color::from_rgb_u8(100, 116, 139),
-                hatch: Color::from_argb_u8(52, 148, 163, 184),
-                grid: Color::from_argb_u8(20, 148, 163, 184),
-                grid_strong: Color::from_argb_u8(46, 148, 163, 184),
-                muted: Color::from_rgb_u8(152, 164, 182),
-                faint: Color::from_rgb_u8(116, 129, 149),
+                wall: Color::from_rgb_u8(116, 116, 116),
+                hatch: Color::from_argb_u8(52, 165, 165, 165),
+                grid: Color::from_argb_u8(20, 165, 165, 165),
+                grid_strong: Color::from_argb_u8(46, 165, 165, 165),
+                muted: Color::from_rgb_u8(166, 166, 166),
+                faint: Color::from_rgb_u8(130, 130, 130),
             }
         } else {
             Self {

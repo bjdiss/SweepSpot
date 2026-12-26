@@ -91,6 +91,7 @@ pub(super) struct SideMap {
     last_dark: bool,
     last_cvd: bool,
     last_drag_dur: Duration,
+    cached_axis: Option<SideAxis>,
     cached_hm: Option<Heatmap>,
     cached_ramp: Option<RampInfo>,
     cached_wave: Option<WaveField>,
@@ -112,6 +113,7 @@ impl Default for SideMap {
             last_dark: false,
             last_cvd: false,
             last_drag_dur: Duration::ZERO,
+            cached_axis: None,
             cached_hm: None,
             cached_ramp: None,
             cached_wave: None,
@@ -131,17 +133,20 @@ impl SideMap {
         self.pending = None;
         self.requested_key = None;
         self.wave_timer.stop();
+        self.cached_axis = None;
         self.cached_hm = None;
         self.cached_ramp = None;
         self.cached_wave = None;
         self.static_image = Image::default();
         self.image = Image::default();
+        self.last_drag_dur = Duration::ZERO;
     }
 
     pub(super) fn deactivate(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
         self.pending = None;
         self.wave_timer.stop();
+        self.last_drag_dur = Duration::ZERO;
         if self.running {
             self.gen = self.gen.wrapping_add(1);
             self.requested_key = None;
@@ -197,6 +202,19 @@ impl SideMap {
         let key = Key::from_layout(&c.layout, kind, axis, slice_pos, coarse);
 
         if self.requested_key.as_ref() != Some(&key) {
+            let major_change = self.requested_key.as_ref().is_some_and(|prev| {
+                prev.axis != key.axis || !same_kind(prev.kind, key.kind) || prev.layout.room != key.layout.room
+            });
+            if major_change {
+                self.wave_timer.stop();
+                self.cached_axis = None;
+                self.cached_hm = None;
+                self.cached_ramp = None;
+                self.cached_wave = None;
+                self.static_image = Image::default();
+                self.image = Image::default();
+                self.last_drag_dur = Duration::ZERO;
+            }
             let cells_per_m = if coarse || self.last_drag_dur > SIDE_SLOW_THRESHOLD {
                 SIDE_DRAG_CELLS_PER_M
             } else {
@@ -249,7 +267,9 @@ impl SideMap {
         }
 
         if !for_3d {
-            let ramp = self.cached_ramp.filter(|_| self.cached_hm.as_ref().is_some_and(|h| same_kind(h.kind, kind)));
+            let ramp = self.cached_ramp.filter(|_| {
+                self.cached_axis == Some(axis) && self.cached_hm.as_ref().is_some_and(|h| same_kind(h.kind, kind))
+            });
             self.apply_legend(ui, build_legend(&c.layout, kind, axis, slice_pos, ramp));
         }
         Some(slice_pos)
@@ -263,21 +283,25 @@ impl SideMap {
         self.running = true;
         self.pending = None;
         let was_coarse = job.key.coarse;
+        let job_axis = job.key.axis;
         let dark = job.dark;
         let cvd = job.cvd;
         std::thread::spawn(move || {
             sph_core::threads::lower_current_thread_priority();
             let t0 = Instant::now();
-            let res =
-                side_heatmap_on_axis(&job.layout, job.key.kind, job.key.axis, job.slice_pos, job.cells_per_m, &cancel);
+            let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                side_heatmap_on_axis(&job.layout, job.key.kind, job.key.axis, job.slice_pos, job.cells_per_m, &cancel)
+                    .map(|hm| {
+                        let img = render_heatmap(&hm, dark);
+                        (hm, img)
+                    })
+            }))
+            .ok()
+            .flatten();
             let elapsed = t0.elapsed();
-            let rendered = res.map(|hm| {
-                let img = render_heatmap(&hm, dark);
-                (hm, img)
-            });
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 with_state(|state_rc| {
-                    on_finished(&ui, state_rc, generation, was_coarse, (dark, cvd), elapsed, rendered);
+                    on_finished(&ui, state_rc, generation, job_axis, was_coarse, (dark, cvd), elapsed, rendered);
                 });
             });
         });
@@ -327,10 +351,12 @@ impl SideMap {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_finished(
     ui: &AppWindow,
     state_rc: &Rc<RefCell<State>>,
     generation: u64,
+    job_axis: SideAxis,
     was_coarse: bool,
     (job_dark, job_cvd): (bool, bool),
     elapsed: Duration,
@@ -361,6 +387,7 @@ fn on_finished(
             sm.last_dark = dark;
             sm.last_cvd = cvd;
             let is_freq = matches!(hm.kind, MapKind::Frequency { .. });
+            sm.cached_axis = Some(job_axis);
             sm.cached_ramp = Some(rendered.ramp);
             sm.cached_wave = rendered.wave;
             sm.cached_hm = Some(hm);
@@ -395,9 +422,12 @@ fn same_kind(a: MapKind, b: MapKind) -> bool {
     matches!(
         (a, b),
         (MapKind::Seat, MapKind::Seat)
-            | (MapKind::Speaker { .. }, MapKind::Speaker { .. })
             | (MapKind::Frequency { .. }, MapKind::Frequency { .. })
             | (MapKind::Clarity, MapKind::Clarity)
+    ) || matches!(
+        (a, b),
+        (MapKind::Speaker { index: ia, mirror: ma }, MapKind::Speaker { index: ib, mirror: mb })
+            if ia == ib && ma == mb
     )
 }
 

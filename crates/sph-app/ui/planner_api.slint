@@ -68,6 +68,40 @@ export struct PlannerItem {
     // Editing constraint: lock left-right (X) or front-back (Y) position when dragging/nudging.
     lock-x: bool,
     lock-y: bool,
+    // Clockwise plan rotation angle in degrees (`0` = axis-aligned) for objects (walls, panels, furniture).
+    rot-deg: float,
+}
+
+// One corner vertex in the interactive Wall Editor (metres).
+export struct WallVert {
+    x: float,
+    y: float,
+    // Unit outward corner bisector so floating corner popovers open cleanly outside the room.
+    bx: float,
+    by: float,
+    angle-deg: float,
+    angle-label: string,
+    selected: bool,
+    can-cut: bool,
+    can-delete: bool,
+}
+
+// One wall segment in the interactive Wall Editor (metres).
+export struct WallEdge {
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    mx: float,
+    my: float,
+    nx: float,
+    ny: float,
+    len-m: float,
+    len-label: string,
+    angle-deg: float,
+    selected: bool,
+    can-split: bool,
+    angled: bool,
 }
 
 // A point on the plan, m.
@@ -201,6 +235,30 @@ export struct PlannerTip {
     detail: string,
     // Optional Sound lab index (`Learning.lab-*`, or -1 for none).
     lab-id: int,
+    // Optional 1-click action pill label ("" = no action button).
+    action-label: string,
+    // Tooltip describing what clicking the action button does.
+    action-tip: string,
+    // Optional estimated overall score gain pill (e.g. "+7 pts", "" = none).
+    impact-badge: string,
+    // Whether hovering this tip spotlights something on the floor plan or Bass-at-seat chart.
+    has-spotlight: bool,
+}
+
+// One floor-plan item spotlighted while hovering a tip.
+export struct TipSpotlightItem {
+    item-index: int,
+    color: color,
+}
+
+// One floor-plan segment or move-preview arrow drawn while hovering a tip (metres).
+export struct TipSpotlightSegment {
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    color: color,
+    arrow: bool,
 }
 
 // One octave band of the 3D acoustic simulation at the seat.
@@ -339,6 +397,28 @@ export struct PlannerGroup {
     grid-along-length: bool,
 }
 
+// Saved room snapshot entry shown in the Snapshots & A/B Compare popup.
+export struct PlannerSnapshot {
+    id: string,
+    name: string,
+    room-summary: string,
+    score-text: string,
+    has-score: bool,
+    active: bool,
+    comparing: bool,
+}
+
+// Dashed reference position drawn on the floor plan while comparing against a snapshot.
+export struct PlannerCompareGhost {
+    x: float,
+    y: float,
+    cur-x: float,
+    cur-y: float,
+    kind: int, // 0 seat, 1 main, 2 sub
+    label: string,
+    has-connector: bool,
+}
+
 // One selected item's editable properties card in the docked Properties side panel.
 export struct PlannerSelectedCard {
     item-index: int,
@@ -455,6 +535,8 @@ export struct PlannerSelectedCard {
     has-bottom-height: bool,
     // Wall opening (doorless archway/pass-through).
     is-opening: bool,
+    // Coupled adjacent space behind a wall opening or open door (0 Free space .. 4 Open plan).
+    coupled-index: int,
     // Speaker external dimensions, baffle-relative acoustic axis offsets, and cabinet bottom height.
     speaker-height-text: string,
     speaker-width-text: string,
@@ -463,6 +545,11 @@ export struct PlannerSelectedCard {
     axis-y-text: string,
     woofer-offset-text: string,
     speaker-bottom-text: string,
+    // Free/45° plan rotation angle for objects (interior walls, panels, soffits, furniture).
+    has-angle: bool,
+    angle-deg: float,
+    angle-text: string,
+    can-snap-wall: bool,
 }
 
 export global Planner {
@@ -471,7 +558,7 @@ export global Planner {
     in-out property <float> room-l: 6.0;
     in-out property <float> room-h: 2.6;
     in property <float> room-h-high: 2.6;
-    // Floor shape: 0 rectangle, 1 L-shape, 2 U-shape.
+    // Floor shape: 0 rectangle, 1 L-shape, 2 U-shape, 3 Custom polygon.
     in property <int> shape-kind: 0;
     // L-shape cutout corner: 0 Front-left, 1 Front-right, 2 Back-left, 3 Back-right.
     // U-shape notch side: 0 Front, 1 Back, 2 Left, 3 Right.
@@ -644,8 +731,12 @@ export global Planner {
     in-out property <bool> properties-show-all: false;
     // Collapsible tool/section states kept on the global so switching tabs preserves them.
     in-out property <bool> room-collapsed: false;
-    in-out property <bool> layout-collapsed: false;
+    in-out property <bool> room-shape-open: false;
+    in-out property <bool> room-surfaces-open: false;
+    in-out property <bool> layout-collapsed: true;
     in-out property <bool> add-collapsed: false;
+    // Active tab inside the left-rail ADD section: 0 = Furniture, 1 = Walls, 2 = Treatment.
+    in-out property <int> add-category: 0;
     in-out property <bool> listening-collapsed: true;
     in-out property <bool> sub-collapsed: true;
     in-out property <bool> score-collapsed: false;
@@ -657,6 +748,8 @@ export global Planner {
     in-out property <bool> all-cards-collapsed: false;
     in-out property <bool> geometry-collapsed: false;
     in-out property <bool> mount-aim-open: false;
+    in-out property <bool> speaker-specs-open: false;
+    in-out property <bool> room-menu-open: false;
     in property <string> constraints-summary: "";
     in property <[PlannerGuide]> guides;
     in property <[PlannerMarker]> markers;
@@ -779,6 +872,7 @@ export global Planner {
     in-out property <int> eq-index: 0; // 0 no EQ, 1 EQ cuts only, 2 full room EQ
     in-out property <int> bass-shelf-index: 4; // preference curve bass shelf: 0..=10 dB (synced with Settings)
     in-out property <int> liveliness-index: 1; // room sound: 0 bare, 1 furnished, 2 treated
+    in-out property <int> wall-construction-index: 0; // 0 standard, 1 concrete, 2 drywall, 3 timber
     // Rating frequency range (synced with MeasureUi / Settings; "" = Auto).
     in-out property <string> rating-min-hz: "";
     in-out property <string> rating-max-hz: "";
@@ -860,15 +954,27 @@ export global Planner {
     // Transient toast feedback shown on the canvas (auto-dismisses after a few seconds).
     in property <string> toast-text: "";
     in property <int> toast-kind: 0; // 0 info, 1 good, 2 warning
-    // Pop-up that asks before Reset or Import replaces the room, or shows a message to read
-    // (hidden while the title is empty; without Cancel when it only informs).
+    in property <string> toast-action-label: "";
+    callback toast-action-clicked();
+    // Pop-up that asks before Reset, Import, or Snapshot switching replaces the room, or shows
+    // a message to read (hidden while the title is empty; without Cancel when it only informs).
     in property <string> confirm-title: "";
     in property <string> confirm-text: "";
     in property <string> confirm-label: "OK";
     in property <bool> confirm-danger: false;
     in property <bool> confirm-can-cancel: true;
-    // Shown once for a first-time user; set false by the view when dismissed.
+    in property <string> confirm-alt-label: "";
+    in property <bool> confirm-alt-danger: false;
+    // Shown once for a first-time user (and reopenable anytime); set false when dismissed.
     in-out property <bool> show-intro: true;
+    // Interactive Quick-Start room setup form state.
+    in-out property <string> qs-w-text: "450";
+    in-out property <string> qs-l-text: "600";
+    in-out property <string> qs-h-text: "260";
+    in-out property <int> qs-speaker-preset: 1; // 0 Stereo, 1 2.1, 2 Dual subs, 3 5.1
+    in-out property <int> qs-room-template: 0; // 0 Empty, 1 Living room, 2 Desk/nearfield, 3 Bedroom
+    in-out property <string> qs-error: "";
+    in-out property <bool> qs-is-reopen: false;
 
     // ---- Callbacks (view → Rust) ----
     callback item-pressed(int); // selects it (or keeps multi-selection if already selected) and starts a drag
@@ -1044,6 +1150,7 @@ export global Planner {
     callback reset-room();
     callback dismiss-toast();
     callback confirm-chosen(bool); // true: the confirm button; false: Cancel, Escape or a click beside it
+    callback confirm-alt-chosen(); // optional middle action (e.g. Load anyway / Discard edits)
     in-out property <bool> cvd-palette: false;
     pure callback step-field(string, string, int, bool) -> string;
     pure callback parse-float-clamped(string, float, float, float, float) -> float;
@@ -1052,6 +1159,149 @@ export global Planner {
     callback undo();
     callback redo();
     callback intro-dismissed();
+    callback open-quick-start();
+    callback qs-size-preset(int);
+    callback qs-units-toggled(bool);
+    // (w_text, l_text, h_text, speaker_preset, room_template, run_auto_place)
+    callback qs-apply(string, string, string, int, int, bool);
+
+    // ---- Saved snapshots & A/B reference compare ----
+    in-out property <bool> snapshots-open: false;
+    in property <[PlannerSnapshot]> snapshots: [];
+    in property <int> snapshot-count: 0;
+    in property <string> active-snapshot-name: "";
+    // 0 default room, 1 matches a snapshot, 2 modified since active snapshot, 3 unsaved new room.
+    in property <int> snapshot-room-status: 0;
+    in property <string> snapshot-room-status-text: "";
+    in property <string> snapshot-active-id: "";
+    in property <bool> snapshot-active-dirty: false;
+    in-out property <string> snapshot-note: "";
+    in property <bool> compare-active: false;
+    in property <string> compare-name: "";
+    in property <float> compare-ref-overall: 0;
+    in property <float> compare-overall-delta: 0;
+    in property <string> compare-overall-delta-text: "";
+    in property <string> compare-bass-delta: "";
+    in property <int> compare-bass-sign: 0;
+    in property <string> compare-consistency-delta: "";
+    in property <int> compare-consistency-sign: 0;
+    in property <string> compare-image-delta: "";
+    in property <int> compare-image-sign: 0;
+    in property <string> compare-boundary-delta: "";
+    in property <int> compare-boundary-sign: 0;
+    in property <string> compare-reflections-delta: "";
+    in property <int> compare-reflections-sign: 0;
+    in property <string> compare-rough-delta: "";
+    in property <string> compare-curve-commands: "";
+    in property <[float]> compare-curve-samples: [];
+    in property <bool> compare-room-differs: false;
+    in property <[PlannerCompareGhost]> compare-ghosts: [];
+    callback open-snapshots();
+    callback snapshot-save-new(string);
+    callback snapshot-save-and-compare(string);
+    callback snapshot-load(string);
+    callback snapshot-update(string);
+    callback snapshot-rename(string, string);
+    callback snapshot-duplicate(string);
+    callback snapshot-delete(string);
+    callback snapshot-compare-toggle(string);
+    callback snapshot-clear-compare();
+    callback snapshot-new-room();
+
+    // ---- Measure-to-Planner calibration ----
+    in property <bool> cal-present: false;
+    in property <bool> cal-active: false;
+    in property <string> cal-source: "";
+    in property <string> cal-rt60-text: "";
+    in property <string> cal-residual-text: "";
+    in property <int> cal-quality: 0; // 0 none, 1 good, 2 rough, 3 weak
+    in property <bool> cal-rt60-on: false;
+    in property <bool> cal-curve-on: false;
+    in property <bool> cal-has-curves: false;
+    in property <bool> cal-room-mismatch: false;
+    in property <bool> cal-rt60-clamped: false;
+    in property <string> cal-band-text: "";
+    callback cal-toggle-rt60(bool);
+    callback cal-toggle-curve(bool);
+    callback cal-clear();
+    callback wall-construction-chosen(int);
+    callback item-coupled-chosen(int, int);
+
+    // ---- Interactive tip spotlight & 1-click actions ----
+    in property <bool> tip-spotlight-active: false;
+    in property <[TipSpotlightItem]> tip-spotlight-items;
+    in property <[TipSpotlightSegment]> tip-spotlight-segments;
+    in property <bool> tip-spotlight-has-point: false;
+    in property <float> tip-spotlight-x: 0;
+    in property <float> tip-spotlight-y: 0;
+    in property <string> tip-spotlight-badge: "";
+    in property <color> tip-spotlight-color: #3b82f6;
+    // Optional frequency highlighted on the Bass-at-seat chart (<= 0 hidden).
+    in property <float> tip-spotlight-freq-hz: 0;
+    in property <string> tip-spotlight-freq-label: "";
+    // source: 0 = Analysis "WHAT TO DO", 1 = 3D Acoustics tips; entered = true enters, false exits.
+    callback tip-hovered(int, int, bool);
+    callback tip-action-clicked(int, int);
+
+    // ---- Polygon room & interactive Wall Editor ----
+    in property <bool> is-polygon-room: false;
+    in property <string> room-floor-path: "";
+    in property <string> room-grid-minor-path: "";
+    in property <string> room-grid-major-path: "";
+    in property <string> room-front-accent-path: "";
+    in-out property <bool> wall-edit-mode: false;
+    in-out property <bool> wall-snap-angle: true;
+    in property <[WallVert]> wall-verts: [];
+    in property <[WallEdge]> wall-edges: [];
+    in property <int> wall-selected-vert: -1;
+    in property <int> wall-selected-edge: -1;
+    in property <string> wall-cut-leg-text: "80";
+    in property <string> wall-edge-len-text: "";
+    in property <string> wall-edge-angle-text: "";
+    in property <float> wall-edge-angle-deg: 0;
+    in property <string> wall-vert-x-text: "";
+    in property <string> wall-vert-y-text: "";
+    in property <string> wall-vert-angle-text: "";
+    in property <bool> wall-vert-can-cut: false;
+    in property <bool> wall-vert-can-delete: false;
+    in property <bool> wall-edge-can-split: false;
+    in property <bool> wall-snap-guide-active: false;
+    in property <float> wall-snap-x1: 0;
+    in property <float> wall-snap-y1: 0;
+    in property <float> wall-snap-x2: 0;
+    in property <float> wall-snap-y2: 0;
+    in property <string> wall-drag-pill: "";
+    in property <float> wall-drag-pill-x: 0;
+    in property <float> wall-drag-pill-y: 0;
+
+    // ---- Live Tape-Measure Mode (blueprint overlay) & Setup Sheet ----
+    in-out property <bool> tape-measure-mode: false;
+    callback tape-measure-toggled(bool);
+    callback open-setup-sheet();
+    callback open-tune();
+
+    // ---- Wall Editor & rotatable object callbacks ----
+    callback wall-edit-toggled(bool);
+    callback wall-snap-toggled(bool);
+    callback wall-vert-clicked(int);
+    callback wall-vert-dragged(int, float, float, bool); // (idx, dx_m, dy_m, free_angle)
+    callback wall-vert-drag-done();
+    callback wall-edge-clicked(int);
+    callback wall-edge-dragged(int, float); // (idx, delta_out_m)
+    callback wall-edge-drag-done();
+    callback wall-split-edge(int);
+    callback wall-cut-corner(int, string); // (vert_idx, leg_text)
+    callback wall-delete-vert(int);
+    callback wall-edge-len-entered(string);
+    callback wall-edge-angle-entered(string);
+    callback wall-edge-angle-picked(float);
+    callback wall-vert-pos-entered(string, string);
+    callback wall-quick-corner-cut(int, string); // (0 FL, 1 FR, 2 BL, 3 BR, leg_text)
+    callback wall-preset-picked(int); // 0 single 45° cut, 1 dual front cuts, 2 all 4 cuts, 3 splayed walls
+    callback wall-reset-rect();
+    callback item-angle-entered(int, string);
+    callback item-angle-picked(int, float);
+    callback item-snap-wall(int);
 }
 
 export struct SceneTag {
@@ -1120,6 +1370,16 @@ export global RoomView {
             ev.kind == PointerEventKind.down ? 0 : ev.kind == PointerEventKind.move ? 1 : ev.kind == PointerEventKind.up ? 2 : 3,
             ev.button == PointerEventButton.left ? 1 : ev.button == PointerEventButton.right ? 2 : ev.button == PointerEventButton.middle ? 3 : 0,
             ev.modifiers.alt,
+            x / 1px,
+            y / 1px);
+    }
+
+    // Same as `plan-event`, but leaves Alt+left free for snap-bypass item and corner drags.
+    public function plan-event-no-alt(ev: PointerEvent, x: length, y: length) -> int {
+        return root.plan-pointer(
+            ev.kind == PointerEventKind.down ? 0 : ev.kind == PointerEventKind.move ? 1 : ev.kind == PointerEventKind.up ? 2 : 3,
+            ev.button == PointerEventButton.left ? 1 : ev.button == PointerEventButton.right ? 2 : ev.button == PointerEventButton.middle ? 3 : 0,
+            false,
             x / 1px,
             y / 1px);
     }

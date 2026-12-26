@@ -1,0 +1,193 @@
+// Visual-only hover spotlight overlay on the Room planner floor plan.
+// Highlights offending items, blocked sightlines, reflection paths, and move-fix preview arrows
+// while the user hovers a "What to do" or 3D Acoustics tip.
+
+import { Theme } from "widgets.slint";
+import { Planner, PlannerItem } from "planner_api.slint";
+
+export component PlannerCanvasSpotlightLayer inherits Rectangle {
+    in property <length> ppm;
+    clip: false;
+
+    if Planner.tip-spotlight-active: Rectangle {
+        width: parent.width;
+        height: parent.height;
+
+        // ---- 1. Spotlight halos on referenced items (seat, speakers, objects) ----
+        for sp in Planner.tip-spotlight-items: Rectangle {
+            visible: sp.item-index >= 0 && sp.item-index < Planner.items.length;
+            property <PlannerItem> it: sp.item-index >= 0 && sp.item-index < Planner.items.length
+                ? Planner.items[sp.item-index]
+                : { kind: -1 };
+            property <bool> is-obj: self.it.kind >= 3;
+            property <length> raw-w: self.it.width * root.ppm;
+            property <length> raw-h: self.it.depth * root.ppm;
+            property <length> box-w: Math.max(18px, self.raw-w) + 12px;
+            property <length> box-h: Math.max(18px, self.raw-h) + 12px;
+
+            width: parent.width;
+            height: parent.height;
+
+            // Object bounding spotlight halo (furniture, rug, door, panel, opening, wall).
+            if self.is-obj: Rectangle {
+                x: (parent.it.x + parent.it.gap-x) * root.ppm - parent.box-w / 2;
+                y: (parent.it.y + parent.it.gap-y) * root.ppm - parent.box-h / 2;
+                width: parent.box-w;
+                height: parent.box-h;
+                transform-rotation: Math.abs(parent.it.rot-deg) > 0.01 ? parent.it.rot-deg * 1deg : 0deg;
+                border-radius: 7px;
+                background: sp.color.with-alpha(Theme.dark ? 0.16 : 0.12);
+                border-width: 2.2px;
+                border-color: sp.color.with-alpha(0.92);
+                drop-shadow-blur: 14px;
+                drop-shadow-color: sp.color.with-alpha(0.55);
+            }
+
+            // Concentric halo rings on seat / main speaker / subwoofer.
+            if !self.is-obj && self.it.kind >= 0: Rectangle {
+                x: parent.it.x * root.ppm - 24px;
+                y: parent.it.y * root.ppm - 24px;
+                width: 48px;
+                height: 48px;
+                border-radius: 24px;
+                background: sp.color.with-alpha(Theme.dark ? 0.14 : 0.10);
+                border-width: 1.6px;
+                border-color: sp.color.with-alpha(0.45);
+            }
+            if !self.is-obj && self.it.kind >= 0: Rectangle {
+                x: parent.it.x * root.ppm - 17px;
+                y: parent.it.y * root.ppm - 17px;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: transparent;
+                border-width: 2.2px;
+                border-color: sp.color.with-alpha(0.92);
+                drop-shadow-blur: 10px;
+                drop-shadow-color: sp.color.with-alpha(0.55);
+            }
+        }
+
+        // ---- 2. Spotlight rays, sightlines, and move-preview arrows ----
+        for seg in Planner.tip-spotlight-segments: seg-box := Rectangle {
+            width: parent.width;
+            height: parent.height;
+            property <float> sx1: seg.x1 * root.ppm / 1px;
+            property <float> sy1: seg.y1 * root.ppm / 1px;
+            property <float> sx2: seg.x2 * root.ppm / 1px;
+            property <float> sy2: seg.y2 * root.ppm / 1px;
+            property <float> dx: self.sx2 - self.sx1;
+            property <float> dy: self.sy2 - self.sy1;
+            property <float> glen: Math.max(0.001, Math.sqrt(self.dx * self.dx + self.dy * self.dy));
+            property <float> ux: self.dx / self.glen;
+            property <float> uy: self.dy / self.glen;
+            property <float> px: -self.uy;
+            property <float> py: self.ux;
+
+            // Soft luminous underlay so the spotlight reads cleanly over heatmaps.
+            Path {
+                viewbox-width: Math.max(1, seg-box.width / 1px);
+                viewbox-height: Math.max(1, seg-box.height / 1px);
+                fit: fill;
+                stroke: seg.color.with-alpha(0.26);
+                stroke-width: 5.5px;
+                stroke-line-cap: round;
+                MoveTo { x: seg-box.sx1; y: seg-box.sy1; }
+                LineTo { x: seg-box.sx2; y: seg-box.sy2; }
+            }
+
+            // Crisp dashed foreground line (Slint requires literal stroke-dash-array).
+            if seg.arrow: Path {
+                viewbox-width: Math.max(1, seg-box.width / 1px);
+                viewbox-height: Math.max(1, seg-box.height / 1px);
+                fit: fill;
+                stroke: seg.color;
+                stroke-width: 2.3px;
+                stroke-line-cap: round;
+                stroke-dash-array: [6px, 4px];
+                MoveTo { x: seg-box.sx1; y: seg-box.sy1; }
+                LineTo { x: seg-box.sx2; y: seg-box.sy2; }
+            }
+            if !seg.arrow: Path {
+                viewbox-width: Math.max(1, seg-box.width / 1px);
+                viewbox-height: Math.max(1, seg-box.height / 1px);
+                fit: fill;
+                stroke: seg.color;
+                stroke-width: 2.3px;
+                stroke-line-cap: round;
+                stroke-dash-array: [4px, 3px];
+                MoveTo { x: seg-box.sx1; y: seg-box.sy1; }
+                LineTo { x: seg-box.sx2; y: seg-box.sy2; }
+            }
+
+            // Arrowhead chevron for move previews.
+            if seg.arrow && seg-box.glen > 12: Path {
+                viewbox-width: Math.max(1, seg-box.width / 1px);
+                viewbox-height: Math.max(1, seg-box.height / 1px);
+                fit: fill;
+                stroke: seg.color;
+                stroke-width: 2.3px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                MoveTo { x: seg-box.sx2 - seg-box.ux * 9.5 + seg-box.px * 5.5; y: seg-box.sy2 - seg-box.uy * 9.5 + seg-box.py * 5.5; }
+                LineTo { x: seg-box.sx2; y: seg-box.sy2; }
+                LineTo { x: seg-box.sx2 - seg-box.ux * 9.5 - seg-box.px * 5.5; y: seg-box.sy2 - seg-box.uy * 9.5 - seg-box.py * 5.5; }
+            }
+        }
+
+        // ---- 3. Target beacon point + caption pill ----
+        if Planner.tip-spotlight-has-point: Rectangle {
+            property <length> bx: Planner.tip-spotlight-x * root.ppm;
+            property <length> by: Planner.tip-spotlight-y * root.ppm;
+            width: parent.width;
+            height: parent.height;
+
+            Rectangle {
+                x: parent.bx - 13px;
+                y: parent.by - 13px;
+                width: 26px;
+                height: 26px;
+                border-radius: 13px;
+                background: Planner.tip-spotlight-color.with-alpha(Theme.dark ? 0.24 : 0.18);
+                border-width: 2px;
+                border-color: Planner.tip-spotlight-color;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: Planner.tip-spotlight-color.with-alpha(0.55);
+            }
+
+            Rectangle {
+                x: parent.bx - 4.5px;
+                y: parent.by - 4.5px;
+                width: 9px;
+                height: 9px;
+                border-radius: 4.5px;
+                background: Planner.tip-spotlight-color;
+                border-width: 1.5px;
+                border-color: Theme.card;
+            }
+
+            if Planner.tip-spotlight-badge != "": Rectangle {
+                x: Math.max(4px, Math.min(parent.width - self.width - 4px, parent.bx - self.width / 2));
+                y: parent.by + 16px + self.height <= parent.height
+                    ? parent.by + 16px
+                    : Math.max(4px, parent.by - 16px - self.height);
+                width: b-lbl.preferred-width + 12px;
+                height: 19px;
+                border-radius: 6px;
+                background: Planner.tip-spotlight-color;
+                drop-shadow-blur: 8px;
+                drop-shadow-offset-y: 2px;
+                drop-shadow-color: #00000044;
+
+                b-lbl := Text {
+                    text: Planner.tip-spotlight-badge;
+                    font-size: Theme.fs-xs;
+                    font-weight: 750;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

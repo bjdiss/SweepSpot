@@ -12,6 +12,7 @@
 
 pub mod eval;
 pub mod export;
+mod export_text;
 pub mod mimo_art;
 pub mod mixed_phase;
 pub mod mso;
@@ -287,7 +288,7 @@ impl EqFilter {
     }
 }
 
-/// Per-channel DSP chain (trim, delay, polarity, and biquad bank).
+/// Per-channel DSP chain (trim, delay, polarity/phase, and biquad bank).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChannelEq {
     pub channel: usize,
@@ -296,16 +297,44 @@ pub struct ChannelEq {
     pub delay_ms: f64,
     pub gain_db: f64,
     pub invert: bool,
+    #[serde(default)]
+    pub phase_deg: f64,
     pub filters: Vec<EqFilter>,
 }
 
 impl ChannelEq {
-    /// Net complex response of this channel's gain, polarity, delay, and enabled biquads at `f`.
+    /// Effective continuous phase offset in `[0, 360)` degrees, combining `phase_deg` and `invert`.
+    #[inline]
+    pub fn effective_phase_deg(&self) -> f64 {
+        let base = if self.phase_deg.is_finite() { self.phase_deg } else { 0.0 };
+        let w = (base + if self.invert { 180.0 } else { 0.0 }).rem_euclid(360.0);
+        if w < 0.05 || (360.0 - w) < 0.05 {
+            0.0
+        } else {
+            w
+        }
+    }
+
+    /// True if this channel's effective phase is inverted (`~180°`).
+    #[inline]
+    pub fn is_effectively_inverted(&self) -> bool {
+        (self.effective_phase_deg() - 180.0).abs() < 0.5
+    }
+
+    /// Net complex response of this channel's gain, polarity/phase, delay, and enabled biquads at `f`.
     pub fn response(&self, f: f64, fs: f64) -> Complex64 {
-        let mut h = Complex64::from_polar(
-            crate::db_to_lin(self.gain_db) * if self.invert { -1.0 } else { 1.0 },
-            -2.0 * PI * f * (self.delay_ms * 1e-3),
-        );
+        let eff_phase = self.effective_phase_deg();
+        let g = crate::db_to_lin(self.gain_db);
+        let delay_rad = -2.0 * PI * f * (self.delay_ms * 1e-3);
+        let mut h = if (eff_phase - 180.0).abs() < 0.05 {
+            Complex64::from_polar(-g, delay_rad)
+        } else if eff_phase < 0.05 {
+            Complex64::from_polar(g, delay_rad)
+        } else if f <= 0.0 {
+            Complex64::new(g * (-eff_phase.to_radians()).cos(), 0.0)
+        } else {
+            Complex64::from_polar(g, delay_rad - eff_phase.to_radians())
+        };
         for flt in &self.filters {
             h *= flt.response(f, fs);
         }
@@ -433,6 +462,7 @@ pub struct EqChannelInput {
     pub base_delay_ms: f64,
     pub base_gain_db: f64,
     pub base_invert: bool,
+    pub base_phase_deg: f64,
     pub seat_irs: Vec<Vec<f64>>,
     pub seat_peaks: Vec<f64>,
 }

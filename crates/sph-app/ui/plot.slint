@@ -420,10 +420,10 @@ export component ResponsePlot inherits Rectangle {
         }
         scroll-event(ev) => {
             if (root.y-zoomable && ev.delta-y != 0px) {
-                if (root.ctrl-held) {
+                if (ev.modifiers.control || root.ctrl-held) {
                     root.zoom-y(ev.delta-y > 0px);
                     return accept;
-                } else if (root.shift-held) {
+                } else if (ev.modifiers.shift || root.shift-held) {
                     root.pan-y(ev.delta-y > 0px ? -5.0 : 5.0);
                     return accept;
                 }

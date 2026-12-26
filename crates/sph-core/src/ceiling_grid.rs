@@ -144,8 +144,14 @@ pub fn arrange_grid(room: RoomDims, panels: &[RoomObject], opts: GridOptions) ->
     let dist2 = |(x, y): (f64, f64)| (x - cx).powi(2) + (y - cy).powi(2);
     let centre =
         places.iter().map(nearest).min_by(|a, b| dist2(*a).total_cmp(&dist2(*b))).ok_or(GridError::DoesNotFit)?;
-    let panels =
-        panels.iter().zip(&offsets).map(|(p, &(ox, oy))| RoomObject { x: centre.0 + ox, y: centre.1 + oy, w, d, ..*p });
+    let panels = panels.iter().zip(&offsets).map(|(p, &(ox, oy))| RoomObject {
+        x: centre.0 + ox,
+        y: centre.1 + oy,
+        w,
+        d,
+        angle_deg: 0.0,
+        ..*p
+    });
     Ok(CeilingGrid { panels: panels.collect(), centre, rows, columns })
 }
 
@@ -163,8 +169,9 @@ impl Layout {
     pub fn objects_centre(&self, indices: &[usize]) -> Option<(f64, f64)> {
         let mut bounds: Option<[f64; 4]> = None;
         for o in indices.iter().filter_map(|&k| self.objects.get(k)) {
-            let b = bounds.get_or_insert([o.x, o.y, o.x + o.w, o.y + o.d]);
-            *b = [b[0].min(o.x), b[1].min(o.y), b[2].max(o.x + o.w), b[3].max(o.y + o.d)];
+            let [x0, y0, x1, y1] = o.obb_aabb();
+            let b = bounds.get_or_insert([x0, y0, x1, y1]);
+            *b = [b[0].min(x0), b[1].min(y0), b[2].max(x1), b[3].max(y1)];
         }
         bounds.map(|b| (0.5 * (b[0] + b[2]), 0.5 * (b[1] + b[3])))
     }

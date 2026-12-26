@@ -116,6 +116,12 @@ impl LevelVerdict {
 
     /// Judge an RMS / peak level (dBFS) at the microphone.
     pub fn from_levels(rms_dbfs: f64, peak_dbfs: f64) -> Self {
+        if rms_dbfs.is_nan() || peak_dbfs.is_nan() || (peak_dbfs.is_infinite() && peak_dbfs.is_sign_positive()) {
+            return LevelVerdict::Clipping;
+        }
+        if !rms_dbfs.is_finite() {
+            return if rms_dbfs.is_sign_positive() { LevelVerdict::TooLoud } else { LevelVerdict::TooQuiet };
+        }
         if peak_dbfs >= -0.5 {
             LevelVerdict::Clipping
         } else if rms_dbfs > -12.0 {
@@ -145,7 +151,11 @@ pub struct LevelReading {
 /// Judge a level-check recording. Uses the loudest half of 100 ms blocks, so latency
 /// and silence around the noise do not matter.
 pub fn assess_level(recording: &[f32], input_rate: f64) -> LevelReading {
-    let block = ((input_rate * 0.1) as usize).max(1);
+    if recording.iter().any(|v| !v.is_finite()) {
+        return LevelReading { rms_dbfs: 0.0, peak_dbfs: 0.0, verdict: LevelVerdict::Clipping };
+    }
+    let rate = if input_rate.is_finite() && input_rate > 0.0 { input_rate } else { 48_000.0 };
+    let block = ((rate * 0.1) as usize).max(1);
     let mut powers: Vec<f64> = recording
         .chunks(block)
         .filter(|c| c.len() == block)

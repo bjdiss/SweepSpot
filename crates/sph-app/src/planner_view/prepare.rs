@@ -44,6 +44,11 @@ pub(super) fn prepare_analysis_patch(c: &Controller) -> AnalysisPatch {
         sim_cost: sim_cost::estimate_sim_cost(&c.layout),
         constraints_summary: format_constraints_summary(&c.layout),
         auto_place_why: auto_place_why(&c.layout),
+        cal_layout: Some(c.layout.clone()),
+        compare_diff: c
+            .compare
+            .as_ref()
+            .map(|cmp| snapshots_compare::compute_diff(cmp, &c.layout, &c.analysis, c.bass_view_mode)),
     }
 }
 
@@ -92,7 +97,11 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
         c.show_end_reflections,
         active.as_ref(),
         c.distance_locks(),
+        c.tape_measure_mode,
     );
+    if c.tape_measure_mode {
+        tape_guides::append_tape_measure_guides(&c.layout, c.compare.as_ref(), &mut guides);
+    }
     // The simulation's shadows and furniture reflections, once it is up to date (not mid-drag).
     if c.show_reflections && c.acoustics_for.as_ref() == Some(&c.layout) {
         if let Some(a) = &c.acoustics {
@@ -124,7 +133,14 @@ pub(super) fn prepare_guides_and_markers(c: &mut Controller) -> (Vec<PlannerGuid
         }
     }
     let ppm = pill_layout::effective_ppm(c.canvas_ppm, c.layout.room);
-    pill_layout::layout_pills(&mut guides, &mut markers, ppm, c.layout.room, c.show_reflections);
+    pill_layout::layout_pills_with_layout(
+        &mut guides,
+        &mut markers,
+        ppm,
+        c.layout.room,
+        c.show_reflections,
+        Some(&c.layout),
+    );
     c.marker_actions = actions;
     (guides, markers)
 }
@@ -250,14 +266,6 @@ pub(super) struct AcousticsPatch {
     pub(super) note: String,
 }
 
-pub(super) fn tip_kind_index(k: TipKind) -> i32 {
-    match k {
-        TipKind::Info => 0,
-        TipKind::Good => 1,
-        TipKind::Warn => 2,
-    }
-}
-
 pub(super) fn build_acoustics_patch(layout: &Layout, a: &Acoustics) -> AcousticsPatch {
     let rt = a.rt_mid();
     let (lo, hi) = acoustics::rt_target(a.volume_m3);
@@ -317,10 +325,21 @@ pub(super) fn build_acoustics_patch(layout: &Layout, a: &Acoustics) -> Acoustics
             })
         })
         .collect();
-    let room_sound = match Liveliness::nearest(layout.rt60_s) {
-        Liveliness::Bare => "bare",
-        Liveliness::Furnished => "furnished",
-        Liveliness::Treated => "treated",
+    let note = if let Some(cal) = layout.calibration.as_ref().filter(|c| c.apply_rt60) {
+        format!(
+            "Valid above ≈ {:.0} Hz (Schroeder frequency). Measured calibration ({:.2} s) overrides room sound for bass.",
+            a.schroeder_hz, cal.measured_rt60_s
+        )
+    } else {
+        let room_sound = match Liveliness::nearest(layout.rt60_s) {
+            Liveliness::Bare => "bare",
+            Liveliness::Furnished => "furnished",
+            Liveliness::Treated => "treated",
+        };
+        format!(
+            "Valid above ≈ {:.0} Hz (Schroeder frequency). Room sound \"{room_sound}\" covers what isn't drawn.",
+            a.schroeder_hz
+        )
     };
     AcousticsPatch {
         empty: a.speakers.is_empty(),
@@ -339,20 +358,8 @@ pub(super) fn build_acoustics_patch(layout: &Layout, a: &Acoustics) -> Acoustics
         ),
         echo,
         reflections,
-        tips: a
-            .tips
-            .iter()
-            .map(|t| PlannerTip {
-                kind: tip_kind_index(t.kind),
-                text: t.text.clone().into(),
-                detail: t.detail.clone().into(),
-                lab_id: t.topic.map_or(-1, bass_panel::lab_id_for_topic),
-            })
-            .collect(),
-        note: format!(
-            "Valid above ≈ {:.0} Hz (Schroeder frequency). Room sound \"{room_sound}\" covers what isn't drawn.",
-            a.schroeder_hz
-        ),
+        tips: a.tips.iter().map(tip_actions::build_planner_tip).collect(),
+        note,
     }
 }
 
@@ -436,6 +443,7 @@ pub(super) fn prepare_resize_preview_patch(c: &mut Controller) -> UiPatch {
     let mut patch = UiPatch::empty();
     patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
     patch.bay_add_tip = Some(bay::bay_add_tip(c.layout.room, c.last_bay));
+    patch.wall_editor = Some((c.layout.room, c.wall_edit.clone()));
     patch.items_update = Some(prepare_items_update(c));
     patch.orientation = Some(orientation_of(&c.layout));
     patch.panels = Some(build_panels(&c.layout));
@@ -446,8 +454,11 @@ pub(super) fn prepare_resize_preview_patch(c: &mut Controller) -> UiPatch {
 pub(super) fn prepare_full_patch(c: &mut Controller, include_room: bool) -> UiPatch {
     let mut patch = UiPatch::empty();
     if include_room {
-        patch.room = Some((c.layout.room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
-        patch.bay_add_tip = Some(bay::bay_add_tip(c.layout.room, c.last_bay));
+        let room = c.layout.room;
+        c.wall_edit.clamp_selection(room);
+        patch.room = Some((room, c.active_notch_wall, c.active_bay_wall, c.l_ext_mode));
+        patch.bay_add_tip = Some(bay::bay_add_tip(room, c.last_bay));
+        patch.wall_editor = Some((room, c.wall_edit.clone()));
     }
     patch.items_update = Some(prepare_items_update(c));
     patch.orientation = Some(orientation_of(&c.layout));

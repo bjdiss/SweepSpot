@@ -17,8 +17,8 @@ pub struct Scene {
     /// Vertical faces above bay openings and each bay's ceiling height ([`RoomDims::bay_headers`]).
     pub(super) headers: Vec<(WallSegment, f64)>,
     pub(super) obstacles: Vec<Obstacle>,
-    /// Rugs: (x0, y0, x1, y1).
-    pub(super) rugs: Vec<[f64; 4]>,
+    /// Rugs: `([x0, y0, x1, y1], yaw_rad)`.
+    pub(super) rugs: Vec<([f64; 4], f64)>,
     /// The floor with its covering, and a rug lying on it.
     pub(super) floor: Material,
     pub(super) rug: Material,
@@ -72,7 +72,11 @@ pub(super) fn safe_room(r: RoomDims) -> RoomDims {
             out
         }
     };
-    base.with_shape_from(r).normalized()
+    let mut out = base.with_shape_from(r).normalized();
+    if matches!(out.footprint, crate::room::Footprint::Polygon(p) if !p.is_simple() || p.triangulate().is_empty()) {
+        out.footprint = crate::room::Footprint::Rectangle;
+    }
+    out
 }
 
 pub(super) fn wall_from_side(side: SlopeWall) -> Wall {
@@ -96,37 +100,40 @@ impl Scene {
                 continue;
             }
             let o = o.clamped(room);
-            // A door or window in a wall: a patch of its doorway (closed, or an opening) or of its
-            // glass with its drapes (`crate::openings`).
-            if let Some(((lo, hi), mat)) =
-                crate::openings::opening_box(room, &o).zip(crate::openings::opening_material(&o))
-            {
-                obstacles.push(Obstacle {
-                    lo,
-                    hi,
-                    mat: *mat,
-                    object: k,
-                    type_name: None,
-                    area_box: None,
-                    ceiling: false,
-                });
-                // An open single door's leaf stands in the room.
-                if let Some((lo, hi)) = crate::openings::door_leaf_box(room, &o) {
+            // A door or window in a wall (straight or custom angled): a patch of its doorway
+            // (closed, or an opening) or of its glass with its drapes (`crate::openings`).
+            if let Some((lo, hi, yaw_rad)) = crate::openings::opening_obb(room, &o) {
+                let area = (hi[0] - lo[0]).max(hi[1] - lo[1]) * (hi[2] - lo[2]);
+                if let Some(mat) = crate::openings::opening_material_for_area(&o, area) {
                     obstacles.push(Obstacle {
                         lo,
                         hi,
-                        mat: DOOR,
+                        yaw_rad,
+                        mat,
                         object: k,
                         type_name: None,
                         area_box: None,
                         ceiling: false,
                     });
+                    // An open single door's leaf stands in the room.
+                    if let Some((lo, hi, leaf_yaw)) = crate::openings::door_leaf_obb(room, &o) {
+                        obstacles.push(Obstacle {
+                            lo,
+                            hi,
+                            yaw_rad: leaf_yaw,
+                            mat: DOOR,
+                            object: k,
+                            type_name: None,
+                            area_box: None,
+                            ceiling: false,
+                        });
+                    }
+                    continue;
                 }
-                continue;
             }
             let Some(mat) = object_material_typed(&o, &layout.panel_types) else { continue };
             if o.kind == ObjectKind::Rug {
-                rugs.push([o.x, o.y, o.x + o.w, o.y + o.d]);
+                rugs.push(([o.x, o.y, o.x + o.w, o.y + o.d], o.yaw_rad()));
                 continue;
             }
             if o.kind.is_treatment() {
@@ -154,19 +161,28 @@ impl Scene {
                         type_ids.len() - 1
                     })
                 });
-                obstacles.push(Obstacle { lo, hi, mat, object: k, type_name, area_box, ceiling: m.ceiling });
+                obstacles.push(Obstacle {
+                    lo,
+                    hi,
+                    yaw_rad: o.yaw_rad(),
+                    mat,
+                    object: k,
+                    type_name,
+                    area_box,
+                    ceiling: m.ceiling,
+                });
                 continue;
             }
             let (lo_z, hi_z) = match o.kind {
                 ObjectKind::Tv => o.tv_z(room),
                 ObjectKind::Wall => (0.0, o.wall_height(room)),
-                ObjectKind::Desk => {
-                    let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
+                ObjectKind::Desk | ObjectKind::DiningTable => {
+                    let max_h = o.min_ceiling_in(room);
                     let h = o.height().min((max_h - 0.05).max(0.05));
                     ((h - DESK_TOP_M).max(0.0), h)
                 }
                 _ => {
-                    let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
+                    let max_h = o.min_ceiling_in(room);
                     let h = o.height().min((max_h - 0.05).max(0.05));
                     (0.0, h)
                 }
@@ -174,6 +190,7 @@ impl Scene {
             obstacles.push(Obstacle {
                 lo: [o.x, o.y, lo_z],
                 hi: [o.x + o.w, o.y + o.d, hi_z],
+                yaw_rad: o.yaw_rad(),
                 mat,
                 object: k,
                 type_name: None,
@@ -222,7 +239,17 @@ impl Scene {
     }
 
     pub(super) fn on_rug(&self, x: f64, y: f64) -> bool {
-        self.rugs.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
+        self.rugs.iter().any(|&(r, yaw)| {
+            if yaw.abs() <= 1e-9 {
+                x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]
+            } else {
+                let (cx, cy) = (0.5 * (r[0] + r[2]), 0.5 * (r[1] + r[3]));
+                let (s, c) = yaw.sin_cos();
+                let (dx, dy) = (x - cx, y - cy);
+                let (lx, ly) = (dx * c + dy * s, -dx * s + dy * c);
+                lx.abs() <= 0.5 * (r[2] - r[0]) + 1e-9 && ly.abs() <= 0.5 * (r[3] - r[1]) + 1e-9
+            }
+        })
     }
 
     /// The material of the floor at `(x, y)`: a rug, or the floor with its covering.
@@ -376,11 +403,9 @@ impl Scene {
 
         // 4. Furniture obstacles.
         for ob in &self.obstacles {
-            if let Some((t0, ax, _)) = ray_box(o, d, ob.lo, ob.hi) {
+            if let Some((t0, n, _)) = obb::ray_obb(o, d, ob.lo, ob.hi, ob.yaw_rad) {
                 if t0 > 1e-9 && t0 < t_best {
                     t_best = t0;
-                    let mut n = [0.0; 3];
-                    n[ax] = if d[ax] < 0.0 { 1.0 } else { -1.0 };
                     hit_nrm = n;
                     hit_mat = &ob.mat;
                 }
@@ -399,7 +424,7 @@ impl Scene {
     pub(super) fn blocked(&self, a: V3, b: V3, skip: Option<usize>) -> Option<usize> {
         let d = sub(b, a);
         self.obstacles.iter().filter(|ob| Some(ob.object) != skip).find_map(|ob| {
-            let (t0, _, t1) = ray_box(a, d, ob.lo, ob.hi)?;
+            let (t0, _, t1) = obb::ray_obb(a, d, ob.lo, ob.hi, ob.yaw_rad)?;
             (t1.min(1.0) - t0.max(0.0) > 1e-6).then_some(ob.object)
         })
     }
@@ -429,7 +454,7 @@ impl Scene {
             if ob.mat.name == OPEN_DOORWAY.name {
                 continue;
             }
-            let Some(delta) = box_detour_m(s, r, ob.lo, ob.hi) else { continue };
+            let Some(delta) = obb::obb_detour_in_room(self.dims, s, r, ob.lo, ob.hi, ob.yaw_rad) else { continue };
             total_delta += delta;
             if let Some(by) = by.as_deref_mut() {
                 by.push(obs_idx);
@@ -468,7 +493,7 @@ impl Scene {
         // Union of rugs and floor-standing obstacles minus obstacle footprint conserves floor area
         // without double-counting overlapping rugs or overlapping furniture on a rug.
         let mut rug_and_obs: Vec<[f64; 4]> = Vec::with_capacity(self.rugs.len() + floor_rects.len());
-        rug_and_obs.extend(self.rugs.iter().copied());
+        rug_and_obs.extend(self.rugs.iter().map(|&(r, _)| r));
         rug_and_obs.extend(floor_rects.iter().copied());
         let rug_area: f64 = (rect_union_area(&rug_and_obs) - footprint).clamp(0.0, (floor_total - footprint).max(0.0));
         let panel_area: f64 = self
@@ -488,13 +513,13 @@ impl Scene {
         for ob in &self.obstacles {
             let (lo, hi) = ob.area_box.unwrap_or((ob.lo, ob.hi));
             if ob.ceiling {
-                let (exp, _cov, wall_cov) = crate::treatment::ceiling_panel_areas(self.dims, lo, hi);
+                let (exp, _cov, wall_cov) = crate::treatment::ceiling_panel_areas_obb(self.dims, lo, hi, ob.yaw_rad);
                 ob_areas.push((exp, wall_cov));
                 ceiling_rects.push([lo[0], lo[1], hi[0], hi[1]]);
                 wall_covered_by_obs += wall_cov;
                 continue;
             }
-            let (exp, cov) = crate::treatment::exposed_and_covered_areas(self.dims, lo, hi);
+            let (exp, cov) = crate::treatment::exposed_and_covered_areas_obb(self.dims, lo, hi, ob.yaw_rad);
             ob_areas.push((exp, cov));
             wall_covered_by_obs += cov;
         }

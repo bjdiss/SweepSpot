@@ -1,0 +1,395 @@
+// Shared Target Curve & Scoring settings summary button and modal popover.
+// Keeps Preference Curve (+dB bass shelf), Room EQ plan (None / Cuts / Full), and Rating Range
+// synchronized across Room planner, Measure, and Tune from a single consistent surface.
+
+import { LineEdit } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, Segmented, GhostButton, PrimaryButton, InfoTip, Tip, TipArea, ElideText } from "widgets.slint";
+import { MeasureUi } from "measure_api.slint";
+import { Planner } from "planner_api.slint";
+import { Learning } from "soundlab_api.slint";
+import { SubStepBtn } from "sub_crossover.slint";
+
+// Compact 1-click summary card embedded in Room Planner and Measure Setup.
+export component TargetScoringRow inherits Rectangle {
+    in property <bool> from-planner: false;
+    in property <bool> enabled: true;
+
+    property <int> shelf: root.from-planner ? Planner.bass-shelf-index : MeasureUi.bass-shelf-index;
+    property <int> eq-idx: root.from-planner ? Planner.eq-index : MeasureUi.eq-plan-index;
+    property <string> eq-label: self.eq-idx == 1 ? "Cuts" : self.eq-idx == 2 ? "Full" : "None";
+    property <string> range-label: Planner.rating-limit-label != ""
+        ? Planner.rating-limit-label
+        : (MeasureUi.rating-min-hz != "" || MeasureUi.rating-max-hz != ""
+            ? ((MeasureUi.rating-min-hz != "" ? MeasureUi.rating-min-hz : "Auto")
+                + "–"
+                + (MeasureUi.rating-max-hz != "" ? MeasureUi.rating-max-hz : "Auto")
+                + " Hz")
+            : "Auto Hz");
+    property <bool> customized: self.shelf != 4 || self.eq-idx != 0 || self.range-label != "Auto Hz";
+
+    height: col.preferred-height;
+    border-radius: 8px;
+    background: ta.has-hover && root.enabled ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.customized
+        ? Theme.accent.with-alpha(ta.has-hover && root.enabled ? 0.65 : 0.35)
+        : (ta.has-hover && root.enabled ? Theme.line-strong : Theme.line);
+    opacity: root.enabled ? 1.0 : 0.55;
+    animate background, border-color { duration: 100ms; }
+
+    col := VerticalLayout {
+        padding-left: 9px;
+        padding-right: 8px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 3px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "Target & scoring";
+                font-size: 11.5px;
+                font-weight: 650;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "Edit…";
+                font-size: 10.5px;
+                font-weight: 700;
+                color: Theme.accent;
+                vertical-alignment: center;
+            }
+        }
+
+        ElideText {
+            text: (root.shelf == 0 ? "Flat" : ("Harman +" + root.shelf + " dB"))
+                + " · EQ: " + root.eq-label
+                + " · " + root.range-label;
+            font-size: 10.5px;
+            font-weight: root.customized ? 650 : 500;
+            text-color: root.customized ? Theme.accent : Theme.muted;
+        }
+    }
+
+    ta := TipArea {
+        tip: "Edit shared Preference curve, Room EQ plan (None / Cuts / Full), and Rating frequency range across Plan, Measure, and Tune.";
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { MeasureUi.target-scoring-open = true; }
+    }
+}
+
+// Unified modal popover rendered at window level in `app.slint`.
+export component TargetScoringOverlay inherits Rectangle {
+    in property <int> app-mode: 0;
+    callback close();
+
+    property <int> shelf: root.app-mode == 0 ? Planner.bass-shelf-index : MeasureUi.bass-shelf-index;
+    property <int> eq-idx: root.app-mode == 0 ? Planner.eq-index : MeasureUi.eq-plan-index;
+    property <int> preset-idx: self.shelf == 0 ? 0
+        : self.shelf == 4 ? 1
+        : self.shelf == 6 ? 2
+        : self.shelf == 8 ? 3
+        : -1;
+    property <bool> has-rating-limits: MeasureUi.rating-min-hz != "" || MeasureUi.rating-max-hz != "";
+    private property <bool> min-dirty: false;
+    private property <bool> max-dirty: false;
+
+    function commit-and-close() {
+        if (root.min-dirty) {
+            root.min-dirty = false;
+            MeasureUi.rating-min-accepted(min-edit.text);
+        }
+        if (root.max-dirty) {
+            root.max-dirty = false;
+            MeasureUi.rating-max-accepted(max-edit.text);
+        }
+        Tip.dismiss();
+        root.close();
+    }
+
+    function apply-shelf(next: int) {
+        let clamped = Math.max(0, Math.min(10, next));
+        MeasureUi.bass-shelf-index = clamped;
+        MeasureUi.view-changed();
+    }
+
+    function apply-eq-plan(idx: int) {
+        let clamped = Math.max(0, Math.min(2, idx));
+        MeasureUi.eq-plan-index = clamped;
+        MeasureUi.analysis-changed();
+        Planner.eq-index = clamped;
+        Planner.options-changed();
+    }
+
+    background: Theme.window.with-alpha(Theme.dark ? 0.62 : 0.45);
+    init => { modal-focus.focus(); }
+
+    modal-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.commit-and-close();
+                return accept;
+            }
+            return reject;
+        }
+
+        TouchArea {
+            scroll-event(ev) => { return accept; }
+            clicked => {
+                root.commit-and-close();
+            }
+        }
+
+        Card {
+            width: Math.min(460px, parent.width - 32px);
+            height: col.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            drop-shadow-blur: 28px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: Theme.dark ? #00000080 : #0f172a2e;
+
+            TouchArea {
+                scroll-event(ev) => { return accept; }
+            }
+
+            col := VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+
+                // ---- Header ----
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: "Target curve & scoring";
+                            font-size: 16px;
+                            font-weight: 750;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: "Synced across Room planner, Measure, and Tune.";
+                            font-size: 11px;
+                            color: Theme.muted;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        GhostButton {
+                            text: "Close (Esc)";
+                            tint: Theme.muted;
+                            clicked => { root.commit-and-close(); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                // ---- 1. Preference Target Curve ----
+                VerticalLayout {
+                    spacing: 7px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Overline { text: "PREFERENCE CURVE"; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            InfoTip {
+                                text: "Harman-style in-room preference curve applied to Bass level, Tonal balance, Room planner curves, and Tune target defaults (+4 dB is typical).";
+                                lab-id: Learning.lab-house-curve-volume;
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Badge {
+                            text: root.shelf == 0 ? "Flat (0 dB)" : ("+" + root.shelf + " dB bass");
+                            tint: Theme.green;
+                        }
+                    }
+
+                    Segmented {
+                        small: true;
+                        controlled: true;
+                        enabled: !MeasureUi.busy;
+                        items: ["Flat (0)", "Harman +4", "Harman +6", "Warm +8"];
+                        tips: [
+                            "Flat bass shelf (0 dB) — neutral studio baseline.",
+                            "Standard Harman preferred in-room curve (+4 dB bass shelf).",
+                            "Richer Harman bass (+6 dB bass shelf).",
+                            "Warm home-theater bass curve (+8 dB bass shelf)."
+                        ];
+                        current: root.preset-idx;
+                        changed(i) => {
+                            root.apply-shelf(i == 0 ? 0 : i == 1 ? 4 : i == 2 ? 6 : 8);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Fine bass shelf";
+                            font-size: 11.5px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        SubStepBtn {
+                            text: "−";
+                            enabled: !MeasureUi.busy && root.shelf > 0;
+                            tip: "Decrease bass shelf by 1 dB";
+                            clicked => { root.apply-shelf(root.shelf - 1); }
+                        }
+                        Rectangle {
+                            width: 96px;
+                            height: 24px;
+                            border-radius: 6px;
+                            background: Theme.sunken;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            Text {
+                                text: "Bass +" + root.shelf + " dB";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        SubStepBtn {
+                            text: "+";
+                            enabled: !MeasureUi.busy && root.shelf < 10;
+                            tip: "Increase bass shelf by 1 dB";
+                            clicked => { root.apply-shelf(root.shelf + 1); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                // ---- 2. Room EQ Plan ----
+                VerticalLayout {
+                    spacing: 7px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Overline { text: "ROOM EQ PLAN"; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            InfoTip {
+                                text: "Will you correct the room with EQ (SweepSpot Tune, Dirac, Audyssey, REW…) after placing speakers? EQ can cut peaks cleanly but cannot fill cancellation dips. With 'Cuts' or 'Full', narrow bass peaks count less in placement scores while dips count fully.";
+                                lab-id: Learning.lab-cut-vs-boost-eq;
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Segmented {
+                        small: true;
+                        controlled: true;
+                        enabled: !MeasureUi.busy;
+                        items: ["None", "Cuts", "Full"];
+                        tips: [
+                            "No room EQ — score raw in-room peaks and dips equally.",
+                            "EQ cuts peaks only — forgive narrow bass peaks, penalise dips.",
+                            "Full room correction — prioritize avoiding deep non-EQable nulls."
+                        ];
+                        current: root.eq-idx;
+                        changed(i) => { root.apply-eq-plan(i); }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                // ---- 3. Rating Frequency Range ----
+                VerticalLayout {
+                    spacing: 7px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Overline { text: "RATING RANGE"; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            InfoTip {
+                                text: "Frequency limits used when scoring bass smoothness, seat consistency, ringing, tonal balance, and advice. Leave blank for Auto (starts above each speaker's −6 dB roll-off, or 30/50–200 Hz in Room planner).";
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        if root.has-rating-limits: GhostButton {
+                            text: "Reset to Auto";
+                            tint: Theme.accent;
+                            enabled: !MeasureUi.busy;
+                            clicked => {
+                                root.min-dirty = false;
+                                root.max-dirty = false;
+                                MeasureUi.reset-rating-limits();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        min-edit := LineEdit {
+                            horizontal-stretch: 1;
+                            text <=> MeasureUi.rating-min-hz;
+                            placeholder-text: "Auto low (Hz)";
+                            enabled: !MeasureUi.busy;
+                            edited => { root.min-dirty = true; }
+                            accepted(t) => {
+                                root.min-dirty = false;
+                                MeasureUi.rating-min-accepted(t);
+                            }
+                            changed has-focus => {
+                                if (!self.has-focus && root.min-dirty) {
+                                    root.min-dirty = false;
+                                    MeasureUi.rating-min-accepted(self.text);
+                                }
+                            }
+                        }
+                        Text {
+                            text: "–";
+                            font-size: 13px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        max-edit := LineEdit {
+                            horizontal-stretch: 1;
+                            text <=> MeasureUi.rating-max-hz;
+                            placeholder-text: "Auto high (Hz)";
+                            enabled: !MeasureUi.busy;
+                            edited => { root.max-dirty = true; }
+                            accepted(t) => {
+                                root.max-dirty = false;
+                                MeasureUi.rating-max-accepted(t);
+                            }
+                            changed has-focus => {
+                                if (!self.has-focus && root.max-dirty) {
+                                    root.max-dirty = false;
+                                    MeasureUi.rating-max-accepted(self.text);
+                                }
+                            }
+                        }
+                        Text {
+                            text: "Hz";
+                            font-size: 11.5px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                HorizontalLayout {
+                    alignment: end;
+                    PrimaryButton {
+                        text: "Done";
+                        btn-height: 30px;
+                        clicked => { root.commit-and-close(); }
+                    }
+                }
+            }
+        }
+    }
+}

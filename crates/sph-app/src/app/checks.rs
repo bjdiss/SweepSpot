@@ -50,9 +50,9 @@ pub(super) fn add_take(
                 st.moved.insert(moved_ch);
             }
             let idx = st.positions.len() - 1;
-            // After Position 1 in simple stereo, auto-collapse Setup so the user has maximum room
-            // for iterating (can re-open anytime with one click).
-            if st.positions.len() == 1 && st.is_simple_stereo() && !st.settings.setup_collapsed {
+            // After Position 1 completes, auto-collapse Setup into Compact summary so the user
+            // has maximum room for iterating (can re-open anytime with one click).
+            if st.positions.len() == 1 && !st.settings.setup_collapsed {
                 st.settings.setup_collapsed = true;
                 st.settings.save();
                 ui.set_setup_collapsed(true);
@@ -115,7 +115,14 @@ pub(super) fn toggle_level_check(ui: &AppWindow, shared: &Shared) {
             st.cancel.store(true, Ordering::Relaxed);
             return;
         }
+        if st.countdown.is_some() || st.reanalysing {
+            return;
+        }
         let Some(job) = prepare_job(ui, &mut st) else { return };
+        // Level check invites changing amp gain and unmutes the demo sub, invalidating any
+        // cached Pass-1 mains baseline.
+        st.pending_mains = None;
+        st.mains_baseline = None;
         if st.is_demo_stereo_sub() {
             sph_audio::demo::set_shared_sub_muted(false);
         }
@@ -148,21 +155,24 @@ pub(super) fn toggle_level_check(ui: &AppWindow, shared: &Shared) {
     let shared = shared.clone();
     std::thread::spawn(move || {
         let paused = job.pause_media.then(media::pause_others);
-        let program = Arc::new(if channels.len() >= 2 {
-            noise_program_channels(job.sample_rate, &channels, level, NOISE_SECONDS, 2.5, 0x1E5E1)
-        } else {
-            noise_program(job.sample_rate, channels[0], level, NOISE_SECONDS, 0x1E5E1)
-        });
-        let mut progress = progress_reporter(weak.clone());
-        let options = RunOptions { meter: Some(job.meter.clone()), demo_realtime: true };
-        let result = sph_audio::play_and_record_with(
-            &job.input_id,
-            &job.output_id,
-            program,
-            &mut progress,
-            &job.cancel,
-            &options,
-        );
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let program = Arc::new(if channels.len() >= 2 {
+                noise_program_channels(job.sample_rate, &channels, level, NOISE_SECONDS, 2.5, 0x1E5E1)
+            } else {
+                noise_program(job.sample_rate, channels[0], level, NOISE_SECONDS, 0x1E5E1)
+            });
+            let mut progress = progress_reporter(weak.clone());
+            let options = RunOptions { meter: Some(job.meter.clone()), demo_realtime: true };
+            sph_audio::play_and_record_with(
+                &job.input_id,
+                &job.output_id,
+                program,
+                &mut progress,
+                &job.cancel,
+                &options,
+            )
+        }))
+        .unwrap_or_else(|_| Err(AudioError::Backend("level check stopped unexpectedly".into())));
         if let Some(p) = paused {
             let _ = p.resume();
         }
@@ -198,7 +208,7 @@ pub(super) fn toggle_level_check(ui: &AppWindow, shared: &Shared) {
 pub(super) fn start_chain_check(ui: &AppWindow, shared: &Shared) {
     let (job, plan, label, cal) = {
         let mut st = shared.lock().unwrap();
-        if st.noise_playing || st.reanalysing {
+        if st.noise_playing || st.reanalysing || st.countdown.is_some() {
             return;
         }
         let Some(job) = prepare_job(ui, &mut st) else { return };
@@ -220,23 +230,26 @@ pub(super) fn start_chain_check(ui: &AppWindow, shared: &Shared) {
     let shared = shared.clone();
     std::thread::spawn(move || {
         let paused = job.pause_media.then(media::pause_others);
-        let program = Arc::new(plan.program());
-        let mut progress = progress_reporter(weak.clone());
-        let options = RunOptions { meter: Some(job.meter.clone()), demo_realtime: false };
-        let result = sph_audio::play_and_record_with(
-            &job.input_id,
-            &job.output_id,
-            program,
-            &mut progress,
-            &job.cancel,
-            &options,
-        )
-        .map_err(|e| audio_error_text(&e))
-        .and_then(|cap| {
-            analyze(&cap.samples, cap.input_rate, &plan, &AnalysisSettings::default())
-                .map_err(|e| (ERROR, format!("Chain check failed: {e}.")))
-        })
-        .map(|m| evaluate_chain(&m, cal.as_ref()));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let program = Arc::new(plan.program());
+            let mut progress = progress_reporter(weak.clone());
+            let options = RunOptions { meter: Some(job.meter.clone()), demo_realtime: false };
+            sph_audio::play_and_record_with(
+                &job.input_id,
+                &job.output_id,
+                program,
+                &mut progress,
+                &job.cancel,
+                &options,
+            )
+            .map_err(|e| audio_error_text(&e))
+            .and_then(|cap| {
+                analyze(&cap.samples, cap.input_rate, &plan, &AnalysisSettings::default())
+                    .map_err(|e| (ERROR, format!("Chain check failed: {e}.")))
+            })
+            .map(|m| evaluate_chain(&m, cal.as_ref()))
+        }))
+        .unwrap_or_else(|_| Err((ERROR, "Chain check stopped unexpectedly.".into())));
         if let Some(p) = paused {
             let _ = p.resume();
         }

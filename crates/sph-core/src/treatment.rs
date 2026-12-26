@@ -5,7 +5,12 @@
 use crate::acoustics::Material;
 use crate::panel_type::{panel_type_of, PanelType};
 use crate::planner::{ObjectKind, RoomObject, Wall};
-use crate::room::{ModalModel, Point3, RoomDims, SlopeWall};
+use crate::room::{ModalModel, Point3, RoomDims};
+pub use crate::treatment_geom::{
+    ceiling_panel_areas, ceiling_panel_areas_obb, exposed_and_covered_areas, exposed_and_covered_areas_obb,
+    flush_walls, placement_zone,
+};
+pub(crate) use crate::treatment_geom::{flush_wall_coords, min_ceiling_over_box_obb};
 use std::f64::consts::PI;
 
 /// Floor-to-ceiling broadband porous soffit / corner bass trap (~42 cm deep).
@@ -160,13 +165,13 @@ pub fn panel_bottom_max(height_m: f64, max_h: f64) -> f64 {
 /// above the floor ([`RoomObject::bottom`]).
 pub fn panel_bottom_limit(room: RoomDims, o: &RoomObject) -> f64 {
     let c = o.clamped(room);
-    let (x0, y0, x1, y1) = if c.is_wall_panel() {
+    let max_h = if c.is_wall_panel() {
         let (lo, hi) = crate::mounting::mounting(room, &c).solid;
-        (lo[0], lo[1], hi[0], hi[1])
+        min_ceiling_over_box_obb(room, lo, hi, c.yaw_rad())
     } else {
-        (c.x, c.y, c.x + c.w, c.y + c.d)
+        c.min_ceiling_in(room)
     };
-    panel_bottom_max(c.height(), room.min_ceiling_over_rect(x0, y0, x1, y1))
+    panel_bottom_max(c.height(), max_h)
 }
 
 /// Vertical `[lo_z, hi_z]` bounds of a treatment object inside a room with ceiling `max_h`, m.
@@ -189,7 +194,7 @@ pub fn z_bounds(kind: ObjectKind, height_m: f64, bottom: Option<f64>, max_h: f64
 /// the lowest point of the ceiling over it; a ceiling–wall soffit trap hangs flush below it.
 pub fn treatment_box(room: RoomDims, o: &RoomObject) -> ([f64; 3], [f64; 3]) {
     let c = o.clamped(room);
-    let max_h = room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d);
+    let max_h = c.min_ceiling_in(room);
     if c.is_ceiling_panel() {
         let lo_z = (max_h - c.panel_thickness_m()).max(0.0);
         return ([c.x, c.y, lo_z], [c.x + c.w, c.y + c.d, max_h]);
@@ -201,123 +206,6 @@ pub fn treatment_box(room: RoomDims, o: &RoomObject) -> ([f64; 3], [f64; 3]) {
     }
     let (lo_z, hi_z) = z_bounds(c.kind, c.height(), c.bottom, max_h);
     ([c.x, c.y, lo_z], [c.x + c.w, c.y + c.d, hi_z])
-}
-
-/// Which outer/inner wall sides `[left, right, front, back]` the box `[lo, hi]` touches flush.
-pub fn flush_walls(room: RoomDims, lo: [f64; 3], hi: [f64; 3]) -> [bool; 4] {
-    flush_wall_coords(room, lo, hi).map(|c| c.is_some())
-}
-
-/// [`flush_walls`] with where each touched wall is: its fixed coordinate, m.
-pub(crate) fn flush_wall_coords(room: RoomDims, lo: [f64; 3], hi: [f64; 3]) -> [Option<f64>; 4] {
-    let mut touched = [None; 4];
-    // Things are only mounted on walls that run along `x` or `y` (not a bay's angled panes).
-    for seg in room.wall_segments().into_iter().filter(|s| s.is_axis()) {
-        let (s_lo, s_hi) = seg.span();
-        match seg.side {
-            SlopeWall::Left => {
-                if (lo[0] - seg.coord()).abs() <= WALL_FLUSH_M && hi[1] > s_lo + 0.01 && lo[1] < s_hi - 0.01 {
-                    touched[0] = Some(seg.coord());
-                }
-            }
-            SlopeWall::Right => {
-                if (hi[0] - seg.coord()).abs() <= WALL_FLUSH_M && hi[1] > s_lo + 0.01 && lo[1] < s_hi - 0.01 {
-                    touched[1] = Some(seg.coord());
-                }
-            }
-            SlopeWall::Front => {
-                if (lo[1] - seg.coord()).abs() <= WALL_FLUSH_M && hi[0] > s_lo + 0.01 && lo[0] < s_hi - 0.01 {
-                    touched[2] = Some(seg.coord());
-                }
-            }
-            SlopeWall::Back => {
-                if (hi[1] - seg.coord()).abs() <= WALL_FLUSH_M && hi[0] > s_lo + 0.01 && lo[0] < s_hi - 0.01 {
-                    touched[3] = Some(seg.coord());
-                }
-            }
-        }
-    }
-    touched
-}
-
-/// `(exposed_room_area_m2, covered_wall_area_m2)` of a box `[lo, hi]` inside `room`.
-pub fn exposed_and_covered_areas(room: RoomDims, lo: [f64; 3], hi: [f64; 3]) -> (f64, f64) {
-    let w = (hi[0] - lo[0]).max(0.0);
-    let d = (hi[1] - lo[1]).max(0.0);
-    let h = (hi[2] - lo[2]).max(0.0);
-    let flush = flush_walls(room, lo, hi);
-    let ceil = room.min_ceiling_over_rect(lo[0], lo[1], hi[0], hi[1]);
-    let mut exposed = 0.0;
-    let mut covered_wall = 0.0;
-    // Left / Right vertical faces (area d * h)
-    for is_flush in [flush[0], flush[1]] {
-        if is_flush {
-            covered_wall += d * h;
-        } else {
-            exposed += d * h;
-        }
-    }
-    // Front / Back vertical faces (area w * h)
-    for is_flush in [flush[2], flush[3]] {
-        if is_flush {
-            covered_wall += w * h;
-        } else {
-            exposed += w * h;
-        }
-    }
-    // Top face (unless flush with ceiling)
-    if hi[2] < ceil - 0.04 {
-        exposed += w * d;
-    }
-    // Bottom face (only if elevated off the floor)
-    if lo[2] > 0.01 {
-        exposed += w * d;
-    }
-    (exposed, covered_wall)
-}
-
-/// `(absorbing_area_m2, covered_ceiling_area_m2, covered_wall_area_m2)` of a ceiling panel that
-/// is the box `[lo, hi]` in `room`: its underside and its edge faces absorb (not its top face,
-/// nor the sides of an air space above it), and it covers the ceiling over its face (more than
-/// the face under a slope). An edge face against a wall covers that much wall instead of
-/// absorbing.
-pub fn ceiling_panel_areas(room: RoomDims, lo: [f64; 3], hi: [f64; 3]) -> (f64, f64, f64) {
-    let w = (hi[0] - lo[0]).max(0.0);
-    let d = (hi[1] - lo[1]).max(0.0);
-    let t = (hi[2] - lo[2]).max(0.0);
-    let [left, right, front, back] = flush_walls(room, lo, hi);
-    let mut exposed = w * d;
-    let mut covered_wall = 0.0;
-    for (is_flush, area) in [(left, d * t), (right, d * t), (front, w * t), (back, w * t)] {
-        if is_flush {
-            covered_wall += area;
-        } else {
-            exposed += area;
-        }
-    }
-    (exposed, room.ceiling_area_over_rect(lo[0], lo[1], hi[0], hi[1]).max(w * d), covered_wall)
-}
-
-/// Classify whether a treatment piece sits in a corner (two perpendicular walls), along a wall,
-/// freestanding in the room, or under the ceiling.
-pub fn placement_zone(room: RoomDims, o: &RoomObject) -> TreatmentZone {
-    if o.is_ceiling_panel() {
-        return TreatmentZone::Ceiling;
-    }
-    if o.is_ceiling_soffit() {
-        return TreatmentZone::CeilingCorner;
-    }
-    let (lo, hi) = treatment_box(room, o);
-    let [l, r, f, b] = flush_walls(room, lo, hi);
-    let has_x = l || r;
-    let has_y = f || b;
-    if has_x && has_y {
-        TreatmentZone::Corner
-    } else if has_x || has_y {
-        TreatmentZone::Wall
-    } else {
-        TreatmentZone::Freestanding
-    }
 }
 
 /// Continuous low-frequency absorption coefficient `α(f)` (0..1) for a porous treatment piece,
@@ -399,32 +287,37 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
         .filter(|o| !o.disabled)
         .filter_map(|o| {
             // A panel with an air gap: the area of the flush panel, sampled where it stands.
-            let (area_box, (lo, hi), gap) = if o.kind.is_treatment() {
+            let (area_box, (lo, hi), gap, yaw) = if o.kind.is_treatment() {
                 let m = crate::mounting::mounting(room, o);
-                (m.flush, m.panel, m.gap)
+                (m.flush, m.panel, m.gap, o.yaw_rad())
             } else {
-                let b = crate::openings::opening_box(room, o)?;
-                (b, b, 0.0)
+                let (lo, hi, yaw) = crate::openings::opening_obb(room, o)?;
+                ((lo, hi), (lo, hi), 0.0, yaw)
             };
-            // Tensor-product midpoint quadrature across the box: exact cosine-squared integration
-            // for low-order modes without nodal blind spots on tall wall panels or soffit traps.
+            // Tensor-product midpoint quadrature across the (possibly rotated) box: exact cosine-squared
+            // integration for low-order modes without nodal blind spots on tall or 45° angled panels.
+            let (s_y, c_y) = yaw.sin_cos();
+            let (cx, cy) = (0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]));
             let (us, vs, ws) = (axis_nodes(hi[0] - lo[0]), axis_nodes(hi[1] - lo[1]), axis_nodes(hi[2] - lo[2]));
             let mut samples = Vec::with_capacity(us.len() * vs.len() * ws.len());
             for &u in us {
                 for &v in vs {
+                    let lx = lo[0] + u * (hi[0] - lo[0]) - cx;
+                    let ly = lo[1] + v * (hi[1] - lo[1]) - cy;
+                    let (wx, wy) = if yaw.abs() > 1e-9 {
+                        (cx + lx * c_y - ly * s_y, cy + lx * s_y + ly * c_y)
+                    } else {
+                        (cx + lx, cy + ly)
+                    };
                     for &w in ws {
-                        samples.push(Point3::new(
-                            lo[0] + u * (hi[0] - lo[0]),
-                            lo[1] + v * (hi[1] - lo[1]),
-                            lo[2] + w * (hi[2] - lo[2]),
-                        ));
+                        samples.push(Point3::new(wx, wy, lo[2] + w * (hi[2] - lo[2])));
                     }
                 }
             }
             let area = if o.is_ceiling_panel() {
                 (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0)
             } else {
-                exposed_and_covered_areas(room, area_box.0, area_box.1).0
+                exposed_and_covered_areas_obb(room, area_box.0, area_box.1, yaw).0
             };
             Some((area, samples, Absorber::Object(o), panel_type_of(types, o), gap))
         })
@@ -481,7 +374,10 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
                 Absorber::Object(o) if gap > 0.0 => crate::mounting::lf_alpha_scaled(o, panel_type, gap_scale, f_m),
                 Absorber::Object(_) if panel_type.is_some() => panel_type.map_or(0.0, |t| t.bass_alpha(f_m)),
                 Absorber::Object(o) if o.kind.is_treatment() => lf_alpha(o, f_m),
-                Absorber::Object(o) => crate::openings::opening_lf_alpha(o, f_m),
+                Absorber::Object(o) => {
+                    let base = crate::openings::opening_lf_alpha(o, f_m);
+                    crate::coupled_space::effective_lf_alpha(o, s_eff, base, f_m)
+                }
                 Absorber::Bay(b) => crate::openings::bay_lf_alpha(&b, f_m),
             };
             if alpha <= 0.0 {
@@ -535,7 +431,7 @@ pub fn covers_wall_reflection(
     z: f64,
 ) -> Option<usize> {
     for (idx, o) in objects.iter().enumerate() {
-        if o.disabled || !o.kind.is_treatment() || o.is_ceiling_panel() {
+        if o.disabled || !o.kind.is_treatment() || o.is_ceiling_panel() || o.is_rotated() {
             continue;
         }
         let (lo, hi) = treatment_box(room, o);
@@ -583,18 +479,27 @@ pub fn wall_panel_treating(
         }
         let m = crate::mounting::mounting(room, o);
         let (lo, hi) = m.panel;
+        if z < lo[2] - 0.05 || z > hi[2] + 0.05 {
+            return false;
+        }
+        if crate::planner::angled_wall_backing(room, o).is_some() {
+            return o.clamped(room).gap(x, y) <= WALL_FLUSH_M + 0.04;
+        }
         let along = match wall {
             Wall::Left | Wall::Right => y >= lo[1] - 0.02 && y <= hi[1] + 0.02,
             Wall::Front | Wall::Back => x >= lo[0] - 0.02 && x <= hi[0] + 0.02,
         };
-        crate::mounting::backing(room, o, m.flush).map(|(on, _)| on) == Some(wall)
-            && along
-            && z >= lo[2] - 0.05
-            && z <= hi[2] + 0.05
+        crate::mounting::backing(room, o, m.flush).map(|(on, _)| on) == Some(wall) && along
     };
     panel
         .filter(|&k| objects.get(k).is_some_and(in_front))
         .or_else(|| covers_wall_reflection(room, objects, wall, coord, x, y, z))
+        .or_else(|| crate::planner::rotated_wall_treatment(room, objects, x, y, z))
+        .or_else(|| {
+            let on_angled =
+                room.wall_segments().into_iter().any(|s| !s.is_axis() && !s.bay && s.contains_xy(x, y, 0.04));
+            on_angled.then(|| crate::planner::angled_wall_treatment(room, objects, x, y, z)).flatten()
+        })
 }
 
 /// The active wall panel `through` that takes a reflection off `wall` at `coord` without a bounce
@@ -612,8 +517,17 @@ pub fn wall_panel_through(
         objects.get(k).is_some_and(|o| {
             !o.disabled
                 && o.is_wall_panel()
-                && crate::mounting::backing_wall_coord(room, o)
+                && (crate::mounting::backing_wall_coord(room, o)
                     .is_some_and(|(on, at)| on == wall && (at - coord).abs() <= WALL_FLUSH_M)
+                    || crate::planner::angled_wall_backing(room, o).is_some_and(|b| {
+                        let b_wall = match b.side {
+                            crate::room::SlopeWall::Front => Wall::Front,
+                            crate::room::SlopeWall::Back => Wall::Back,
+                            crate::room::SlopeWall::Left => Wall::Left,
+                            crate::room::SlopeWall::Right => Wall::Right,
+                        };
+                        !b.is_axis() || (b_wall == wall && (b.coord() - coord).abs() <= WALL_FLUSH_M)
+                    }))
         })
     })
 }
@@ -625,25 +539,35 @@ pub fn covers_ceiling_reflection(room: RoomDims, objects: &[RoomObject], x: f64,
 }
 
 /// The face of every active ceiling panel of `objects` as it lies in `room`, in their order:
-/// the object's index and `[x0, y0, x1, y1]`, m. For callers that ask about many points
+/// `(object_index, [x0, y0, x1, y1], yaw_rad)`. For callers that ask about many points
 /// ([`ceiling_face_over`]).
-pub(crate) fn ceiling_panel_faces(room: RoomDims, objects: &[RoomObject]) -> Vec<(usize, [f64; 4])> {
+pub(crate) fn ceiling_panel_faces(room: RoomDims, objects: &[RoomObject]) -> Vec<(usize, [f64; 4], f64)> {
     let active = objects.iter().enumerate().filter(|(_, o)| !o.disabled && o.is_ceiling_panel());
     active
         .map(|(k, o)| {
             let c = o.clamped(room);
-            (k, [c.x, c.y, c.x + c.w, c.y + c.d])
+            (k, [c.x, c.y, c.x + c.w, c.y + c.d], c.yaw_rad())
         })
         .collect()
 }
 
 /// The first of `faces` ([`ceiling_panel_faces`]) that covers the point `(x, y)` of the ceiling,
-/// to within 2 cm: its object's index.
-pub(crate) fn ceiling_face_over(faces: &[(usize, [f64; 4])], x: f64, y: f64) -> Option<usize> {
+/// to within 2 cm (respecting rotation): its object's index.
+pub(crate) fn ceiling_face_over(faces: &[(usize, [f64; 4], f64)], x: f64, y: f64) -> Option<usize> {
     faces
         .iter()
-        .find(|(_, f)| x >= f[0] - 0.02 && x <= f[2] + 0.02 && y >= f[1] - 0.02 && y <= f[3] + 0.02)
-        .map(|&(k, _)| k)
+        .find(|&&(_, f, yaw)| {
+            if yaw.abs() <= 1e-9 {
+                x >= f[0] - 0.02 && x <= f[2] + 0.02 && y >= f[1] - 0.02 && y <= f[3] + 0.02
+            } else {
+                let (cx, cy) = (0.5 * (f[0] + f[2]), 0.5 * (f[1] + f[3]));
+                let (s, c) = yaw.sin_cos();
+                let (dx, dy) = (x - cx, y - cy);
+                let (lx, ly) = (dx * c + dy * s, -dx * s + dy * c);
+                lx.abs() <= 0.5 * (f[2] - f[0]) + 0.02 && ly.abs() <= 0.5 * (f[3] - f[1]) + 0.02
+            }
+        })
+        .map(|&(k, _, _)| k)
 }
 
 /// Smart initial placement for a new treatment object:
@@ -695,9 +619,22 @@ pub fn new_treatment_object(
     } else {
         let span = def_w.max(def_d);
         let thick = def_w.min(def_d);
+        let walls = room.wall_segments();
         // 1. Prioritize first-reflection points on the walls that nothing covers yet (not one
         // under a panel that absorbs too little to treat it: no second panel goes there).
         for r in reflections.iter().filter(|r| !r.covered) {
+            if let Some(seg) = walls
+                .iter()
+                .filter(|s| !s.is_axis() && !s.bay && s.contains_xy(r.wall_x, r.wall_y, 0.04))
+                .min_by(|a, b| a.dist_xy(r.wall_x, r.wall_y).total_cmp(&b.dist_xy(r.wall_x, r.wall_y)))
+                .copied()
+            {
+                let base = RoomObject::sized(kind, r.wall_x - 0.5 * span, r.wall_y - 0.5 * thick, span, thick);
+                if let Some(snapped) = base.snap_to_wall_segment(room, seg) {
+                    candidates.push(snapped);
+                    continue;
+                }
+            }
             let (x, y, w, d) = match r.wall {
                 Wall::Left => (r.x, r.y - 0.5 * span, thick, span),
                 Wall::Right => (r.x - thick, r.y - 0.5 * span, thick, span),
@@ -706,7 +643,7 @@ pub fn new_treatment_object(
             };
             candidates.push(RoomObject::sized(kind, x, y, w, d).clamped(room));
         }
-        // 2. Fallback: evenly distributed wall-flush slots on side, back, and front walls.
+        // 2. Fallback: evenly distributed wall-flush slots on solid walls (axis-aligned & angled).
         for frac in [0.35, 0.65, 0.50, 0.20, 0.80] {
             let y_side = (frac * room.length - 0.5 * span).clamp(0.0, (room.length - span).max(0.0));
             let x_end = (frac * room.width - 0.5 * span).clamp(0.0, (room.width - span).max(0.0));
@@ -714,6 +651,16 @@ pub fn new_treatment_object(
             candidates.push(RoomObject::sized(kind, (room.width - thick).max(0.0), y_side, thick, span).clamped(room));
             candidates.push(RoomObject::sized(kind, x_end, (room.length - thick).max(0.0), span, thick).clamped(room));
             candidates.push(RoomObject::sized(kind, x_end, 0.0, span, thick).clamped(room));
+        }
+        for seg in walls.into_iter().filter(|s| !s.is_axis() && !s.bay && s.len() >= span * 0.75) {
+            for frac in [0.50, 0.30, 0.70] {
+                let px = seg.x0 + frac * (seg.x1 - seg.x0);
+                let py = seg.y0 + frac * (seg.y1 - seg.y0);
+                let base = RoomObject::sized(kind, px - 0.5 * span, py - 0.5 * thick, span, thick);
+                if let Some(snapped) = base.snap_to_wall_segment(room, seg) {
+                    candidates.push(snapped);
+                }
+            }
         }
     }
 
@@ -730,6 +677,7 @@ mod tests {
     use super::*;
     use crate::acoustics::{simulate, SimOptions};
     use crate::planner::{analyze, Layout, LayoutPreset, Liveliness};
+    use crate::room::SlopeWall;
     use std::sync::atomic::AtomicBool;
 
     #[test]

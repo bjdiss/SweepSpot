@@ -426,6 +426,26 @@ fn anonymize_strips_all_personal_data_and_preserves_cross_references() {
     snap.app.ui_state.pending_note = "Secret draft note from Alice".to_string();
     snap.app.ui_state.compare_position = Some(1);
     snap.app.ui_state.compare_position_name = Some("Smith Basement Studio".to_string());
+    // H6 canaries: Room Planner custom names, panel type names, and calibration provenance/timestamp.
+    snap.planner.saved_state.layout.seat_name = "Alice's Recliner".to_string();
+    snap.planner.saved_state.layout.set_speaker_name(0, "Alice's Left Tower");
+    snap.planner.saved_state.layout.panel_types.push(sph_core::panel_type::PanelType {
+        id: 7,
+        name: "Smith Custom Absorber".to_string(),
+        alpha: [Some(0.6); 21],
+    });
+    snap.planner.saved_state.layout.calibration = Some(sph_core::planner::RoomCalibration {
+        source_position: "Alice's Bedroom".to_string(),
+        captured_unix: 1_750_124_111,
+        ..sph_core::planner::RoomCalibration::default()
+    });
+    if let Some(tip) = snap.planner.analysis.tips.first_mut() {
+        tip.text.push_str(" (Alice's Left Tower / Smith Custom Absorber)");
+    }
+    if let Some(comp) = snap.planner.analysis.plots.components.first_mut() {
+        comp.label = "Alice's Left Tower".to_string();
+        comp.short_label = "Alice's Lef…".to_string();
+    }
 
     anonymize_snapshot(&mut snap);
 
@@ -470,6 +490,9 @@ fn anonymize_strips_all_personal_data_and_preserves_cross_references() {
         "1750123456",
         "1750123999",
         "1750124000",
+        "1750124111",
+        "recliner",
+        "custom absorber",
         &cal_fp.to_lowercase(),
     ];
     for needle in forbidden {

@@ -1,54 +1,76 @@
 // Custom window title bar (the window uses `no-frame: true`, so there is no OS title bar).
-// Balances brand + preferences on the left and help + captions on the right around the centered mode switcher.
+// Balances brand + command search on the left and Setup Sheet + Learn + unified Preferences +
+// window captions on the right around the centered workspace mode switcher.
 
-import { Theme, Icons, Tip, TipArea, AppMark } from "widgets.slint";
+import { Theme, Icons, Segmented, Tip, TipArea, AppMark } from "widgets.slint";
 
 component CaptionButton inherits Rectangle {
     in property <string> icon-commands;
     in property <bool> danger;
+    in property <bool> inset-top: false;
+    in property <bool> inset-right: false;
     callback clicked();
 
     width: 46px;
-    background: touch.pressed
-        ? (root.danger ? #b22a1c : Theme.text.with-alpha(0.12))
-        : touch.has-hover ? (root.danger ? #c42b1c : Theme.text.with-alpha(0.08)) : transparent;
-    animate background { duration: 90ms; }
+    background: transparent;
 
-    Path {
-        width: 10px;
-        height: 10px;
-        viewbox-width: 10;
-        viewbox-height: 10;
-        commands: root.icon-commands;
-        stroke: root.danger && touch.has-hover ? white : Theme.text;
-        stroke-width: 1px;
-    }
+    Rectangle {
+        x: 0px;
+        y: root.inset-top ? 5px : 0px;
+        width: parent.width - (root.inset-right ? 5px : 0px);
+        height: parent.height - (root.inset-top ? 5px : 0px);
+        border-radius: (root.inset-top || root.inset-right) ? 4px : 0px;
+        background: touch.pressed
+            ? (root.danger ? #b22a1c : Theme.text.with-alpha(0.12))
+            : touch.has-hover ? (root.danger ? #c42b1c : Theme.text.with-alpha(0.08)) : transparent;
+        animate background { duration: 90ms; }
 
-    touch := TouchArea {
-        clicked => { root.clicked(); }
+        Path {
+            width: 10px;
+            height: 10px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            commands: root.icon-commands;
+            stroke: root.danger && touch.has-hover ? white : Theme.text;
+            stroke-width: 1px;
+        }
+
+        touch := TouchArea {
+            clicked => { root.clicked(); }
+        }
     }
 }
 
 component BarButton inherits Rectangle {
     in property <string> text;
+    in property <string> shortcut-hint: "";
     in property <string> tip;
     in property <string> icon-stroke;
     in property <string> icon-fill;
     in property <bool> dropdown: false;
     in property <bool> active: false;
+    in property <bool> accent-active: false;
+    in property <color> accent-color: Theme.accent;
+    in property <bool> subtle-pill: false;
     callback clicked();
 
     height: 26px;
     width: layout.preferred-width;
     border-radius: 5px;
     background: root.active
-        ? Theme.text.with-alpha(0.11)
-        : touch.pressed ? Theme.text.with-alpha(0.12) : touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
+        ? (root.accent-active ? root.accent-color.with-alpha(Theme.dark ? 0.22 : 0.13) : Theme.text.with-alpha(0.11))
+        : touch.pressed ? Theme.text.with-alpha(0.12)
+        : touch.has-hover ? Theme.text.with-alpha(0.07)
+        : root.subtle-pill ? Theme.sunken : transparent;
+    border-width: (root.active && root.accent-active) || root.subtle-pill ? 1px : 0px;
+    border-color: root.active && root.accent-active
+        ? root.accent-color.with-alpha(0.45)
+        : (touch.has-hover ? Theme.line-strong : Theme.line);
     animate background { duration: 90ms; }
 
     layout := HorizontalLayout {
         padding-left: 7px;
-        padding-right: root.dropdown ? 6px : (root.text != "" ? 8px : 7px);
+        padding-right: root.dropdown ? 6px : (root.text != "" || root.shortcut-hint != "" ? 8px : 7px);
         spacing: 5px;
         if root.icon-stroke != "" || root.icon-fill != "": VerticalLayout {
             alignment: center;
@@ -61,7 +83,7 @@ component BarButton inherits Rectangle {
                     viewbox-width: 16;
                     viewbox-height: 16;
                     commands: root.icon-stroke;
-                    stroke: Theme.text;
+                    stroke: root.active && root.accent-active ? root.accent-color : Theme.text;
                     stroke-width: 1.35px;
                     stroke-line-cap: round;
                     stroke-line-join: round;
@@ -72,16 +94,36 @@ component BarButton inherits Rectangle {
                     viewbox-width: 16;
                     viewbox-height: 16;
                     commands: root.icon-fill;
-                    fill: Theme.text;
+                    fill: root.active && root.accent-active ? root.accent-color : Theme.text;
                 }
             }
         }
         if root.text != "": Text {
             text: root.text;
             font-size: 12px;
+            font-weight: root.active && root.accent-active ? 650 : 500;
             vertical-alignment: center;
-            color: Theme.text;
-            opacity: 0.85;
+            color: root.active && root.accent-active ? root.accent-color : (root.subtle-pill ? Theme.muted : Theme.text);
+            opacity: root.active && root.accent-active ? 1.0 : 0.88;
+        }
+        if root.shortcut-hint != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 16px;
+                width: sc-txt.preferred-width + 8px;
+                border-radius: 4px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.line;
+                sc-txt := Text {
+                    text: root.shortcut-hint;
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    color: Theme.faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
         }
         if root.dropdown: VerticalLayout {
             alignment: center;
@@ -106,38 +148,108 @@ component BarButton inherits Rectangle {
     }
 }
 
-export struct TitleBarMenuItem {
-    label: string,
-    detail: string,
-    stroke: string,
-    fill: string,
+component PrefsActionRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail: "";
+    in property <string> shortcut: "";
+    in property <string> icon-stroke: "";
+    callback clicked();
+
+    height: root.detail != "" ? 38px : 32px;
+    border-radius: 6px;
+    background: row-ta.has-hover ? Theme.card-hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        if root.icon-stroke != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 14px;
+                height: 14px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                commands: root.icon-stroke;
+                stroke: row-ta.has-hover ? Theme.accent : Theme.muted;
+                stroke-width: 1.45px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.label;
+                font-size: 12px;
+                font-weight: 550;
+                color: Theme.text;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Theme.fs-xs;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+        if root.shortcut != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 18px;
+                width: sc-lbl.preferred-width + 10px;
+                border-radius: 4px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: Theme.line;
+                sc-lbl := Text {
+                    text: root.shortcut;
+                    font-size: Theme.fs-xs;
+                    font-weight: 700;
+                    color: Theme.faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    row-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
-export component TitleBarDropdown inherits Rectangle {
-    in property <string> heading;
-    in property <[TitleBarMenuItem]> items;
-    in property <int> selected-index;
-    in property <length> anchor-x;
-    in property <length> menu-width: 204px;
-    callback selected(int);
+// Unified Preferences, Appearance, Shortcuts & About popover anchored under the TitleBar menu button.
+export component TitleBarPreferencesMenu inherits Rectangle {
+    in property <length> anchor-right-x;
+    in property <bool> imperial;
+    in property <int> theme-mode; // 0 system, 1 light, 2 dark
+    in property <bool> is-dark;
+    in property <bool> cvd-palette;
+    in property <string> version;
+    in property <string> scoring-summary: "";
+    callback units-chosen(bool);
+    callback theme-chosen(int);
+    callback cvd-toggled();
+    callback open-target-scoring();
+    callback open-shortcuts();
+    callback open-about();
     callback dismiss();
 
-    private property <int> active-index: 0;
-    init => {
-        root.active-index = root.selected-index >= 0 && root.selected-index < root.items.length ? root.selected-index : 0;
-        dd-focus.focus();
-    }
-    changed selected-index => {
-        root.active-index = root.selected-index >= 0 && root.selected-index < root.items.length ? root.selected-index : 0;
-    }
+    property <length> menu-w: 256px;
+
+    init => { prefs-focus.focus(); }
 
     background: transparent;
 
     TouchArea {
+        scroll-event(ev) => { return accept; }
         clicked => { root.dismiss(); }
     }
 
-    dd-focus := FocusScope {
+    prefs-focus := FocusScope {
         width: 0px;
         height: 0px;
         key-pressed(ev) => {
@@ -145,28 +257,16 @@ export component TitleBarDropdown inherits Rectangle {
                 root.dismiss();
                 return accept;
             }
-            if (ev.text == Key.DownArrow && root.items.length > 0) {
-                root.active-index = Math.mod(root.active-index + 1, root.items.length);
-                return accept;
-            }
-            if (ev.text == Key.UpArrow && root.items.length > 0) {
-                root.active-index = Math.mod(root.active-index + root.items.length - 1, root.items.length);
-                return accept;
-            }
-            if ((ev.text == Key.Return || ev.text == " ") && root.active-index >= 0 && root.active-index < root.items.length) {
-                root.selected(root.active-index);
-                return accept;
-            }
             return reject;
         }
     }
 
     Rectangle {
-        x: Math.max(8px, Math.min(root.width - root.menu-width - 8px, root.anchor-x));
+        x: Math.max(8px, Math.min(root.width - root.menu-w - 8px, root.anchor-right-x - root.menu-w));
         y: 40px;
-        width: root.menu-width;
+        width: root.menu-w;
         height: menu-col.preferred-height;
-        border-radius: 9px;
+        border-radius: 10px;
         background: Theme.card;
         border-width: 1px;
         border-color: Theme.line-strong;
@@ -177,32 +277,83 @@ export component TitleBarDropdown inherits Rectangle {
         TouchArea {}
 
         menu-col := VerticalLayout {
-            padding: 5px;
-            spacing: 2px;
+            padding: 8px;
+            spacing: 7px;
 
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 3px;
-                padding-bottom: 3px;
-                Text {
-                    text: root.heading;
-                    font-size: Theme.fs-xs;
-                    font-weight: 750;
-                    letter-spacing: 0.6px;
-                    color: Theme.faint;
-                    vertical-alignment: center;
+            // ---- Length units ----
+            VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    padding-left: 2px;
+                    padding-right: 2px;
+                    Text {
+                        text: "LENGTH UNITS";
+                        font-size: Theme.fs-xs;
+                        font-weight: 750;
+                        letter-spacing: 0.6px;
+                        color: Theme.faint;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: root.imperial ? "8' 0\"" : "245 cm";
+                        font-size: Theme.fs-xs;
+                        color: Theme.muted;
+                    }
+                }
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    items: ["Metric (cm)", "Imperial (ft·in)"];
+                    tips: [
+                        "Centimetres & Celsius",
+                        "Feet, inches & Fahrenheit"
+                    ];
+                    current: root.imperial ? 1 : 0;
+                    changed(i) => { root.units-chosen(i == 1); }
                 }
             }
 
-            for opt[idx] in root.items: Rectangle {
+            // ---- Appearance ----
+            VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    padding-left: 2px;
+                    padding-right: 2px;
+                    Text {
+                        text: "APPEARANCE";
+                        font-size: Theme.fs-xs;
+                        font-weight: 750;
+                        letter-spacing: 0.6px;
+                        color: Theme.faint;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.theme-mode == 0: Text {
+                        text: root.is-dark ? "OS Dark" : "OS Light";
+                        font-size: Theme.fs-xs;
+                        color: Theme.muted;
+                    }
+                }
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    items: ["System", "Light", "Dark"];
+                    tips: [
+                        "Follow operating system theme",
+                        "Bright room / daytime",
+                        "Dim room / night"
+                    ];
+                    current: root.theme-mode;
+                    changed(i) => { root.theme-chosen(i); }
+                }
+            }
+
+            // ---- Colorblind-safe heatmap palette ----
+            Rectangle {
                 height: 38px;
                 border-radius: 6px;
-                background: root.selected-index == idx
-                    ? Theme.accent-soft
-                    : (root.active-index == idx || row-ta.has-hover ? Theme.card-hover : transparent);
-                border-width: root.active-index == idx && root.selected-index != idx ? 1px : 0px;
-                border-color: Theme.accent.with-alpha(0.4);
+                background: tog-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                border-width: 1px;
+                border-color: root.cvd-palette ? Theme.accent.with-alpha(0.45) : Theme.line;
                 HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
@@ -210,26 +361,22 @@ export component TitleBarDropdown inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 14px;
-                            height: 14px;
-                            if opt.stroke != "": Path {
-                                width: 14px;
-                                height: 14px;
+                            width: 15px;
+                            height: 15px;
+                            border-radius: 4px;
+                            background: root.cvd-palette ? Theme.accent : Theme.card;
+                            border-width: 1px;
+                            border-color: root.cvd-palette ? Theme.accent : Theme.line-strong;
+                            if root.cvd-palette: Path {
+                                width: 10px;
+                                height: 10px;
                                 viewbox-width: 16;
                                 viewbox-height: 16;
-                                commands: opt.stroke;
-                                stroke: root.selected-index == idx ? Theme.accent : Theme.muted;
-                                stroke-width: 1.4px;
+                                commands: Icons.check;
+                                stroke: white;
+                                stroke-width: 2.2px;
                                 stroke-line-cap: round;
                                 stroke-line-join: round;
-                            }
-                            if opt.fill != "": Path {
-                                width: 14px;
-                                height: 14px;
-                                viewbox-width: 16;
-                                viewbox-height: 16;
-                                commands: opt.fill;
-                                fill: root.selected-index == idx ? Theme.accent : Theme.muted;
                             }
                         }
                     }
@@ -238,40 +385,50 @@ export component TitleBarDropdown inherits Rectangle {
                         horizontal-stretch: 1;
                         spacing: 1px;
                         Text {
-                            text: opt.label;
+                            text: "Colorblind-safe maps";
                             font-size: 12px;
-                            font-weight: root.selected-index == idx ? 700 : 500;
-                            color: root.selected-index == idx ? Theme.accent : Theme.text;
+                            font-weight: root.cvd-palette ? 650 : 500;
+                            color: root.cvd-palette ? Theme.accent : Theme.text;
                         }
                         Text {
-                            text: opt.detail;
+                            text: root.cvd-palette ? "Indigo → teal → gold active" : "Indigo → teal → gold palette";
                             font-size: Theme.fs-xs;
                             color: Theme.muted;
-                        }
-                    }
-                    if root.selected-index == idx: VerticalLayout {
-                        alignment: center;
-                        Path {
-                            width: 13px;
-                            height: 13px;
-                            viewbox-width: 16;
-                            viewbox-height: 16;
-                            commands: Icons.check;
-                            stroke: Theme.accent;
-                            stroke-width: 2px;
-                            stroke-line-cap: round;
-                            stroke-line-join: round;
+                            overflow: elide;
                         }
                     }
                 }
-                row-ta := TouchArea {
+                tog-ta := TouchArea {
                     mouse-cursor: pointer;
-                    changed has-hover => {
-                        if (self.has-hover) {
-                            root.active-index = idx;
-                        }
-                    }
-                    clicked => { root.selected(idx); }
+                    clicked => { root.cvd-toggled(); }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+
+            // ---- Scoring, Help & About links ----
+            VerticalLayout {
+                spacing: 2px;
+                PrefsActionRow {
+                    label: "Target curve & scoring…";
+                    detail: root.scoring-summary;
+                    icon-stroke: Icons.sliders;
+                    clicked => { root.open-target-scoring(); }
+                }
+                PrefsActionRow {
+                    label: "Keyboard shortcuts";
+                    shortcut: "?";
+                    icon-stroke: Icons.keyboard;
+                    clicked => { root.open-shortcuts(); }
+                }
+                PrefsActionRow {
+                    label: "About SweepSpot";
+                    detail: root.version != "" ? (root.version + " · Data folder & debug export") : "Data folder & debug export";
+                    icon-stroke: "M 8 2 A 6 6 0 1 0 8 14 A 6 6 0 1 0 8 2 Z M 8 7 L 8 11 M 8 4.8 L 8 5.2";
+                    clicked => { root.open-about(); }
                 }
             }
         }
@@ -283,7 +440,7 @@ export component TitleBar inherits Rectangle {
     in property <string> version;
     in property <bool> maximized;
     in property <int> theme-mode; // 0 system, 1 light, 2 dark
-    // 0 room planner, 1 measure, 2 bass graphs, 3 equalisation, 4 learning.
+    // 0 room planner, 1 measure, 2 tune (bass & subs), 3 tune (eq & dsp), 4 learning.
     in-out property <int> mode;
     // Optional horizontal center to align the mode switcher with the toolbar underneath (0px = window center).
     in property <length> align-center-x: 0px;
@@ -293,20 +450,20 @@ export component TitleBar inherits Rectangle {
     in property <bool> bass-has-overrides: false;
     in property <int> eq-filter-count: 0;
     in property <bool> eq-bypass: false;
-    in property <bool> units-menu-open: false;
-    out property <length> units-button-x: units-slot.absolute-position.x;
-    in property <bool> theme-menu-open: false;
-    out property <length> theme-button-x: theme-slot.absolute-position.x;
+    in property <bool> setup-sheet-open: false;
+    in property <bool> prefs-menu-open: false;
+    out property <length> prefs-button-right-x: prefs-slot.absolute-position.x + prefs-slot.width;
     callback mode-changed(int);
-    callback toggle-theme-menu();
-    callback toggle-units-menu();
-    callback show-shortcuts();
-    callback about();
+    callback open-tune();
+    callback open-command-palette();
+    callback toggle-setup-sheet();
+    callback toggle-learn();
+    callback toggle-prefs-menu();
     callback minimize();
     callback toggle-maximize();
     callback close();
 
-    property <bool> compact-modes: root.width < 1220px;
+    property <bool> compact-modes: root.width < 1140px;
 
     height: 36px;
     background: Theme.panel;
@@ -325,7 +482,7 @@ export component TitleBar inherits Rectangle {
         background: Theme.line-strong;
     }
 
-    // ---- Left slot: brand + preferences (units, theme) ----
+    // ---- Left slot: brand + quick command search ----
     left-slot := HorizontalLayout {
         x: 0px;
         y: 0px;
@@ -352,7 +509,7 @@ export component TitleBar inherits Rectangle {
                 color: Theme.text;
                 overflow: elide;
             }
-            if root.width >= 1280px: Text {
+            if root.width >= 1320px: Text {
                 text: root.version;
                 font-size: 11px;
                 vertical-alignment: center;
@@ -369,41 +526,20 @@ export component TitleBar inherits Rectangle {
             }
         }
 
-        HorizontalLayout {
-            alignment: start;
-            spacing: 2px;
-
-            units-slot := VerticalLayout {
-                alignment: center;
-                BarButton {
-                    text: root.imperial ? "ft · in" : "cm";
-                    dropdown: true;
-                    active: root.units-menu-open;
-                    icon-stroke: "M 1.5 5 L 14.5 5 L 14.5 11 L 1.5 11 Z M 4 5 L 4 7.5 M 6.5 5 L 6.5 8.5 M 9 5 L 9 7.5 M 11.5 5 L 11.5 8.5";
-                    tip: "Length units: choose Metric (cm) or Imperial (ft · in).";
-                    clicked => { root.toggle-units-menu(); }
-                }
-            }
-            theme-slot := VerticalLayout {
-                alignment: center;
-                BarButton {
-                    text: root.theme-mode == 2 ? "Dark" : root.theme-mode == 1 ? "Light" : "System";
-                    dropdown: true;
-                    active: root.theme-menu-open;
-                    icon-stroke: root.theme-mode == 2
-                        ? "M 13.5 10 A 6 6 0 1 1 6 2.5 A 4.6 4.6 0 0 0 13.5 10 Z"
-                        : root.theme-mode == 1
-                        ? "M 5 8 A 3 3 0 1 0 11 8 A 3 3 0 1 0 5 8 Z M 8 1 L 8 2.8 M 8 13.2 L 8 15 M 1 8 L 2.8 8 M 13.2 8 L 15 8 M 3.05 3.05 L 4.3 4.3 M 11.7 11.7 L 12.95 12.95 M 3.05 12.95 L 4.3 11.7 M 11.7 4.3 L 12.95 3.05"
-                        : "M 2 8 A 6 6 0 1 0 14 8 A 6 6 0 1 0 2 8 Z";
-                    icon-fill: root.theme-mode == 0 ? "M 8 2 A 6 6 0 0 1 8 14 L 8 2 Z" : "";
-                    tip: "Appearance: choose Follow system, Light, or Dark.";
-                    clicked => { root.toggle-theme-menu(); }
-                }
+        VerticalLayout {
+            alignment: center;
+            BarButton {
+                subtle-pill: true;
+                text: root.width >= 1200px ? "Search…" : "";
+                shortcut-hint: root.width >= 1340px ? "Ctrl+K" : "";
+                icon-stroke: "M 7 2.5 A 4.5 4.5 0 1 0 7 11.5 A 4.5 4.5 0 1 0 7 2.5 Z M 10.4 10.4 L 14 14";
+                tip: "Command palette & Sound lab search (Ctrl+K)";
+                clicked => { root.open-command-palette(); }
             }
         }
     }
 
-    // ---- Right slot: help utilities + window captions ----
+    // ---- Right slot: Setup Sheet + Learn + Preferences + window captions ----
     right-slot := HorizontalLayout {
         x: parent.width - self.width;
         y: 0px;
@@ -414,42 +550,71 @@ export component TitleBar inherits Rectangle {
 
         HorizontalLayout {
             alignment: end;
-            spacing: 2px;
+            spacing: 3px;
             padding-left: 8px;
             padding-right: 6px;
 
             VerticalLayout {
                 alignment: center;
                 BarButton {
-                    text: root.width >= 1120px ? "Shortcuts" : "";
-                    icon-stroke: Icons.keyboard;
-                    tip: "Keyboard shortcuts & gestures (?)";
-                    clicked => { root.show-shortcuts(); }
+                    text: root.width >= 1260px ? "Setup Sheet" : (root.width >= 1100px ? "Sheet" : "");
+                    active: root.setup-sheet-open;
+                    accent-active: true;
+                    accent-color: Theme.green;
+                    icon-stroke: "M 3 2 L 10.5 2 L 13.5 5 L 13.5 14 L 3 14 Z M 10 2 L 10 5.5 L 13.5 5.5 M 5.5 8.5 L 11 8.5 M 5.5 11 L 9.5 11";
+                    tip: "Room Setup Sheet & printable tape-measure blueprint (Ctrl+P)";
+                    clicked => { root.toggle-setup-sheet(); }
                 }
             }
+
             VerticalLayout {
                 alignment: center;
                 BarButton {
-                    text: "About";
-                    tip: "About SweepSpot & data folder";
-                    clicked => { root.about(); }
+                    text: root.width >= 1140px ? "Learn" : "";
+                    active: root.mode == 4;
+                    accent-active: true;
+                    icon-stroke: "M 2 3.5 C 4.5 2.5 6.5 3 8 4.5 C 9.5 3 11.5 2.5 14 3.5 L 14 12.5 C 11.5 11.5 9.5 12 8 13.5 C 6.5 12 4.5 11.5 2 12.5 Z M 8 4.5 L 8 13.5";
+                    tip: root.mode == 4
+                        ? "Return from Sound lab (Esc)"
+                        : "Sound lab (Ctrl+5): 40 interactive acoustic labs showing how speaker placement shapes sound.";
+                    clicked => { root.toggle-learn(); }
+                }
+            }
+
+            prefs-slot := VerticalLayout {
+                alignment: center;
+                BarButton {
+                    text: "";
+                    dropdown: true;
+                    active: root.prefs-menu-open;
+                    icon-stroke: Icons.sliders;
+                    tip: "Preferences, shortcuts & about ("
+                        + (root.imperial ? "ft·in" : "cm")
+                        + " · "
+                        + (root.theme-mode == 2 ? "Dark" : root.theme-mode == 1 ? "Light" : "System")
+                        + ")";
+                    clicked => { root.toggle-prefs-menu(); }
                 }
             }
         }
 
         CaptionButton {
             icon-commands: "M 0 5 L 10 5";
+            inset-top: !root.maximized;
             clicked => { root.minimize(); }
         }
         CaptionButton {
             icon-commands: root.maximized
                 ? "M 0 2.5 L 7.5 2.5 L 7.5 10 L 0 10 Z M 2.5 2.5 L 2.5 0 L 10 0 L 10 7.5 L 7.5 7.5"
                 : "M 0.5 0.5 L 9.5 0.5 L 9.5 9.5 L 0.5 9.5 Z";
+            inset-top: !root.maximized;
             clicked => { root.toggle-maximize(); }
         }
         CaptionButton {
             icon-commands: "M 0 0 L 10 10 M 10 0 L 0 10";
             danger: true;
+            inset-top: !root.maximized;
+            inset-right: !root.maximized;
             clicked => { root.close(); }
         }
     }
@@ -470,62 +635,113 @@ export component TitleBar inherits Rectangle {
             padding: 2px;
             spacing: 2px;
             for m[i] in [
-                { label: "Room planner", short: "Plan", icon: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 5 6 L 5 6.01 M 11 6 L 11 6.01 M 8 10.5 L 8 10.51", tip: "Room planner (Ctrl+1): plan the layout on a floor plan with predicted acoustics. No microphone needed." },
-                { label: "Measure", short: "Measure", icon: "M 1 9 C 3 9 3.5 4 5.5 4 C 7.5 4 7.5 12 9.5 12 C 11.5 12 12 7 15 7", tip: "Measure (Ctrl+2): measure positions with a microphone and compare them." },
-                { label: "Bass graphs", short: "Bass", icon: "M 1.5 12.5 L 14.5 12.5 M 2 10.5 C 4.5 5 7 5 9 8.5 C 10.5 11 12.5 4.5 14.5 4.5 M 2 7 C 4.5 11.5 7 11 9.5 6.5 C 11.5 3.5 13 7.5 14.5 9", tip: "Bass graphs (Ctrl+3): large frequency plots showing how each speaker and subwoofer sums or cancels in the bass." },
-                { label: "Equalisation", short: "EQ", icon: "M 3 13 L 3 9 M 3 6 L 3 3 M 1.5 7.5 L 4.5 7.5 M 8 13 L 8 5 M 8 3 L 8 3 M 6.5 4.5 L 9.5 4.5 M 13 13 L 13 11 M 13 8 L 13 3 M 11.5 9.5 L 14.5 9.5", tip: "Equalisation (Ctrl+4): SOTA Auto PEQ, Multi-Sub MSO, MIMO Active Room Treatment & DSP export." },
-                { label: "Sound lab", short: "Lab", icon: "M 2 3.5 C 4.5 2.5 6.5 3 8 4.5 C 9.5 3 11.5 2.5 14 3.5 L 14 12.5 C 11.5 11.5 9.5 12 8 13.5 C 6.5 12 4.5 11.5 2 12.5 Z M 8 4.5 L 8 13.5", tip: "Sound lab (Ctrl+5): 40 interactive acoustic visualisations showing how speaker placement shapes sound." },
-            ]: mode-btn := Rectangle {
-                property <string> status-tip:
-                    i == 1
-                        ? (root.measuring ? " · Measuring…" : root.measured-count > 0 ? (" · " + root.measured-count + " measured") : "")
-                        : i == 2
-                        ? (root.bass-has-overrides ? " · Tweaks active" : "")
-                        : i == 3
-                        ? (root.eq-filter-count > 0
-                            ? (root.eq-bypass ? (" · Bypassed (" + root.eq-filter-count + " filters)") : (" · Active (" + root.eq-filter-count + " filters)"))
-                            : "")
-                        : "";
-                width: mode-inner.preferred-width;
-                border-radius: 6px;
-                background: root.mode == i ? Theme.card : mode-touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
-                drop-shadow-blur: root.mode == i ? 4px : 0px;
-                drop-shadow-color: #00000026;
-                animate background { duration: 120ms; }
-                mode-inner := HorizontalLayout {
-                    padding-left: 9px;
-                    padding-right: 9px;
-                    spacing: 6px;
-                    alignment: center;
-                    VerticalLayout {
+                { step: "1", label: "Room planner", short: "Plan", icon: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 5 6 L 5 6.01 M 11 6 L 11 6.01 M 8 10.5 L 8 10.51", tip: "Step 1 · Room planner (Ctrl+1): plan the layout on a floor plan with predicted acoustics. No microphone needed." },
+                { step: "2", label: "Measure", short: "Measure", icon: "M 1 9 C 3 9 3.5 4 5.5 4 C 7.5 4 7.5 12 9.5 12 C 11.5 12 12 7 15 7", tip: "Step 2 · Measure (Ctrl+2): measure positions with a microphone and compare them." },
+                { step: "3", label: "Tune", short: "Tune", icon: "M 3 13 L 3 9 M 3 6 L 3 3 M 1.5 7.5 L 4.5 7.5 M 8 13 L 8 5 M 8 3 L 8 3 M 6.5 4.5 L 9.5 4.5 M 13 13 L 13 11 M 13 8 L 13 3 M 11.5 9.5 L 14.5 9.5", tip: "Step 3 · Tune (Ctrl+3 Bass & Subs · Ctrl+4 EQ & DSP): inspect bass summation & phase, align subs, optimize PEQ/MSO/ART & export DSP." },
+            ]: HorizontalLayout {
+                spacing: 2px;
+
+                mode-btn := Rectangle {
+                    property <bool> is-active: i == 2 ? (root.mode == 2 || root.mode == 3) : root.mode == i;
+                    property <string> status-tip:
+                        i == 1
+                            ? (root.measuring ? " · Measuring…" : root.measured-count > 0 ? (" · " + root.measured-count + " measured") : "")
+                            : i == 2
+                            ? (root.eq-filter-count > 0
+                                ? (root.eq-bypass
+                                    ? (" · EQ bypassed (" + root.eq-filter-count + " filters)")
+                                    : (" · EQ active (" + root.eq-filter-count + " filters)"))
+                                : root.bass-has-overrides
+                                    ? " · Bass tweaks active"
+                                    : "")
+                            : "";
+                    property <bool> show-count: i == 1 && !root.measuring && root.measured-count > 0;
+                    property <bool> show-dot: (i == 1 && root.measuring) || (i == 2 && (root.eq-filter-count > 0 || root.bass-has-overrides));
+                    property <color> dot-color: i == 1
+                        ? Theme.accent
+                        : (root.eq-filter-count > 0 ? (root.eq-bypass ? Theme.amber : Theme.green) : Theme.amber);
+                    width: mode-inner.preferred-width;
+                    border-radius: 6px;
+                    background: self.is-active ? Theme.card : mode-touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
+                    drop-shadow-blur: self.is-active ? 4px : 0px;
+                    drop-shadow-color: #00000026;
+                    animate background { duration: 120ms; }
+                    mode-inner := HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: (mode-btn.show-dot || mode-btn.show-count) ? 7px : 10px;
+                        spacing: 5px;
                         alignment: center;
-                        Path {
-                            width: 14px;
-                            height: 14px;
-                            viewbox-width: 16;
-                            viewbox-height: 16;
-                            commands: m.icon;
-                            stroke: root.mode == i ? Theme.accent : Theme.muted;
-                            stroke-width: 1.6px;
-                            stroke-line-cap: round;
+                        if !root.compact-modes: VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: m.step;
+                                font-size: 10px;
+                                font-weight: 800;
+                                color: mode-btn.is-active ? Theme.accent : Theme.faint;
+                                vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Path {
+                                width: 14px;
+                                height: 14px;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                commands: m.icon;
+                                stroke: mode-btn.is-active ? Theme.accent : Theme.muted;
+                                stroke-width: 1.6px;
+                                stroke-line-cap: round;
+                            }
+                        }
+                        mode-label := Text {
+                            text: root.compact-modes ? m.short : m.label;
+                            font-size: 12px;
+                            font-weight: mode-btn.is-active ? 650 : 500;
+                            color: mode-btn.is-active ? Theme.text : Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        if mode-btn.show-count: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 15px;
+                                width: Math.max(15px, cnt-lbl.preferred-width + 7px);
+                                border-radius: 7.5px;
+                                background: Theme.accent-soft;
+                                cnt-lbl := Text {
+                                    text: "" + root.measured-count;
+                                    font-size: 9.5px;
+                                    font-weight: 800;
+                                    color: Theme.accent;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        if mode-btn.show-dot: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: mode-btn.dot-color;
+                            }
                         }
                     }
-                    mode-label := Text {
-                        text: root.compact-modes ? m.short : m.label;
-                        font-size: 12px;
-                        font-weight: root.mode == i ? 650 : 500;
-                        color: root.mode == i ? Theme.text : Theme.muted;
-                        vertical-alignment: center;
-                    }
-                }
-                mode-touch := TipArea {
-                    tip: m.tip + mode-btn.status-tip;
-                    mouse-cursor: pointer;
-                    clicked => {
-                        if (root.mode != i) {
-                            Tip.dismiss();
-                            root.mode = i;
-                            root.mode-changed(i);
+                    mode-touch := TipArea {
+                        tip: m.tip + mode-btn.status-tip;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (i == 2) {
+                                if (root.mode != 2 && root.mode != 3) {
+                                    Tip.dismiss();
+                                    root.open-tune();
+                                }
+                            } else if (root.mode != i) {
+                                Tip.dismiss();
+                                root.mode = i;
+                                root.mode-changed(i);
+                            }
                         }
                     }
                 }

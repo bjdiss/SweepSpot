@@ -280,7 +280,7 @@ component PeqPointCard inherits Rectangle {
                             text: root.flt.applied ? "✓" : "";
                             font-size: 11px;
                             font-weight: 800;
-                            color: #ffffff;
+                            color: Theme.on-green;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
@@ -290,7 +290,8 @@ component PeqPointCard inherits Rectangle {
                     tip: root.flt.applied
                         ? "Marked entered in your phone/subwoofer app (click to uncheck)"
                         : "Check off after entering this band into your phone/subwoofer app";
-                    mouse-cursor: pointer;
+                    enabled: EqStudio.has-data && !EqStudio.busy;
+                    mouse-cursor: EqStudio.has-data && !EqStudio.busy ? pointer : default;
                     clicked => { EqStudio.toggle-filter-applied(root.flt.id); }
                 }
             }
@@ -309,7 +310,17 @@ component PeqPointCard inherits Rectangle {
                         text: root.flt.band-num + "";
                         font-size: 10.5px;
                         font-weight: 800;
-                        color: root.flt.enabled ? #ffffff : root.band-tint;
+                        color: !root.flt.enabled
+                            ? root.band-tint
+                            : root.flt.applied
+                                ? Theme.on-green
+                                : !root.flt.uses-gain
+                                    ? (Theme.dark ? #160c2e : #ffffff)
+                                    : root.flt.gain-db < -0.05
+                                        ? Theme.on-accent
+                                        : root.flt.gain-db > 0.05
+                                            ? Theme.on-amber
+                                            : (Theme.dark ? #111111 : #ffffff);
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -335,7 +346,8 @@ component PeqPointCard inherits Rectangle {
                 }
                 kind-ta := TipArea {
                     tip: "Click to cycle filter type (PK / LS / HS / LP / HP / AP1 / AP2 / NO)";
-                    mouse-cursor: pointer;
+                    enabled: EqStudio.has-data && !EqStudio.busy;
+                    mouse-cursor: EqStudio.has-data && !EqStudio.busy ? pointer : default;
                     clicked => { EqStudio.cycle-filter-kind(root.flt.id); }
                 }
             }
@@ -383,7 +395,8 @@ component PeqPointCard inherits Rectangle {
                 }
                 on-ta := TipArea {
                     tip: root.flt.enabled ? "Bypass this band to A/B its effect" : "Re-enable this band";
-                    mouse-cursor: pointer;
+                    enabled: EqStudio.has-data && !EqStudio.busy;
+                    mouse-cursor: EqStudio.has-data && !EqStudio.busy ? pointer : default;
                     clicked => { EqStudio.toggle-filter(root.flt.id); }
                 }
             }
@@ -405,7 +418,8 @@ component PeqPointCard inherits Rectangle {
                 }
                 del-ta := TipArea {
                     tip: "Remove this filter";
-                    mouse-cursor: pointer;
+                    enabled: EqStudio.has-data && !EqStudio.busy;
+                    mouse-cursor: EqStudio.has-data && !EqStudio.busy ? pointer : default;
                     clicked => { EqStudio.delete-filter(root.flt.id); }
                 }
             }
@@ -419,6 +433,7 @@ component PeqPointCard inherits Rectangle {
             ParamCell {
                 caption: "FREQ";
                 value-text: root.flt.freq-text;
+                enabled: EqStudio.has-data && !EqStudio.busy;
                 dec-tip: "Decrease frequency 5%";
                 inc-tip: "Increase frequency 5%";
                 dec => { EqStudio.nudge-filter-freq(root.flt.id, 0.95); }
@@ -429,7 +444,7 @@ component PeqPointCard inherits Rectangle {
                 caption: "GAIN";
                 value-text: root.flt.uses-gain ? root.flt.gain-text : "0 dB";
                 value-color: root.flt.gain-db > 0.05 ? Theme.amber : root.flt.gain-db < -0.05 ? Theme.accent : Theme.text;
-                enabled: root.flt.uses-gain;
+                enabled: root.flt.uses-gain && EqStudio.has-data && !EqStudio.busy;
                 dec-tip: "Cut 0.5 dB";
                 inc-tip: "Boost 0.5 dB";
                 dec => { EqStudio.nudge-filter-gain(root.flt.id, -0.5); }
@@ -439,7 +454,7 @@ component PeqPointCard inherits Rectangle {
             ParamCell {
                 caption: "Q";
                 value-text: root.flt.uses-q ? root.flt.q-text : "1st";
-                enabled: root.flt.uses-q;
+                enabled: root.flt.uses-q && EqStudio.has-data && !EqStudio.busy;
                 dec-tip: "Wider bandwidth (lower Q)";
                 inc-tip: "Narrower bandwidth (higher Q)";
                 dec => { EqStudio.nudge-filter-q(root.flt.id, 0.85); }
@@ -550,25 +565,16 @@ export component EqRightRail inherits Rectangle {
             }
         }
 
-        // ---- Preamp & Quick Actions Strip ----
+        // ---- Quick Actions Strip ----
         HorizontalLayout {
             spacing: 5px;
             alignment: start;
 
             PrimaryButton {
-                text: "Copy PEQ";
-                subtle: true;
-                btn-height: 24px;
-                enabled: EqStudio.has-data && EqStudio.enabled-filter-count > 0;
-                tip: "Copy Freq / Gain / Q cheat-sheet straight to clipboard for your phone or notes.";
-                clicked => { EqStudio.copy-peq-summary(); }
-            }
-
-            PrimaryButton {
                 text: "+ Add";
                 subtle: true;
                 btn-height: 24px;
-                enabled: EqStudio.has-data;
+                enabled: EqStudio.has-data && !EqStudio.busy;
                 tip: "Append a manual peaking filter band.";
                 clicked => { EqStudio.add-filter(); }
             }
@@ -576,6 +582,7 @@ export component EqRightRail inherits Rectangle {
             if EqStudio.applied-filter-count > 0: GhostButton {
                 text: "Reset ✓";
                 tint: Theme.muted;
+                enabled: EqStudio.has-data && !EqStudio.busy;
                 clicked => { EqStudio.clear-applied-filters(); }
             }
 
@@ -583,7 +590,7 @@ export component EqRightRail inherits Rectangle {
 
             clear-btn := Rectangle {
                 property <bool> armed: false;
-                property <bool> can-clear: EqStudio.filters.length > 0 || EqStudio.has-fir;
+                property <bool> can-clear: EqStudio.has-data && !EqStudio.busy && (EqStudio.filters.length > 0 || EqStudio.has-fir);
                 changed can-clear => {
                     if (!self.can-clear) {
                         self.armed = false;
@@ -605,7 +612,7 @@ export component EqRightRail inherits Rectangle {
                     text: clear-btn.armed ? "Clear?" : "Clear";
                     font-size: 11px;
                     font-weight: clear-btn.armed ? 750 : 600;
-                    color: clear-btn.armed ? white : (clear-ta.has-hover && clear-btn.can-clear ? Theme.red : Theme.muted);
+                    color: clear-btn.armed ? Theme.on-red : (clear-ta.has-hover && clear-btn.can-clear ? Theme.red : Theme.muted);
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -632,36 +639,8 @@ export component EqRightRail inherits Rectangle {
             }
         }
 
-        // ---- Preamp headroom callout ----
-        if EqStudio.has-data: Rectangle {
-            height: 24px;
-            border-radius: 6px;
-            background: Theme.sunken;
-            border-width: 1px;
-            border-color: Theme.line;
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 6px;
-                Text {
-                    text: EqStudio.preamp-label;
-                    font-size: 11px;
-                    font-weight: 700;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                }
-                Rectangle { horizontal-stretch: 1; }
-                Text {
-                    text: "Sorted low → high Hz";
-                    font-size: Theme.fs-xs;
-                    color: Theme.faint;
-                    vertical-alignment: center;
-                }
-            }
-        }
-
-        // ---- Per-channel delay/trim strip (when multi-sub / MSO / invert) ----
-        if EqStudio.has-data && (EqStudio.channels.length > 1 || (EqStudio.channels.length == 1 && EqStudio.channels[0].invert)): VerticalLayout {
+        // ---- Per-channel delay/trim strip (omits read-only ART duplicate while left rail is open) ----
+        if EqStudio.has-data && (EqStudio.mode-index != 2 || !EqStudio.left-rail-open) && (EqStudio.channels.length > 1 || (EqStudio.channels.length == 1 && EqStudio.channels[0].invert)): VerticalLayout {
             spacing: 4px;
             for ch in EqStudio.channels: Rectangle {
                 height: 26px;

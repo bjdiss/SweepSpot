@@ -13,17 +13,30 @@ fn tip_occlusions(layout: &Layout, occluded: &[OccludedSpeaker], items: &mut Vec
             [a, b] => (format!("{a} and {b}"), "are", "them"),
             _ => (names.join(", "), "are", "them"),
         };
-        items.push((
-            98.0,
-            Tip::new(
-                TipKind::Warn,
-                format!("{subj} {verb} blocked by a wall. Move {pron} or the seat into line of sight."),
-                "There is no direct path from the speaker to your ears — the room wall sits in between. Midrange \
-                 and treble only arrive by diffracting around the corner and bouncing off walls, which collapses \
-                 the stereo image and dulls the sound.",
-            )
-            .with_topic(LabTopic::BassVsObjects),
-        ));
+        let speakers: Vec<usize> = wall_blocked.iter().map(|o| o.speaker).collect();
+        let segments: Vec<TipSegment> = speakers
+            .iter()
+            .filter_map(|&si| layout.speakers.get(si))
+            .map(|sp| TipSegment::line(sp.pos.x, sp.pos.y, layout.seat.x, layout.seat.y))
+            .collect();
+        let mut tip = Tip::new(
+            TipKind::Warn,
+            format!("{subj} {verb} blocked by a wall. Move {pron} or the seat into line of sight."),
+            "There is no direct path from the speaker to your ears — the room wall sits in between. Midrange \
+             and treble only arrive by diffracting around the corner and bouncing off walls, which collapses \
+             the stereo image and dulls the sound.",
+        )
+        .with_topic(LabTopic::BassVsObjects)
+        .with_spotlight(TipSpotlight {
+            seat: true,
+            speakers: speakers.clone(),
+            segments,
+            ..Default::default()
+        });
+        if let Some(&first) = speakers.first() {
+            tip = tip.with_action(TipAction::ShowSpeakerMap { speaker: first });
+        }
+        items.push((98.0, tip));
     }
     for occ in occluded.iter().filter(|o| o.by_object.is_some()) {
         let Some(k) = occ.by_object else { continue };
@@ -31,7 +44,6 @@ fn tip_occlusions(layout: &Layout, occluded: &[OccludedSpeaker], items: &mut Vec
             layout.objects.get(k).map_or_else(|| "furniture".to_string(), |o| o.display_name().to_lowercase())
         });
         let sp = speaker_phrase(layout, occ.speaker);
-        // A ceiling panel or ceiling soffit hangs down into the line.
         let hung = layout.objects.get(k).is_some_and(|o| o.is_overhead());
         let (fix, is_there) = if layout.objects.get(k).is_some_and(|o| o.is_ceiling_panel()) {
             ("Move it out of the line or hang it closer to the ceiling (a smaller air gap)", "hangs")
@@ -40,6 +52,11 @@ fn tip_occlusions(layout: &Layout, occluded: &[OccludedSpeaker], items: &mut Vec
         } else {
             ("Move it out of the line or lower it", "stands")
         };
+        let segments = layout
+            .speakers
+            .get(occ.speaker)
+            .map(|s| vec![TipSegment::line(s.pos.x, s.pos.y, layout.seat.x, layout.seat.y)])
+            .unwrap_or_default();
         items.push((
             95.0,
             Tip::new(
@@ -50,7 +67,19 @@ fn tip_occlusions(layout: &Layout, occluded: &[OccludedSpeaker], items: &mut Vec
                      and treble are shadowed, dulling the sound and collapsing the stereo image."
                 ),
             )
-            .with_topic(LabTopic::BassVsObjects),
+            .with_topic(LabTopic::BassVsObjects)
+            .with_spotlight(TipSpotlight {
+                seat: true,
+                speakers: vec![occ.speaker],
+                objects: vec![k],
+                segments,
+                ..Default::default()
+            })
+            .with_action(TipAction::SelectObject {
+                object: k,
+                open_props: true,
+                label: format!("Select {}", layout.object_display_name(k)),
+            }),
         ));
     }
 }
@@ -69,20 +98,30 @@ fn tip_seat_position(layout: &Layout, room: RoomDims, scores: &Scores, items: &m
         } else {
             String::new()
         };
-        items.push((
-            prio,
-            Tip::new(
-                TipKind::Warn,
-                format!(
-                    "Seat {} from the {} behind it. Move it at least {} out.",
-                    len(back_gap),
-                    wall_name(back_wall),
-                    len(1.0)
-                ),
-                format!("Bass builds up near a wall: every room mode has a pressure maximum there.{notch}"),
-            )
-            .with_topic(LabTopic::BackWallSofaTrap),
-        ));
+        let target = tip_fixes::seat_off_back_wall_target(layout, room, axis, back_gap);
+        let mut spot = TipSpotlight {
+            seat: true,
+            freq_hz: (20.0..=250.0).contains(&notch_hz).then_some(notch_hz),
+            badge: if target.is_some() { "Move seat here".into() } else { String::new() },
+            ..Default::default()
+        };
+        let mut tip = Tip::new(
+            TipKind::Warn,
+            format!(
+                "Seat {} from the {} behind it. Move it at least {} out.",
+                len(back_gap),
+                wall_name(back_wall),
+                len(1.0)
+            ),
+            format!("Bass builds up near a wall: every room mode has a pressure maximum there.{notch}"),
+        )
+        .with_topic(LabTopic::BackWallSofaTrap);
+        if let Some((tx, ty)) = target {
+            spot.point = Some((tx, ty));
+            spot.segments.push(TipSegment::arrow(seat.x, seat.y, tx, ty));
+            tip = tip.with_action(TipAction::MoveSeat { x: tx, y: ty, label: "Move out".into() });
+        }
+        items.push((prio, tip.with_spotlight(spot)));
     }
 
     let axis_aligned = axis.0.abs() > 0.9 || axis.1.abs() > 0.9;
@@ -92,20 +131,26 @@ fn tip_seat_position(layout: &Layout, room: RoomDims, scores: &Scores, items: &m
         let frac = front_gap / span.max(1e-6);
         if (frac - 0.5).abs() <= 0.05 {
             let dim = if axis.1.abs() > 0.9 { "length" } else { "width" };
-            items.push((
-                90.0,
-                Tip::new(
-                    TipKind::Warn,
-                    format!(
-                        "Seat in the middle of the room's {dim} ({:.0} %). Move it about 10 % forward or back.",
-                        frac * 100.0
-                    ),
-                    "Odd-order axial modes (1st, 3rd, …) have a pressure null halfway between the front and back \
-                     walls, so those frequencies go missing at the seat. About 38 % from either wall avoids the \
-                     deepest nulls.",
-                )
-                .with_topic(LabTopic::StandingWaves),
-            ));
+            let target = tip_fixes::seat_off_midpoint_target(layout, room, axis, front_gap, back_gap);
+            let mut spot = TipSpotlight { seat: true, ..Default::default() };
+            let mut tip = Tip::new(
+                TipKind::Warn,
+                format!(
+                    "Seat in the middle of the room's {dim} ({:.0} %). Move it about 10 % forward or back.",
+                    frac * 100.0
+                ),
+                "Odd-order axial modes (1st, 3rd, …) have a pressure null halfway between the front and back \
+                 walls, so those frequencies go missing at the seat. About 38 % from either wall avoids the \
+                 deepest nulls.",
+            )
+            .with_topic(LabTopic::StandingWaves);
+            if let Some((tx, ty)) = target {
+                spot.point = Some((tx, ty));
+                spot.badge = "38% spot".into();
+                spot.segments.push(TipSegment::arrow(seat.x, seat.y, tx, ty));
+                tip = tip.with_action(TipAction::MoveSeat { x: tx, y: ty, label: "Move to 38%".into() });
+            }
+            items.push((90.0, tip.with_spotlight(spot)));
         }
     }
 }
@@ -140,77 +185,107 @@ fn tip_stereo_geometry(
                 "Facing the speakers from this seat, the channels are mirrored. Swap the cables, or turn the \
                  seat around.",
             )
-            .with_topic(LabTopic::StereoArrivalRace),
+            .with_topic(LabTopic::StereoArrivalRace)
+            .with_spotlight(TipSpotlight {
+                speakers: vec![li, ri],
+                segments: vec![TipSegment::line(lpos.x, lpos.y, rpos.x, rpos.y)],
+                ..Default::default()
+            })
+            .with_action(TipAction::SwapLeftRight),
         ));
     }
 
     if diff_cm > 5.0 {
         let prio = if diff_cm > 15.0 { 88.0 } else { 76.0 };
-        items.push((
-            prio,
-            Tip::new(
-                TipKind::Warn,
-                format!(
-                    "L and R distances differ by {} (L {}, R {}). Centre the seat or equalise them.",
-                    short(diff_cm / 100.0),
-                    len(lpos.dist(&seat)),
-                    len(rpos.dist(&seat))
-                ),
-                "1 cm of path difference is about 29 µs of arrival time; about 1 ms pulls the phantom image \
-                 fully to the nearer speaker. Within 1–2 cm keeps the centre locked.",
-            )
-            .with_topic(LabTopic::StereoArrivalRace),
-        ));
+        let target = tip_fixes::seat_center_lr_target(layout, room, li, ri);
+        let mut spot = TipSpotlight {
+            seat: true,
+            speakers: vec![li, ri],
+            segments: vec![
+                TipSegment::line(lpos.x, lpos.y, seat.x, seat.y),
+                TipSegment::line(rpos.x, rpos.y, seat.x, seat.y),
+            ],
+            ..Default::default()
+        };
+        let mut tip = Tip::new(
+            TipKind::Warn,
+            format!(
+                "L and R distances differ by {} (L {}, R {}). Centre the seat or equalise them.",
+                short(diff_cm / 100.0),
+                len(lpos.dist(&seat)),
+                len(rpos.dist(&seat))
+            ),
+            "1 cm of path difference is about 29 µs of arrival time; about 1 ms pulls the phantom image \
+             fully to the nearer speaker. Within 1–2 cm keeps the centre locked.",
+        )
+        .with_topic(LabTopic::StereoArrivalRace);
+        if let Some((tx, ty)) = target {
+            spot.point = Some((tx, ty));
+            spot.badge = "Centred".into();
+            spot.segments.push(TipSegment::arrow(seat.x, seat.y, tx, ty));
+            tip = tip.with_action(TipAction::MoveSeat { x: tx, y: ty, label: "Centre seat".into() });
+        }
+        items.push((prio, tip.with_spotlight(spot)));
     }
 
     if wall_diff_m > 0.15 {
-        items.push((
-            70.0,
-            Tip::new(
-                TipKind::Warn,
-                format!("Side-wall gaps differ: {} vs {}. Match them.", len(left_gap), len(right_gap)),
-                format!(
-                    "The speaker on your left is {} from the {}, the one on your right {} from the {}. Equal gaps \
-                     give both the same boundary gain and side reflection, so tonal balance and imaging stay \
-                     symmetric.",
-                    len(left_gap),
-                    wall_name(left_wall),
-                    len(right_gap),
-                    wall_name(right_wall)
-                ),
-            )
-            .with_topic(LabTopic::AsymmetricWalls),
-        ));
+        let moves = tip_fixes::match_side_wall_gaps_target(layout, room, li, ri);
+        let mut spot = TipSpotlight { speakers: vec![li, ri], ..Default::default() };
+        let mut tip = Tip::new(
+            TipKind::Warn,
+            format!("Side-wall gaps differ: {} vs {}. Match them.", len(left_gap), len(right_gap)),
+            format!(
+                "The speaker on your left is {} from the {}, the one on your right {} from the {}. Equal gaps \
+                 give both the same boundary gain and side reflection, so tonal balance and imaging stay \
+                 symmetric.",
+                len(left_gap),
+                wall_name(left_wall),
+                len(right_gap),
+                wall_name(right_wall)
+            ),
+        )
+        .with_topic(LabTopic::AsymmetricWalls);
+        if let Some(m) = moves {
+            for &(idx, tx, ty) in &m {
+                let p = layout.speakers[idx].pos;
+                spot.segments.push(TipSegment::arrow(p.x, p.y, tx, ty));
+            }
+            tip = tip.with_action(TipAction::MoveSpeakers { moves: m, label: "Match gaps".into() });
+        }
+        items.push((70.0, tip.with_spotlight(spot)));
     }
 
     let angle_detail = "ITU-R BS.775 puts Left and Right at ±30° (60° in total). A narrower angle shrinks the \
                         stage; a wider one weakens the phantom centre.";
-    if angle < 50.0 {
-        let prio = if angle < 44.0 { 74.0 } else { 60.0 };
-        items.push((
-            prio,
-            Tip::new(
-                if angle < 40.0 { TipKind::Warn } else { TipKind::Info },
-                format!("Stereo angle {angle:.0}°. Move the speakers apart (or the seat closer) toward 60°."),
-                angle_detail,
-            )
-            .with_topic(LabTopic::SweetSpot),
-        ));
-    } else if angle > 70.0 {
-        let prio = if angle > 78.0 { 74.0 } else { 60.0 };
-        items.push((
-            prio,
-            Tip::new(
-                if angle > 82.0 { TipKind::Warn } else { TipKind::Info },
-                format!("Stereo angle {angle:.0}°. Move the speakers closer together (or the seat back) toward 60°."),
-                angle_detail,
-            )
-            .with_topic(LabTopic::SweetSpot),
-        ));
+    if !(50.0..=70.0).contains(&angle) {
+        let narrow = angle < 50.0;
+        let prio = if (narrow && angle < 44.0) || (!narrow && angle > 78.0) { 74.0 } else { 60.0 };
+        let kind = if (narrow && angle < 40.0) || (!narrow && angle > 82.0) { TipKind::Warn } else { TipKind::Info };
+        let text = if narrow {
+            format!("Stereo angle {angle:.0}°. Move the speakers apart (or the seat closer) toward 60°.")
+        } else {
+            format!("Stereo angle {angle:.0}°. Move the speakers closer together (or the seat back) toward 60°.")
+        };
+        let mut spot = TipSpotlight {
+            seat: true,
+            speakers: vec![li, ri],
+            segments: vec![
+                TipSegment::line(lpos.x, lpos.y, rpos.x, rpos.y),
+                TipSegment::line(lpos.x, lpos.y, seat.x, seat.y),
+                TipSegment::line(rpos.x, rpos.y, seat.x, seat.y),
+            ],
+            ..Default::default()
+        };
+        let mut tip = Tip::new(kind, text, angle_detail).with_topic(LabTopic::SweetSpot);
+        if let Some((action, arrows)) = tip_fixes::stereo_angle_60_action(layout, room, li, ri, angle) {
+            spot.segments.extend(arrows);
+            tip = tip.with_action(action);
+        }
+        items.push((prio, tip.with_spotlight(spot)));
     }
 
     let lr_occluded = occluded.iter().any(|o| o.speaker == li || o.speaker == ri);
-    if !lr_occluded && (angle - 60.0).abs() <= 5.0 && diff_cm <= 2.0 && wall_diff_m <= 0.05 {
+    if !swapped && !lr_occluded && (angle - 60.0).abs() <= 5.0 && diff_cm <= 2.0 && wall_diff_m <= 0.05 {
         let within = if diff_cm < 1.0 { 1.0 } else { diff_cm.ceil() };
         items.push((
             42.0,
@@ -264,8 +339,17 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
             Wall::Left | Wall::Right => room.width,
             Wall::Front | Wall::Back => room.length,
         };
-        let (near, far) = better_end_distances_in_band(worst.side.1, worst.floor_m, sp.depth(), end_depth, b_lo, b_hi);
-        let now = boundary_power_in_band(worst.side.1, worst.end.1, worst.floor_m, b_lo, b_hi).quality;
+        let rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
+        let src = BoundarySource::from_speaker_facing(sp, layout.wall_construction, rear_is_x);
+        let (near, far) = better_end_distances_for(worst.side.1, worst.floor_m, sp.depth(), end_depth, b_lo, b_hi, src);
+        let now = boundary_power_in_band_for(worst.side.1, worst.end.1, worst.floor_m, b_lo, b_hi, src).quality;
+        let mut cand_dists: Vec<(f64, f64)> = [near, far]
+            .into_iter()
+            .flatten()
+            .filter(|&(dist, q)| q > now + 0.1 && (dist - worst.end.1).abs() > 0.08)
+            .collect();
+        cand_dists.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let best_dist = cand_dists.first().map(|&(d, _)| d);
         let mut options: Vec<String> = [near, far]
             .into_iter()
             .flatten()
@@ -278,23 +362,47 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
         } else {
             format!("Try {} from the {}.", options.join(" or "), wall_name(worst.end.0))
         };
-        items.push((
-            if worst.dip_db <= -6.0 { 78.0 } else { 62.0 },
-            Tip::new(
-                if worst.dip_db <= -6.0 { TipKind::Warn } else { TipKind::Info },
-                format!("{who_short}: {:.0} dB boundary dip at {:.0} Hz. {fix}", -worst.dip_db, worst.dip_hz),
-                format!(
-                    "{who} {} from the {}, {} from {walls}, {woofer} {} {floor_word}: {why}. The floor and the two \
-                     nearest walls reflect the woofer's output back at it (Allison effect); distances that differ \
-                     spread the dip out.",
-                    len(worst.end.1),
-                    wall_name(worst.end.0),
-                    len(worst.side.1),
-                    len(worst.floor_m),
-                ),
-            )
-            .with_topic(LabTopic::GhostSpeakers),
-        ));
+        let target_speakers: Vec<usize> = match pair {
+            Some((li, ri)) => vec![li, ri],
+            None => vec![worst.speaker],
+        };
+        let mut spot = TipSpotlight {
+            speakers: target_speakers.clone(),
+            freq_hz: (20.0..=250.0).contains(&worst.dip_hz).then_some(worst.dip_hz),
+            badge: format!("{:.0} Hz dip", worst.dip_hz),
+            ..Default::default()
+        };
+        let mut tip = Tip::new(
+            if worst.dip_db <= -6.0 { TipKind::Warn } else { TipKind::Info },
+            format!("{who_short}: {:.0} dB boundary dip at {:.0} Hz. {fix}", -worst.dip_db, worst.dip_hz),
+            format!(
+                "{who} {} from the {}, {} from {walls}, {woofer} {} {floor_word}: {why}. The floor and the two \
+                 nearest walls reflect the woofer's output back at it (Allison effect); distances that differ \
+                 spread the dip out. Baffle step ≈ {:.0} Hz.",
+                len(worst.end.1),
+                wall_name(worst.end.0),
+                len(worst.side.1),
+                len(worst.floor_m),
+                worst.baffle_step_hz,
+            ),
+        )
+        .with_topic(LabTopic::GhostSpeakers);
+        if let Some(bd) = best_dist {
+            if let Some(moves) =
+                tip_fixes::boundary_end_move_target(layout, room, &target_speakers, worst.end.0, worst.end.1, bd)
+            {
+                for &(idx, tx, ty) in &moves {
+                    let p = layout.speakers[idx].pos;
+                    spot.segments.push(TipSegment::arrow(p.x, p.y, tx, ty));
+                }
+                tip = tip.with_action(TipAction::MoveSpeakers { moves, label: format!("Move to {}", len(bd)) });
+            } else {
+                tip = tip.with_action(TipAction::ShowSpeakerMap { speaker: worst.speaker });
+            }
+        } else {
+            tip = tip.with_action(TipAction::ShowSpeakerMap { speaker: worst.speaker });
+        }
+        items.push((if worst.dip_db <= -6.0 { 78.0 } else { 62.0 }, tip.with_spotlight(spot)));
     } else if !boundaries.is_empty() && boundaries.iter().all(|b| b.dip_db > -3.0) {
         items.push((
             32.0,
@@ -328,127 +436,19 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
                  half a wavelength. Lower woofers (a tower's) or sitting further back push the notch higher; a rug \
                  is too thin to absorb this low.",
             )
-            .with_topic(LabTopic::FloorBounce),
-        ));
-    }
-}
-
-fn tip_bass_curve_and_consistency(
-    layout: &Layout,
-    scores: &Scores,
-    curve: &[(f64, f64)],
-    target_curve: &[(f64, f64)],
-    items: &mut Vec<(f64, Tip)>,
-) {
-    let Some((lo_hz, hi_hz)) = scores.bass_band else {
-        return;
-    };
-    let in_band: Vec<(f64, f64)> = curve
-        .iter()
-        .zip(target_curve)
-        .filter(|(&(f, _), _)| (lo_hz..=hi_hz).contains(&f))
-        .map(|(&(f, db), &(_, t_db))| (f, db - t_db))
-        .collect();
-    let dip_thr = if layout.eq == EqPlan::Full { -12.0 } else { -9.0 };
-    if let Some(&(dip_f, dip_db)) = in_band.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
-        if dip_db < dip_thr {
-            let prio = if dip_db < dip_thr - 4.0 { 84.0 } else { 66.0 };
-            items.push((
-                prio,
-                Tip::new(
-                    TipKind::Warn,
-                    format!(
-                        "{:.0} dB below target around {dip_f:.0} Hz. Use the Best seat or Speaker spot map to \
-                         move out of it.",
-                        -dip_db
-                    ),
-                    "A cancellation is missing energy relative to your preference curve: room EQ cannot fill it, and \
-                     boosting only wastes amplifier power. Moving the seat or the speaker is the fix.",
-                )
-                .with_topic(LabTopic::CutVsBoostEq),
-            ));
-        }
-    }
-    if layout.eq == EqPlan::None {
-        if let Some(&(peak_f, peak_db)) = in_band.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
-            if peak_db > 8.0 {
-                items.push((
-                    58.0,
-                    Tip::new(
-                        TipKind::Info,
-                        format!(
-                            "+{peak_db:.0} dB above target around {peak_f:.0} Hz. Shift the seat, or cut it with room EQ."
-                        ),
-                        "A room resonance (mode) rising above your preference curve. Unlike a dip, a peak responds \
-                         well to EQ cuts.",
-                    )
-                    .with_topic(LabTopic::CutVsBoostEq),
-                ));
-            }
-        }
-    }
-
-    if let Some(c) = scores.consistency {
-        if c < 50.0 {
-            let n_subs = layout.speakers.iter().filter(|s| s.is_active_sub()).count();
-            let (advice, detail) = if n_subs < 2 {
-                (
-                    "Move the seat off the walls, or add a second subwoofer.",
-                    "Two subwoofers at the midpoints of opposite walls even out the seats almost as well as four, \
-                     one per wall midpoint (Welti & Devantier, JAES 2006).",
-                )
-            } else {
-                (
-                    "Put the subwoofers at the midpoints of opposite walls.",
-                    "Front and back, or left and right; with four, one at the middle of each wall. These layouts \
-                     even out the seats best (Welti & Devantier, JAES 2006).",
-                )
-            };
-            items.push((
-                55.0,
-                Tip::new(TipKind::Info, format!("Bass varies across the seats ({c:.0}/100). {advice}"), detail)
-                    .with_topic(LabTopic::TwoSubsVsOne),
-            ));
-        } else if c >= 80.0 {
-            items.push((
-                30.0,
-                Tip::new(TipKind::Good, "Bass is consistent across the seats.", "").with_topic(LabTopic::TwoSubsVsOne),
-            ));
-        }
-    }
-}
-
-fn tip_sub_clearance(layout: &Layout, room: RoomDims, items: &mut Vec<(f64, Tip)>) {
-    let axis = snap8(listener_facing(layout.seat, &layout.speakers));
-    let walls = if room.is_rectangular() { Vec::new() } else { room.wall_segments() };
-    let mut worst: Option<(Wall, f64, f64)> = None;
-    for sp in &layout.speakers {
-        if !sp.is_active_sub() {
-            continue;
-        }
-        let g_free = sub_driver_free_gap_m(sp.depth());
-        let (wall, gap) = sub_driver_wall_gap_in(room, &walls, axis, sp);
-        if gap < g_free && worst.is_none_or(|(_, bg, _)| gap < bg) {
-            worst = Some((wall, gap, g_free));
-        }
-    }
-    if let Some((wall, gap, g_free)) = worst {
-        let prio = if gap < 0.04 { 91.0 } else { 77.0 };
-        let sev = if gap < 0.04 { " (severely restricted)" } else { "" };
-        items.push((
-            prio,
-            Tip::new(
-                TipKind::Warn,
-                format!(
-                    "Subwoofer driver faces the {} only {} away{sev}. Rotate it or leave at least {} clearance.",
-                    wall_name(wall),
-                    short(gap),
-                    short(g_free),
-                ),
-                "Firing a driver almost flush into a rigid wall traps air in a narrow slit, choking excursion, rolling \
-                 off upper bass around the crossover, and shifting phase. Rotate the subwoofer or pull it out.",
-            )
-            .with_topic(LabTopic::PortWallGap),
+            .with_topic(LabTopic::FloorBounce)
+            .with_spotlight(TipSpotlight {
+                seat: true,
+                speakers: vec![worst.speaker],
+                freq_hz: (20.0..=250.0).contains(&worst.floor_hz).then_some(worst.floor_hz),
+                badge: format!("{:.0} Hz bounce", worst.floor_hz),
+                ..Default::default()
+            })
+            .with_action(TipAction::SelectSpeaker {
+                speaker: worst.speaker,
+                open_props: true,
+                label: "Adjust height".into(),
+            }),
         ));
     }
 }
@@ -469,17 +469,18 @@ pub(super) fn build_tips(
     ceiling_reflections: &[CeilingReflection],
     occluded: &[OccludedSpeaker],
 ) -> Vec<Tip> {
-    if layout.speakers.is_empty() {
-        return vec![Tip::new(TipKind::Info, "Add a speaker to analyse the room.", "")];
+    if !layout.speakers.iter().any(|s| !s.disabled) {
+        return vec![Tip::new(TipKind::Info, "Add a speaker to analyse the room.", "")
+            .with_action(TipAction::AddSpeaker { is_sub: false, label: "+ Add speaker".into() })];
     }
 
     let mut items: Vec<(f64, Tip)> = Vec::new();
     tip_occlusions(layout, occluded, &mut items);
-    tip_sub_clearance(layout, room, &mut items);
+    super::tips_room::tip_sub_clearance(layout, room, &mut items);
     tip_seat_position(layout, room, scores, &mut items);
     tip_stereo_geometry(layout, room, stereo_angle_deg, distance_diff_m, occluded, &mut items);
     tip_boundaries(layout, room, eff_xo, boundaries, &mut items);
-    tip_bass_curve_and_consistency(layout, scores, curve, target_curve, &mut items);
+    super::tips_room::tip_bass_curve_and_consistency(layout, room, scores, curve, target_curve, &mut items);
     super::tips_room::tip_reflections_and_room(
         layout,
         room,

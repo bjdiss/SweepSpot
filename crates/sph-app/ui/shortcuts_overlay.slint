@@ -1,7 +1,7 @@
 // Keyboard shortcuts cheat-sheet overlay (toggled via `?` or TitleBar Shortcuts button).
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Card, Overline, Badge, GhostButton } from "widgets.slint";
+import { Theme, Card, Overline, Badge, GhostButton, Tip } from "widgets.slint";
 
 struct ShortcutEntry {
     keys: string,
@@ -71,9 +71,26 @@ export component ShortcutsOverlay inherits Rectangle {
     callback close();
 
     background: Theme.window.with-alpha(Theme.dark ? 0.62 : 0.45);
+    init => { modal-focus.focus(); }
+
+    modal-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape || (ev.text == "?" && !ev.modifiers.control && !ev.modifiers.alt)) {
+                Tip.dismiss();
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
 
     TouchArea {
-        clicked => { root.close(); }
+        scroll-event(ev) => { return accept; }
+        clicked => {
+            Tip.dismiss();
+            root.close();
+        }
     }
 
     Card {
@@ -134,8 +151,9 @@ export component ShortcutsOverlay inherits Rectangle {
                             ShortcutGroup {
                                 title: "GLOBAL";
                                 items: [
+                                    { keys: "Ctrl + P", desc: "Open Room Setup Sheet & printable blueprint" },
                                     { keys: "Ctrl + K", desc: "Quick command & Sound lab jump palette" },
-                                    { keys: "Ctrl + 1–5", desc: "Switch Planner / Measure / Bass / EQ / Sound lab" },
+                                    { keys: "Ctrl + 1–5", desc: "Switch Plan / Measure / Tune (Bass · EQ) / Sound lab" },
                                     { keys: "Ctrl + Shift + D", desc: "Export anonymized debug snapshot (JSON)" },
                                     { keys: "?", desc: "Toggle this shortcuts guide" },
                                     { keys: "Esc", desc: "Close overlay / clear selection" },
@@ -153,7 +171,9 @@ export component ShortcutsOverlay inherits Rectangle {
                                     { keys: "Alt while dragging", desc: "Bypass room-centre snap" },
                                     { keys: "X / Y", desc: "Lock axis (or override while dragging)" },
                                     { keys: "G", desc: "Lock / unlock stereo group to drag together" },
-                                    { keys: "R / D / Del", desc: "Rotate 90° / Disable / Remove" },
+                                    { keys: "T", desc: "Toggle Tape-measure mode (all nearest-wall distances)" },
+                                    { keys: "W", desc: "Toggle Wall Editor (drag corners, 45° cuts & angled walls)" },
+                                    { keys: "R / D / Del", desc: "Rotate (45° walls / 90° items) / Disable / Remove" },
                                     { keys: "Ctrl + Click / Drag", desc: "Multi-select / Marquee select" },
                                     { keys: "Scroll / Right-drag", desc: "Zoom canvas / Pan (0 to fit)" },
                                     { keys: "[ / ]", desc: "Toggle left rail / right inspector" },
@@ -162,7 +182,7 @@ export component ShortcutsOverlay inherits Rectangle {
                             }
 
                             ShortcutGroup {
-                                title: "BASS GRAPHS";
+                                title: "TUNE · BASS & SUBS";
                                 active: root.app-mode == 2;
                                 items: [
                                     { keys: "↑ / ↓ (or J / K)", desc: "Step measured positions" },
@@ -173,12 +193,13 @@ export component ShortcutsOverlay inherits Rectangle {
                             }
 
                             ShortcutGroup {
-                                title: "EQUALISATION (EQ)";
+                                title: "TUNE · EQ & DSP";
                                 active: root.app-mode == 3;
                                 items: [
                                     { keys: "Space", desc: "Instant A/B Bypass (Before vs After EQ)" },
+                                    { keys: "A", desc: "Start / stop live EQ audition (pink noise)" },
                                     { keys: "[ / ]", desc: "Toggle left controls / right PEQ rail" },
-                                    { keys: "Esc", desc: "Clear highlighted PEQ band" },
+                                    { keys: "Esc", desc: "Stop audition / clear highlighted PEQ band" },
                                 ];
                             }
 
@@ -213,7 +234,7 @@ export component ShortcutsOverlay inherits Rectangle {
                                     { keys: "↑ / ↓ (or J / K)", desc: "Browse measured positions" },
                                     { keys: "C / D", desc: "Compare A vs B / Cycle diff view" },
                                     { keys: "H", desc: "Hide selected position to Stash" },
-                                    { keys: "[", desc: "Toggle Setup rail width" },
+                                    { keys: "[", desc: "Collapse / expand Setup column" },
                                     { keys: "Ctrl + O / S / N", desc: "Open / Save / New session" },
                                 ];
                             }
@@ -244,5 +265,6 @@ export component ShortcutsOverlay inherits Rectangle {
                 }
             }
         }
+    }
     }
 }

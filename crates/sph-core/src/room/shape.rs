@@ -1,6 +1,6 @@
 //! Room floor-plan shapes, wall segments, containment, and 2D visibility blockers.
 
-use super::{bay_xy, BayParts, RoomDims, RoomPlane, RoomPlaneKind, SlopeWall};
+use super::{bay_xy, BayParts, Footprint, RoomDims, RoomPlane, RoomPlaneKind, RoomPolygon, SlopeWall};
 
 /// A room's floor and ceiling worked out once, for asking about very many points (as ray
 /// tracing does): [`Self::contains_xy`], [`Self::ceiling_height_at`] and [`Self::on_ceiling`]
@@ -26,9 +26,15 @@ impl RoomShape {
     /// [`RoomDims::contains_xy`].
     #[inline]
     pub fn contains_xy(&self, x: f64, y: f64) -> bool {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
         let eps = 1e-9;
         if x < -eps || x > self.room.width + eps || y < -eps || y > self.room.length + eps {
             return false;
+        }
+        if let Footprint::Polygon(poly) = &self.room.footprint {
+            return poly.contains_xy(x, y);
         }
         if let Some(p) = &self.bay {
             return p.contains_in_box(x, y);
@@ -148,6 +154,8 @@ fn segment_crosses_open_box(cut: Option<[f64; 4]>, ax: f64, ay: f64, bx: f64, by
 /// the same test as [`RoomDims::segment_blocked_2d`] without working them out on every call.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FloorBlockers {
+    /// Custom polygon floor plan, when using [`Footprint::Polygon`].
+    polygon: Option<RoomPolygon>,
     /// The main room's box, when any bay is present.
     main: Option<[f64; 4]>,
     /// Void polygons beside all bays (and outer bay corners).
@@ -159,6 +167,9 @@ pub struct FloorBlockers {
 impl FloorBlockers {
     /// [`RoomDims::segment_blocked_2d`] for the room these came from.
     pub fn segment_blocked_2d(&self, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
+        if let Some(poly) = &self.polygon {
+            return poly.segment_blocked_2d(ax, ay, bx, by);
+        }
         if let Some([mx0, my0, mx1, my1]) = self.main {
             let in_main = |x: f64, y: f64| x >= mx0 && x <= mx1 && y >= my0 && y <= my1;
             if !(in_main(ax, ay) && in_main(bx, by))
@@ -329,6 +340,9 @@ impl RoomDims {
     /// All axis-aligned missing cutout rectangles `[x0, y0, x1, y1]` (L-corner + up to 4 wall
     /// notches) in room coordinates (shifted by the main room's origin when bays exist).
     pub fn cutout_rects(&self) -> Vec<[f64; 4]> {
+        if self.is_polygon() {
+            return Vec::new();
+        }
         if let Some(p) = self.bay_parts() {
             return p.cutout_slice().to_vec();
         }
@@ -343,6 +357,9 @@ impl RoomDims {
 
     /// Projected floor area of the room, m².
     pub fn floor_area(&self) -> f64 {
+        if let Footprint::Polygon(poly) = &self.footprint {
+            return poly.area();
+        }
         if self.has_any_bay() {
             return 0.5 * signed_area2(&self.floor_polygon()).abs();
         }
@@ -355,6 +372,9 @@ impl RoomDims {
     /// Disjoint decomposition of the main floor plan into axis-aligned rectangles `[x0, y0, x1, y1]`.
     pub fn floor_rects(&self) -> Vec<[f64; 4]> {
         let r = self.normalized();
+        if let Footprint::Polygon(poly) = &r.footprint {
+            return vec![poly.main_rect()];
+        }
         if r.has_any_bay() {
             let (main, [ox, oy]) = r.main_room();
             return main.floor_rects().into_iter().map(|[a, b, c, d]| [a + ox, b + oy, c + ox, d + oy]).collect();
@@ -366,6 +386,9 @@ impl RoomDims {
     /// Maximal overlapping axis-aligned bars whose union equals the floor plan.
     pub fn maximal_rects(&self) -> Vec<[f64; 4]> {
         let r = self.normalized();
+        if let Footprint::Polygon(poly) = &r.footprint {
+            return vec![poly.main_rect()];
+        }
         if r.has_any_bay() {
             return r.with_bay_core(r.main_room().0.maximal_rects());
         }
@@ -375,6 +398,9 @@ impl RoomDims {
 
     /// Largest single maximal rectangle in the floor plan (useful for default layout placement).
     pub fn main_rect(&self) -> [f64; 4] {
+        if let Footprint::Polygon(poly) = &self.footprint {
+            return poly.main_rect();
+        }
         self.maximal_rects()
             .into_iter()
             .max_by(|a, b| {
@@ -389,6 +415,9 @@ impl RoomDims {
     /// so every directed edge `(p0 → p1)` has inward normal `(-(y1 - y0), (x1 - x0)) / len`.
     pub fn floor_polygon(&self) -> Vec<[f64; 2]> {
         let r = self.normalized();
+        if let Footprint::Polygon(poly) = &r.footprint {
+            return poly.as_slice().to_vec();
+        }
         if r.has_any_bay() {
             let (main, [ox, oy]) = r.main_room();
             let mut poly: Vec<[f64; 2]> = main.floor_polygon().into_iter().map(|[x, y]| [x + ox, y + oy]).collect();
@@ -457,9 +486,15 @@ impl RoomDims {
     /// Whether `(x, y)` lies inside or on the boundary of the floor footprint.
     #[inline]
     pub fn contains_xy(&self, x: f64, y: f64) -> bool {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
         let eps = 1e-9;
         if x < -eps || x > self.width + eps || y < -eps || y > self.length + eps {
             return false;
+        }
+        if let Footprint::Polygon(poly) = &self.footprint {
+            return poly.contains_xy(x, y);
         }
         if let Some(p) = self.bay_parts() {
             return p.contains_in_box(x, y);
@@ -500,6 +535,9 @@ impl RoomDims {
 
     /// True if the open 2D segment `(ax, ay) → (bx, by)` crosses outside the floor footprint.
     pub fn segment_blocked_2d(&self, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
+        if let Footprint::Polygon(poly) = &self.footprint {
+            return poly.segment_blocked_2d(ax, ay, bx, by);
+        }
         if let Some(p) = self.bay_parts() {
             let [mx0, my0, mx1, my1] = p.norm.main_box_raw();
             let in_main = |x: f64, y: f64| x >= mx0 && x <= mx1 && y >= my0 && y <= my1;
@@ -514,9 +552,12 @@ impl RoomDims {
 
     /// What [`Self::segment_blocked_2d`] tests segments against, worked out once for testing many.
     pub fn floor_blockers(&self) -> FloorBlockers {
+        if let Footprint::Polygon(poly) = self.footprint {
+            return FloorBlockers { polygon: Some(poly), main: None, wings: Vec::new(), cutouts: Vec::new() };
+        }
         let main = self.has_any_bay().then(|| self.main_box());
         let wings = if self.has_any_bay() { self.bay_wings() } else { Vec::new() };
-        FloorBlockers { main, wings, cutouts: self.cutout_rects() }
+        FloorBlockers { polygon: None, main, wings, cutouts: self.cutout_rects() }
     }
 
     /// Re-entrant (reflex) inner corner vertices of the footprint.

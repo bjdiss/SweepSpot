@@ -100,6 +100,7 @@ pub(super) fn shape_hint_for(r: RoomDims, l_ext_mode: bool) -> String {
     let (_, _, box_w, box_l) = main_frame(r);
     match r.footprint {
         Footprint::Rectangle if !r.has_any_notch() => String::new(),
+        Footprint::Polygon(_) => wall_editor_paths::polygon_shape_hint(r),
         Footprint::LShape { corner, cut_width, cut_length } => {
             let wing = flip_front_back(corner);
             let outer_w = units::len(box_w);

@@ -24,8 +24,12 @@ export component PlannerCanvasRulers inherits Rectangle {
 
     // ---- "FRONT WALL" architectural label ----
     Text {
+        property <length> label-y: Planner.wall-edit-mode
+            ? root.floor-y - root.wall-t - 44px
+            : root.floor-y - root.wall-t - 34px;
+        visible: !Planner.wall-edit-mode || self.label-y >= 88px;
         x: root.floor-x;
-        y: root.floor-y - root.wall-t - 34px;
+        y: self.label-y;
         width: root.floor-w;
         text: "FRONT WALL";
         font-size: Theme.fs-xs;
@@ -35,8 +39,8 @@ export component PlannerCanvasRulers inherits Rectangle {
         horizontal-alignment: center;
     }
 
-    // ---- Top ruler: 0 at the main room's left wall (negative into a left bay) ----
-    for m in 50: Rectangle {
+    // ---- Top ruler: 0 at the main room's left wall (hidden during Wall Edit mode so wall pills stay clear) ----
+    for m in (Planner.wall-edit-mode ? 0 : 50): Rectangle {
         // Tick `i` units from the main room's left wall.
         property <int> i: m - root.ruler-x-lead;
         property <float> at-m: Planner.main-x0 + self.i * root.unit-m;
@@ -69,7 +73,7 @@ export component PlannerCanvasRulers inherits Rectangle {
     }
 
     // The main room's exact width at its right wall, if not already on a whole unit.
-    if root.ruler-x-exact: Text {
+    if root.ruler-x-exact && !Planner.wall-edit-mode: Text {
         x: root.floor-x + Planner.main-x1 * root.ppm - 22px;
         y: root.floor-y - root.wall-t - 18px;
         width: 56px;
@@ -80,8 +84,8 @@ export component PlannerCanvasRulers inherits Rectangle {
         horizontal-alignment: center;
     }
 
-    // ---- Left ruler: 0 at the main room's front wall (negative into a front bay) ----
-    for m in 50: Rectangle {
+    // ---- Left ruler: 0 at the main room's front wall (hidden during Wall Edit mode so wall pills stay clear) ----
+    for m in (Planner.wall-edit-mode ? 0 : 50): Rectangle {
         // Tick `i` units from the main room's front wall.
         property <int> i: m - root.ruler-y-lead;
         property <float> at-m: Planner.main-y0 + self.i * root.unit-m;
@@ -115,7 +119,7 @@ export component PlannerCanvasRulers inherits Rectangle {
         }
     }
 
-    if root.ruler-y-exact: Text {
+    if root.ruler-y-exact && !Planner.wall-edit-mode: Text {
         x: root.floor-x - root.wall-t - 54px;
         y: root.floor-y + Planner.main-y1 * root.ppm - 7px;
         width: 48px;
@@ -177,6 +181,7 @@ export component PlannerCanvasCutoutsAndBays inherits Rectangle {
                 clicked => {
                     CanvasState.ctx-open = false;
                     CanvasState.dist-edit-open = false;
+                    CanvasState.display-menu-open = false;
                     root.request-focus();
                     Planner.background-clicked();
                 }

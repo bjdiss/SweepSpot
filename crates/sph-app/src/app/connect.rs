@@ -89,6 +89,10 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             let prev = st.settings.app_mode;
             st.settings.app_mode = mode;
             st.settings.save();
+            if mode != 1 && st.countdown.take().is_some() {
+                ui.set_countdown_remaining(0);
+                set_status(&ui, INFO, "Countdown cancelled.");
+            }
             let s = if mode == 1 && maybe_sync_planner_geometry(&mut st) {
                 view::push_positions(&ui, &st);
                 view::push_results(&ui, &st);
@@ -100,17 +104,18 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             (prev, s)
         };
         crate::planner_view::on_app_mode_changed(&ui, mode == 0);
-        crate::soundlab::on_app_mode_changed(&ui, mode == 4);
+        crate::soundlab::on_app_mode_changed(&ui, mode == 4, Some(prev_mode));
+        if mode != 3 {
+            crate::eq_view::stop_audition(&ui);
+        }
         setup::sync_meter_timer(&ui, shared);
         if mode == 1 {
             ui.invoke_focus_measure_shortcuts();
             if synced {
                 view::maybe_compute_room(&ui, shared);
             }
-        } else if mode == 2 {
-            crate::bass_view::on_tab_entered(&ui, prev_mode);
-        } else if mode == 3 {
-            crate::eq_view::on_tab_entered(&ui, prev_mode);
+        } else if mode == 2 || mode == 3 {
+            crate::eq_view::on_tune_mode_entered(&ui, mode, prev_mode);
         }
     });
 
@@ -139,6 +144,9 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
     on_measure_shared!(ui, shared, on_finish_stereo_tune, |ui, shared| {
         {
             let mut st = shared.lock().unwrap();
+            if st.busy || st.noise_playing || st.reanalysing || st.countdown.is_some() {
+                return;
+            }
             apply_stereo_tune(&ui, &mut st, StereoTuneMode::Both);
         }
         start_measure_with(&ui, shared, false, true);
@@ -159,6 +167,9 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
             3 => {
                 {
                     let mut st = shared.lock().unwrap();
+                    if st.busy || st.noise_playing || st.reanalysing || st.countdown.is_some() {
+                        return;
+                    }
                     apply_stereo_tune(&ui, &mut st, StereoTuneMode::Both);
                 }
                 start_measure_with(&ui, shared, false, true);
@@ -178,6 +189,12 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
                 ui.set_app_mode(0);
                 ui.invoke_app_mode_changed(0);
             }
+            7 | 8 => {
+                let target_mode = if action == 8 { 2 } else { 3 };
+                ui.global::<crate::EqStudio>().set_source_mode(1);
+                ui.set_app_mode(target_mode);
+                ui.invoke_app_mode_changed(target_mode);
+            }
             _ => {}
         }
     });
@@ -191,18 +208,30 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
 fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
     let m = ui.global::<MeasureUi>();
     on_measure!(ui, shared, on_refresh_devices, |ui, st| {
+        if st.busy || st.reanalysing || st.countdown.is_some() {
+            return;
+        }
         refresh_devices(&ui, st);
     });
     on_measure!(ui, shared, on_launch_demo, |ui, st| {
+        if st.busy || st.reanalysing || st.countdown.is_some() {
+            return;
+        }
         select_demo_devices(&ui, st);
     });
 
     on_measure!(ui, shared, on_input_selected, |ui, st, index: i32| {
+        if st.busy || st.reanalysing || st.countdown.is_some() {
+            ui.set_input_index(st.input as i32);
+            return;
+        }
         let Ok(idx) = usize::try_from(index) else { return };
         if idx >= st.inputs.len() {
             return;
         }
         st.input = idx;
+        st.pending_mains = None;
+        st.mains_baseline = None;
         let is_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
         let out_demo = st.is_demo();
         if is_demo != out_demo {
@@ -230,6 +259,10 @@ fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
     });
 
     on_measure!(ui, shared, on_output_selected, |ui, st, index: i32| {
+        if st.busy || st.reanalysing || st.countdown.is_some() {
+            ui.set_output_index(st.output as i32);
+            return;
+        }
         let Ok(idx) = usize::try_from(index) else { return };
         if idx >= st.outputs.len() {
             return;
@@ -275,6 +308,10 @@ fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
                 },
                 move |ui, path| {
                     let mut st = shared.lock().unwrap();
+                    if st.busy || st.reanalysing {
+                        set_status(&ui, WARN, "Wait for the current run to finish before loading calibration.");
+                        return;
+                    }
                     match Calibration::load(&path) {
                         Ok(cal) => {
                             let spl = if cal.sens_factor_db.is_some() { " The meter now shows dB SPL." } else { "" };
@@ -330,6 +367,10 @@ fn connect_speakers(ui: &AppWindow, shared: &Shared) {
     on_measure_shared!(ui, shared, on_stereo_sub_changed, |ui, shared, index: i32| {
         let reanalyse = {
             let mut st = shared.lock().unwrap();
+            if st.busy || st.reanalysing {
+                push_speakers(&ui, &st);
+                return;
+            }
             let kind = StereoSubKind::from_index(index);
             let id = st.output_id();
             st.settings.stereo_sub.insert(id.clone(), kind);
@@ -382,6 +423,10 @@ fn connect_speakers(ui: &AppWindow, shared: &Shared) {
         let role = Role::from_index(role);
         let mut guard = shared.lock().unwrap();
         let st: &mut State = &mut guard;
+        if st.busy || st.reanalysing {
+            push_speakers(&ui, st);
+            return;
+        }
         if ch < st.roles.len() {
             st.roles[ch] = role;
             let id = st.output_id();

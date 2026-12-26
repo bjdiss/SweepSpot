@@ -73,8 +73,8 @@ fn selection_bounds(layout: &Layout, items: &[usize]) -> Option<[f64; 4]> {
         if idx == 0 {
             include(layout.seat.x, layout.seat.y, layout.seat.x, layout.seat.y);
         } else if let Some(k) = object_index(layout, idx) {
-            let o = layout.objects[k];
-            include(o.x, o.y, o.x + o.w, o.y + o.d);
+            let [x0, y0, x1, y1] = layout.objects[k].obb_aabb();
+            include(x0, y0, x1, y1);
         } else if let Some(sp) = layout.speakers.get(idx - 1) {
             include(sp.pos.x, sp.pos.y, sp.pos.x, sp.pos.y);
         }
@@ -167,7 +167,7 @@ pub(super) fn rotate_selected(c: &mut Controller) -> bool {
 
     let mut rot_seat: Option<(f64, f64)> = None;
     let mut rot_speakers: Vec<(usize, f64, f64)> = Vec::new();
-    let mut rot_objects: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
+    let mut rot_objects: Vec<(usize, RoomObject)> = Vec::new();
     let mut rects = Vec::new();
     let mut points = Vec::new();
 
@@ -180,10 +180,29 @@ pub(super) fn rotate_selected(c: &mut Controller) -> bool {
             let o = before.objects[k];
             let (cx, cy) = o.centre();
             let (ncx, ncy) = rot_cw(cx, cy);
-            let (nw, nd) = (o.d, o.w);
-            let (nx, ny) = (ncx - 0.5 * nw, ncy - 0.5 * nd);
-            rot_objects.push((k, nx, ny, nw, nd));
-            rects.push((nx, ny, nw, nd));
+            let rotated = if o.is_rotated() {
+                RoomObject {
+                    x: ncx - 0.5 * o.w,
+                    y: ncy - 0.5 * o.d,
+                    angle_deg: sph_core::planner::normalize_angle_deg(o.angle_deg + 90.0),
+                    ..o
+                }
+            } else {
+                let (nw, nd) = (o.d, o.w);
+                let side_wall = if o.kind == ObjectKind::Door { !o.side_wall } else { o.side_wall };
+                RoomObject {
+                    x: ncx - 0.5 * nw,
+                    y: ncy - 0.5 * nd,
+                    w: nw,
+                    d: nd,
+                    facing: (o.facing + 1) & 3,
+                    side_wall,
+                    ..o
+                }
+            };
+            let [ax0, ay0, ax1, ay1] = rotated.obb_aabb();
+            rot_objects.push((k, rotated));
+            rects.push((ax0, ay0, ax1 - ax0, ay1 - ay0));
         } else if let Some(sp) = before.speakers.get(idx - 1) {
             let p = rot_cw(sp.pos.x, sp.pos.y);
             rot_speakers.push((idx - 1, p.0, p.1));
@@ -201,10 +220,8 @@ pub(super) fn rotate_selected(c: &mut Controller) -> bool {
         clamp_z_to_ceiling(room, &mut c.layout.seat);
     }
     // Update objects before clamping speakers so speakers check against the rotated footprints.
-    for (k, nx, ny, nw, nd) in rot_objects {
-        let o = before.objects[k];
-        let side_wall = if o.kind == ObjectKind::Door { !o.side_wall } else { o.side_wall };
-        let next = RoomObject { x: nx + sx, y: ny + sy, w: nw, d: nd, facing: (o.facing + 1) & 3, side_wall, ..o }
+    for (k, rotated) in rot_objects {
+        let next = RoomObject { x: rotated.x + sx, y: rotated.y + sy, ..rotated }
             .clamped(room)
             .with_bottom_under_ceiling(room);
         c.layout.objects[k] = next;

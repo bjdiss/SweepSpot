@@ -2,7 +2,9 @@
 //! IEEE float FIR / Impulse WAV export.
 
 use std::fmt::Write as _;
+#[cfg(not(target_os = "windows"))]
 use std::io::Write as _;
+#[cfg(not(target_os = "windows"))]
 use std::process::{Command, Stdio};
 
 use crate::file_dialog::{ensure_extension, save_file};
@@ -96,7 +98,8 @@ pub fn export_apo(ui: &AppWindow, res: EqResult) {
                 let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
                 let fname = format!("{stem}_convolver.wav");
                 let wav_path = dir.join(&fname);
-                let taps: Vec<&[f64]> = mat.entries.iter().map(|e| e.taps.as_slice()).collect();
+                let aligned = build_hardware_aligned_fir_wav(mat);
+                let taps: Vec<&[f64]> = aligned.iter().map(Vec::as_slice).collect();
                 if let Err(e) = export::write_wav_f32(&wav_path, &taps, mat.fs.round() as u32) {
                     set_export_status(&ui, 3, format!("Convolver WAV error: {e}"));
                     return;
@@ -179,9 +182,18 @@ pub fn export_wav(ui: &AppWindow, input: EqInput, res: EqResult) {
         move |ui, path| {
             let path = ensure_extension(path, "wav");
             let write_res = if let Some(ref mat) = res.mimo_fir {
-                let taps: Vec<&[f64]> = mat.entries.iter().map(|e| e.taps.as_slice()).collect();
+                if !mat.fs.is_finite() || mat.fs < 1.0 {
+                    set_export_status(&ui, 3, "WAV export failed: invalid sample rate");
+                    return;
+                }
+                let aligned = build_hardware_aligned_fir_wav(mat);
+                let taps: Vec<&[f64]> = aligned.iter().map(Vec::as_slice).collect();
                 export::write_wav_f32(&path, &taps, mat.fs.round() as u32)
             } else {
+                if !input.fs.is_finite() || input.fs < 1.0 {
+                    set_export_status(&ui, 3, "WAV export failed: invalid sample rate");
+                    return;
+                }
                 let irs: Vec<&[f64]> =
                     input.channels.iter().filter_map(|c| c.seat_irs.first().map(Vec::as_slice)).collect();
                 export::write_wav_f32(&path, &irs, input.fs.round() as u32)
@@ -196,6 +208,34 @@ pub fn export_wav(ui: &AppWindow, input: EqInput, res: EqResult) {
             }
         },
     );
+}
+
+/// Pack FIR matrix entries by hardware `to_channel` index so sparse setups (e.g. L=0, R=1, LFE=3
+/// with Center=2 unmeasured) keep every filter on its real hardware channel and pass unmeasured
+/// intermediate channels through at matching `causal_delay_samples` latency.
+fn build_hardware_aligned_fir_wav(mat: &sph_core::eq::MimoFirMatrix) -> Vec<Vec<f64>> {
+    let n_hw = mat.entries.iter().map(|e| e.to_channel + 1).max().unwrap_or(0).max(mat.entries.len());
+    let n_taps = mat.entries.iter().map(|e| e.taps.len()).max().unwrap_or(mat.tap_len).max(1);
+    let mut slots = vec![vec![0.0_f64; n_taps]; n_hw];
+    let mut populated = vec![false; n_hw];
+    for e in &mat.entries {
+        let ch = e.to_channel;
+        if ch < n_hw {
+            populated[ch] = true;
+            for (dst, &src) in slots[ch].iter_mut().zip(e.taps.iter()) {
+                if src.is_finite() {
+                    *dst += src;
+                }
+            }
+        }
+    }
+    let delay_idx = mat.causal_delay_samples.min(n_taps - 1);
+    for (ch, has) in populated.iter().enumerate() {
+        if !*has {
+            slots[ch][delay_idx] = 1.0;
+        }
+    }
+    slots
 }
 
 /// Format enabled PEQ filters as a clean ASCII cheat-sheet for phone / subwoofer apps.
@@ -257,15 +297,10 @@ pub fn format_peq_clipboard_summary(input: &EqInput, res: &EqResult) -> String {
     out
 }
 
+#[cfg(not(target_os = "windows"))]
 fn pipe_to_cmd(program: &str, args: &[&str], text: &str) -> Result<(), String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let write_res = if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(text.as_bytes()).map_err(|e| format!("{program} write: {e}"))
@@ -281,10 +316,69 @@ fn pipe_to_cmd(program: &str, args: &[&str], text: &str) -> Result<(), String> {
     }
 }
 
-fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
+#[cfg(target_os = "windows")]
+fn set_windows_clipboard_utf16(text: &str) -> Result<(), String> {
+    use std::ffi::c_void;
+    const CF_UNICODETEXT: u32 = 13;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+
+    extern "system" {
+        fn OpenClipboard(hwnd: *mut c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(format: u32, hmem: *mut c_void) -> *mut c_void;
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(hmem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(hmem: *mut c_void) -> i32;
+        fn GlobalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let byte_len = wide.len().checked_mul(std::mem::size_of::<u16>()).ok_or("clipboard text too large")?;
+
+    unsafe {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return Err("could not open Windows clipboard (in use by another app)".into());
+        }
+        if EmptyClipboard() == 0 {
+            CloseClipboard();
+            return Err("could not clear Windows clipboard".into());
+        }
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if hmem.is_null() {
+            CloseClipboard();
+            return Err("could not allocate Windows clipboard buffer".into());
+        }
+        let dst = GlobalLock(hmem) as *mut u16;
+        if dst.is_null() {
+            GlobalFree(hmem);
+            CloseClipboard();
+            return Err("could not lock Windows clipboard buffer".into());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+        GlobalUnlock(hmem);
+        if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+            GlobalFree(hmem);
+            CloseClipboard();
+            return Err("could not write UTF-16 text to Windows clipboard".into());
+        }
+        CloseClipboard();
+    }
+    Ok(())
+}
+
+pub(crate) fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        pipe_to_cmd("clip", &[], text)
+        set_windows_clipboard_utf16(text)
     }
     #[cfg(target_os = "macos")]
     {

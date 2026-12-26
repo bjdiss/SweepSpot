@@ -8,18 +8,22 @@
 
 import { Theme } from "widgets.slint";
 import { Planner, RoomView } from "planner_api.slint";
-import { CanvasLayersBar, CanvasZoomBar, CanvasQuickSelectionBar, CanvasContextMenu, CanvasToast } from "planner_canvas_hud.slint";
+import { CanvasZoomBar, CanvasQuickSelectionBar, CanvasContextMenu, TapeMeasureBanner } from "planner_canvas_hud.slint";
+import { CanvasLayersBar, CanvasDisplayMenu } from "planner_canvas_layers.slint";
 import { CanvasDistancePopover } from "planner_canvas_dist_popover.slint";
 import { CanvasState } from "planner_canvas_state.slint";
-import { FloatingMapBar, FloatingLegend, IntroCoach } from "planner_canvas_bars.slint";
+import { FloatingMapBar, FloatingLegend } from "planner_canvas_bars.slint";
 import { PlannerCanvasCeilingLayer } from "planner_canvas_ceiling.slint";
 import { PlannerCanvasRulers, PlannerCanvasCutoutsAndBays, PlannerCanvasScaleAndHud } from "planner_canvas_shell.slint";
 import { PlannerCanvasObjectsLayer } from "planner_canvas_objects.slint";
 import { PlannerCanvasCeilingPanels } from "planner_canvas_ceiling_panels.slint";
 import { PlannerCanvasOverlaysLayer } from "planner_canvas_overlays.slint";
+import { PlannerCanvasSpotlightLayer } from "planner_canvas_spotlight.slint";
 import { PlannerCanvasItemsLayer, PlannerCanvasItemsTop } from "planner_canvas_items.slint";
+import { PlannerCanvasLabelsLayer } from "planner_canvas_labels.slint";
 import { PlannerCanvasCutoutHandles } from "planner_canvas_cutout_handles.slint";
 import { PlannerCanvasWallHandles } from "planner_canvas_wall_handles.slint";
+import { PlannerCanvasWallEditor, WallEditBanner } from "planner_canvas_wall_editor.slint";
 
 export { FloatingMapBar, FloatingLegend }
 
@@ -34,8 +38,10 @@ export component PlannerCanvas inherits Rectangle {
     // Mid-drag axis override toggled by X/Y hotkeys: 0 none, 1 horizontal (X only), 2 vertical (Y only).
     in-out property <int> drag-axis-override: 0;
     out property <bool> is-dragging: CanvasState.drag-pressed;
+    out property <bool> is-moving: CanvasState.drag-moved;
     out property <bool> context-menu-open: CanvasState.ctx-open;
     out property <bool> distance-editor-open: CanvasState.dist-edit-open;
+    out property <bool> layer-menu-open: CanvasState.display-menu-open;
 
     private property <float> zoom: 1.0;
 
@@ -53,7 +59,12 @@ export component PlannerCanvas inherits Rectangle {
         CanvasState.dist-edit-open = false;
     }
 
+    public function close-layer-menus() {
+        CanvasState.display-menu-open = false;
+    }
+
     function zoom-by(factor: float) {
+        CanvasState.dist-edit-open = false;
         let next = Math.max(0.5, Math.min(3.0, root.zoom * factor));
         root.zoom = Math.abs(next - 1.0) < 0.04 ? 1.0 : next;
         if (root.zoom == 1.0) {
@@ -69,17 +80,21 @@ export component PlannerCanvas inherits Rectangle {
     property <float> rw: Math.max(0.5, Planner.room-w);
     property <float> rl: Math.max(0.5, Planner.room-l);
     property <length> wall-t: 9px;
-    property <length> pad-top: map-bar.y + map-bar.height + self.wall-t + 41px;
-    property <bool> split-layers: root.width < 660px;
-    property <bool> stack-legend: self.split-layers && (root.width - layers-bar.width - 36px < 220px);
+    property <length> pad-top: Planner.wall-edit-mode
+        ? map-bar.y + map-bar.height + self.wall-t + 88px
+        : map-bar.y + map-bar.height + self.wall-t + 41px;
+    property <bool> compact-layers: root.width < 780px;
+    property <bool> split-layers: root.width < 520px;
+    property <bool> stack-legend: self.split-layers && (root.width - layers-bar.width - 36px < 210px);
     property <length> legend-slot-x: root.view-bar-right;
     property <length> legend-slot-w: Math.max(0px, zoom-bar.x - layers-bar.width - 8px - root.view-bar-right);
-    property <bool> raised-legend: self.split-layers || self.legend-slot-w < 330px;
-    property <length> pad-bottom: self.stack-legend && Planner.map-mode != 4
-        ? 142px
-        : (self.split-layers || (self.raised-legend && Planner.map-mode != 4) ? 102px : 68px);
-    property <length> pad-left: 58px;
-    property <length> pad-right: 40px;
+    property <bool> raised-legend: self.split-layers || self.legend-slot-w < 210px;
+    property <length> base-pad-bottom: self.stack-legend && Planner.map-mode != 4
+        ? 136px
+        : (self.split-layers || (self.raised-legend && Planner.map-mode != 4) ? 98px : 62px);
+    property <length> pad-bottom: self.base-pad-bottom + (Planner.wall-edit-mode ? 34px : 0px);
+    property <length> pad-left: Planner.wall-edit-mode ? Math.min(118px, Math.max(76px, root.width * 0.14)) : 58px;
+    property <length> pad-right: Planner.wall-edit-mode ? Math.min(118px, Math.max(76px, root.width * 0.14)) : 40px;
 
     property <length> avail-w: Math.max(120px, root.width - root.pad-left - root.pad-right);
     property <length> avail-h: Math.max(120px, root.height - root.pad-top - root.pad-bottom);
@@ -138,6 +153,7 @@ export component PlannerCanvas inherits Rectangle {
             root.request-focus();
             CanvasState.ctx-open = false;
             CanvasState.dist-edit-open = false;
+            CanvasState.display-menu-open = false;
             Planner.background-clicked();
         }
     }
@@ -163,8 +179,8 @@ export component PlannerCanvas inherits Rectangle {
         ruler-step: root.ruler-step;
     }
 
-    // ---- Outer thick rounded architectural walls ----
-    Rectangle {
+    // ---- Outer thick rounded architectural walls (rectangular / L / U / bay rooms) ----
+    if !Planner.is-polygon-room: Rectangle {
         x: root.floor-x - root.wall-t;
         y: root.floor-y - root.wall-t;
         width: root.floor-w + root.wall-t * 2;
@@ -188,6 +204,63 @@ export component PlannerCanvas inherits Rectangle {
         }
     }
 
+    // ---- Outer thick mitered architectural polygon walls (custom polygon / 45° cut corners) ----
+    if Planner.is-polygon-room: Rectangle {
+        property <length> pad-px: root.wall-t * 2 + 4px;
+        property <float> pad-m: self.pad-px / Math.max(1px, root.ppm);
+        x: root.floor-x - self.pad-px;
+        y: root.floor-y - self.pad-px;
+        width: root.floor-w + self.pad-px * 2;
+        height: root.floor-h + self.pad-px * 2;
+
+        // Outer border stroke behind thick wall fill.
+        Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-x: -parent.pad-m;
+            viewbox-y: -parent.pad-m;
+            viewbox-width: root.rw + parent.pad-m * 2;
+            viewbox-height: root.rl + parent.pad-m * 2;
+            fit: fill;
+            fill: transparent;
+            stroke: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+            stroke-width: root.wall-t * 2 + 2px;
+            stroke-line-join: miter;
+            commands: Planner.room-floor-path;
+        }
+
+        // Thick mitered architectural wall band.
+        Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-x: -parent.pad-m;
+            viewbox-y: -parent.pad-m;
+            viewbox-width: root.rw + parent.pad-m * 2;
+            viewbox-height: root.rl + parent.pad-m * 2;
+            fit: fill;
+            fill: transparent;
+            stroke: Theme.faint.with-alpha(Theme.dark ? 0.36 : 0.42);
+            stroke-width: root.wall-t * 2;
+            stroke-line-join: miter;
+            commands: Planner.room-floor-path;
+        }
+
+        // Subtle front-wall accent line along the top-most wall(s).
+        if Planner.room-front-accent-path != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-x: -parent.pad-m;
+            viewbox-y: -parent.pad-m;
+            viewbox-width: root.rw + parent.pad-m * 2;
+            viewbox-height: root.rl + parent.pad-m * 2;
+            fit: fill;
+            stroke: Theme.accent.with-alpha(Theme.dark ? 0.55 : 0.45);
+            stroke-width: 3px;
+            stroke-line-cap: round;
+            commands: Planner.room-front-accent-path;
+        }
+    }
+
     // ---- Floor interior (clip: false so wall reflection diamonds can straddle the wall edge) ----
     floor := Rectangle {
         x: root.floor-x;
@@ -195,12 +268,35 @@ export component PlannerCanvas inherits Rectangle {
         width: root.floor-w;
         height: root.floor-h;
         border-radius: 3px;
-        background: Theme.card;
+        background: Planner.is-polygon-room ? transparent : Theme.card;
 
-        // Subtle warm architectural room tone over the floor surface.
+        // Exact polygon floor fill + crisp inner wall border for custom polygon rooms.
+        if Planner.is-polygon-room: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: Math.max(0.01, root.rw);
+            viewbox-height: Math.max(0.01, root.rl);
+            fit: fill;
+            fill: Theme.card;
+            stroke: Theme.muted.with-alpha(Theme.dark ? 0.50 : 0.45);
+            stroke-width: 1px;
+            stroke-line-join: miter;
+            commands: Planner.room-floor-path;
+        }
+        if Planner.is-polygon-room: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: Math.max(0.01, root.rw);
+            viewbox-height: Math.max(0.01, root.rl);
+            fit: fill;
+            fill: Theme.gold.with-alpha(Theme.dark ? 0.025 : 0.035);
+            commands: Planner.room-floor-path;
+        }
+
+        // Subtle warm architectural room tone over the floor surface (and heatmap overlay).
         Rectangle {
             border-radius: 3px;
-            background: Theme.gold.with-alpha(Theme.dark ? 0.025 : 0.035);
+            background: Planner.is-polygon-room ? transparent : Theme.gold.with-alpha(Theme.dark ? 0.025 : 0.035);
             clip: true;
 
             // Heatmap stretched over the floor under grid, guides, markers and items.
@@ -234,6 +330,7 @@ export component PlannerCanvas inherits Rectangle {
                     root.request-focus();
                     CanvasState.ctx-open = false;
                     CanvasState.dist-edit-open = false;
+                    CanvasState.display-menu-open = false;
                     CanvasState.marquee-active = true;
                     CanvasState.marquee-moved = false;
                     CanvasState.marquee-x0 = self.mouse-x;
@@ -268,9 +365,31 @@ export component PlannerCanvas inherits Rectangle {
             }
         }
 
+        // Clipped architectural gridlines for custom polygon rooms.
+        if Planner.is-polygon-room && Planner.room-grid-minor-path != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: Math.max(0.01, root.rw);
+            viewbox-height: Math.max(0.01, root.rl);
+            fit: fill;
+            stroke: Theme.text.with-alpha(0.042);
+            stroke-width: 1px;
+            commands: Planner.room-grid-minor-path;
+        }
+        if Planner.is-polygon-room && Planner.room-grid-major-path != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: Math.max(0.01, root.rw);
+            viewbox-height: Math.max(0.01, root.rl);
+            fit: fill;
+            stroke: Theme.text.with-alpha(Theme.dark ? 0.11 : 0.10);
+            stroke-width: 1px;
+            commands: Planner.room-grid-major-path;
+        }
+
         // Faint gridlines every 0.5 m (1 ft), stronger every 1 m (5 ft) (vertical), `n` lines from
         // the main room's left wall (negative into a left bay).
-        for k in 50: Rectangle {
+        for k in (Planner.is-polygon-room ? 0 : 50): Rectangle {
             property <int> n: k - root.grid-x-lead;
             property <float> pos-m: Planner.main-x0 + self.n * root.grid-m;
             property <bool> major: Math.mod(Math.abs(self.n), Planner.imperial ? 5 : 2) == 0;
@@ -284,7 +403,7 @@ export component PlannerCanvas inherits Rectangle {
 
         // Faint gridlines every 0.5 m (1 ft), stronger every 1 m (5 ft) (horizontal), `n` lines
         // from the main room's front wall (negative into a front bay).
-        for k in 50: Rectangle {
+        for k in (Planner.is-polygon-room ? 0 : 50): Rectangle {
             property <int> n: k - root.grid-y-lead;
             property <float> pos-m: Planner.main-y0 + self.n * root.grid-m;
             property <bool> major: Math.mod(Math.abs(self.n), Planner.imperial ? 5 : 2) == 0;
@@ -356,28 +475,17 @@ export component PlannerCanvas inherits Rectangle {
             request-focus => { root.request-focus(); }
         }
 
-        PlannerCanvasOverlaysLayer {
+        if !Planner.wall-edit-mode: PlannerCanvasOverlaysLayer {
             width: parent.width;
             height: parent.height;
             ppm: root.ppm;
-            floor-x: root.floor-x;
-            floor-y: root.floor-y;
             request-focus => { root.request-focus(); }
-            open-distance-editor(kind, item, ax, ay, val) => {
-                CanvasState.ctx-open = false;
-                CanvasState.dist-edit-kind = kind;
-                CanvasState.dist-edit-item = item;
-                CanvasState.dist-edit-x = ax;
-                CanvasState.dist-edit-y = ay;
-                CanvasState.dist-edit-value = val;
-                CanvasState.dist-edit-open = true;
-                dist-pop.open-and-focus(val);
-            }
         }
 
         PlannerCanvasItemsLayer {
             width: parent.width;
             height: parent.height;
+            opacity: Planner.wall-edit-mode ? 0.85 : 1.0;
             ppm: root.ppm;
             floor-x: root.floor-x;
             floor-y: root.floor-y;
@@ -397,6 +505,34 @@ export component PlannerCanvas inherits Rectangle {
             visuals: true;
         }
 
+        // Hover spotlight halos, rays, and move-preview arrows for What-to-do tips.
+        PlannerCanvasSpotlightLayer {
+            width: parent.width;
+            height: parent.height;
+            ppm: root.ppm;
+        }
+
+        // Distance pills and map-marker pills sit above lines, reflection markers, and items.
+        if !Planner.wall-edit-mode: PlannerCanvasLabelsLayer {
+            width: parent.width;
+            height: parent.height;
+            ppm: root.ppm;
+            floor-x: root.floor-x;
+            floor-y: root.floor-y;
+            request-focus => { root.request-focus(); }
+            open-distance-editor(kind, item, ax, ay, val) => {
+                CanvasState.ctx-open = false;
+                CanvasState.display-menu-open = false;
+                CanvasState.dist-edit-kind = kind;
+                CanvasState.dist-edit-item = item;
+                CanvasState.dist-edit-x = ax;
+                CanvasState.dist-edit-y = ay;
+                CanvasState.dist-edit-value = val;
+                CanvasState.dist-edit-open = true;
+                dist-pop.open-and-focus(val);
+            }
+        }
+
         // The marquee box and the hover name stay readable over a ceiling panel.
         PlannerCanvasItemsTop {
             width: parent.width;
@@ -405,7 +541,7 @@ export component PlannerCanvas inherits Rectangle {
         }
     }
 
-    PlannerCanvasCutoutHandles {
+    if !Planner.is-polygon-room && !Planner.wall-edit-mode: PlannerCanvasCutoutHandles {
         width: root.width;
         height: root.height;
         ppm: root.ppm;
@@ -414,7 +550,7 @@ export component PlannerCanvas inherits Rectangle {
         request-focus => { root.request-focus(); }
     }
 
-    PlannerCanvasWallHandles {
+    if !Planner.is-polygon-room && !Planner.wall-edit-mode: PlannerCanvasWallHandles {
         width: root.width;
         height: root.height;
         ppm: root.ppm;
@@ -422,6 +558,18 @@ export component PlannerCanvas inherits Rectangle {
         floor-y: root.floor-y;
         floor-w: root.floor-w;
         floor-h: root.floor-h;
+        request-focus => { root.request-focus(); }
+    }
+
+    if Planner.wall-edit-mode: PlannerCanvasWallEditor {
+        width: root.width;
+        height: root.height;
+        ppm: root.ppm;
+        floor-x: root.floor-x;
+        floor-y: root.floor-y;
+        alt-held: root.alt-held;
+        top-safe-y: map-bar.y + map-bar.height + 44px;
+        bottom-safe-y: root.height - root.base-pad-bottom;
         request-focus => { root.request-focus(); }
     }
 
@@ -442,12 +590,14 @@ export component PlannerCanvas inherits Rectangle {
 
     if Planner.map-mode != 4
         && (Planner.map-caption != "" || Planner.map-lo-label != "" || Planner.map-hi-label != ""): FloatingLegend {
-        bar-w: (root.stack-legend || root.raised-legend) ? 108px : Math.max(68px, Math.min(108px, root.legend-slot-w - 262px));
+        opacity: CanvasState.drag-moved ? 0.25 : 1.0;
+        animate opacity { duration: 140ms; }
+        bar-w: (root.stack-legend || root.raised-legend) ? 104px : Math.max(64px, Math.min(100px, root.legend-slot-w - 196px));
         max-w: root.stack-legend
             ? Math.max(120px, root.width - 24px)
             : root.split-layers
                 ? Math.max(120px, root.width - layers-bar.width - 36px)
-                : root.raised-legend ? root.width - 24px : Math.max(220px, root.legend-slot-w - 20px);
+                : root.raised-legend ? root.width - 24px : Math.max(196px, root.legend-slot-w - 16px);
         x: root.stack-legend
             ? (root.width - self.width) / 2
             : root.split-layers
@@ -459,24 +609,35 @@ export component PlannerCanvas inherits Rectangle {
     }
 
     // ---- Quick contextual selection bar when editing while viewing Analysis ----
-    // Stays top-left when wide enough to clear FloatingMapBar; tucks neatly beneath it on narrower screens.
-    if map-bar.x >= 162px && Planner.selected-count > 0
+    // Hidden during active drags and Wall Edit mode to keep the canvas calm and collision-free.
+    if Planner.selected-count > 0
+        && !CanvasState.drag-moved
+        && !Planner.wall-edit-mode
         && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned)): quick-sel := CanvasQuickSelectionBar {
-        compact: map-bar.x < 260px;
+        compact: root.width < 680px;
         props-pinned: root.props-pinned;
         property <bool> fits-beside: 14px + self.width + 10px <= map-bar.x;
         x: self.fits-beside ? 14px : (root.width - self.width) / 2;
         y: self.fits-beside ? 12px : map-bar.y + map-bar.height + 8px;
     }
 
-    // ---- Transient canvas toast feedback (auto-dismisses after a few seconds) ----
-    if Planner.toast-text != "" && !CanvasState.drag-moved: CanvasToast {
-        text: Planner.toast-text;
-        kind: Planner.toast-kind;
-        max-w: Math.max(220px, Math.min(440px, root.width - 48px));
+    // ---- Wall Editor banner ----
+    if Planner.wall-edit-mode: WallEditBanner {
+        compact: root.width < 640px;
         x: (root.width - self.width) / 2;
-        y: root.height - root.pad-bottom - self.height;
-        dismissed => { Planner.dismiss-toast(); }
+        y: map-bar.y + map-bar.height + 8px;
+        request-focus => { root.request-focus(); }
+    }
+
+    // ---- Tape-Measure Mode banner (quick access to Setup Sheet while viewing all wall callouts) ----
+    if Planner.tape-measure-mode && !Planner.wall-edit-mode && !CanvasState.drag-moved: TapeMeasureBanner {
+        compact: root.width < 560px;
+        x: (root.width - self.width) / 2;
+        y: Planner.selected-count > 0
+            && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned))
+            && root.width < 880px
+            ? map-bar.y + map-bar.height + 46px
+            : map-bar.y + map-bar.height + 8px;
     }
 
     // ---- Pan hint above the zoom controls while part of the room is out of view ----
@@ -504,12 +665,18 @@ export component PlannerCanvas inherits Rectangle {
         }
     }
 
-    // ---- Bottom-right Zoom & Editing Constraints HUD (visually distinct pills) ----
+    // ---- Bottom-right Zoom & Editing Constraints HUD (dims during active drag for a calm canvas) ----
     layers-bar := CanvasLayersBar {
+        opacity: CanvasState.drag-moved ? 0.25 : 1.0;
+        animate opacity { duration: 140ms; }
+        compact: root.compact-layers;
         x: root.split-layers ? (root.width - self.width - 12px) : (zoom-bar.x - self.width - 8px);
         y: root.height - self.height - (root.split-layers ? 52px : 12px);
+        request-focus => { root.request-focus(); }
     }
     zoom-bar := CanvasZoomBar {
+        opacity: CanvasState.drag-moved ? 0.25 : 1.0;
+        animate opacity { duration: 140ms; }
         show-layers: false;
         x: root.width - self.width - 12px;
         y: root.height - self.height - 12px;
@@ -517,6 +684,13 @@ export component PlannerCanvas inherits Rectangle {
         zoom-in => { root.zoom-by(1.18); }
         zoom-out => { root.zoom-by(0.84); }
         reset-view => { root.reset-view(); }
+    }
+
+    if CanvasState.display-menu-open: CanvasDisplayMenu {
+        anchor-x: layers-bar.x + layers-bar.display-center-x;
+        anchor-top-y: layers-bar.y;
+        canvas-w: root.width;
+        request-focus => { root.request-focus(); }
     }
 
     // ---- Inline Stereo Distance Editor Popover ----
@@ -537,23 +711,5 @@ export component PlannerCanvas inherits Rectangle {
         canvas-h: root.height;
         props-pinned: root.props-pinned;
         close => { CanvasState.ctx-open = false; }
-    }
-
-    // ---- First-time user Intro Coach card ----
-    if Planner.show-intro: Rectangle {
-        background: Theme.window.with-alpha(Theme.dark ? 0.45 : 0.35);
-
-        // Clicking scrim also dismisses smoothly.
-        TouchArea {
-            clicked => {
-                Planner.show-intro = false;
-                Planner.intro-dismissed();
-            }
-        }
-
-        IntroCoach {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-        }
     }
 }

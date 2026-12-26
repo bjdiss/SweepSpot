@@ -18,7 +18,7 @@ pub(super) fn eval_overall_with_kernel_full(layout: &Layout, kernel: &RoomKernel
 }
 
 pub(super) fn eval_overall_impl(layout: &Layout, kernel: &RoomKernel, grid: &BassGrid, eval_mode: SubEvalMode) -> f64 {
-    if layout.speakers.is_empty() {
+    if layout.speakers.iter().all(|s| s.disabled) {
         return 0.0;
     }
     let room = kernel.model.room;
@@ -31,7 +31,7 @@ pub(super) fn eval_overall_impl(layout: &Layout, kernel: &RoomKernel, grid: &Bas
         .map(|(li, ri)| image_from_lr(room, seat, layout.speakers[li].pos, layout.speakers[ri].pos, &obstacles).0);
     let los_01 = direct_los_factor(room, seat, &layout.speakers, |i| layout.speakers[i].pos, &obstacles);
     let b_band = effective_boundary_band(layout, sub_res.effective_crossover_hz);
-    let boundary_01 = eval_boundary_all(room, &layout.speakers, seat, b_band);
+    let boundary_01 = eval_boundary_all(room, &layout.speakers, seat, layout.wall_construction, b_band);
     let reflections_01 = ReflectionCache::new(room, layout).eval(layout, &obstacles, seat, |i| layout.speakers[i].pos);
     combine_overall(sub_res.bass_01, sub_res.consistency_01, image_01, boundary_01, reflections_01, los_01)
 }
@@ -103,7 +103,7 @@ pub(super) fn classify_speakers(layout: &Layout) -> SpeakerGroups {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct KeptLengths {
     /// Left–Right spacing across the floor.
-    spacing: Option<f64>,
+    pub(super) spacing: Option<f64>,
     /// Mean distance from the seat to Left and Right.
     head: Option<f64>,
     /// With `head`: the distance from the seat to a centre speaker (it keeps it too).
@@ -176,6 +176,7 @@ pub(super) fn limits_of(
     keep: KeepDistances,
     rules: SpacingRules,
     head: Option<f64>,
+    spacing: Option<f64>,
 ) -> Option<SpacingLimits> {
     let lr = active_lr(layout)?;
     let (pair_moves, seat_moves) = moves(layout, what);
@@ -188,6 +189,9 @@ pub(super) fn limits_of(
     if let Some(d) = head {
         let z = |i: usize| layout.speakers[i].pos.z - layout.seat.z;
         start.to_seat = floor_dist_sq(d, z(lr.0), z(lr.1)).max(0.0).sqrt();
+    }
+    if let Some(sp) = spacing {
+        start.apart = sp;
     }
     let usable = |r: RoomRules| Usable::new(layout, room, r, lr, (pair_moves, seat_moves));
     (pair_moves || seat_moves).then(|| SpacingLimits {
@@ -224,7 +228,8 @@ pub(super) struct KeptTriangle {
 impl KeptTriangle {
     pub(super) fn new(layout: &Layout, lengths: KeptLengths, groups: &SpeakerGroups, what: OptimizeWhat) -> Self {
         let keep = KeepDistances { lr: lengths.spacing.is_some(), head: lengths.head.is_some() };
-        let limits = lengths.rules.and_then(|rules| limits_of(layout, what, keep, rules, lengths.head));
+        let limits =
+            lengths.rules.and_then(|rules| limits_of(layout, what, keep, rules, lengths.head, lengths.spacing));
         let room = safe_room(layout.room);
         let ways = lengths.rules.and_then(|r| r.room).filter(|_| limits.is_none()).zip(active_lr(layout));
         let ways = ways.map(|(r, lr)| Usable::new(layout, room, r, lr, (false, false)));
@@ -365,9 +370,9 @@ pub(super) fn movable_clear_of_objects(layout: &Layout, room: RoomDims, what: Op
         let taken: Vec<RoomObject> =
             layout.objects.iter().filter(|o| o.blocks_seat()).map(|o| crate::mounting::occupied(room, o)).collect();
         let blocked = pts[..n].iter().any(|p| {
-            taken
-                .iter()
-                .any(|o| o.blocks_seat_for(p.z, layout.seat_style) && o.gap(p.x, p.y) < OBJECT_SEAT_GAP_M - 1e-9)
+            taken.iter().any(|o| {
+                o.blocks_seat_for_in(room, p.z, layout.seat_style) && o.gap(p.x, p.y) < OBJECT_SEAT_GAP_M - 1e-9
+            })
         });
         if blocked {
             return false;
@@ -399,7 +404,7 @@ pub(super) fn candidate_valid(layout: &Layout, room: RoomDims, what: OptimizeWha
         return false;
     }
     let mut frame: Option<AimFrame> = None;
-    for sp in &layout.speakers {
+    for sp in layout.speakers.iter().filter(|s| !s.disabled) {
         let p = sp.pos;
         let moved =
             !sp.pinned && !sp.disabled && ((sp.role.is_sub() && what.subs) || (!sp.role.is_sub() && what.mains));

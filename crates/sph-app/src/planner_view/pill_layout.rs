@@ -1,31 +1,18 @@
 //! Screen-space collision avoidance for measurement, distance, and map-marker pills on the 2D plan.
 
+use super::pill_obstacles::{
+    collect_item_obstacles, collect_marker_obstacles, segment_overlap_interval, Rect, MARKER_HALF,
+};
 use super::*;
 
-const GAP_X: f64 = 5.0;
-const GAP_Y: f64 = 4.0;
-const GUIDE_HEIGHT: f64 = 18.0;
-const MARKER_HEIGHT: f64 = 17.0;
-const MARKER_HALF: f64 = 16.0;
+const GAP_X: f64 = 5.5;
+const GAP_Y: f64 = 4.5;
+const GUIDE_HEIGHT: f64 = 20.0;
+const MARKER_HEIGHT: f64 = 19.0;
 const MARKER_LABEL_GAP: f64 = 1.0;
 const MIN_PPM: f64 = 10.0;
 const MAX_PPM: f64 = 2000.0;
 const PPM_EPS: f64 = 0.75;
-
-#[derive(Clone, Copy, Debug)]
-struct Rect {
-    cx: f64,
-    cy: f64,
-    w: f64,
-    h: f64,
-}
-
-impl Rect {
-    fn overlaps(self, other: Self, gap_x: f64, gap_y: f64) -> bool {
-        (self.cx - other.cx).abs() < (self.w + other.w) * 0.5 + gap_x
-            && (self.cy - other.cy).abs() < (self.h + other.h) * 0.5 + gap_y
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 enum PillTarget {
@@ -65,13 +52,25 @@ pub(super) fn effective_ppm(canvas_ppm: f64, room: RoomDims) -> f64 {
 }
 
 /// Assigns `label_dx` and `label_dy` (in px) so visible guide pills and map-marker pills do not
-/// overlap each other or cover text. Higher-priority pills stay closer to their natural anchor.
+/// overlap each other, reflection markers, or floor-plan item icons.
+#[cfg(test)]
 pub(super) fn layout_pills(
     guides: &mut [PlannerGuide],
     markers: &mut [PlannerMarker],
     ppm: f64,
     room: RoomDims,
     show_reflections: bool,
+) {
+    layout_pills_with_layout(guides, markers, ppm, room, show_reflections, None);
+}
+
+pub(super) fn layout_pills_with_layout(
+    guides: &mut [PlannerGuide],
+    markers: &mut [PlannerMarker],
+    ppm: f64,
+    room: RoomDims,
+    show_reflections: bool,
+    layout: Option<&Layout>,
 ) {
     for g in guides.iter_mut() {
         g.label_dx = 0.0;
@@ -87,18 +86,12 @@ pub(super) fn layout_pills(
     let room_l_px = room.length.max(0.5) * ppm;
 
     let mut pills = collect_pills(guides, markers, ppm, show_reflections);
-    if pills.len() < 2 {
+    if pills.is_empty() {
         return;
     }
 
-    let marker_icons: Vec<(usize, Rect)> = markers
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| matches!(m.kind, 1 | 2))
-        .map(|(i, m)| {
-            (i, Rect { cx: m.x as f64 * ppm, cy: m.y as f64 * ppm, w: MARKER_HALF * 2.0, h: MARKER_HALF * 2.0 })
-        })
-        .collect();
+    let marker_icons = collect_marker_obstacles(markers, ppm, show_reflections);
+    let item_icons = layout.map(|l| collect_item_obstacles(l, ppm)).unwrap_or_default();
 
     apply_symmetric_stereo_split(&mut pills);
 
@@ -108,7 +101,7 @@ pub(super) fn layout_pills(
     let mut placed: Vec<Rect> = Vec::with_capacity(pills.len());
     for idx in order {
         let spec = pills[idx];
-        let (cx, cy) = choose_best_spot(&spec, &placed, &marker_icons, room_w_px, room_l_px);
+        let (cx, cy) = choose_best_spot(&spec, &placed, &marker_icons, &item_icons, room_w_px, room_l_px);
         placed.push(Rect { cx, cy, w: spec.w, h: spec.h });
         let dx = (cx - spec.orig_ax) as f32;
         let dy = (cy - spec.orig_ay) as f32;
@@ -247,21 +240,23 @@ fn choose_best_spot(
     spec: &PillSpec,
     placed: &[Rect],
     marker_icons: &[(usize, Rect)],
+    item_icons: &[Rect],
     room_w_px: f64,
     room_l_px: f64,
 ) -> (f64, f64) {
     let pref_rect = Rect { cx: spec.pref_cx, cy: spec.pref_cy, w: spec.w, h: spec.h };
     let hits_placed = placed.iter().any(|&b| pref_rect.overlaps(b, GAP_X, GAP_Y));
     let hits_icon = hits_other_marker_icon(spec, pref_rect, marker_icons);
-    if !hits_placed && !hits_icon {
+    let hits_item = hits_item_icon(pref_rect, item_icons);
+    if !hits_placed && !hits_icon && !hits_item {
         return (spec.pref_cx, spec.pref_cy);
     }
 
-    let mut cands = Vec::with_capacity(48);
+    let mut cands = Vec::with_capacity(64);
     if let Some((ix, iy)) = spec.marker_center {
-        push_marker_candidates(spec, ix, iy, placed, &mut cands);
+        push_marker_candidates(spec, ix, iy, placed, marker_icons, item_icons, &mut cands);
     } else {
-        push_guide_candidates(spec, placed, &mut cands);
+        push_guide_candidates(spec, placed, marker_icons, item_icons, &mut cands);
     }
 
     let mut best: Option<(f64, f64, f64)> = None;
@@ -270,7 +265,7 @@ fn choose_best_spot(
         if placed.iter().any(|&b| r.overlaps(b, GAP_X, GAP_Y)) {
             continue;
         }
-        let score = score_candidate(spec, r, bias, marker_icons, room_w_px, room_l_px);
+        let score = score_candidate(spec, r, bias, marker_icons, item_icons, room_w_px, room_l_px);
         if best.is_none_or(|b| score < b.2 - 1e-6) {
             best = Some((cx, cy, score));
         }
@@ -283,7 +278,15 @@ fn choose_best_spot(
     }
 }
 
-fn push_marker_candidates(spec: &PillSpec, ix: f64, iy: f64, placed: &[Rect], out: &mut Vec<(f64, f64, f64)>) {
+fn push_marker_candidates(
+    spec: &PillSpec,
+    ix: f64,
+    iy: f64,
+    placed: &[Rect],
+    marker_icons: &[(usize, Rect)],
+    item_icons: &[Rect],
+    out: &mut Vec<(f64, f64, f64)>,
+) {
     let below_y = iy + MARKER_HALF + MARKER_LABEL_GAP + spec.h * 0.5;
     let above_y = iy - MARKER_HALF - MARKER_LABEL_GAP - spec.h * 0.5;
     out.push((ix, below_y, 0.0));
@@ -301,9 +304,48 @@ fn push_marker_candidates(spec: &PillSpec, ix: f64, iy: f64, placed: &[Rect], ou
         out.push((b.cx + sx, above_y, 13.0));
         out.push((b.cx - sx, above_y, 13.0));
     }
+
+    // Clear colliding floor-plan items (e.g. "Best seat" sitting cleanly below the sofa)
+    // and reflection markers.
+    let own = match spec.target {
+        PillTarget::Marker(mi) => Some(mi),
+        PillTarget::Guide(_) => None,
+    };
+    let obs_iter =
+        item_icons.iter().copied().chain(marker_icons.iter().filter(|&&(mi, _)| own != Some(mi)).map(|&(_, r)| r));
+    for b in obs_iter {
+        let sx = (b.w + spec.w) * 0.5 + GAP_X;
+        let sy = (b.h + spec.h) * 0.5 + GAP_Y;
+        out.push((ix, b.cy + sy, 1.5));
+        out.push((ix, b.cy - sy, 3.0));
+        out.push((b.cx + sx, iy, 6.0));
+        out.push((b.cx - sx, iy, 6.0));
+    }
 }
 
-fn push_guide_candidates(spec: &PillSpec, placed: &[Rect], out: &mut Vec<(f64, f64, f64)>) {
+/// Adds exact minimum-shift candidates along the segment `(ux, uy)` to clear an obstacle box `b`.
+fn push_segment_clear_candidates(spec: &PillSpec, b: Rect, out: &mut Vec<(f64, f64, f64)>) {
+    if spec.seg_len < 12.0 {
+        return;
+    }
+    if let Some((t_lo, t_hi)) =
+        segment_overlap_interval(spec.orig_ax, spec.orig_ay, spec.ux, spec.uy, spec.w, spec.h, b, GAP_X, GAP_Y)
+    {
+        // Slight preference for `-u` (toward speaker on stereo legs, wider apart and away from sofa).
+        let t_neg = t_lo - 0.5;
+        let t_pos = t_hi + 0.5;
+        out.push((spec.orig_ax + t_neg * spec.ux, spec.orig_ay + t_neg * spec.uy, 0.0));
+        out.push((spec.orig_ax + t_pos * spec.ux, spec.orig_ay + t_pos * spec.uy, 0.4));
+    }
+}
+
+fn push_guide_candidates(
+    spec: &PillSpec,
+    placed: &[Rect],
+    marker_icons: &[(usize, Rect)],
+    item_icons: &[Rect],
+    out: &mut Vec<(f64, f64, f64)>,
+) {
     out.push((spec.pref_cx, spec.pref_cy, 0.0));
 
     // Exact clearance around every already-placed pill (plus projection onto the guide line).
@@ -332,6 +374,17 @@ fn push_guide_candidates(spec: &PillSpec, placed: &[Rect], out: &mut Vec<(f64, f
         }
     }
 
+    // Exact clearance along the segment and perpendicular around reflection markers & items.
+    for b in marker_icons.iter().map(|&(_, r)| r).chain(item_icons.iter().copied()) {
+        push_segment_clear_candidates(spec, b, out);
+        let sx = (b.w + spec.w) * 0.5 + GAP_X;
+        let sy = (b.h + spec.h) * 0.5 + GAP_Y;
+        out.push((spec.orig_ax, b.cy - sy, 1.0));
+        out.push((spec.orig_ax, b.cy + sy, 1.2));
+        out.push((b.cx - sx, spec.orig_ay, 1.5));
+        out.push((b.cx + sx, spec.orig_ay, 1.5));
+    }
+
     // Slides along the segment so long guides stay cleanly on their dashed line.
     if spec.seg_len > 20.0 {
         let max_t = (spec.seg_len * 0.5 - 12.0).max(0.0);
@@ -341,7 +394,7 @@ fn push_guide_candidates(spec: &PillSpec, placed: &[Rect], out: &mut Vec<(f64, f
                 break;
             }
             out.push((spec.orig_ax - t * spec.ux, spec.orig_ay - t * spec.uy, 0.0));
-            out.push((spec.orig_ax + t * spec.ux, spec.orig_ay + t * spec.uy, 0.25));
+            out.push((spec.orig_ax + t * spec.ux, spec.orig_ay + t * spec.uy, 0.4));
             if step >= max_t {
                 break;
             }
@@ -368,6 +421,7 @@ fn score_candidate(
     r: Rect,
     bias: f64,
     marker_icons: &[(usize, Rect)],
+    item_icons: &[Rect],
     room_w_px: f64,
     room_l_px: f64,
 ) -> f64 {
@@ -386,7 +440,10 @@ fn score_candidate(
     };
 
     if hits_other_marker_icon(spec, r, marker_icons) {
-        score += 30.0;
+        score += 140.0;
+    }
+    if hits_item_icon(r, item_icons) {
+        score += 95.0;
     }
 
     let out_left = (-4.0 - (r.cx - r.w * 0.5)).max(0.0);
@@ -401,7 +458,11 @@ fn hits_other_marker_icon(spec: &PillSpec, r: Rect, marker_icons: &[(usize, Rect
         PillTarget::Marker(mi) => Some(mi),
         PillTarget::Guide(_) => None,
     };
-    marker_icons.iter().any(|&(mi, icon)| own != Some(mi) && r.overlaps(icon, 1.0, 1.0))
+    marker_icons.iter().any(|&(mi, icon)| own != Some(mi) && r.overlaps(icon, GAP_X * 0.6, GAP_Y * 0.6))
+}
+
+fn hits_item_icon(r: Rect, item_icons: &[Rect]) -> bool {
+    item_icons.iter().any(|&icon| r.overlaps(icon, 2.0, 2.0))
 }
 
 /// Guaranteed collision-free fallback outside the bounding box of all already-placed pills.
@@ -457,13 +518,13 @@ fn estimate_text_w(text: &str) -> f64 {
 fn estimate_guide_pill_size(label: &str, locked: bool) -> (f64, f64) {
     let lines = label.lines().count().max(1) as f64;
     let max_line = label.lines().map(estimate_text_w).fold(0.0_f64, f64::max);
-    let w = max_line + 14.0 + if locked { 12.0 } else { 0.0 };
-    let h = GUIDE_HEIGHT.max(lines * 13.0 + 5.0);
+    let w = max_line * 1.05 + 16.0 + if locked { 13.0 } else { 0.0 };
+    let h = GUIDE_HEIGHT.max(lines * 14.0 + 6.0);
     (w, h)
 }
 
 fn estimate_marker_pill_size(label: &str) -> (f64, f64) {
-    let w = estimate_text_w(label) + 12.0;
+    let w = estimate_text_w(label) + 14.0;
     (w, MARKER_HEIGHT)
 }
 
@@ -664,6 +725,49 @@ mod tests {
         let mut markers = vec![marker(2.25, 1.35, 2, "Try here (+4)"), marker(2.35, 1.35, 1, "Best seat")];
         layout_pills(&mut guides, &mut markers, 100.0, room, true);
         assert_no_overlaps(&guides, &markers, 100.0, true);
+    }
+
+    #[test]
+    fn stereo_leg_pills_clear_midpoint_ceiling_reflection_markers_symmetrically() {
+        let room = RoomDims::new(4.5, 6.0, 2.6);
+        let mut guides = vec![
+            guide(1.0, 1.3, 3.5, 1.3, "301 cm · 60°", 1, 1),
+            guide(1.0, 1.3, 2.25, 3.9, "301 cm", 1, 2),
+            guide(3.5, 1.3, 2.25, 3.9, "301 cm", 1, 3),
+        ];
+        // Ceiling reflection markers sit right at the stereo-leg midpoints.
+        let mut markers =
+            vec![marker(1.625, 2.6, 6, "L ceiling reflection"), marker(2.875, 2.6, 6, "R ceiling reflection")];
+        layout_pills(&mut guides, &mut markers, 100.0, room, true);
+        let rects = pill_rects(&guides, &markers, 100.0, true);
+        let ceil_obs = collect_marker_obstacles(&markers, 100.0, true);
+        for (_, r) in &rects[1..=2] {
+            for &(_, m) in &ceil_obs {
+                assert!(!r.overlaps(m, 2.0, 2.0), "stereo pill {r:?} overlaps ceiling marker {m:?}");
+            }
+        }
+        // Both stereo leg pills slide symmetrically up along their legs (toward speakers).
+        assert!(guides[1].label_dy < -10.0, "left leg should shift clear, got {:?}", guides[1]);
+        assert!((guides[1].label_dy - guides[2].label_dy).abs() < 1e-2, "vertical shift should be symmetric");
+        assert!((guides[1].label_dx + guides[2].label_dx).abs() < 1e-2, "horizontal shift should be symmetric");
+        assert_no_overlaps(&guides, &markers, 100.0, true);
+    }
+
+    #[test]
+    fn best_seat_pill_clears_sofa_footprint() {
+        let mut layout = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+        layout.area = 1; // 3-seat sofa
+        let mut guides = Vec::new();
+        let mut markers = vec![marker(layout.seat.x, layout.seat.y, 1, "Best seat")];
+        layout_pills_with_layout(&mut guides, &mut markers, 100.0, layout.room, true, Some(&layout));
+        let rects = pill_rects(&guides, &markers, 100.0, true);
+        let seat_obs = collect_item_obstacles(&layout, 100.0)[0];
+        assert!(
+            !rects[0].1.overlaps(seat_obs, 1.0, 1.0),
+            "Best seat pill {:?} should clear sofa {:?}",
+            rects[0].1,
+            seat_obs
+        );
     }
 
     #[test]

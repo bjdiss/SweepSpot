@@ -91,8 +91,9 @@ pub fn wave_volume(layout: &Layout, hz: f64, cells_per_m: f64, cancel: &AtomicBo
     }
 
     let f_max = MODAL_MAX_HZ.max(freq * 1.35).min(600.0);
-    let rt60 = safe_rt60(layout.rt60_s);
+    let rt60 = super::calibration::effective_rt60_s(layout);
     let mut model = ModalModel::new(room, f_max, rt60, SPEED_OF_SOUND);
+    super::wall_construction::apply_wall_model(&mut model, layout.wall_construction);
     crate::treatment::apply_modal_damping_typed(&mut model, &layout.objects, &layout.panel_types);
     if cancel.load(Ordering::Relaxed) {
         return None;
@@ -147,9 +148,8 @@ pub fn wave_volume(layout: &Layout, hz: f64, cells_per_m: f64, cancel: &AtomicBo
     let norm = if mags.is_empty() {
         1.0
     } else {
-        mags.sort_by(f64::total_cmp);
         let p95_idx = ((mags.len() - 1) as f64 * 0.95).round() as usize;
-        mags[p95_idx].max(1e-12)
+        (*mags.select_nth_unstable_by(p95_idx, f64::total_cmp).1).max(1e-12)
     };
     let inv_norm = 1.0 / norm;
 

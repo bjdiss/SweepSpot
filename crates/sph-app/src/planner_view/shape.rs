@@ -60,6 +60,7 @@ pub(super) fn shape_ui_state_for(r: RoomDims, active_notch_wall: SlopeWall) -> (
     match r.footprint {
         Footprint::Rectangle if !r.has_any_notch() => (0, CutoutCorner::BackRight.index() as i32, 0.0, 0.0, 0.0),
         Footprint::LShape { corner, cut_width, cut_length } => (1, corner.index() as i32, cut_width, cut_length, 0.0),
+        Footprint::Polygon(_) => (3, 0, 0.0, 0.0, 0.0),
         _ => {
             let n = r.notch_on(active_notch_wall);
             (
@@ -142,6 +143,7 @@ pub(super) fn apply_shape_edit(
                 base.with_notch_on(side, Some(WallNotch { width: nw, depth: nd, offset: off }))
             }
         }
+        3 => base.to_polygon(),
         _ => return None,
     }
     .normalized();

@@ -2,6 +2,7 @@
 
 import { ResponsePlot } from "plot.slint";
 import { BassStudio } from "bass_api.slint";
+import { EqStudio } from "eq_api.slint";
 import { Theme, Card, Overline, GhostButton } from "widgets.slint";
 
 export component BassAnalysisWorkspace inherits Rectangle {
@@ -37,7 +38,7 @@ export component BassAnalysisWorkspace inherits Rectangle {
                     GhostButton {
                         text: "Switch to Room planner prediction";
                         tint: Theme.accent;
-                        clicked => { BassStudio.source-changed(0); }
+                        clicked => { EqStudio.source-changed(0); }
                     }
                 }
             }

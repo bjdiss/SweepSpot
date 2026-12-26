@@ -11,7 +11,7 @@
 //! The audio callback pushes samples into a lock-free ring buffer (`rtrb`) without contending
 //! with the UI or running IIR weighting filters on the real-time thread.
 
-use crate::devices::{build_stream_with_fallback, choose_input_config, find_device, DEMO_ID, DEMO_RATE};
+use crate::devices::{build_stream_with_fallback, choose_input_configs, find_device, DEMO_ID, DEMO_RATE};
 use crate::AudioError;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
@@ -205,9 +205,15 @@ impl Drop for Monitor {
 
 fn run_device(id: &str, meter: &Arc<InputMeter>, stop: &AtomicBool) -> Result<(), AudioError> {
     let dev = find_device(id)?;
-    let cfg = choose_input_config(&dev, 48_000)?;
+    let (cfg, fallback) = choose_input_configs(&dev, 48_000)?;
     let failed = Arc::new(Mutex::new(None::<String>));
-    let stream = build_monitor(&dev, &cfg, meter.clone(), failed.clone())?;
+    let stream = match build_monitor(&dev, &cfg, meter.clone(), failed.clone()) {
+        Ok(s) => s,
+        Err(err) => match fallback {
+            Some(fb) => build_monitor(&dev, &fb, meter.clone(), failed.clone())?,
+            None => return Err(err),
+        },
+    };
     stream.play()?;
     while !stop.load(Ordering::Relaxed) {
         if let Some(msg) = failed.lock().ok().and_then(|f| f.clone()) {
@@ -286,12 +292,14 @@ where
                 meter.feed(data.iter().step_by(channels).map(|v| <f32 as Sample>::from_sample(*v)), fs);
             },
             move |e: cpal::Error| {
-                if !matches!(
-                    e.kind(),
-                    cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged
-                ) {
+                if !matches!(e.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied) {
                     if let Ok(mut f) = failed.lock() {
-                        f.get_or_insert_with(|| e.to_string());
+                        let msg = if e.kind() == cpal::ErrorKind::DeviceChanged {
+                            "audio device configuration changed or disconnected".into()
+                        } else {
+                            e.to_string()
+                        };
+                        f.get_or_insert(msg);
                     }
                 }
             },

@@ -10,8 +10,9 @@ import { Learning } from "soundlab_api.slint";
 
 export component WhyScore inherits VerticalLayout {
     in property <[PartItem]> parts;
-    spacing: 10px;
+    spacing: 6px;
     alignment: start;
+    vertical-stretch: 0;
     HorizontalLayout {
         spacing: 6px;
         Overline {
@@ -43,15 +44,15 @@ export component GraphViewControls inherits HorizontalLayout {
     in-out property <int> view-index;
     in-out property <int> smoothing-index;
     callback view-changed();
-    spacing: 8px;
+    spacing: 6px;
     if root.graph-tab == 0 || root.graph-tab == 2: ComboBox {
-        width: 150px;
+        width: 136px;
         model: ["Full range", "Bass (20–500 Hz)"];
         current-index <=> root.view-index;
         selected => { root.view-changed(); }
     }
     if root.graph-tab <= 1: ComboBox {
-        width: 118px;
+        width: 104px;
         model: ["1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave"];
         current-index <=> root.smoothing-index;
         selected => { root.view-changed(); }
@@ -81,16 +82,16 @@ export component GraphOptions inherits HorizontalLayout {
     in-out property <bool> tf-gd-line;
     callback compare-selected(int);
     callback view-changed();
-    spacing: 8px;
+    spacing: 6px;
     alignment: start;
     if root.graph-tab <= 1: ComboBox {
-        width: 146px;
+        width: 136px;
         model: ["No target", "Preference curve", "Preferred range"];
         current-index <=> root.target-mode;
         selected => { root.view-changed(); }
     }
-    if root.graph-tab <= 1 && root.compare-options.length > 1: ComboBox {
-        width: 192px;
+    if root.graph-tab <= 1 && !root.compare-active && root.compare-options.length > 1: ComboBox {
+        width: 168px;
         model: root.compare-options;
         current-index <=> root.compare-index;
         selected => { root.compare-selected(self.current-index); }
@@ -221,6 +222,8 @@ export component GraphCard inherits Card {
     in-out property <int> map-index;
     in property <string> room-fit-label;
     in property <int> room-fit-kind;
+    in property <bool> room-has-calibration;
+    in property <string> room-calibration-summary;
     in property <string> room-move-title;
     in property <string> room-move-detail;
     in property <string> room-text;
@@ -228,6 +231,7 @@ export component GraphCard inherits Card {
     in property <[LegendItem]> room-legend;
     callback import-planner-room();
     callback open-room-planner();
+    callback apply-room-calibration();
     callback room-show-ceiling-toggled(bool);
     callback room-clicked(float, float);
     callback place-changed(int);
@@ -239,10 +243,12 @@ export component GraphCard inherits Card {
     callback view-changed();
 
     VerticalLayout {
-        padding: 14px;
-        spacing: 8px;
+        padding: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
         HorizontalLayout {
-            spacing: 10px;
+            spacing: 8px;
             VerticalLayout {
                 alignment: center;
                 Segmented {
@@ -322,92 +328,135 @@ export component GraphCard inherits Card {
             }
             Rectangle { horizontal-stretch: 1; }
         }
-        // Comparison summary strip: A vs B score delta + component deltas + Swap / Clear.
+        // Comparison summary strip: A vs B selector + score delta + component deltas + Swap / Off.
         if root.graph-tab <= 1 && root.compare-active: Rectangle {
-            height: 32px;
+            height: cmp-col.preferred-height;
             border-radius: 7px;
             background: Theme.violet.with-alpha(Theme.dark ? 0.14 : 0.08);
             border-width: 1px;
             border-color: Theme.violet.with-alpha(0.35);
-            HorizontalLayout {
+            cmp-col := VerticalLayout {
                 padding-left: 10px;
                 padding-right: 6px;
-                spacing: 7px;
-                VerticalLayout {
-                    alignment: center;
-                    max-width: 140px;
-                    ElideText {
-                        text: root.compare-a-title;
-                        tip: "Selected (A): " + root.compare-a-title;
-                        font-size: 11.5px;
-                        font-weight: 700;
-                        text-color: Theme.accent;
-                    }
-                }
-                Text {
-                    text: "vs";
-                    font-size: 11px;
-                    color: Theme.muted;
-                    vertical-alignment: center;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    max-width: 140px;
-                    ElideText {
-                        text: root.compare-b-title;
-                        tip: "Compared baseline (B): " + root.compare-b-title;
-                        font-size: 11.5px;
-                        font-weight: 700;
-                        text-color: Theme.violet;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Delta {
-                        value: root.compare-score-delta;
-                        suffix: " pts";
-                    }
-                }
-                for d in root.compare-deltas: VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        height: 22px;
-                        width: d-row.preferred-width;
-                        border-radius: 5px;
-                        background: Theme.card.with-alpha(0.75);
-                        d-row := HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
-                            spacing: 4px;
-                            Text {
-                                text: d.label;
-                                font-size: 10.5px;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                            }
-                            Delta { value: d.delta; }
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 7px;
+                    VerticalLayout {
+                        alignment: center;
+                        max-width: 140px;
+                        ElideText {
+                            text: root.compare-a-title;
+                            tip: "Selected (A): " + root.compare-a-title;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            text-color: Theme.accent;
                         }
-                        TipArea { tip: d.tip; }
+                    }
+                    if root.compare-options.length > 1: VerticalLayout {
+                        alignment: center;
+                        ComboBox {
+                            width: 184px;
+                            model: root.compare-options;
+                            current-index <=> root.compare-index;
+                            selected => { root.compare-selected(self.current-index); }
+                        }
+                    }
+                    if root.compare-options.length <= 1: Text {
+                        text: "vs";
+                        font-size: 11px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    if root.compare-options.length <= 1: VerticalLayout {
+                        alignment: center;
+                        max-width: 140px;
+                        ElideText {
+                            text: root.compare-b-title;
+                            tip: "Compared baseline (B): " + root.compare-b-title;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            text-color: Theme.violet;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Delta {
+                            value: root.compare-score-delta;
+                            suffix: " pts";
+                        }
+                    }
+                    if root.rows == 1: HorizontalLayout {
+                        spacing: 6px;
+                        for d in root.compare-deltas: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 22px;
+                                width: d-row.preferred-width;
+                                border-radius: 5px;
+                                background: Theme.card.with-alpha(0.75);
+                                d-row := HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    spacing: 4px;
+                                    Text {
+                                        text: d.label;
+                                        font-size: 10.5px;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                    Delta { value: d.delta; }
+                                }
+                                TipArea { tip: d.tip; }
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        GhostButton {
+                            text: "Swap";
+                            trailing-icon: Icons.swap;
+                            tip: "Swap selected (A) and compared (B) positions (key C)";
+                            tint: Theme.violet;
+                            clicked => { root.swap-compare(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        GhostButton {
+                            text: "Off";
+                            tip: "Exit comparison mode (Esc)";
+                            clicked => { root.clear-compare(); }
+                        }
                     }
                 }
-                Rectangle { horizontal-stretch: 1; }
-                VerticalLayout {
-                    alignment: center;
-                    GhostButton {
-                        text: "Swap";
-                        trailing-icon: Icons.swap;
-                        tip: "Swap selected (A) and compared (B) positions (key C)";
-                        tint: Theme.violet;
-                        clicked => { root.swap-compare(); }
+                if root.rows >= 2 && root.compare-deltas.length > 0: HorizontalLayout {
+                    spacing: 6px;
+                    for d in root.compare-deltas: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 22px;
+                            width: d2-row.preferred-width;
+                            border-radius: 5px;
+                            background: Theme.card.with-alpha(0.75);
+                            d2-row := HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                spacing: 4px;
+                                Text {
+                                    text: d.label;
+                                    font-size: 10.5px;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                                Delta { value: d.delta; }
+                            }
+                            TipArea { tip: d.tip; }
+                        }
                     }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    GhostButton {
-                        text: "Off";
-                        tip: "Exit comparison mode (Esc)";
-                        clicked => { root.clear-compare(); }
-                    }
+                    Rectangle { horizontal-stretch: 1; }
                 }
             }
         }
@@ -466,6 +515,8 @@ export component GraphCard inherits Card {
             map-index <=> root.map-index;
             room-fit-label: root.room-fit-label;
             room-fit-kind: root.room-fit-kind;
+            room-has-calibration: root.room-has-calibration;
+            room-calibration-summary: root.room-calibration-summary;
             room-move-title: root.room-move-title;
             room-move-detail: root.room-move-detail;
             room-text: root.room-text;
@@ -473,6 +524,7 @@ export component GraphCard inherits Card {
             room-legend: root.room-legend;
             import-planner-room => { root.import-planner-room(); }
             open-room-planner => { root.open-room-planner(); }
+            apply-room-calibration => { root.apply-room-calibration(); }
             room-show-ceiling-toggled(s) => { root.room-show-ceiling-toggled(s); }
             room-clicked(x, y) => { root.room-clicked(x, y); }
             place-changed(i) => { root.place-changed(i); }

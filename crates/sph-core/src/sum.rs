@@ -71,9 +71,14 @@ pub struct MemberCfg {
 
 impl MemberCfg {
     pub fn factor(&self, f: f64) -> Complex64 {
-        let g = crate::db_to_lin(self.gain_db) * if self.invert { -1.0 } else { 1.0 };
+        let gain = if self.gain_db.is_finite() { crate::db_to_lin(self.gain_db) } else { 1.0 };
+        let g = gain * if self.invert { -1.0 } else { 1.0 };
+        if !f.is_finite() || f <= 0.0 {
+            return self.xover.response(f.max(0.0)) * Complex64::new(g, 0.0);
+        }
+        let delay_ms = if self.delay_ms.is_finite() { self.delay_ms } else { 0.0 };
         let extra_phase = if self.phase_deg.is_finite() { self.phase_deg.to_radians() } else { 0.0 };
-        let phase = -2.0 * PI * f * self.delay_ms * 1e-3 - extra_phase;
+        let phase = -2.0 * PI * f * delay_ms * 1e-3 - extra_phase;
         self.xover.response(f) * Complex64::from_polar(g, phase)
     }
 }
@@ -96,15 +101,19 @@ const DELAY_MARGIN_S: f64 = 0.05;
 impl Prepared {
     /// Prepare `channels` of `m` (in that order). `None` if one is missing.
     pub fn new(m: &Measurement, channels: &[usize]) -> Option<Self> {
+        if !m.fs.is_finite() || m.fs <= 0.0 {
+            return None;
+        }
         let caps: Vec<&SpeakerCapture> = channels.iter().map(|&c| m.capture(c)).collect::<Option<_>>()?;
-        if caps.is_empty() {
+        if caps.is_empty() || caps.iter().any(|c| !c.start_s.is_finite()) {
             return None;
         }
         let fs = m.fs;
         let margin = DELAY_MARGIN_S;
         let t0 = caps.iter().map(|c| c.start_s).fold(f64::INFINITY, f64::min) - margin;
         let t1 = caps.iter().map(|c| c.start_s + c.ir.len() as f64 / fs).fold(f64::NEG_INFINITY, f64::max) + margin;
-        let n = (((t1 - t0) * fs).ceil() as usize + 16).next_power_of_two().max(4096);
+        let span = (t1 - t0).max(0.0);
+        let n = ((span * fs).ceil() as usize + 16).next_power_of_two().max(4096);
         let spectra = caps
             .iter()
             .map(|c| {

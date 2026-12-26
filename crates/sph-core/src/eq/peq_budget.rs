@@ -12,7 +12,7 @@
 //! 4. **Multi-scale joint coordinate refinement** — coarse-to-fine optimization over `(freq, gain, Q)`
 //!    across all filters simultaneously, including shelves, while strictly honoring Toole/CAPZ guards.
 
-use super::peq::{eval_candidate_cost, fit_preference_bass_shelf, fit_toole_broad_shelf, weighted_band_cost};
+use super::peq::{eval_candidate_cost, fit_toole_broad_shelf, weighted_band_cost};
 use super::{psycho, EqConfig, EqFilter, EqScope, FilterKind};
 
 /// Optimize at most `point_limit` EQ filters for maximum target accuracy under `cfg`.
@@ -31,7 +31,13 @@ pub(crate) fn optimize_limited_peq_bank(
     next_id: &mut u32,
 ) -> Vec<EqFilter> {
     let limit = point_limit.clamp(1, 16);
-    let fs = if fs.is_finite() && fs > 1000.0 { fs } else { cfg.sample_rate };
+    let fs = if fs.is_finite() && fs > 1000.0 {
+        fs
+    } else if cfg.sample_rate.is_finite() && cfg.sample_rate > 1000.0 {
+        cfg.sample_rate
+    } else {
+        48_000.0
+    };
     let sel: Vec<usize> = (0..grid.len()).filter(|&i| grid[i] >= band_hz.0 && grid[i] <= band_hz.1).collect();
     if sel.len() < 4 {
         return Vec::new();
@@ -46,7 +52,7 @@ pub(crate) fn optimize_limited_peq_bank(
         band_hz,
         max_boost: cfg.aggression.max_boost_db(),
         max_cut: cfg.aggression.max_cut_db(),
-        max_q: cfg.max_q.clamp(1.0, 14.0),
+        max_q: if cfg.max_q.is_finite() { cfg.max_q.clamp(1.0, 14.0) } else { 6.0 },
         fs,
     };
 
@@ -499,4 +505,121 @@ fn finalize_bank(bank: &mut Vec<EqFilter>, limit: usize, next_id: &mut u32) {
         f.id = *next_id;
         *next_id += 1;
     }
+}
+
+/// Fit a single smooth low-shelf filter to align broad bass energy with the user's preference
+/// curve (Harman / custom bass shelf) before individual narrow peaking filters treat room modes.
+///
+/// Uses the median error across the capable bass band so a single narrow cancellation null cannot
+/// trigger an unwarranted boost, while strictly respecting `cfg.aggression` (`0 dB` boost in
+/// `CutOnly` mode) and multi-seat spatial consistency.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fit_preference_bass_shelf(
+    grid: &[f64],
+    meas: &[f64],
+    target: &[f64],
+    fixed_filters: &[EqFilter],
+    spatial_guard: &[f64],
+    band_hz: (f64, f64),
+    fs: f64,
+    cfg: &EqConfig,
+    id: u32,
+) -> Option<EqFilter> {
+    let fs = if fs.is_finite() && fs > 1000.0 {
+        fs
+    } else if cfg.sample_rate.is_finite() && cfg.sample_rate > 1000.0 {
+        cfg.sample_rate
+    } else {
+        48_000.0
+    };
+    let mut cur_db = meas.to_vec();
+    for flt in fixed_filters {
+        for (i, &f) in grid.iter().enumerate() {
+            cur_db[i] += crate::lin_to_db(flt.response(f, fs).norm());
+        }
+    }
+
+    let shelf_hz =
+        if cfg.target.shelf_hz.is_finite() && cfg.target.shelf_hz > 0.0 { cfg.target.shelf_hz } else { 105.0 };
+    let shelf_lo = band_hz.0.max(28.0);
+    let shelf_hi = (shelf_hz * 1.15).min(band_hz.1);
+    let mut errs: Vec<f64> = Vec::new();
+    let mut sp_vals: Vec<f64> = Vec::new();
+    for (i, &f) in grid.iter().enumerate() {
+        if f >= shelf_lo && f <= shelf_hi && cur_db[i].is_finite() && target[i].is_finite() {
+            errs.push(target[i] - cur_db[i]);
+            sp_vals.push(spatial_guard.get(i).copied().unwrap_or(1.0));
+        }
+    }
+    if errs.len() < 4 {
+        return None;
+    }
+    errs.sort_by(|a, b| a.total_cmp(b));
+    let med_err = errs[errs.len() / 2];
+    if med_err.abs() < 0.75 {
+        return None;
+    }
+
+    sp_vals.sort_by(|a, b| a.total_cmp(b));
+    let med_sp = sp_vals[sp_vals.len() / 2];
+    let max_boost = cfg.aggression.max_boost_db() * med_sp.clamp(0.0, 1.0);
+    let max_cut = cfg.aggression.max_cut_db().min(10.0);
+    if med_err > 0.0 && max_boost < 0.6 {
+        return None;
+    }
+    if med_err < 0.0 && max_cut < 0.6 {
+        return None;
+    }
+
+    let sel: Vec<usize> = (0..grid.len()).filter(|&i| grid[i] >= band_hz.0 && grid[i] <= band_hz.1).collect();
+    if sel.len() < 4 {
+        return None;
+    }
+    let shelf_cost = |curve: &[f64]| -> f64 {
+        let mut s = 0.0;
+        for &i in &sel {
+            let d = (curve[i] - target[i]).clamp(-16.0, 4.0);
+            let w = if d > 0.0 { 1.0 } else { 0.9 };
+            s += w * d * d;
+        }
+        s / sel.len() as f64
+    };
+    let base_cost = shelf_cost(&cur_db);
+    let mut best_cost = base_cost;
+    let mut best: Option<EqFilter> = None;
+
+    let f_min = (band_hz.0 * 1.35).max(55.0);
+    let f_max = (band_hz.1 * 0.85).clamp(f_min, 180.0_f64.max(f_min));
+    let f_center = shelf_hz.clamp(f_min, f_max);
+    let freqs = [(f_center * 0.85).clamp(f_min, f_max), f_center, (f_center * 1.15).clamp(f_min, f_max)];
+    let g_cap = if med_err > 0.0 { med_err.min(max_boost) } else { med_err.max(-max_cut) };
+    let mut trial = vec![0.0; grid.len()];
+
+    for &f0 in &freqs {
+        for &scale in &[0.5, 0.7, 0.85, 1.0, 1.15] {
+            let g = (g_cap * scale).clamp(-max_cut, max_boost);
+            if g.abs() < 0.6 {
+                continue;
+            }
+            let cand = EqFilter {
+                id,
+                channel: None,
+                kind: FilterKind::LowShelf,
+                freq_hz: (f0 * 10.0).round() / 10.0,
+                gain_db: (g * 10.0).round() / 10.0,
+                q: 0.71,
+                enabled: true,
+            };
+            let bq = cand.biquad(fs);
+            for &i in &sel {
+                trial[i] = cur_db[i] + crate::lin_to_db(bq.response(grid[i], fs).norm());
+            }
+            let c = shelf_cost(&trial);
+            if c < best_cost {
+                best_cost = c;
+                best = Some(cand);
+            }
+        }
+    }
+    (best_cost < base_cost * 0.94).then_some(best).flatten()
 }

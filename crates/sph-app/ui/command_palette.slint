@@ -40,7 +40,22 @@ export component CommandPalette inherits Rectangle {
         }
     }
 
+    palette-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape
+                || (ev.modifiers.control && !ev.modifiers.shift && !ev.modifiers.alt && (ev.text == "k" || ev.text == "K")))
+            {
+                Tip.dismiss();
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+
     TouchArea {
+        scroll-event(ev) => { return accept; }
         clicked => {
             Tip.dismiss();
             root.close();
@@ -122,7 +137,9 @@ export component CommandPalette inherits Rectangle {
                             root.query-changed(self.text);
                         }
                         key-pressed(ev) => {
-                            if (ev.text == Key.Escape) {
+                            if (ev.text == Key.Escape
+                                || (ev.modifiers.control && !ev.modifiers.shift && !ev.modifiers.alt && (ev.text == "k" || ev.text == "K")))
+                            {
                                 Tip.dismiss();
                                 root.close();
                                 return accept;
@@ -318,5 +335,6 @@ export component CommandPalette inherits Rectangle {
                 }
             }
         }
+    }
     }
 }

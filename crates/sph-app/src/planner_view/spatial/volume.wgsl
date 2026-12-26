@@ -52,20 +52,24 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         discard;
     }
 
-    let steps = 64u;
+    let ray_len_m = (t_exit - t_enter) * length(rd);
+    // Adaptive step count: fewer steps on short grazing rays, finer sampling across long diagonals.
+    let steps = u32(clamp(ceil(ray_len_m / 0.085), 24.0, 96.0));
     let dt = (t_exit - t_enter) / f32(steps);
-    let dt_m = length(rd) * dt;
+    let dt_m = ray_len_m / f32(steps);
     let jitter = ign(frag.xy);
     let cos_p = cos(vol.room.w);
     let sin_p = sin(vol.room.w);
+    let inv_room = 1.0 / vol.room.xyz;
     let dark = vol.params.z > 0.5;
     let density_gain = select(1.0, 1.12, dark);
+    let step_scale = (dt_m / 0.16) * density_gain;
 
     var accum = vec4<f32>(0.0);
     for (var i = 0u; i < steps; i = i + 1u) {
         let t = t_enter + (f32(i) + jitter) * dt;
         let wp = p0 + rd * t;
-        let uvw = clamp(wp / vol.room.xyz, vec3<f32>(0.001), vec3<f32>(0.999));
+        let uvw = clamp(wp * inv_room, vec3<f32>(0.001), vec3<f32>(0.999));
         let sample = textureSampleLevel(volume_tex, linear_sampler, uvw, 0.0);
         let mask = smoothstep(0.35, 0.80, sample.b);
         if mask <= 0.001 {
@@ -75,16 +79,16 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let im = (sample.g * 2.0 - 1.0) * 1.5;
         let p = re * cos_p - im * sin_p;
         let mag = abs(p);
-        if mag < 0.22 {
+        if mag < 0.20 {
             continue;
         }
 
-        let norm_m = min(1.0, (mag - 0.22) / 0.78);
-        let sd = (mag - 0.58) / 0.11;
+        let norm_m = min(1.0, (mag - 0.20) * (1.0 / 0.80));
+        let sd = (mag - 0.58) * (1.0 / 0.105);
         let shell = exp(-(sd * sd));
-        let alpha = min(0.85, (norm_m * norm_m * 0.23 + shell * 0.13) * (dt_m / 0.16) * mask * density_gain);
-        let hi_col = vec3<f32>(0.937 + shell * 0.06, 0.267 + shell * 0.21, 0.267 + shell * 0.17);
-        let lo_col = vec3<f32>(0.231 + shell * 0.15, 0.510 + shell * 0.23, 0.965);
+        let alpha = min(0.85, (norm_m * norm_m * 0.24 + shell * 0.12) * step_scale * mask);
+        let hi_col = vec3<f32>(0.937 + shell * 0.06, 0.267 + shell * 0.20, 0.267 + shell * 0.16);
+        let lo_col = vec3<f32>(0.231 + shell * 0.14, 0.510 + shell * 0.22, 0.965);
         let col = select(lo_col, hi_col, p >= 0.0);
 
         let w = (1.0 - accum.a) * alpha;

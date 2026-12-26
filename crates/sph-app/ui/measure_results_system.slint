@@ -10,13 +10,15 @@ import { SpeakerPanel } from "measure_widgets.slint";
 export component ResultsSystemSection inherits VerticalLayout {
     in property <bool> wide;
     callback request-focus();
-    spacing: 14px;
+    spacing: 10px;
+    vertical-stretch: 0;
 
     // ---- The bass system as heard ----
-    if (MeasureUi.results-tab == 1 || MeasureUi.results-tab == 3) && MeasureUi.has-system: Card {
+    if MeasureUi.results-tab == 0 && MeasureUi.has-system: Card {
+        vertical-stretch: 0;
         VerticalLayout {
-            padding: 14px;
-            spacing: 8px;
+            padding: 11px;
+            spacing: 7px;
             HorizontalLayout {
                 spacing: 6px;
                 Overline {
@@ -38,6 +40,16 @@ export component ResultsSystemSection inherits VerticalLayout {
                         font-size: 12px;
                         font-weight: 650;
                         text-color: Theme.muted;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Bass plots ↗";
+                        tint: Theme.accent;
+                        enabled: !MeasureUi.busy;
+                        tip: "Open full-window Bass & Subs breakdown (summation, interference & phase) in Tune (Ctrl+3).";
+                        clicked => { MeasureUi.next-move-action-clicked(8); }
                     }
                 }
             }
@@ -152,29 +164,12 @@ export component ResultsSystemSection inherits VerticalLayout {
         }
     }
 
-    // ---- Progressive disclosure toggle for simple stereo (in All tab only) ----
-    if MeasureUi.results-tab == 3 && MeasureUi.simple-stereo: HorizontalLayout {
-        spacing: 8px;
-        GhostButton {
-            text: MeasureUi.show-advanced-results
-                ? "Hide speaker breakdown, receiver settings & quality"
-                : "Show speaker breakdown, receiver settings & quality";
-            trailing-icon: MeasureUi.show-advanced-results ? Icons.chevron-up : Icons.chevron-down;
-            tint: Theme.accent;
-            clicked => {
-                MeasureUi.show-advanced-results = !MeasureUi.show-advanced-results;
-                MeasureUi.advanced-results-toggled(MeasureUi.show-advanced-results);
-                root.request-focus();
-            }
-        }
-        Rectangle { horizontal-stretch: 1; }
-    }
-
     // ---- Receiver settings ----
-    if MeasureUi.receiver-rows.length > 0 && (MeasureUi.results-tab == 2 || (MeasureUi.results-tab == 3 && (!MeasureUi.simple-stereo || MeasureUi.show-advanced-results))): Card {
+    if MeasureUi.receiver-rows.length > 0 && MeasureUi.results-tab != 0: Card {
+        vertical-stretch: 0;
         VerticalLayout {
-            padding: 14px;
-            spacing: 6px;
+            padding: 11px;
+            spacing: 5px;
             HorizontalLayout {
                 spacing: 6px;
                 Overline {
@@ -230,8 +225,8 @@ export component ResultsSystemSection inherits VerticalLayout {
 
 
     // ---- One card per speaker ----
-    if (MeasureUi.results-tab == 2 || (MeasureUi.results-tab == 1 && !MeasureUi.has-system) || (MeasureUi.results-tab == 3 && (!MeasureUi.simple-stereo || MeasureUi.show-advanced-results))) && MeasureUi.speaker-cards.length <= 2 && root.wide: HorizontalLayout {
-        spacing: 14px;
+    if MeasureUi.results-tab != 0 && MeasureUi.speaker-cards.length <= 2 && root.wide: HorizontalLayout {
+        spacing: 10px;
         for c in MeasureUi.speaker-cards: SpeakerPanel {
             horizontal-stretch: 1;
             card: c;
@@ -244,8 +239,8 @@ export component ResultsSystemSection inherits VerticalLayout {
             }
         }
     }
-    if (MeasureUi.results-tab == 2 || (MeasureUi.results-tab == 1 && !MeasureUi.has-system) || (MeasureUi.results-tab == 3 && (!MeasureUi.simple-stereo || MeasureUi.show-advanced-results))) && (MeasureUi.speaker-cards.length > 2 || !root.wide): VerticalLayout {
-        spacing: 14px;
+    if MeasureUi.results-tab != 0 && (MeasureUi.speaker-cards.length > 2 || !root.wide): VerticalLayout {
+        spacing: 10px;
         for c in MeasureUi.speaker-cards: SpeakerPanel {
             card: c;
             busy: MeasureUi.busy;
@@ -259,10 +254,11 @@ export component ResultsSystemSection inherits VerticalLayout {
     }
 
     // ---- Pair / quality ----
-    if (MeasureUi.results-tab == 2 || (MeasureUi.results-tab == 1 && !MeasureUi.has-system) || (MeasureUi.results-tab == 3 && (!MeasureUi.simple-stereo || MeasureUi.show-advanced-results))) && (MeasureUi.general-hints.length > 0 || MeasureUi.quality-line != ""): Card {
+    if MeasureUi.results-tab != 0 && (MeasureUi.general-hints.length > 0 || MeasureUi.quality-line != ""): Card {
+        vertical-stretch: 0;
         VerticalLayout {
-            padding: 14px;
-            spacing: 9px;
+            padding: 11px;
+            spacing: 7px;
             Overline { text: "PAIRS, CHAIN & MEASUREMENT QUALITY"; }
             for h in MeasureUi.general-hints: HintLine {
                 kind: h.kind;

@@ -17,7 +17,7 @@ pub(crate) fn metric() -> RwLockReadGuard<'static, ()> {
 
 /// Feet and inches until this is dropped; metric again after that.
 #[must_use]
-pub(super) struct Imperial {
+pub(crate) struct Imperial {
     _held: RwLockWriteGuard<'static, ()>,
 }
 
@@ -30,7 +30,7 @@ impl Drop for Imperial {
 
 /// Feet and inches for as long as the returned value is kept, with no other test that reads
 /// lengths running beside it. Take it once in a test.
-pub(super) fn imperial() -> Imperial {
+pub(crate) fn imperial() -> Imperial {
     let held = UNITS.write().unwrap_or_else(PoisonError::into_inner);
     units::set_imperial(true);
     Imperial { _held: held }

@@ -5,57 +5,7 @@ use crate::channels::Role;
 use crate::room::{Point3, RoomDims};
 use crate::score::{angle_quality, ramp, weighted};
 
-/// The glass of a window in a wall, with its drapes, as the 3D simulation has it
-/// ([`crate::acoustics`]): the wall it is in, the box of its glass and what that is made of.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct WindowGlass {
-    wall: Wall,
-    lo: [f64; 3],
-    hi: [f64; 3],
-    mat: &'static crate::acoustics::Material,
-}
-
-/// The glass of every active window in a wall of `room`.
-pub(super) fn window_glass(room: RoomDims, objects: &[RoomObject]) -> Vec<WindowGlass> {
-    objects
-        .iter()
-        .filter(|o| o.kind == ObjectKind::Window && !o.disabled)
-        .filter_map(|o| {
-            let wall = crate::openings::window_wall(room, o)?;
-            let (lo, hi) = crate::openings::window_box(room, o)?;
-            Some(WindowGlass { wall, lo, hi, mat: crate::openings::window_material(&o.window) })
-        })
-        .collect()
-}
-
-/// What a reflection at `p` on the wall `seg` bounces off where no panel takes it, as the 3D
-/// simulation has it: the glass of a window (with its drapes), which stands in front of the wall
-/// or of a bay's pane, else the glass of a bay pane, else the wall.
-pub(super) fn wall_material_at(
-    room: RoomDims,
-    glass: &[WindowGlass],
-    seg: &WallSegment,
-    p: Point3,
-) -> &'static crate::acoustics::Material {
-    if seg.is_axis() {
-        let wall = wall_from_side(seg.side);
-        // Across the wall the glass may stand a little off it, as a window flush with the wall can.
-        let across = if seg.is_constant_x() { 0 } else { 1 };
-        let near = crate::treatment::WALL_FLUSH_M + 0.025;
-        let q = [p.x, p.y, p.z];
-        let on = |g: &&WindowGlass| {
-            g.wall == wall
-                && (0..3).all(|i| {
-                    let slack = if i == across { near } else { 1e-3 };
-                    q[i] >= g.lo[i] - slack && q[i] <= g.hi[i] + slack
-                })
-        };
-        if let Some(g) = glass.iter().find(on) {
-            return g.mat;
-        }
-    }
-    crate::openings::bay_glass_at(room, *seg, [p.x, p.y, p.z]).unwrap_or(&crate::acoustics::WALLS)
-}
+pub(super) use crate::openings::{wall_material_at, window_glass, WindowGlass};
 
 /// Level of a first reflection off a surface of the material `mat` relative to the direct sound
 /// (see [`Reflection::level_db`]).
@@ -117,6 +67,7 @@ pub(super) fn taker_material(
 pub(super) struct DirectObstacle {
     pub(super) lo: [f64; 3],
     pub(super) hi: [f64; 3],
+    pub(super) yaw_rad: f64,
     pub(super) object: usize,
 }
 
@@ -126,8 +77,8 @@ pub(super) fn direct_obstacles(room: RoomDims, objects: &[RoomObject]) -> Vec<Di
         .iter()
         .enumerate()
         .filter_map(|(k, o)| {
-            let (lo, hi) = crate::acoustics::obstacle_box(room, o)?;
-            Some(DirectObstacle { lo, hi, object: k })
+            let (lo, hi, yaw_rad) = crate::acoustics::obstacle_obb(room, o)?;
+            Some(DirectObstacle { lo, hi, yaw_rad, object: k })
         })
         .collect()
 }
@@ -157,11 +108,11 @@ pub(super) fn eval_direct_path(
     for ob in obstacles {
         let mut hi = ob.hi;
         for p in [s, r] {
-            if p[0] > ob.lo[0] && p[0] < hi[0] && p[1] > ob.lo[1] && p[1] < hi[1] && p[2] > ob.lo[2] && p[2] < hi[2] {
+            if crate::acoustics::obb_contains(p, ob.lo, hi, ob.yaw_rad) {
                 hi[2] = (p[2] - 0.05).max(ob.lo[2] + 0.01);
             }
         }
-        if let Some(delta) = crate::acoustics::box_detour_m(s, r, ob.lo, hi) {
+        if let Some(delta) = crate::acoustics::obb_detour_in_room(room, s, r, ob.lo, hi, ob.yaw_rad) {
             total_delta += delta;
             if worst_obj.is_none_or(|(_, best)| delta > best) {
                 worst_obj = Some((ob.object, delta));
@@ -193,7 +144,7 @@ pub(super) fn direct_los_factor(
     let mut vis_sum = 0.0_f64;
     let mut count = 0usize;
     for (idx, sp) in speakers.iter().enumerate() {
-        if sp.role.is_sub() {
+        if !sp.is_active_main() {
             continue;
         }
         let v = eval_direct_path(room, pos_of(idx), seat, obstacles).0;
@@ -274,8 +225,8 @@ pub(super) fn lr_swapped(seat: Point3, left: Point3, right: Point3) -> bool {
 }
 
 pub(super) fn find_lr(speakers: &[PlannedSpeaker]) -> Option<(usize, usize)> {
-    let l = speakers.iter().position(|s| s.role == Role::Left)?;
-    let r = speakers.iter().position(|s| s.role == Role::Right)?;
+    let l = speakers.iter().position(|s| !s.disabled && s.role == Role::Left)?;
+    let r = speakers.iter().position(|s| !s.disabled && s.role == Role::Right)?;
     Some((l, r))
 }
 
@@ -284,6 +235,8 @@ pub(super) fn find_lr(speakers: &[PlannedSpeaker]) -> Option<(usize, usize)> {
 pub(super) fn boundary_powers(
     room: RoomDims,
     speakers: &[PlannedSpeaker],
+    wall: WallConstruction,
+    rear_is_x: bool,
     band: Option<(f64, f64)>,
 ) -> Vec<(f64, Point3, f64, f64)> {
     let Some((lo_hz, hi_hz)) = band else {
@@ -291,10 +244,18 @@ pub(super) fn boundary_powers(
     };
     speakers
         .iter()
-        .filter(|sp| !sp.role.is_sub())
+        .filter(|sp| sp.is_active_main())
         .map(|sp| {
             (
-                speaker_boundary_power_in_band(room, sp.pos, sp.bass_z(), lo_hz, hi_hz).quality,
+                speaker_boundary_power_for(
+                    room,
+                    sp.pos,
+                    sp.bass_z(),
+                    lo_hz,
+                    hi_hz,
+                    BoundarySource::from_speaker_facing(sp, wall, rear_is_x),
+                )
+                .quality,
                 sp.bass_pos(),
                 lo_hz,
                 hi_hz,
@@ -314,9 +275,11 @@ pub(super) fn eval_boundary_all(
     room: RoomDims,
     speakers: &[PlannedSpeaker],
     ear: Point3,
+    wall: WallConstruction,
     band: Option<(f64, f64)>,
 ) -> Option<f64> {
-    eval_boundary_cached(&boundary_powers(room, speakers, band), ear)
+    let rear_is_x = speakers_rear_is_x(speakers, |i| speakers[i].pos);
+    eval_boundary_cached(&boundary_powers(room, speakers, wall, rear_is_x, band), ear)
 }
 
 #[inline]
@@ -388,11 +351,11 @@ pub(super) fn objects_blocking_segment(
     obstacles.iter().filter(move |ob| skip_obj != Some(ob.object)).filter_map(move |ob| {
         let mut hi = ob.hi;
         for p in [pa, pb] {
-            if p[0] > ob.lo[0] && p[0] < hi[0] && p[1] > ob.lo[1] && p[1] < hi[1] && p[2] > ob.lo[2] && p[2] < hi[2] {
+            if crate::acoustics::obb_contains(p, ob.lo, hi, ob.yaw_rad) {
                 hi[2] = (p[2] - 0.05).max(ob.lo[2] + 0.01);
             }
         }
-        crate::acoustics::box_detour_m(pa, pb, ob.lo, hi).map(|_| ob.object)
+        crate::acoustics::obb_detour_m(pa, pb, ob.lo, hi, ob.yaw_rad).map(|_| ob.object)
     })
 }
 
@@ -408,7 +371,7 @@ pub(super) fn bounce_blocked(
     skip: usize,
 ) -> bool {
     let q = [p.x, p.y, p.z];
-    obstacles.iter().any(|ob| ob.object != skip && (0..3).all(|i| q[i] > ob.lo[i] + 1e-6 && q[i] < ob.hi[i] - 1e-6))
+    obstacles.iter().any(|ob| ob.object != skip && crate::acoustics::obb_contains(q, ob.lo, ob.hi, ob.yaw_rad))
         || room.segment_blocked_2d(a.x, a.y, p.x, p.y)
         || room.segment_blocked_2d(p.x, p.y, b.x, b.y)
         || objects_blocking_segment(a, p, obstacles, Some(skip)).next().is_some()
@@ -484,7 +447,7 @@ pub(super) fn compute_reflections(
     let backing_of =
         |k: usize| *backings.get(k)?.get_or_init(|| crate::mounting::backing_wall_coord(room, &objects[k]));
     for (idx, sp) in speakers.iter().enumerate() {
-        if sp.role.is_sub() {
+        if !sp.is_active_main() {
             continue;
         }
         let s = sp.pos;
@@ -545,14 +508,17 @@ pub(super) fn compute_reflections(
                 continue;
             }
             let wall = wall_from_side(seg.side);
-            // An open door: no wall there, the sound leaves the room.
-            if crate::openings::in_open_doorway(room, objects, wall, x, y, bounce.z) {
+            // An open door or wall opening: no wall there, the sound leaves the room.
+            if crate::openings::in_open_doorway_on(room, objects, *seg, x, y, bounce.z) {
                 continue;
             }
             // Treatments and panels only sit on walls along the axes (not on a bay's angled panes).
             let axis_coord = seg.is_axis().then(|| seg.coord());
-            let treat_obj = axis_coord
-                .and_then(|c| crate::treatment::covers_wall_reflection(room, objects, wall, c, x, y, bounce.z));
+            let treat_obj = match axis_coord {
+                Some(c) => crate::treatment::covers_wall_reflection(room, objects, wall, c, x, y, bounce.z)
+                    .or_else(|| super::planner_objects_obb::rotated_wall_treatment(room, objects, x, y, bounce.z)),
+                None => super::planner_objects_obb::angled_wall_treatment(room, objects, x, y, bounce.z),
+            };
             // Furniture occlusion on either leg of the reflection path (ignoring a wall treatment covering this bounce).
             // A panel mounted on this same wall that a leg passes through (the bounce lies just
             // beside it, and the panel is thick or stands off the wall) does not remove the
@@ -563,11 +529,11 @@ pub(super) fn compute_reflections(
             // so the reflection stays on the pane rather than disappearing (`mounted_here` keeps
             // the bounce off the panel's front face).
             let on_this_wall = |k: usize| {
-                backing_of(k).is_some_and(|(on, at)| {
+                if let Some((on, at)) = backing_of(k) {
                     if on != wall {
                         return false;
                     }
-                    match axis_coord {
+                    return match axis_coord {
                         Some(c) => (at - c).abs() <= crate::treatment::WALL_FLUSH_M,
                         None => {
                             let (lo, hi) = match wall {
@@ -576,7 +542,11 @@ pub(super) fn compute_reflections(
                             };
                             at >= lo - crate::treatment::WALL_FLUSH_M && at <= hi + crate::treatment::WALL_FLUSH_M
                         }
-                    }
+                    };
+                }
+                objects.get(k).and_then(|o| angled_wall_backing(room, o)).is_some_and(|b| {
+                    (b.normal[0] * seg.normal[0] + b.normal[1] * seg.normal[1]) > 0.96
+                        && seg.dist_xy(0.5 * (b.x0 + b.x1), 0.5 * (b.y0 + b.y1)) <= 0.05
                 })
             };
             let mounted_here = |k: usize| {
@@ -611,10 +581,16 @@ pub(super) fn compute_reflections(
             let covered = treat_obj.is_some() || through_panel || drawn;
             // Off the front face of one of those panels, where the simulation has it; on the
             // wall when none of them has such a bounce.
-            let off_face = takers
-                .iter()
-                .filter(|&&k| !faces_used.contains(&k) && mounted_here(k))
-                .find_map(|&k| wall_panel_bounce(room, backing_of(k)?, k, s, seat, obstacles).map(|found| (k, found)));
+            let off_face = takers.iter().filter(|&&k| !faces_used.contains(&k)).find_map(|&k| {
+                if mounted_here(k) {
+                    wall_panel_bounce(room, backing_of(k)?, k, s, seat, obstacles).map(|found| (k, found))
+                } else if !seg.bay && on_this_wall(k) {
+                    super::planner_objects_obb::angled_wall_panel_bounce(room, *seg, k, s, seat, obstacles)
+                        .map(|found| (k, found))
+                } else {
+                    None
+                }
+            });
             let (bounce, (wall_x, wall_y), path, panel) = match off_face {
                 Some((k, (point, behind, path))) => {
                     faces_used.push(k);
@@ -672,7 +648,7 @@ pub(super) fn compute_floor_reflections(
     speakers
         .iter()
         .enumerate()
-        .filter(|(_, sp)| !sp.role.is_sub() && !room.segment_blocked_2d(sp.pos.x, sp.pos.y, seat.x, seat.y))
+        .filter(|(_, sp)| sp.is_active_main() && !room.segment_blocked_2d(sp.pos.x, sp.pos.y, seat.x, seat.y))
         .map(|(idx, sp)| {
             let (zs, ze) = (sp.pos.z.max(0.0), seat.z.max(0.0));
             let t = if zs + ze > 1e-9 { zs / (zs + ze) } else { 0.5 };

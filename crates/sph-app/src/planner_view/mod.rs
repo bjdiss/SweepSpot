@@ -6,6 +6,8 @@
 mod auto_rules;
 mod bass_panel;
 mod bay;
+mod busy_ui;
+mod calibration;
 mod ceiling;
 mod ceiling_tools;
 mod confirm;
@@ -20,14 +22,21 @@ mod mount_controls;
 mod panel_types;
 mod plan_pan;
 mod render;
+mod render_resample;
 mod selection;
 mod selection_actions;
 mod sim_cost;
+mod snapshots;
+mod snapshots_compare;
+mod snapshots_guard;
+mod snapshots_store;
 mod spatial;
 mod speaker_card;
 mod speaker_edits;
 mod storage;
 pub mod sub_controls;
+mod tape_guides;
+mod tip_actions;
 mod toe_controls;
 
 mod cards;
@@ -38,11 +47,16 @@ mod guides;
 mod items;
 mod patch;
 mod pill_layout;
+mod pill_obstacles;
 mod prepare;
+mod quick_start;
 mod setup;
 mod shape;
 mod shape_ext;
 mod ux_helpers;
+mod wall_editor;
+mod wall_editor_actions;
+mod wall_editor_paths;
 mod workers;
 
 #[cfg(test)]
@@ -52,14 +66,20 @@ mod group_actions_tests;
 #[cfg(test)]
 mod issues_30_35_tests;
 #[cfg(test)]
+mod render_tests;
+#[cfg(test)]
 mod shape_tests;
 #[cfg(test)]
 pub(crate) mod test_units;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wall_editor_tests;
 
 #[cfg(test)]
 pub(crate) use bass_panel::lab_id_for_topic;
+pub use calibration::apply_room_calibration;
+pub(crate) use guides::wall_reach;
 pub use setup::{
     current_layout, has_user_layout, on_app_mode_changed, refresh_theme, refresh_units, set_bass_shelf_db,
     set_rating_limits, setup, show_info_toast, show_warning_toast,
@@ -70,6 +90,9 @@ pub use sub_controls::{
     finish_set_sub_tune, live_set_sub_tune, set_sub_auto_align, set_sub_auto_crossover, set_sub_crossover_hz,
     set_sub_filter_mode, set_sub_use_delay,
 };
+#[cfg(test)]
+pub(crate) use tape_guides::format_move_delta_short;
+pub(crate) use tape_guides::{format_move_delta_long, live_sheet_source, set_tape_measure_mode, PlannerSheetSource};
 
 use bass_panel::{build_modes, build_tips, curve_band_path, curve_path};
 use cards::*;
@@ -107,7 +130,7 @@ use sph_core::planner::{
     analyze, analyze_drag, analyze_ready, anything_to_place, auto_place_keeping, blocked_by_objects, heatmap,
     panel_off_the_wall, prepare_analyze, spacing, Analysis, Anchor, Boundary, Heatmap, KeepDistances, Layout,
     LayoutPreset, Liveliness, MapKind, MapMask, ObjectKind, OptimizeWhat, Placement, PlannedSpeaker, RoomObject,
-    SeatStyle, SpacingFound, SpacingRules, TipKind, Wall, SEAT_PITCH_M, TOE_MAX_DEG, TOE_MIN_DEG,
+    SeatStyle, SpacingFound, SpacingRules, Wall, SEAT_PITCH_M, TOE_MAX_DEG, TOE_MIN_DEG,
 };
 use sph_core::room::{
     ray_hit_walls_2d, Bay, Ceiling, CutoutCorner, Footprint, Point3, RoomDims, SlopeWall, WallNotch, WallSegment,
@@ -223,7 +246,8 @@ impl LayoutFile {
     }
 
     pub(super) fn parse(raw: &str) -> Result<Layout, String> {
-        let value: serde_json::Value = serde_json::from_str(raw).map_err(|e| format!("not a layout file ({e})"))?;
+        let value: serde_json::Value =
+            serde_json::from_str(raw.trim_start_matches('\u{FEFF}')).map_err(|e| format!("not a layout file ({e})"))?;
         let layout_value = value.get("layout").cloned().ok_or("no room layout in it")?;
         let layout: Layout = serde_json::from_value(layout_value).map_err(|e| format!("damaged layout ({e})"))?;
         let mut saved = SavedPlanner { layout, ..SavedPlanner::default() };
@@ -445,6 +469,7 @@ pub(super) struct Controller {
     pub(super) show_ceiling: bool,
     /// With Rays: the reflections off the walls in front of and behind the listener too.
     pub(super) show_end_reflections: bool,
+    pub(super) tape_measure_mode: bool,
     pub(super) show_intro: bool,
     /// The bay last taken away (saved), which turning the bay on brings back.
     pub(super) last_bay: Option<Bay>,
@@ -460,6 +485,8 @@ pub(super) struct Controller {
     pub(super) l_ext_mode: bool,
     /// Latest floor-plan canvas scale (px/m) used for pill collision avoidance (0 = estimate).
     pub(super) canvas_ppm: f64,
+    /// Interactive polygon Wall Editor state.
+    wall_edit: wall_editor::WallEditState,
 
     pub(super) items_model: Rc<VecModel<PlannerItem>>,
     pub(super) cards_model: Rc<VecModel<PlannerSelectedCard>>,
@@ -473,6 +500,12 @@ pub(super) struct Controller {
     pub(super) banner_tip: Option<PlannerTip>,
     /// What the open confirmation pop-up does when confirmed.
     pending_confirm: Option<confirm::PendingConfirm>,
+    pub(super) snapshot_index: snapshots::SnapshotIndex,
+    pub(super) compare: Option<snapshots_compare::ActiveCompare>,
+    last_snapshot_switch: Option<snapshots_guard::SnapshotSwitchRecord>,
+    toast_action: Option<item_ops::ToastAction>,
+    pub(super) auto_place_before: Option<SavedPlanner>,
+    pub(super) auto_place_offer_compare: bool,
 
     pub(super) dragging: Option<usize>,
     pub(super) drag_start_layout: Option<Layout>,
@@ -530,6 +563,7 @@ pub(super) struct Controller {
     pub(super) toast_timer: Timer,
     pub(super) last_drag_analyze: Instant,
     pub(super) drag_analyze_timer: Timer,
+    busy_ui: busy_ui::BusyUi,
 }
 
 impl Controller {

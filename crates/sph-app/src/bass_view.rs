@@ -447,10 +447,6 @@ pub fn setup(ui: &AppWindow, shared: Shared) -> BassHandle {
         }
     });
 
-    if ui.get_app_mode() == 2 {
-        ctrl.borrow_mut().render(ui);
-    }
-
     BassHandle { _ctrl: ctrl }
 }
 
@@ -558,25 +554,33 @@ fn connect_focused_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<BassController>>,
     ));
 }
 
-pub fn on_tab_entered(ui: &AppWindow, prev_mode: i32) {
+/// Synchronize the Bass & Subs view's source & measured position with the shared Tune header.
+pub fn sync_source(ui: &AppWindow, source_mode: i32, measured_pos_id: Option<usize>) {
     with_active(|ctrl| {
-        let mut c = ctrl.borrow_mut();
-        let (has_measured, selected) = {
-            let st = c.shared.lock().unwrap();
-            let ids = view::active_indices(&st);
-            (!ids.is_empty(), st.selected.filter(|id| ids.contains(id)))
-        };
-        if prev_mode == 1 && has_measured {
-            c.source_mode = 1;
-            if let Some(sel) = selected {
-                c.measured_pos_id = Some(sel);
+        if let Ok(mut c) = ctrl.try_borrow_mut() {
+            c.source_mode = source_mode.clamp(0, 1);
+            c.measured_pos_id = measured_pos_id;
+            c.measured_cache = None;
+            c.planner_cache = None;
+            if ui.get_app_mode() == 2 {
+                c.render(ui);
             }
-        } else if prev_mode == 0 {
-            c.source_mode = 0;
         }
-        c.measured_cache = None;
-        c.planner_cache = None;
-        c.render(ui);
+    });
+}
+
+/// Same as [`sync_source`], reusing an already-locked [`State`] to avoid mutex re-entrancy.
+pub fn sync_source_with_state(ui: &AppWindow, st: &State, source_mode: i32, measured_pos_id: Option<usize>) {
+    with_active(|ctrl| {
+        if let Ok(mut c) = ctrl.try_borrow_mut() {
+            c.source_mode = source_mode.clamp(0, 1);
+            c.measured_pos_id = measured_pos_id;
+            c.measured_cache = None;
+            c.planner_cache = None;
+            if ui.get_app_mode() == 2 {
+                c.render_with_state(ui, st);
+            }
+        }
     });
 }
 

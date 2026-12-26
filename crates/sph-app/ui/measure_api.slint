@@ -28,6 +28,7 @@ export global MeasureUi {
     in-out property <bool> show-channel-details;
     in-out property <bool> show-level-options;
     in-out property <bool> show-judge-options;
+    in-out property <bool> target-scoring-open: false;
     in-out property <bool> has-sub;
     in-out property <bool> has-discrete-sub;
     in-out property <bool> can-stereo-sub;
@@ -89,6 +90,11 @@ export global MeasureUi {
     in-out property <string> pending-note;
     in-out property <bool> sequence-active;
     in-out property <string> sequence-prompt;
+    in-out property <int> sequence-total;
+    in-out property <int> sequence-next-step;
+    in-out property <int> sequence-active-point;
+    in-out property <string> sequence-offset-label;
+    in-out property <string> sequence-headline;
     in-out property <bool> stereo-sub-pending;
     in-out property <string> stereo-sub-prompt;
     in-out property <[SpeakerItem]> moved-chips;
@@ -166,6 +172,8 @@ export global MeasureUi {
     in-out property <int> map-index;
     in-out property <string> room-fit-label;
     in-out property <int> room-fit-kind;
+    in-out property <bool> room-has-calibration;
+    in-out property <string> room-calibration-summary;
     in-out property <string> room-move-title;
     in-out property <string> room-move-detail;
     in-out property <string> room-text;
@@ -173,6 +181,7 @@ export global MeasureUi {
     in-out property <[LegendItem]> room-legend;
     callback import-planner-room();
     callback open-room-planner();
+    callback apply-room-calibration();
     callback room-show-ceiling-toggled(bool);
     callback room-clicked(float, float);
     callback place-changed(int);

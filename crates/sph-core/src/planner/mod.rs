@@ -14,6 +14,7 @@ mod analyze;
 mod bass_eval;
 mod bass_fixed;
 mod boundary;
+pub mod calibration;
 mod ceiling_reflections;
 mod early_score;
 mod frame;
@@ -26,11 +27,13 @@ mod layout_spots;
 mod optimize;
 mod optimize_search;
 mod optimize_treatment;
+mod optimize_treatment_angled;
 mod planner_bass;
 mod planner_bass_components;
 mod planner_mount;
 mod planner_names;
 mod planner_objects;
+mod planner_objects_obb;
 mod planner_objects_props;
 mod planner_orient;
 mod planner_side;
@@ -39,9 +42,12 @@ mod planner_volume;
 mod reflections;
 mod spacing;
 mod speaker_set;
+mod tip_actions;
+mod tip_fixes;
 mod tips;
 mod tips_room;
 mod usable;
+pub mod wall_construction;
 
 #[cfg(test)]
 mod extra_tests;
@@ -55,12 +61,18 @@ mod panel_face_tests;
 mod panel_material_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tip_actions_tests;
 
 pub use analyze::{analyze, analyze_drag, analyze_ready, prepare_analyze};
 pub(crate) use bass_eval::is_front_main;
 pub use bass_eval::{resolve_planner_bass_band, SEAT_PITCH_M};
+pub use calibration::{
+    build_calibration_from_fit, build_calibration_from_fit_with_wall, effective_rt60_s, footprints_match,
+    interp_log_db, rooms_match, solve_base_rt60, solve_base_rt60_for_wall, RoomCalibration,
+};
 pub use frame::{listener_facing, snap8, Anchor, Dir};
-pub use heatmap::{heatmap, MapMask};
+pub use heatmap::{heatmap, heatmap_at_z, MapMask};
 pub use optimize::blocked_by_objects;
 pub use optimize_search::{optimize, optimize_keeping};
 pub use optimize_treatment::{anything_to_place, auto_place, auto_place_keeping, panel_off_the_wall, Placement};
@@ -79,6 +91,10 @@ pub use planner_objects::{
     CEILING_PANEL_THICKNESS_RANGE_M, CEILING_SOFFIT_DROP_M, CEILING_SOFFIT_SIZE_M, MIN_TV_HEIGHT_M,
     OBJECT_HEIGHT_RANGE_M, PANEL_WIDTH_M, TV_BOTTOM_M,
 };
+pub use planner_objects_obb::normalize_angle_deg;
+pub(crate) use planner_objects_obb::{
+    angled_wall_backing, angled_wall_treatment, box_obb_corners_xy, obb_overlaps_xy, rotated_wall_treatment,
+};
 pub use planner_orient::{
     auto_sub_facing, baffle_right, clamp_speaker_pos, speaker_axis_3d, speaker_bass_pos, speaker_dir_xy,
     speaker_tilt_deg, speaker_toe_deg, sub_driver_free_gap_m, sub_driver_wall_gap, sub_facing_wall,
@@ -90,7 +106,11 @@ pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 pub use planner_volume::{wave_volume, WaveVolume};
 pub use spacing::{spacing, Spacing, SpacingFound, SpacingRules};
 pub use speaker_set::{SetAsideSpeaker, SET_ASIDE_MAX};
+pub use tip_actions::{
+    preview_layout_for_action, wall_panel_object, wall_reflection_panel_coord, TipAction, TipSegment, TipSpotlight,
+};
 pub use usable::RoomRules;
+pub use wall_construction::WallConstruction;
 
 use bass_eval::*;
 use boundary::*;
@@ -280,6 +300,10 @@ impl PlannedSpeaker {
         self.role.is_sub() && !self.disabled
     }
 
+    pub fn is_active_main(&self) -> bool {
+        !self.role.is_sub() && !self.disabled
+    }
+
     pub fn is_tower(&self) -> bool {
         self.kind == SpeakerKind::Tower && !self.role.is_sub()
     }
@@ -382,6 +406,12 @@ pub struct Layout {
     /// Custom names assigned to speakers and room objects, keyed by `name_id`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub names: std::collections::BTreeMap<u32, String>,
+    /// Optional measurement-derived RT60 and smooth bass response calibration from Measure mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<RoomCalibration>,
+    /// Physical wall construction governing bass leakage, boundary share, and SBIR reflectivity.
+    #[serde(default, skip_serializing_if = "WallConstruction::is_standard")]
+    pub wall_construction: WallConstruction,
 }
 
 /// How much the room's furnishings soak up bass ringing, in words: each sets [`Layout::rt60_s`].
@@ -589,6 +619,8 @@ pub struct Boundary {
     /// First cancellation of the bounce off the floor, heard at the seat's ears, Hz (from the
     /// woofers of a tower).
     pub floor_hz: f64,
+    /// Approximate baffle-step transition frequency (`115 / W`), Hz.
+    pub baffle_step_hz: f64,
 }
 
 /// One of the room's lowest modes, with how strongly the seat sits in it.
@@ -648,15 +680,41 @@ pub struct Tip {
     pub detail: String,
     /// Related Sound lab topic, if any (UI maps this to its catalog index).
     pub topic: Option<LabTopic>,
+    /// Visual spotlight targets on the floor plan and/or Bass-at-seat chart when hovered.
+    pub spotlight: Option<TipSpotlight>,
+    /// Concrete 1-click action that fixes or visualizes this tip.
+    pub action: Option<TipAction>,
+    /// Estimated overall score gain (`+N pts`) when executing `action`, if ≥ 1 point.
+    pub expected_delta_pts: Option<f64>,
 }
 
 impl Tip {
     pub fn new(kind: TipKind, text: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self { kind, text: text.into(), detail: detail.into(), topic: None }
+        Self {
+            kind,
+            text: text.into(),
+            detail: detail.into(),
+            topic: None,
+            spotlight: None,
+            action: None,
+            expected_delta_pts: None,
+        }
     }
 
     pub const fn with_topic(mut self, topic: LabTopic) -> Self {
         self.topic = Some(topic);
+        self
+    }
+
+    pub fn with_spotlight(mut self, spotlight: TipSpotlight) -> Self {
+        if !spotlight.is_empty() {
+            self.spotlight = Some(spotlight);
+        }
+        self
+    }
+
+    pub fn with_action(mut self, action: TipAction) -> Self {
+        self.action = Some(action);
         self
     }
 

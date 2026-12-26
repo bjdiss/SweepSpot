@@ -24,6 +24,7 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
             delay_ms: 0.0,
             gain_db: 0.0,
             invert: false,
+            phase_deg: 0.0,
             filters: Vec::new(),
         })
         .collect();
@@ -37,6 +38,7 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
             delay_ms: c.base_delay_ms,
             gain_db: c.base_gain_db,
             invert: c.base_invert,
+            phase_deg: c.base_phase_deg,
             filters: Vec::new(),
         })
         .collect();
@@ -46,8 +48,17 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
         return evaluate_eq(input, cfg, art_channels, Vec::new(), None, vec!["No channels available.".into()]);
     }
 
-    let tap_len = cfg.fir_taps.clamp(1024, 16_384).next_power_of_two();
+    let min_base_delay_ms = input
+        .channels
+        .iter()
+        .map(|c| if c.base_delay_ms.is_finite() { c.base_delay_ms } else { 0.0 })
+        .fold(0.0_f64, f64::min);
+    let extra_causal_s = (-min_base_delay_ms).clamp(0.0, 250.0) * 1e-3;
+    let extra_causal_samples = (extra_causal_s * input.fs).round() as usize;
+    let min_taps_for_delay = (extra_causal_samples.saturating_mul(2) + 1024).clamp(1024, 32_768);
+    let tap_len = cfg.fir_taps.max(min_taps_for_delay).clamp(1024, 32_768).next_power_of_two();
     let causal_delay_samples = tap_len / 4;
+    let total_causal_samples = (causal_delay_samples + extra_causal_samples).min(tap_len.saturating_sub(64));
     let causal_delay_s = causal_delay_samples as f64 / input.fs;
     let base_len = input.channels.iter().flat_map(|c| c.seat_irs.iter().map(Vec::len)).max().unwrap_or(4096);
     let n_fft = (base_len + tap_len).max(32_768).next_power_of_two();
@@ -87,7 +98,7 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
     let mimo_fir = MimoFirMatrix {
         fs: input.fs,
         tap_len,
-        causal_delay_samples,
+        causal_delay_samples: total_causal_samples,
         active_band_hz: (f_art_lo, f_art_hi),
         embeds_channel_dsp: true,
         entries,
@@ -95,7 +106,7 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
 
     let mut notes = vec![format!(
         "MIMO Active Room Treatment: {active_supports} cooperating speaker(s), {tap_len}-tap causal FIR ({:.1} ms latency) over {:.0}–{:.0} Hz.",
-        causal_delay_s * 1000.0,
+        (total_causal_samples as f64 / input.fs) * 1000.0,
         f_art_lo,
         f_art_hi
     )];
@@ -145,6 +156,26 @@ fn build_mimo_frequency_filters(
     });
     let mut w_freq: Vec<Vec<Complex64>> = vec![vec![Complex64::new(0.0, 0.0); bins]; n_ch];
 
+    let min_base_delay_ms = input
+        .channels
+        .iter()
+        .map(|c| if c.base_delay_ms.is_finite() { c.base_delay_ms } else { 0.0 })
+        .fold(0.0_f64, f64::min);
+    let extra_causal_s = (-min_base_delay_ms).clamp(0.0, 250.0) * 1e-3;
+    let base_tunes: Vec<ChannelEq> = input
+        .channels
+        .iter()
+        .map(|c| ChannelEq {
+            channel: c.channel,
+            label: c.label.clone(),
+            is_sub: c.is_sub,
+            delay_ms: c.base_delay_ms + extra_causal_s * 1e3,
+            gain_db: c.base_gain_db,
+            invert: c.base_invert,
+            phase_deg: c.base_phase_deg,
+            filters: Vec::new(),
+        })
+        .collect();
     for k in 0..bins {
         let f = k as f64 * df;
         let delay_phase = Complex64::from_polar(1.0, -2.0 * PI * f * causal_delay_s);
@@ -159,8 +190,12 @@ fn build_mimo_frequency_filters(
         } else {
             Complex64::new(1.0, 0.0)
         };
-        let nominal: Vec<Complex64> =
-            input.channels.iter().map(|c| c.xover.response(f) * hpf_c * delay_phase).collect();
+        let nominal: Vec<Complex64> = input
+            .channels
+            .iter()
+            .zip(&base_tunes)
+            .map(|(c, bt)| c.xover.response(f) * bt.response(f, input.fs) * hpf_c * delay_phase)
+            .collect();
         if active_supports == 0 || f > f_blend_hi {
             for ci in 0..n_ch {
                 w_freq[ci][k] = nominal[ci];

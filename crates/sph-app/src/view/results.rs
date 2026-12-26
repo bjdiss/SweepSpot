@@ -12,6 +12,8 @@ pub fn push_results(ui: &AppWindow, st: &State) {
     hide_tip(ui);
     let Some(sel) = st.selected.filter(|&s| s < st.positions.len() && !st.positions[s].hidden) else {
         clear_results(ui);
+        crate::bass_view::refresh_with_state(ui, st);
+        crate::eq_view::refresh_with_state(ui, st);
         return;
     };
     let active_n = active_count(st);
@@ -154,6 +156,9 @@ fn push_result_graph(
     channel_filter: Option<usize>,
 ) {
     // ---- Graph ----
+    // Clear stale delta curves before rendering the active tab; tabs with an active
+    // comparison repopulate them via `apply_delta_plot`.
+    ui.set_delta_curves(model(Vec::new()));
     let mut timing_notes: Vec<SharedString> = Vec::new();
     let mode = TargetMode::from_index(ui.get_target_mode());
     match ui.get_graph_tab() {
@@ -519,4 +524,5 @@ fn push_result_speakers_and_quality(
     ui.set_quality_line(quality.join("  ·  ").into());
     push_next_move(ui, st);
     crate::bass_view::refresh_with_state(ui, st);
+    crate::eq_view::refresh_with_state(ui, st);
 }

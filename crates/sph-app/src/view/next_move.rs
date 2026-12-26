@@ -233,13 +233,13 @@ pub fn compute_next_move(st: &State, sel: usize, graph_tab: i32) -> NextMove {
     }
 
     NextMove {
-        title: "Looking balanced — fine-tune toe-in or compare placements".to_string(),
+        title: "Looking balanced — polish residual peaks in Equalisation or fine-tune toe-in".to_string(),
         detail:
-            "Small 5–10° toe-in changes refine treble balance and side-wall reflections without disturbing your bass."
+            "Small 5–10° toe-in changes refine treble balance, or jump to Equalisation to compute room-safe PEQ / MSO filters from this measurement."
                 .to_string(),
         kind: 1,
-        action_label: String::new(),
-        action: 0,
+        action_label: "Polish in Equalisation".to_string(),
+        action: 7,
     }
 }
 

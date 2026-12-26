@@ -57,17 +57,66 @@ pub fn is_portable() -> bool {
     place().is_some_and(|p| p.portable)
 }
 
+#[cfg(windows)]
+fn shell_open_wide(target: &std::ffi::OsStr) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show_cmd: i32,
+        ) -> isize;
+    }
+    const SW_SHOWNORMAL: i32 = 1;
+    let op: Vec<u16> = "open\0".encode_utf16().collect();
+    let mut wide: Vec<u16> = target.encode_wide().collect();
+    wide.push(0);
+    // SAFETY: both pointers are valid NUL-terminated UTF-16 strings for the call duration.
+    let rc = unsafe { ShellExecuteW(0, op.as_ptr(), wide.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    if rc > 32 {
+        Ok(())
+    } else {
+        Err(format!("Windows ShellExecuteW failed (code {rc})"))
+    }
+}
+
+#[cfg(windows)]
+fn clean_windows_path(path: &Path) -> PathBuf {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let s = abs.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{stripped}"))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        abs
+    }
+}
+
 /// Open the folder in the file manager.
 pub fn open_folder() {
     let Some(dir) = folder() else { return };
     let _ = std::fs::create_dir_all(dir);
     #[cfg(windows)]
-    let program = "explorer";
+    {
+        let p = clean_windows_path(dir);
+        let _ = shell_open_wide(p.as_os_str());
+    }
     #[cfg(target_os = "macos")]
-    let program = "open";
+    {
+        let p = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let _ = std::process::Command::new("open").arg(p).spawn();
+    }
     #[cfg(not(any(windows, target_os = "macos")))]
-    let program = "xdg-open";
-    let _ = std::process::Command::new(program).arg(dir).spawn();
+    {
+        let p = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+    }
 }
 
 /// Open an external HTTPS URL in the user's default browser without opening any sockets in-process.
@@ -76,11 +125,47 @@ pub fn open_url(url: &str) {
         return;
     }
     #[cfg(windows)]
-    let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
+    {
+        let _ = shell_open_wide(std::ffi::OsStr::new(url));
+    }
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
     #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
+/// Open a generated local HTML report in the user's default browser.
+pub fn open_local_html(path: &Path) -> Result<(), String> {
+    if path.extension().and_then(|e| e.to_str()) != Some("html") {
+        return Err("Only generated .html setup sheets can be opened.".into());
+    }
+    #[cfg(windows)]
+    {
+        let p = clean_windows_path(path);
+        shell_open_wide(p.as_os_str()).map_err(|e| format!("Could not open browser: {e}"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        std::process::Command::new("open")
+            .arg(p)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Could not open browser: {e}"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        std::process::Command::new("xdg-open")
+            .arg(p)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Could not open browser: {e}"))
+    }
 }
 
 /// Where earlier builds kept their files, most recent first (the first copy of a file wins).

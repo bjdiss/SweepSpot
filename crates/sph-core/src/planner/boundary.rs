@@ -35,10 +35,38 @@ pub(super) fn loading_surfaces(room: RoomDims, pos: Point3, bass_z: f64) -> ((Wa
         let walls = room.wall_segments();
         let (wl, dl, _) = ray_to_wall_in(room, &walls, pos, (-1.0, 0.0));
         let (wr, dr, _) = ray_to_wall_in(room, &walls, pos, (1.0, 0.0));
-        let side = if dl <= dr { (wl, dl) } else { (wr, dr) };
+        let mut side = if dl <= dr { (wl, dl) } else { (wr, dr) };
         let (wf, df, _) = ray_to_wall_in(room, &walls, pos, (0.0, -1.0));
         let (wb, db, _) = ray_to_wall_in(room, &walls, pos, (0.0, 1.0));
-        let end = if df <= db { (wf, df) } else { (wb, db) };
+        let mut end = if df <= db { (wf, df) } else { (wb, db) };
+        // Solid angled walls (e.g. 45° cut corners or splayed walls, excluding bay panes):
+        // find the closest angled wall. When it is closer than an axis hit, measure the
+        // orthogonal boundary distance along its tangent (±t) instead of letting both X and Y
+        // rays hit the same 45° wall and fabricate a phantom 90° corner.
+        let mut closest_angled: Option<(f64, WallSegment)> = None;
+        for &seg in walls.iter().filter(|s| !s.is_axis() && !s.bay) {
+            let d = seg.dist_xy(pos.x, pos.y);
+            if closest_angled.is_none_or(|(bd, _)| d < bd) {
+                closest_angled = Some((d, seg));
+            }
+        }
+        if let Some((d_ang, seg)) = closest_angled {
+            let w_ang = wall_from_side(seg.side);
+            let len = seg.len().max(1e-9);
+            let t = ((seg.x1 - seg.x0) / len, (seg.y1 - seg.y0) / len);
+            let (wa, da, _) = ray_to_wall_in(room, &walls, pos, t);
+            let (wb, db, _) = ray_to_wall_in(room, &walls, pos, (-t.0, -t.1));
+            let orth = if da <= db { (wa, da) } else { (wb, db) };
+            if seg.normal[0].abs() >= seg.normal[1].abs() {
+                if d_ang < side.1 {
+                    side = (w_ang, d_ang);
+                    end = orth;
+                }
+            } else if d_ang < end.1 {
+                end = (w_ang, d_ang);
+                side = orth;
+            }
+        }
         (side, end)
     };
     // Only include the ceiling in Waterhouse's 3-perpendicular-plane model when it is horizontal
@@ -85,7 +113,72 @@ pub(super) fn boundary_k() -> &'static [f64; BOUNDARY_POINTS] {
 /// At low frequencies it rises to +9 dB (eight in-phase sources); where reflections from several
 /// surfaces arrive in antiphase together it dips. Equal distances to the three surfaces put
 /// their dips on top of each other: the "Allison effect", a dip of 10 dB or more.
-pub(super) fn boundary_power_db(x: f64, y: f64, z: f64) -> [f64; BOUNDARY_POINTS] {
+/// Source dimensions and wall reflectivity parameters for baffle- and compliance-aware SBIR.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct BoundarySource {
+    pub(super) width_m: f64,
+    pub(super) height_m: f64,
+    pub(super) wall: WallConstruction,
+    /// True when speakers sit against the Left/Right walls (so the X-axis boundary is behind the
+    /// speaker and receives rear-baffle shielding, while the Y-axis boundary is beside it).
+    pub(super) rear_is_x: bool,
+}
+
+impl BoundarySource {
+    #[cfg(test)]
+    pub(super) const fn point() -> Self {
+        Self { width_m: 0.0, height_m: 0.0, wall: WallConstruction::Standard, rear_is_x: false }
+    }
+
+    pub(super) fn from_speaker_facing(sp: &PlannedSpeaker, wall: WallConstruction, rear_is_x: bool) -> Self {
+        Self { width_m: sp.width(), height_m: sp.cabinet_height(), wall, rear_is_x }
+    }
+}
+
+/// True when the active Left/Right pair sits along a Left or Right wall (separated more along Y
+/// than X), so X-walls sit behind the speakers and Y-walls sit beside them. Independent of `seat`.
+pub(super) fn speakers_rear_is_x(speakers: &[PlannedSpeaker], pos_of: impl Fn(usize) -> Point3) -> bool {
+    find_lr(speakers).is_some_and(|(li, ri)| {
+        let (l, r) = (pos_of(li), pos_of(ri));
+        (r.y - l.y).abs() > (r.x - l.x).abs() + 1e-6
+    })
+}
+
+/// Approximate baffle-step transition frequency (`115 / W`), Hz (Olson / Linkwitz rule).
+pub fn baffle_step_hz(width_m: f64) -> f64 {
+    let w = if width_m.is_finite() && width_m > 0.0 {
+        width_m.clamp(SPEAKER_WIDTH_RANGE_M.0, SPEAKER_WIDTH_RANGE_M.1)
+    } else {
+        MAIN_WIDTH_M
+    };
+    115.0 / w
+}
+
+/// Smooth front-baffle diffraction attenuation `(side_shield, rear_shield)` at `f_hz`.
+///
+/// Below the baffle's effective corner frequency (`f_c = c / 2πa`, with each edge capped at `1.5×`
+/// the shorter edge so tall narrow towers or wide horizontal centers don't exaggerate shielding),
+/// radiation wraps omnidirectionally (`≈ 1.0`). As frequency rises toward upper bass (150–300 Hz
+/// on wider cabinets), the baffle shields rear- and side-wall SBIR image sources smoothly.
+fn baffle_image_factors(src: BoundarySource, f_hz: f64) -> (f64, f64) {
+    if src.width_m <= 0.01 || src.height_m <= 0.01 || !f_hz.is_finite() || f_hz <= 0.0 {
+        return (1.0, 1.0);
+    }
+    let w_eff = src.width_m.min(1.5 * src.height_m);
+    let h_eff = src.height_m.min(1.5 * src.width_m);
+    let a = (w_eff * h_eff / PI).sqrt().clamp(0.06, 0.55);
+    let fc = SPEED_OF_SOUND / (2.0 * PI * a);
+    let r2 = (f_hz / fc).powi(2);
+    let rear_shield = (1.0 / (1.0 + 0.55 * r2)).clamp(0.35, 1.0);
+    let side_shield = (1.0 / (1.0 + 0.20 * r2)).clamp(0.60, 1.0);
+    (side_shield, rear_shield)
+}
+
+/// Sound power radiated at distances `x`, `y`, `z` from side wall, end wall, and floor with
+/// cabinet baffle-step image shielding and wall-compliance reflection factor.
+///
+/// Reduces identically to [`boundary_power_db`] for [`BoundarySource::point`].
+pub(super) fn boundary_power_db_for(x: f64, y: f64, z: f64, src: BoundarySource) -> [f64; BOUNDARY_POINTS] {
     let (x, y, z) = (x.max(0.01), y.max(0.01), z.max(0.01));
     let d = [
         2.0 * x,
@@ -98,9 +191,19 @@ pub(super) fn boundary_power_db(x: f64, y: f64, z: f64) -> [f64; BOUNDARY_POINTS
     ];
     let k = boundary_k();
     std::array::from_fn(|i| {
-        let p = 1.0 + d.iter().map(|&di| (k[i] * di).sin() / (k[i] * di)).sum::<f64>();
+        let f_hz = k[i] * SPEED_OF_SOUND / (2.0 * PI);
+        let rw = src.wall.sbir_wall_refl(f_hz);
+        let (side, rear) = baffle_image_factors(src, f_hz);
+        let (wx, wy) = if src.rear_is_x { (rear, side) } else { (side, rear) };
+        let w = [rw * wx, rw * wy, 1.0, rw * rw * wx * wy, rw * wx, rw * wy, rw * rw * wx * wy];
+        let p = 1.0 + d.iter().zip(w).map(|(&di, wi)| wi * (k[i] * di).sin() / (k[i] * di)).sum::<f64>();
         10.0 * p.max(1e-6).log10()
     })
+}
+
+#[cfg(test)]
+pub(super) fn boundary_power_db(x: f64, y: f64, z: f64) -> [f64; BOUNDARY_POINTS] {
+    boundary_power_db_for(x, y, z, BoundarySource::point())
 }
 
 /// What the room's surfaces do to the bass one speaker puts into the room.
@@ -115,8 +218,15 @@ pub(super) struct BoundaryPower {
     pub(super) quality: f64,
 }
 
-pub(super) fn boundary_power_in_band(x: f64, y: f64, z: f64, lo_hz: f64, hi_hz: f64) -> BoundaryPower {
-    let db = boundary_power_db(x, y, z);
+pub(super) fn boundary_power_in_band_for(
+    x: f64,
+    y: f64,
+    z: f64,
+    lo_hz: f64,
+    hi_hz: f64,
+    src: BoundarySource,
+) -> BoundaryPower {
+    let db = boundary_power_db_for(x, y, z, src);
     let k = boundary_k();
     let lo_c = lo_hz.clamp(BOUNDARY_LO_HZ, BOUNDARY_HI_HZ * 0.8);
     let hi_c = hi_hz.clamp(lo_c * 1.1, BOUNDARY_HI_HZ);
@@ -158,6 +268,11 @@ pub(super) fn boundary_power_in_band(x: f64, y: f64, z: f64, lo_hz: f64, hi_hz: 
 }
 
 #[cfg(test)]
+pub(super) fn boundary_power_in_band(x: f64, y: f64, z: f64, lo_hz: f64, hi_hz: f64) -> BoundaryPower {
+    boundary_power_in_band_for(x, y, z, lo_hz, hi_hz, BoundarySource::point())
+}
+
+#[cfg(test)]
 pub(super) fn boundary_power_from(x: f64, y: f64, z: f64, lo_hz: f64) -> BoundaryPower {
     boundary_power_in_band(x, y, z, lo_hz, BOUNDARY_HI_HZ)
 }
@@ -167,16 +282,17 @@ pub(super) fn boundary_power(x: f64, y: f64, z: f64) -> BoundaryPower {
     boundary_power_from(x, y, z, BOUNDARY_LO_HZ)
 }
 
-/// [`boundary_power_in_band`] of a woofer at `pos`, height `bass_z`, in `room`.
-pub(super) fn speaker_boundary_power_in_band(
+/// [`boundary_power_in_band_for`] of a woofer at `pos`, height `bass_z`, in `room`.
+pub(super) fn speaker_boundary_power_for(
     room: RoomDims,
     pos: Point3,
     bass_z: f64,
     lo_hz: f64,
     hi_hz: f64,
+    src: BoundarySource,
 ) -> BoundaryPower {
     let (side, end, floor) = loading_surfaces(room, pos, bass_z);
-    boundary_power_in_band(side.1, end.1, floor, lo_hz, hi_hz)
+    boundary_power_in_band_for(side.1, end.1, floor, lo_hz, hi_hz, src)
 }
 
 /// Distances from the end wall (keeping the side-wall gap and the height) that would give a
@@ -185,20 +301,21 @@ pub(super) fn speaker_boundary_power_in_band(
 /// space for it.
 pub(super) type DistQ = (f64, f64);
 
-pub(super) fn better_end_distances_in_band(
+pub(super) fn better_end_distances_for(
     side: f64,
     floor: f64,
     cabinet_m: f64,
     room_depth: f64,
     lo_hz: f64,
     hi_hz: f64,
+    src: BoundarySource,
 ) -> (Option<DistQ>, Option<DistQ>) {
     let best = |lo: f64, hi: f64| -> Option<DistQ> {
         let hi = hi.min(room_depth * 0.5);
         let mut out: Option<(f64, f64)> = None;
         let mut d = lo;
         while d <= hi + 1e-9 {
-            let q = boundary_power_in_band(side, d, floor, lo_hz, hi_hz).quality;
+            let q = boundary_power_in_band_for(side, d, floor, lo_hz, hi_hz, src).quality;
             if out.is_none_or(|(_, bq)| q > bq + 1e-9) {
                 out = Some((d, q));
             }
@@ -208,6 +325,18 @@ pub(super) fn better_end_distances_in_band(
     };
     let near_lo = ((cabinet_m + 0.05) / 0.05).ceil() * 0.05;
     (best(near_lo.max(0.1), 0.6), best(0.65, 2.0))
+}
+
+#[cfg(test)]
+pub(super) fn better_end_distances_in_band(
+    side: f64,
+    floor: f64,
+    cabinet_m: f64,
+    room_depth: f64,
+    lo_hz: f64,
+    hi_hz: f64,
+) -> (Option<DistQ>, Option<DistQ>) {
+    better_end_distances_for(side, floor, cabinet_m, room_depth, lo_hz, hi_hz, BoundarySource::point())
 }
 
 #[cfg(test)]
@@ -234,8 +363,16 @@ pub(super) const FLOOR_WEIGHT: f64 = 0.25;
 
 /// 0..1 boundary quality of one main speaker at `pos` (bass from height `bass_z`) heard at `ear`.
 #[inline]
-pub(super) fn speaker_boundary_q(room: RoomDims, pos: Point3, bass_z: f64, ear: Point3, lo_hz: f64, hi_hz: f64) -> f64 {
-    let power = speaker_boundary_power_in_band(room, pos, bass_z, lo_hz, hi_hz).quality;
+pub(super) fn speaker_boundary_q_for(
+    room: RoomDims,
+    pos: Point3,
+    bass_z: f64,
+    ear: Point3,
+    lo_hz: f64,
+    hi_hz: f64,
+    src: BoundarySource,
+) -> f64 {
+    let power = speaker_boundary_power_for(room, pos, bass_z, lo_hz, hi_hz, src).quality;
     boundary_q_with(power, Point3 { z: bass_z, ..pos }, ear, lo_hz, hi_hz)
 }
 
@@ -267,5 +404,53 @@ pub(super) fn boundary_quality(dip_hz: f64) -> f64 {
         0.0
     } else {
         ramp(dip_hz, 350.0, 250.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn point_source_matches_legacy_and_baffle_plus_drywall_soften_sbir() {
+        let legacy = boundary_power_db(0.8, 0.8, 0.8);
+        let point = boundary_power_db_for(0.8, 0.8, 0.8, BoundarySource::point());
+        for (a, b) in legacy.iter().zip(&point) {
+            assert!((a - b).abs() < 1e-12);
+        }
+
+        let wide = BoundarySource { width_m: 0.42, height_m: 0.72, wall: WallConstruction::Standard, rear_is_x: false };
+        let drywall =
+            BoundarySource { width_m: 0.22, height_m: 0.35, wall: WallConstruction::Drywall, rear_is_x: false };
+        let concrete =
+            BoundarySource { width_m: 0.22, height_m: 0.35, wall: WallConstruction::Concrete, rear_is_x: false };
+
+        let p_pt = boundary_power_in_band_for(0.6, 0.6, 0.6, 120.0, 300.0, BoundarySource::point());
+        let p_wide = boundary_power_in_band_for(0.6, 0.6, 0.6, 120.0, 300.0, wide);
+        assert!(
+            p_wide.ripple_db < p_pt.ripple_db,
+            "wider baffle ({:.2}) should soften upper-bass SBIR ripple vs point source ({:.2})",
+            p_wide.ripple_db,
+            p_pt.ripple_db
+        );
+
+        let p_conc = boundary_power_in_band_for(0.8, 0.8, 0.8, 40.0, 300.0, concrete);
+        let p_dry = boundary_power_in_band_for(0.8, 0.8, 0.8, 40.0, 300.0, drywall);
+        assert!(
+            p_dry.dip_db > p_conc.dip_db,
+            "lightweight drywall ({:.2}) should yield shallower SBIR dip than concrete ({:.2})",
+            p_dry.dip_db,
+            p_conc.dip_db
+        );
+        assert!((baffle_step_hz(0.23) - 500.0).abs() < 1e-6);
+
+        // Tall narrow towers must not over-shield via their height dimension.
+        let short_box =
+            BoundarySource { width_m: 0.22, height_m: 0.35, wall: WallConstruction::Standard, rear_is_x: false };
+        let tall_tower =
+            BoundarySource { width_m: 0.22, height_m: 1.20, wall: WallConstruction::Standard, rear_is_x: false };
+        assert_eq!(baffle_image_factors(short_box, 250.0), baffle_image_factors(tall_tower, 250.0));
+        assert!(baffle_step_hz(0.05) > baffle_step_hz(0.10));
+        assert!(baffle_step_hz(1.50) < baffle_step_hz(1.00));
     }
 }

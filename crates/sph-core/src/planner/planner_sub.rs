@@ -1,15 +1,19 @@
 //! Subwoofer crossover, per-sub auto-alignment, and auto-crossover optimization for the Room planner.
 
 use super::{
-    bass_roles, bookshelf_hp, listener_facing, safe_xover, score_from_powers, smooth_sixth_oct, snap8,
-    speaker_bass_pos_in, sub_driver_wall_gap_in, sub_hp, sub_wall_loading_factor, BassGrid, BassRole, Layout,
-    PlannedSpeaker, RoomKernel, FINE_POINTS, OUT_POINTS, SPEED_OF_SOUND,
+    bass_roles, listener_facing, safe_xover, score_from_powers, smooth_sixth_oct, snap8, speaker_bass_pos_in,
+    sub_driver_wall_gap_in, sub_wall_loading_factor, BassGrid, BassRole, Layout, PlannedSpeaker, RoomKernel,
+    FINE_POINTS, OUT_POINTS, SPEED_OF_SOUND,
 };
+#[cfg(test)]
+use super::{bookshelf_hp, sub_hp};
 use crate::room::{Point3, RoomDims};
 use crate::score::EqPlan;
 use crate::sub_config::{CrossoverFilterMode, SubHardwareReadout, SubTune};
+#[cfg(test)]
 use crate::sum::Xover;
 use rustfft::num_complex::Complex64;
+#[cfg(test)]
 use std::f64::consts::PI;
 
 /// Standard crossover candidates tested when `Layout::auto_crossover` is enabled, Hz.
@@ -81,6 +85,7 @@ pub(super) struct PlannerSubResult {
 
 /// Complex source filters `(g_main, g_sub)` at frequency `f` (Hz) for a crossover mode and
 /// geometric time-of-flight alignment `align_dt` (seconds).
+#[cfg(test)]
 pub(super) fn source_factors_for_mode(
     f: f64,
     n_mains: usize,
@@ -111,6 +116,7 @@ struct PrecomputedModal {
     n_mains: usize,
     sub_indices: Vec<usize>,
     align_dt: f64,
+    cal: Option<super::RoomCalibration>,
     h_main: Vec<[Complex64; FINE_POINTS]>,
     h_subs: Vec<Vec<[Complex64; FINE_POINTS]>>,
 }
@@ -121,6 +127,7 @@ impl PrecomputedModal {
         speakers: &[PlannedSpeaker],
         pts: &[Point3],
         use_delay: bool,
+        cal: Option<&super::RoomCalibration>,
         grid: &BassGrid,
     ) -> Self {
         let room = kernel.model.room;
@@ -178,7 +185,7 @@ impl PrecomputedModal {
             }
         }
 
-        Self { n_mains, sub_indices, align_dt, h_main, h_subs }
+        Self { n_mains, sub_indices, align_dt, cal: cal.cloned(), h_main, h_subs }
     }
 }
 
@@ -236,7 +243,15 @@ fn eval_tunes(
     let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) = source_factors_for_mode(f, pre.n_mains, n_subs, fc, mode, pre.align_dt);
+        let (gm, gs) = super::calibration::source_factors_for_cal(
+            pre.cal.as_ref(),
+            f,
+            pre.n_mains,
+            n_subs,
+            fc,
+            mode,
+            pre.align_dt,
+        );
         g_main[fi] = gm;
         g_sub_base[fi] = gs;
     }
@@ -481,7 +496,7 @@ pub(super) fn eval_bass_for_layout_with_hint(
     let seat_w_arr = crate::seat_weights::normalize(layout.seat_weights, pts.len());
     let seat_w = &seat_w_arr[..pts.len().min(5)];
     let use_delay = layout.sub_use_delay;
-    let pre = PrecomputedModal::compute(kernel, &layout.speakers, pts, use_delay, grid);
+    let pre = PrecomputedModal::compute(kernel, &layout.speakers, pts, use_delay, layout.calibration.as_ref(), grid);
     let n_subs = pre.sub_indices.len();
     let mode = layout.crossover_mode;
     let room = kernel.model.room;

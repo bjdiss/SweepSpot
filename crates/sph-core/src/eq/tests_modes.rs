@@ -36,6 +36,7 @@ fn synthetic_single_channel_input(fs: f64, seat_irs: Vec<Vec<f64>>, seat_peaks: 
             base_delay_ms: 0.0,
             base_gain_db: 0.0,
             base_invert: false,
+            base_phase_deg: 0.0,
             seat_irs,
             seat_peaks,
         }],
@@ -179,6 +180,7 @@ fn mso_enforces_strictly_causal_non_negative_delays_and_recovers_inverted_sub() 
                 base_delay_ms: 0.0,
                 base_gain_db: 0.0,
                 base_invert: false,
+                base_phase_deg: 0.0,
                 seat_irs: vec![sub1_ir],
                 seat_peaks: vec![pk as f64],
             },
@@ -192,6 +194,7 @@ fn mso_enforces_strictly_causal_non_negative_delays_and_recovers_inverted_sub() 
                 base_delay_ms: 0.0,
                 base_gain_db: 0.0,
                 base_invert: false,
+                base_phase_deg: 0.0,
                 seat_irs: vec![sub2_ir],
                 seat_peaks: vec![(pk + delay_samples) as f64],
             },
@@ -337,6 +340,7 @@ fn exporters_handle_empty_filters_negative_delays_polarity_multi_sub_and_ap1() {
             delay_ms: 0.0,
             gain_db: 0.0,
             invert: false,
+            phase_deg: 0.0,
             filters: vec![],
         })
         .collect();

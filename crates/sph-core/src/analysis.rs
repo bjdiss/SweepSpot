@@ -259,7 +259,12 @@ pub fn analyze(
             let f_mid = 0.5 * (f_lo + f_hi);
             let t_sweep = plan.sweep.rate * ((f_mid / plan.sweep.f_start).ln() + 1.0);
             let t_chirp = chirp.rate * ((f_mid / chirp.f_start).ln() + 1.0);
-            (s1 - s0) + (t_chirp - t_sweep) * fs
+            let span = (s1 - s0) + (t_chirp - t_sweep) * fs;
+            if span >= 0.25 * fs {
+                span
+            } else {
+                s1 - s0
+            }
         }
         _ => s1 - s0,
     };
@@ -495,12 +500,14 @@ fn harmonic_distortion(h_full: &[f64], rec_len: usize, arrival: f64, plan: &Meas
             let p1 = band(&fund, f);
             let mut ph = 0.0;
             let mut pn = 0.0;
+            let mut any_measured = false;
             for (i, hk) in harmonics.iter().enumerate() {
                 let k = (i + 2) as f64;
                 if k * f >= plan.sweep.f_end {
                     continue;
                 }
                 if let Some(s) = hk {
+                    any_measured = true;
                     ph += band(s, k * f);
                     if let Some(n) = &noise {
                         pn += band(n, k * f);
@@ -508,7 +515,7 @@ fn harmonic_distortion(h_full: &[f64], rec_len: usize, arrival: f64, plan: &Meas
                 }
             }
             let clean = (ph - pn).max(0.0);
-            let noise_limited = clean < pn;
+            let noise_limited = !any_measured || clean < pn;
             let p = if noise_limited { pn.max(ph) } else { clean };
             ThdPoint { freq_hz: f, percent: 100.0 * (p / p1.max(1e-300)).sqrt(), noise_limited }
         })
@@ -610,10 +617,12 @@ fn locate_events(
         let is_chirp = plan.events[k].kind.is_chirp();
         let sig = if is_chirp { h_chirp.unwrap_or(h) } else { h };
         let base_thr = if is_chirp { threshold_chirp } else { threshold_sweep };
+        let base_noise = if is_chirp { chirp_env.as_ref().map_or(noise_sweep, |(_, n_c)| *n_c) } else { noise_sweep };
         let lo = ((b + d - before).max(0) as usize) * block;
         let hi = (((b + d + after + 1).max(0) as usize) * block).min(sig.len());
         let idx = abs_argmax(sig, lo, hi).ok_or(AnalysisError::RecordingTooShort)?;
-        let event_threshold = base_thr * crate::db_to_lin(plan.events[k].gain_db);
+        let gain_lin = if plan.events[k].gain_db.is_finite() { crate::db_to_lin(plan.events[k].gain_db) } else { 1.0 };
+        let event_threshold = (base_thr * gain_lin).max(base_thr.min(base_noise * 2.5));
         if sig[idx].abs() < event_threshold {
             return Err(AnalysisError::SpeakerNotDetected { channel: plan.events[k].channel });
         }

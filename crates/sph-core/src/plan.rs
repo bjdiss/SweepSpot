@@ -171,7 +171,22 @@ impl MeasurementPlan {
     pub fn fast_tail(fs: u32, speakers: &[usize], settings: &PlanSettings) -> Result<Self, PlanError> {
         let probe = Sweep::synchronized(&settings.sweep, fs as f64);
         let chirp_ok = probe.f_start <= 500.0 && probe.f_end >= 1_500.0;
-        Self::build(fs, speakers, settings, &[], chirp_ok)
+        if chirp_ok {
+            let plan = Self::build(fs, speakers, settings, &[], true)?;
+            if let Some(chirp) = &plan.chirp {
+                let f_lo = probe.f_start.max(chirp.f_start);
+                let f_hi = probe.f_end.min(chirp.f_end);
+                let f_mid = 0.5 * (f_lo + f_hi);
+                let t_sweep = plan.sweep.rate * ((f_mid / plan.sweep.f_start).ln() + 1.0);
+                let t_chirp = chirp.rate * ((f_mid / chirp.f_start).ln() + 1.0);
+                let nom_span = (plan.events.last().unwrap().start - plan.events[0].start) as f64;
+                let eff_span = nom_span + (t_chirp - t_sweep) * fs as f64;
+                if eff_span >= (0.5 * nom_span).max(1.5 * fs as f64) {
+                    return Ok(plan);
+                }
+            }
+        }
+        Self::build(fs, speakers, settings, &[], false)
     }
 
     /// Fast single-speaker move plan: plays a ~0.25 s HF timing & verification chirp on the

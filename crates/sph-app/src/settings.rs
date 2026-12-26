@@ -326,16 +326,26 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        Self::path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        let Some(p) = Self::path() else { return Self::default() };
+        let Ok(raw) = std::fs::read_to_string(&p) else { return Self::default() };
+        let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        match serde_json::from_str(trimmed) {
+            Ok(s) => s,
+            Err(_) => {
+                // Quarantine an unreadable settings file so a subsequent click cannot overwrite it.
+                let mut bad = p.as_os_str().to_os_string();
+                bad.push(".bad");
+                let _ = std::fs::rename(&p, PathBuf::from(bad));
+                Self::default()
+            }
+        }
     }
 
     pub fn load_from(path: &std::path::Path) -> Result<Self, String> {
         let raw =
             std::fs::read_to_string(path).map_err(|e| format!("could not read settings {}: {e}", path.display()))?;
-        serde_json::from_str(&raw).map_err(|e| format!("invalid settings {}: {e}", path.display()))
+        let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        serde_json::from_str(trimmed).map_err(|e| format!("invalid settings {}: {e}", path.display()))
     }
 
     pub fn save(&self) {

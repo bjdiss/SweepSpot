@@ -5,7 +5,7 @@ use std::rc::Rc;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::Shared;
-use crate::{AppWindow, CommandItem, Learning, MeasureUi};
+use crate::{AppWindow, CommandItem, Learning, MeasureUi, Planner};
 
 struct PaletteEntry {
     id: &'static str,
@@ -42,6 +42,48 @@ impl PaletteEntry {
     }
 }
 
+fn setup_sheet_entries(ui: &AppWindow, green: Color, blue: Color) -> Vec<PaletteEntry> {
+    let tape_on = ui.global::<Planner>().get_tape_measure_mode();
+    vec![
+        PaletteEntry {
+            id: "action:setupsheet",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Room Setup Sheet & printable blueprint".into(),
+            detail: "Tape-measure wall distances, panel mounting, AVR/sub settings, HTML/SVG export".into(),
+            shortcut: "Ctrl+P",
+            accent: green,
+        },
+        PaletteEntry {
+            id: "action:tapemode",
+            dyn_id: None,
+            category: "ACTION",
+            title: if tape_on { "Exit Tape-measure mode".into() } else { "Tape-measure mode on floor plan".into() },
+            detail: "Show nearest-wall distances for all speakers, seat, and panels live on the plan".into(),
+            shortcut: "T",
+            accent: green,
+        },
+        PaletteEntry {
+            id: "action:copychecklist",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Copy room setup checklist".into(),
+            detail: "Copy tape-measure distances, treatment schedule, and hardware settings to clipboard".into(),
+            shortcut: "",
+            accent: blue,
+        },
+        PaletteEntry {
+            id: "action:scoring",
+            dyn_id: None,
+            category: "PREFERENCE",
+            title: "Target curve & scoring settings…".into(),
+            detail: "Shared Preference curve (+dB), Room EQ plan, and Rating range across Plan, Measure & Tune".into(),
+            shortcut: "",
+            accent: green,
+        },
+    ]
+}
+
 fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
     let blue = Color::from_rgb_u8(59, 130, 246);
     let green = Color::from_rgb_u8(34, 197, 94);
@@ -73,8 +115,8 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
             id: "nav:2",
             dyn_id: None,
             category: "NAVIGATE",
-            title: "Bass graphs".into(),
-            detail: "Multi-speaker & subwoofer bass summation plots".into(),
+            title: "Tune · Bass & Subs".into(),
+            detail: "Component overlay, interference, phase & live subwoofer alignment".into(),
             shortcut: "Ctrl+3",
             accent: amber,
         },
@@ -82,7 +124,7 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
             id: "nav:3",
             dyn_id: None,
             category: "NAVIGATE",
-            title: "Equalisation".into(),
+            title: "Tune · EQ & DSP".into(),
             detail: "Auto PEQ, multi-sub MSO, MIMO ART & DSP export".into(),
             shortcut: "Ctrl+4",
             accent: violet,
@@ -95,6 +137,24 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
             detail: "40 interactive acoustic visualisations".into(),
             shortcut: "Ctrl+5",
             accent: blue,
+        },
+        PaletteEntry {
+            id: "action:quickstart",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Quick room setup wizard".into(),
+            detail: "Set room dimensions, speaker layout and starter furnishings in one step".into(),
+            shortcut: "",
+            accent: blue,
+        },
+        PaletteEntry {
+            id: "action:audiosetup",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Show Audio & scoring setup".into(),
+            detail: "Open the Setup column to edit microphone, calibration, speakers & crossover".into(),
+            shortcut: "[",
+            accent: green,
         },
         PaletteEntry {
             id: "action:measure",
@@ -183,6 +243,7 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
         },
     ];
 
+    out.extend(setup_sheet_entries(ui, green, blue));
     let labs = ui.global::<Learning>().get_labs();
     for lab in labs.iter() {
         out.push(PaletteEntry {
@@ -206,7 +267,7 @@ fn push_filtered(ui: &AppWindow, query: &str) {
     ui.set_command_items(ModelRc::from(Rc::new(VecModel::from(filtered))));
 }
 
-fn run_command(ui: &AppWindow, id: &str) {
+fn run_command(ui: &AppWindow, shared: &Shared, id: &str) {
     ui.set_show_command_palette(false);
     ui.set_command_query("".into());
     if let Some(mode_str) = id.strip_prefix("nav:") {
@@ -235,6 +296,39 @@ fn run_command(ui: &AppWindow, id: &str) {
             ui.set_imperial(next);
             ui.invoke_units_changed(next);
         }
+        "action:setupsheet" => ui.invoke_open_setup_sheet(),
+        "action:tapemode" => {
+            if ui.get_app_mode() != 0 {
+                ui.set_app_mode(0);
+                ui.invoke_app_mode_changed(0);
+            }
+            let next = !ui.global::<Planner>().get_tape_measure_mode();
+            if next && ui.global::<crate::RoomView>().get_mode() != 0 {
+                ui.global::<crate::RoomView>().set_mode(0);
+                ui.global::<crate::RoomView>().invoke_view_changed();
+            }
+            crate::planner_view::set_tape_measure_mode(ui, next);
+        }
+        "action:copychecklist" => crate::setup_sheet::copy_checklist_now(ui, shared),
+        "action:scoring" => ui.global::<MeasureUi>().set_target_scoring_open(true),
+        "action:quickstart" => {
+            if ui.get_app_mode() != 0 {
+                ui.set_app_mode(0);
+                ui.invoke_app_mode_changed(0);
+            }
+            ui.global::<Planner>().invoke_open_quick_start();
+        }
+        "action:audiosetup" => {
+            if ui.get_app_mode() != 1 {
+                ui.set_app_mode(1);
+                ui.invoke_app_mode_changed(1);
+            }
+            let m = ui.global::<MeasureUi>();
+            m.set_setup_rail_open(true);
+            m.set_setup_collapsed(false);
+            m.invoke_setup_collapsed_toggled(false);
+            m.invoke_rail_layout_changed();
+        }
         "action:measure" => {
             if ui.get_app_mode() != 1 {
                 ui.set_app_mode(1);
@@ -254,7 +348,7 @@ fn run_command(ui: &AppWindow, id: &str) {
 }
 
 /// Wire the `Ctrl+K` command palette callbacks.
-pub(super) fn connect(ui: &AppWindow, _shared: &Shared) {
+pub(super) fn connect(ui: &AppWindow, shared: &Shared) {
     {
         let weak = ui.as_weak();
         ui.on_open_command_palette(move || {
@@ -274,9 +368,10 @@ pub(super) fn connect(ui: &AppWindow, _shared: &Shared) {
     }
     {
         let weak = ui.as_weak();
+        let sh = shared.clone();
         ui.on_run_command(move |id: SharedString| {
             if let Some(ui) = weak.upgrade() {
-                run_command(&ui, &id);
+                run_command(&ui, &sh, &id);
             }
         });
     }

@@ -1,264 +1,523 @@
+// 3D perspective and Side-elevation spatial canvas with a unified top control bar.
+
 import { Theme, Segmented, TipArea, ProSlider } from "widgets.slint";
 import { Planner, RoomView } from "planner_api.slint";
-import { FloatingMapBar, FloatingLegend } from "planner_canvas.slint";
-import { CanvasFloat, CanvasQuickSelectionBar, CanvasToast, CanvasZoomBar } from "planner_canvas_hud.slint";
-import { SideWallBar, SideOrientationChips } from "side_wall_bar.slint";
+import { FloatingLegend } from "planner_canvas.slint";
+import { CanvasQuickSelectionBar, CanvasZoomBar } from "planner_canvas_hud.slint";
+import { SideWallControls, SideOrientationChips } from "side_wall_bar.slint";
 
-component Map3DControlsBar inherits CanvasFloat {
+component SpatialTopBar inherits Rectangle {
     in property <length> max-w;
-    in-out property <bool> sliders-open: false;
+    callback request-focus();
+
+    property <bool> is-map: RoomView.layer == RoomView.map-layer;
+    property <bool> is-side: RoomView.mode == 2;
+    property <bool> show-3d-opts: RoomView.mode == 1 && self.is-map && Planner.map-mode != 4;
     property <bool> is-waves: Planner.map-mode == 2;
     property <bool> slices-active: RoomView.map-3d-style == 1 || (!self.is-waves && RoomView.map-3d-style == 2);
     property <bool> has-custom-slice: RoomView.slice-z >= 0 || RoomView.slice-x >= 0;
+    property <bool> inline-map-seg: self.is-map && root.max-w >= 700px;
+    property <bool> inline-side: self.is-side && !self.is-map && root.max-w >= 620px;
     property <bool> wrap-sliders: root.max-w < 640px;
+    property <string> style-label: (self.is-waves && RoomView.map-3d-style == 2)
+        ? "3D Waves"
+        : (RoomView.map-3d-style == 0 ? "Floor" : "Slices");
 
     width: Math.min(root.max-w, col.preferred-width);
     height: col.preferred-height;
+    border-radius: 12px;
+    background: Theme.card.with-alpha(0.95);
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.dark ? #00000060 : #0f172a1c;
 
     col := VerticalLayout {
-        padding: 4px;
+        padding: 5px;
         spacing: 5px;
 
+        // ---- Row 1: Layers + inline Map mode / 3D options pill (or inline Side wall selector) ----
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
 
-            if root.is-waves: Segmented {
+            Segmented {
                 small: true;
                 controlled: true;
-                items: ["Floor", "Slices", "3D Waves"];
+                items: ["Room", "Ceiling", "Floor", "Wall", "Map"];
                 tips: [
-                    "Project the standing wave onto the floor",
-                    "Interactive 3D horizontal and vertical cutting planes",
-                    "Volumetric 3D standing-wave pressure lobes",
+                    "Geometry only",
+                    "Ceiling reflection",
+                    "Floor reflection",
+                    "Strongest wall reflection",
+                    RoomView.mode == 2
+                        ? "Project the vertical cross-section map in Side view"
+                        : "Project the planner map in 3D (cutting planes & 3D standing waves)"
                 ];
-                current: RoomView.map-3d-style;
+                current: RoomView.layer;
                 changed(i) => {
-                    RoomView.map-3d-style = i;
-                    RoomView.slice-changed();
+                    RoomView.path-row = -1;
+                    RoomView.layer = i;
+                    if i == RoomView.map-layer && Planner.map-mode == 4 {
+                        Planner.map-mode = 0;
+                        Planner.map-mode-changed(0);
+                    }
+                    root.request-focus();
                 }
             }
 
-            if !root.is-waves: Segmented {
+            if root.inline-side: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 1px;
+                    height: 16px;
+                    background: Theme.line-strong;
+                }
+            }
+
+            if root.inline-side: SideWallControls {
+                show-compass: root.max-w >= 680px;
+                show-label: false;
+                request-focus => { root.request-focus(); }
+            }
+
+            if root.inline-map-seg: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 1px;
+                    height: 16px;
+                    background: Theme.line-strong;
+                }
+            }
+
+            if root.inline-map-seg: Segmented {
                 small: true;
-                controlled: true;
-                items: ["Floor", "Slices"];
+                items: root.max-w >= 1060px
+                    ? ["Best seat", "Speaker spot", "Standing waves", "Clarity", "Off"]
+                    : ["Seat", "Speaker", "Waves", "Clarity", "Off"];
                 tips: [
-                    "Project the map onto the floor",
-                    "Interactive 3D ear-height and vertical cutting planes",
+                    "Best seat: the placement score if the seat were at each point, speakers fixed. Green is better.",
+                    "Speaker spot: the score if the selected speaker stood at each point (its mirrored partner follows). Select a speaker first.",
+                    "Standing waves: the sound pressure of one bass frequency across the room. Set the frequency below, or click a room resonance.",
+                    "Clarity: C50 in the mids (early-to-late sound energy) if you sat at each point, from the 3D acoustics. Higher is clearer.",
+                    "Hide the map.",
                 ];
-                current: RoomView.map-3d-style == 0 ? 0 : 1;
+                current <=> Planner.map-mode;
                 changed(i) => {
-                    RoomView.map-3d-style = i;
-                    RoomView.slice-changed();
+                    Planner.map-mode-changed(i);
+                    root.request-focus();
                 }
             }
 
-            if root.slices-active: Rectangle {
-                height: 24px;
-                width: sl-btn-txt.preferred-width + 14px;
-                border-radius: 6px;
-                background: root.sliders-open
-                    ? Theme.accent-soft
-                    : sl-btn-ta.has-hover ? Theme.card-hover : Theme.sunken;
-                border-width: 1px;
-                border-color: root.sliders-open ? Theme.accent : Theme.line-strong;
-                sl-btn-txt := Text {
-                    text: "Z " + RoomView.slice-z-label
-                        + (RoomView.slice-x-enabled ? (" · X " + RoomView.slice-x-label) : "")
-                        + (root.sliders-open ? " ▴" : " ▾");
-                    font-size: 10.5px;
-                    font-weight: 650;
-                    color: root.sliders-open ? Theme.accent : Theme.text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+            if root.show-3d-opts && root.inline-map-seg: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 24px;
+                    width: opt-lbl.preferred-width + 14px;
+                    border-radius: 6px;
+                    background: RoomView.slice-sliders-open
+                        ? Theme.accent-soft
+                        : opt-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                    border-width: 1px;
+                    border-color: RoomView.slice-sliders-open ? Theme.accent : Theme.line-strong;
+                    opt-lbl := Text {
+                        text: root.style-label + (RoomView.slice-sliders-open ? " ▴" : " ▾");
+                        font-size: 10.5px;
+                        font-weight: 650;
+                        color: RoomView.slice-sliders-open ? Theme.accent : Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    opt-ta := TipArea {
+                        tip: RoomView.slice-sliders-open
+                            ? "Hide 3D map style & cutting-plane sliders"
+                            : "Choose 3D projection style (Floor / Slices / 3D Waves) and adjust cutting planes";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            RoomView.slice-sliders-open = !RoomView.slice-sliders-open;
+                            root.request-focus();
+                        }
+                    }
                 }
-                sl-btn-ta := TipArea {
-                    tip: root.sliders-open ? "Hide cutting-plane sliders" : "Adjust 3D cutting-plane heights & positions";
-                    mouse-cursor: pointer;
-                    clicked => { root.sliders-open = !root.sliders-open; }
+            }
+        }
+
+        // ---- Narrow-viewport Map mode + 3D options row ----
+        if root.is-map && !root.inline-map-seg: HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+
+            Segmented {
+                small: true;
+                items: root.max-w < 460px
+                    ? ["Seat", "Speaker", "Waves", "Clarity", "Off"]
+                    : ["Best seat", "Speaker spot", "Standing waves", "Clarity", "Off"];
+                tips: [
+                    "Best seat: the placement score if the seat were at each point, speakers fixed. Green is better.",
+                    "Speaker spot: the score if the selected speaker stood at each point (its mirrored partner follows). Select a speaker first.",
+                    "Standing waves: the sound pressure of one bass frequency across the room. Set the frequency below, or click a room resonance.",
+                    "Clarity: C50 in the mids (early-to-late sound energy) if you sat at each point, from the 3D acoustics. Higher is clearer.",
+                    "Hide the map.",
+                ];
+                current <=> Planner.map-mode;
+                changed(i) => {
+                    Planner.map-mode-changed(i);
+                    root.request-focus();
                 }
             }
 
-            if root.slices-active: vtoggle := Rectangle {
-                height: 24px;
-                width: vt-text.preferred-width + 14px;
-                border-radius: 6px;
-                background: RoomView.slice-x-enabled
-                    ? Theme.accent-soft
-                    : vt-ta.has-hover ? Theme.card-hover : Theme.sunken;
-                border-width: 1px;
-                border-color: RoomView.slice-x-enabled ? Theme.accent : Theme.line-strong;
-
-                vt-text := Text {
-                    text: RoomView.slice-x-enabled ? "Vert: On" : "Vert: Off";
-                    font-size: 10.5px;
-                    font-weight: 600;
-                    color: RoomView.slice-x-enabled ? Theme.accent : Theme.muted;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+            if root.show-3d-opts: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 24px;
+                    width: opt2-lbl.preferred-width + 14px;
+                    border-radius: 6px;
+                    background: RoomView.slice-sliders-open
+                        ? Theme.accent-soft
+                        : opt2-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                    border-width: 1px;
+                    border-color: RoomView.slice-sliders-open ? Theme.accent : Theme.line-strong;
+                    opt2-lbl := Text {
+                        text: root.style-label + (RoomView.slice-sliders-open ? " ▴" : " ▾");
+                        font-size: 10.5px;
+                        font-weight: 650;
+                        color: RoomView.slice-sliders-open ? Theme.accent : Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    opt2-ta := TipArea {
+                        tip: RoomView.slice-sliders-open
+                            ? "Hide 3D map style & cutting-plane sliders"
+                            : "Choose 3D projection style (Floor / Slices / 3D Waves) and adjust cutting planes";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            RoomView.slice-sliders-open = !RoomView.slice-sliders-open;
+                            root.request-focus();
+                        }
+                    }
                 }
+            }
+        }
 
-                vt-ta := TipArea {
-                    tip: "Toggle the orthogonal vertical cross-section plane in 3D view";
-                    mouse-cursor: pointer;
-                    clicked => {
-                        RoomView.slice-x-enabled = !RoomView.slice-x-enabled;
-                        RoomView.slice-changed();
+        // ---- Standing waves frequency slider row (only when Map + Standing waves) ----
+        if root.is-map && root.is-waves: HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 26px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: Planner.wave-playing
+                        ? Theme.accent-fill
+                        : play-touch.has-hover ? Theme.card-hover : Theme.sunken;
+                    border-width: 1px;
+                    border-color: Planner.wave-playing ? Theme.accent-fill : Theme.line-strong;
+                    animate background, border-color { duration: 120ms; }
+
+                    if !Planner.wave-playing: Path {
+                        width: 9px;
+                        height: 9px;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        fill: Theme.text;
+                        commands: "M 2 1 L 9 5 L 2 9 Z";
+                    }
+                    if Planner.wave-playing: Path {
+                        width: 9px;
+                        height: 9px;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        fill: white;
+                        commands: "M 1.5 1 L 4 1 L 4 9 L 1.5 9 Z M 6 1 L 8.5 1 L 8.5 9 L 6 9 Z";
+                    }
+                    play-touch := TipArea {
+                        tip: Planner.wave-playing ? "Pause standing-wave animation" : "Animate the standing wave";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Planner.wave-playing = !Planner.wave-playing;
+                            Planner.wave-toggled(Planner.wave-playing);
+                        }
                     }
                 }
             }
 
-            if root.slices-active && root.has-custom-slice: reset-btn := Rectangle {
-                height: 24px;
-                width: rb-text.preferred-width + 14px;
-                border-radius: 6px;
-                background: rb-ta.has-hover ? Theme.card-hover : Theme.sunken;
-                border-width: 1px;
-                border-color: Theme.line-strong;
+            Text {
+                text: "Frequency";
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
 
-                rb-text := Text {
-                    text: "Auto";
-                    font-size: 10.5px;
+            ProSlider {
+                horizontal-stretch: 1;
+                min-width: 90px;
+                minimum: 20;
+                maximum: 200;
+                step: 1;
+                tip: "Drag to sweep standing-wave frequency (Shift = fine)";
+                value <=> Planner.map-freq;
+                changed(v) => { Planner.map-freq-changed(v); }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    min-width: 52px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: Theme.accent-soft;
+                    Text {
+                        text: Math.round(Planner.map-freq) + " Hz";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // ---- Expandable 3D projection style & cutting planes drawer ----
+        if root.show-3d-opts && RoomView.slice-sliders-open: VerticalLayout {
+            spacing: 5px;
+
+            Rectangle { height: 1px; background: Theme.line; }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+
+                if root.is-waves: Segmented {
+                    small: true;
+                    controlled: true;
+                    items: ["Floor", "Slices", "3D Waves"];
+                    tips: [
+                        "Project the standing wave onto the floor",
+                        "Interactive 3D horizontal and vertical cutting planes",
+                        "Volumetric 3D standing-wave pressure lobes",
+                    ];
+                    current: RoomView.map-3d-style;
+                    changed(i) => {
+                        RoomView.map-3d-style = i;
+                        RoomView.slice-changed();
+                    }
+                }
+
+                if !root.is-waves: Segmented {
+                    small: true;
+                    controlled: true;
+                    items: ["Floor", "Slices"];
+                    tips: [
+                        "Project the map onto the floor",
+                        "Interactive 3D ear-height and vertical cutting planes",
+                    ];
+                    current: RoomView.map-3d-style == 0 ? 0 : 1;
+                    changed(i) => {
+                        RoomView.map-3d-style = i;
+                        RoomView.slice-changed();
+                    }
+                }
+
+                if root.slices-active: Rectangle {
+                    height: 24px;
+                    width: vt-text.preferred-width + 14px;
+                    border-radius: 6px;
+                    background: RoomView.slice-x-enabled
+                        ? Theme.accent-soft
+                        : vt-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                    border-width: 1px;
+                    border-color: RoomView.slice-x-enabled ? Theme.accent : Theme.line-strong;
+
+                    vt-text := Text {
+                        text: RoomView.slice-x-enabled ? "Vert: On" : "Vert: Off";
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        color: RoomView.slice-x-enabled ? Theme.accent : Theme.muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    vt-ta := TipArea {
+                        tip: "Toggle the orthogonal vertical cross-section plane in 3D view";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            RoomView.slice-x-enabled = !RoomView.slice-x-enabled;
+                            RoomView.slice-changed();
+                        }
+                    }
+                }
+
+                if root.slices-active && root.has-custom-slice: Rectangle {
+                    height: 24px;
+                    width: rb-text.preferred-width + 14px;
+                    border-radius: 6px;
+                    background: rb-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                    border-width: 1px;
+                    border-color: Theme.line-strong;
+
+                    rb-text := Text {
+                        text: "Auto";
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    rb-ta := TipArea {
+                        tip: "Track seat / selected speaker height and position automatically";
+                        mouse-cursor: pointer;
+                        clicked => { RoomView.slice-reset(); }
+                    }
+                }
+            }
+
+            if root.slices-active: HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 8px;
+                alignment: center;
+
+                Text {
+                    text: "Height Z";
+                    font-size: 11px;
                     font-weight: 600;
-                    color: Theme.text;
-                    horizontal-alignment: center;
+                    color: Theme.muted;
                     vertical-alignment: center;
                 }
 
-                rb-ta := TipArea {
-                    tip: "Track seat / selected speaker height and position automatically";
-                    mouse-cursor: pointer;
-                    clicked => { RoomView.slice-reset(); }
+                ProSlider {
+                    controlled: true;
+                    width: root.wrap-sliders ? 82px : 108px;
+                    minimum: 0.05;
+                    maximum: Math.max(0.10, RoomView.slice-z-max);
+                    step: 0.02;
+                    value: RoomView.slice-z-display;
+                    changed(v) => {
+                        RoomView.slice-z = v;
+                        RoomView.slice-changed();
+                    }
+                }
+
+                Rectangle {
+                    min-width: 48px;
+                    height: 21px;
+                    border-radius: 5px;
+                    background: Theme.sunken;
+                    Text {
+                        text: RoomView.slice-z-label;
+                        font-size: 10.5px;
+                        font-weight: 650;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if RoomView.slice-x-enabled && !root.wrap-sliders: Rectangle {
+                    width: 1px;
+                    height: 14px;
+                    background: Theme.line-strong;
+                }
+
+                if RoomView.slice-x-enabled && !root.wrap-sliders: Text {
+                    text: "Slice X";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+
+                if RoomView.slice-x-enabled && !root.wrap-sliders: ProSlider {
+                    controlled: true;
+                    width: 108px;
+                    minimum: 0.05;
+                    maximum: Math.max(0.10, RoomView.slice-x-max);
+                    step: 0.02;
+                    value: RoomView.slice-x-display;
+                    changed(v) => {
+                        RoomView.slice-x = v;
+                        RoomView.slice-changed();
+                    }
+                }
+
+                if RoomView.slice-x-enabled && !root.wrap-sliders: Rectangle {
+                    min-width: 48px;
+                    height: 21px;
+                    border-radius: 5px;
+                    background: Theme.sunken;
+                    Text {
+                        text: RoomView.slice-x-label;
+                        font-size: 10.5px;
+                        font-weight: 650;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.slices-active && RoomView.slice-x-enabled && root.wrap-sliders: HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 8px;
+                alignment: center;
+
+                Text {
+                    text: "Slice X";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+
+                ProSlider {
+                    controlled: true;
+                    width: 110px;
+                    minimum: 0.05;
+                    maximum: Math.max(0.10, RoomView.slice-x-max);
+                    step: 0.02;
+                    value: RoomView.slice-x-display;
+                    changed(v) => {
+                        RoomView.slice-x = v;
+                        RoomView.slice-changed();
+                    }
+                }
+
+                Rectangle {
+                    min-width: 48px;
+                    height: 21px;
+                    border-radius: 5px;
+                    background: Theme.sunken;
+                    Text {
+                        text: RoomView.slice-x-label;
+                        font-size: 10.5px;
+                        font-weight: 650;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
 
-        if root.slices-active && root.sliders-open: HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            spacing: 8px;
+        // ---- Side-view wall selector (when Map is open or viewport is narrow) ----
+        if root.is-side && !root.inline-side: HorizontalLayout {
             alignment: center;
+            padding-left: 4px;
+            padding-right: 4px;
 
-            Text {
-                text: "Height Z";
-                font-size: 11px;
-                font-weight: 600;
-                color: Theme.muted;
-                vertical-alignment: center;
-            }
-
-            ProSlider {
-                controlled: true;
-                width: root.wrap-sliders ? 82px : 108px;
-                minimum: 0.05;
-                maximum: Math.max(0.10, RoomView.slice-z-max);
-                step: 0.02;
-                value: RoomView.slice-z-display;
-                changed(v) => {
-                    RoomView.slice-z = v;
-                    RoomView.slice-changed();
-                }
-            }
-
-            Rectangle {
-                min-width: 48px;
-                height: 21px;
-                border-radius: 5px;
-                background: Theme.sunken;
-                Text {
-                    text: RoomView.slice-z-label;
-                    font-size: 10.5px;
-                    font-weight: 650;
-                    color: Theme.text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-
-            if RoomView.slice-x-enabled && !root.wrap-sliders: Rectangle {
-                width: 1px;
-                height: 14px;
-                background: Theme.line-strong;
-            }
-
-            if RoomView.slice-x-enabled && !root.wrap-sliders: Text {
-                text: "Slice X";
-                font-size: 11px;
-                font-weight: 600;
-                color: Theme.muted;
-                vertical-alignment: center;
-            }
-
-            if RoomView.slice-x-enabled && !root.wrap-sliders: ProSlider {
-                controlled: true;
-                width: 108px;
-                minimum: 0.05;
-                maximum: Math.max(0.10, RoomView.slice-x-max);
-                step: 0.02;
-                value: RoomView.slice-x-display;
-                changed(v) => {
-                    RoomView.slice-x = v;
-                    RoomView.slice-changed();
-                }
-            }
-
-            if RoomView.slice-x-enabled && !root.wrap-sliders: Rectangle {
-                min-width: 48px;
-                height: 21px;
-                border-radius: 5px;
-                background: Theme.sunken;
-                Text {
-                    text: RoomView.slice-x-label;
-                    font-size: 10.5px;
-                    font-weight: 650;
-                    color: Theme.text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-        }
-
-        if root.slices-active && root.sliders-open && RoomView.slice-x-enabled && root.wrap-sliders: HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            spacing: 8px;
-            alignment: center;
-
-            Text {
-                text: "Slice X";
-                font-size: 11px;
-                font-weight: 600;
-                color: Theme.muted;
-                vertical-alignment: center;
-            }
-
-            ProSlider {
-                controlled: true;
-                width: 110px;
-                minimum: 0.05;
-                maximum: Math.max(0.10, RoomView.slice-x-max);
-                step: 0.02;
-                value: RoomView.slice-x-display;
-                changed(v) => {
-                    RoomView.slice-x = v;
-                    RoomView.slice-changed();
-                }
-            }
-
-            Rectangle {
-                min-width: 48px;
-                height: 21px;
-                border-radius: 5px;
-                background: Theme.sunken;
-                Text {
-                    text: RoomView.slice-x-label;
-                    font-size: 10.5px;
-                    font-weight: 650;
-                    color: Theme.text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+            SideWallControls {
+                show-compass: root.max-w >= 310px;
+                show-label: root.max-w >= 360px;
+                request-focus => { root.request-focus(); }
             }
         }
     }
@@ -268,26 +527,13 @@ export component SpatialCanvas inherits Rectangle {
     callback request-focus();
     in property <bool> props-pinned: false;
     property <bool> map: RoomView.layer == RoomView.map-layer;
-    property <bool> show-3d-map-bar: RoomView.supported && RoomView.mode == 1 && self.map && Planner.map-mode != 4;
-    property <bool> show-side-wall-bar: RoomView.supported && RoomView.mode == 2;
-    property <bool> slices-active: RoomView.map-3d-style == 1 || (Planner.map-mode != 2 && RoomView.map-3d-style == 2);
-    property <length> map-bar-y: 52px;
-    property <length> map-bar-h: Planner.map-mode == 2 ? 76px : 39px;
-    property <length> bar-extra: self.show-side-wall-bar
-        ? 42px
-        : self.show-3d-map-bar
-            ? (self.slices-active && RoomView.slice-sliders-open
-                ? (self.width < 656px && RoomView.slice-x-enabled ? 104px : 74px)
-                : 40px)
-            : 0px;
-    property <length> top: self.map
-        ? (self.map-bar-y + self.map-bar-h + self.bar-extra + 6px)
-        : (52px + (self.show-side-wall-bar ? 42px : 0px));
+    property <length> top: RoomView.supported ? (top-bar.y + top-bar.height + 6px) : 12px;
     property <bool> has-ray: RoomView.layer != 0 && !root.map;
     property <bool> stacked: self.width < 750px;
     property <length> bottom: self.stacked && (self.has-ray || self.map) ? 102px : 62px;
     background: Theme.window;
     clip: true;
+
     if !RoomView.supported: Text {
         width: Math.min(380px, parent.width - 32px);
         wrap: word-wrap;
@@ -296,6 +542,7 @@ export component SpatialCanvas inherits Rectangle {
         color: Theme.muted;
         horizontal-alignment: center;
     }
+
     stage := Rectangle {
         x: 0;
         y: root.top;
@@ -360,51 +607,14 @@ export component SpatialCanvas inherits Rectangle {
         }
     }
 
-    layer-float := CanvasFloat {
+    top-bar := SpatialTopBar {
         visible: RoomView.supported;
+        max-w: Math.max(240px, parent.width - 16px);
+        x: (parent.width - self.width) / 2;
         y: 12px;
-        width: Math.min(parent.width - 12px, layer-bar.preferred-width + 8px);
-        height: 34px;
-        layer-bar := Segmented {
-            width: parent.width - 8px;
-            small: true;
-            controlled: true;
-            items: ["Room", "Ceiling", "Floor", "Wall", "Map"];
-            tips: [
-                "Geometry only",
-                "Ceiling reflection",
-                "Floor reflection",
-                "Strongest wall reflection",
-                RoomView.mode == 2
-                    ? "Project the vertical cross-section map in Side view"
-                    : "Project the planner map in 3D (cutting planes & 3D standing waves)"
-            ];
-            current: RoomView.layer;
-            changed(i) => {
-                RoomView.path-row = -1;
-                RoomView.layer = i;
-                if i == RoomView.map-layer && Planner.map-mode == 4 {
-                    Planner.map-mode = 0;
-                    Planner.map-mode-changed(0);
-                }
-            }
-        }
-    }
-    if root.map: FloatingMapBar {
-        max-w: parent.width - 16px;
-        spatial: true;
-        y: root.map-bar-y;
-    }
-    if root.show-3d-map-bar: Map3DControlsBar {
-        max-w: parent.width - 16px;
-        sliders-open <=> RoomView.slice-sliders-open;
-        y: root.map-bar-y + root.map-bar-h + 6px;
-    }
-    if root.show-side-wall-bar: SideWallBar {
-        max-w: parent.width - 16px;
-        y: root.map ? (root.map-bar-y + root.map-bar-h + 6px) : 52px;
         request-focus => { root.request-focus(); }
     }
+
     if root.map && Planner.map-mode != 4 && RoomView.coordinates == "": FloatingLegend {
         max-w: root.stacked ? parent.width - 24px : parent.width - 320px;
         caption: RoomView.mode == 2
@@ -424,6 +634,7 @@ export component SpatialCanvas inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - (root.stacked ? 52px : 12px);
     }
+
     if RoomView.supported: CanvasZoomBar {
         x: parent.width - self.width - 12px;
         y: parent.height - self.height - 12px;
@@ -433,13 +644,16 @@ export component SpatialCanvas inherits Rectangle {
         zoom-out => { RoomView.camera(0.84); }
         reset-view => { RoomView.camera(0); }
     }
-    if RoomView.supported && layer-float.x >= 162px && Planner.selected-count > 0
+
+    if RoomView.supported && Planner.selected-count > 0
         && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned)): CanvasQuickSelectionBar {
-        compact: layer-float.x < 260px;
+        compact: top-bar.x < 280px;
         props-pinned: root.props-pinned;
-        x: 12px;
-        y: 12px;
+        property <bool> fits-beside: 12px + self.width + 8px <= top-bar.x;
+        x: self.fits-beside ? 12px : (parent.width - self.width) / 2;
+        y: self.fits-beside ? 12px : top-bar.y + top-bar.height + 6px;
     }
+
     if RoomView.supported && ((!root.map && root.has-ray) || RoomView.coordinates != ""): Rectangle {
         width: root.stacked ? parent.width - 24px : parent.width - 320px;
         height: 38px;
@@ -473,12 +687,5 @@ export component SpatialCanvas inherits Rectangle {
                     ? "Drag items along the wall and vertically. Drag background to pan. Scroll to zoom."
                     : "Drag to orbit. Right-drag to pan. Scroll to zoom. Shift-drag a speaker or seat to change its height.");
         }
-    }
-    if Planner.toast-text != "": CanvasToast {
-        text: Planner.toast-text;
-        kind: Planner.toast-kind;
-        max-w: Math.min(420px, parent.width - 20px);
-        y: root.top;
-        dismissed => { Planner.dismiss-toast(); }
     }
 }

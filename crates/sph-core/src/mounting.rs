@@ -19,7 +19,8 @@ use crate::panel_type::{panel_type_of, PanelType, PANEL_TYPE_ALPHA_LIMIT};
 use crate::planner::{RoomObject, Wall, AIR_GAP_MAX_M};
 use crate::room::{RoomDims, SlopeWall};
 use crate::treatment::{
-    flush_wall_coords, lf_alpha, lf_alpha_typed, material_of, treatment_box, z_bounds, WALL_FLUSH_M,
+    flush_wall_coords, lf_alpha, lf_alpha_typed, material_of, min_ceiling_over_box_obb, treatment_box, z_bounds,
+    WALL_FLUSH_M,
 };
 
 /// A 3D box `(lo, hi)`.
@@ -32,9 +33,12 @@ const GAP_BANDS: usize = 2;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mounting {
     /// The wall a wall panel is mounted on: the one its broad face is parallel to and flush
-    /// with. `None` for a panel standing free in the room, for a soffit, and for a ceiling panel
-    /// (see `ceiling`).
+    /// with. `None` for a panel standing free in the room, for a soffit, for a ceiling panel
+    /// (see `ceiling`), or for a panel mounted on a non-axis angled wall (see `backing_normal`).
     pub backing: Option<Wall>,
+    /// Inward unit normal `[nx, ny]` of the backing wall when mounted on ANY solid wall (both
+    /// axis-aligned walls and 45°/angled polygon walls); `None` when freestanding or overhead.
+    pub backing_normal: Option<[f64; 2]>,
     /// The piece is a ceiling panel: the ceiling is what it is mounted on.
     pub ceiling: bool,
     /// The air gap in effect, m: [`RoomObject::air_gap`] kept in its range and short of pushing
@@ -62,12 +66,17 @@ impl Mounting {
     pub fn panel_z(&self) -> (f64, f64) {
         (self.panel.0[2], self.panel.1[2])
     }
+
+    /// True when this wall panel is mounted flush against any solid wall (axis-aligned or angled).
+    pub fn is_wall_mounted(&self) -> bool {
+        self.backing.is_some() || self.backing_normal.is_some()
+    }
 }
 
 /// The backing wall of a wall panel with the flush box `flush`
 /// ([`crate::treatment::treatment_box`]), and where that wall is.
 pub(crate) fn backing(room: RoomDims, o: &RoomObject, flush: Box3) -> Option<(Wall, f64)> {
-    if !o.is_wall_panel() {
+    if !o.is_wall_panel() || o.is_rotated() {
         return None;
     }
     let (lo, hi) = flush;
@@ -93,10 +102,32 @@ pub fn mounting(room: RoomDims, o: &RoomObject) -> Mounting {
         return ceiling_mounting(o, flush);
     }
     let found = backing(room, o, flush);
-    let mut m =
-        Mounting { backing: found.map(|(wall, _)| wall), ceiling: false, gap: 0.0, flush, panel: flush, solid: flush };
+    let axis_normal = found.map(|(wall, _)| match wall {
+        Wall::Left => [1.0, 0.0],
+        Wall::Right => [-1.0, 0.0],
+        Wall::Front => [0.0, 1.0],
+        Wall::Back => [0.0, -1.0],
+    });
+    let mut m = Mounting {
+        backing: found.map(|(wall, _)| wall),
+        backing_normal: axis_normal,
+        ceiling: false,
+        gap: 0.0,
+        flush,
+        panel: flush,
+        solid: flush,
+    };
     let wanted = o.air_gap.filter(|g| g.is_finite()).map_or(0.0, |g| g.clamp(0.0, AIR_GAP_MAX_M));
-    let Some((wall, coord)) = found.filter(|_| wanted > 0.0) else { return m };
+    let Some((wall, coord)) = found else {
+        // Check whether a rotated wall panel sits flush on a solid angled wall (e.g. 45° chamfer).
+        if let Some(seg) = crate::planner::angled_wall_backing(room, o) {
+            return angled_wall_mounting(room, o, flush, seg, wanted);
+        }
+        return m;
+    };
+    if wanted <= 0.0 {
+        return m;
+    }
     // The axis across the wall, and which way along it leads into the room.
     let (axis, into) = match wall {
         Wall::Left => (0, 1.0),
@@ -155,6 +186,72 @@ pub fn mounting(room: RoomDims, o: &RoomObject) -> Mounting {
     m
 }
 
+/// Air-gap mounting for a rotated wall panel flush against a solid angled wall `seg` (such as a
+/// 45° cut corner or splayed room wall). Preserves the panel's `angle_deg` so 3D OBB ray tracing,
+/// modal damping quadrature, and low-frequency air-gap bass extension all match axis-aligned walls.
+fn angled_wall_mounting(
+    room: RoomDims,
+    o: &RoomObject,
+    flush: Box3,
+    seg: crate::room::WallSegment,
+    wanted: f64,
+) -> Mounting {
+    let mut m = Mounting {
+        backing: None,
+        backing_normal: Some(seg.normal),
+        ceiling: false,
+        gap: 0.0,
+        flush,
+        panel: flush,
+        solid: flush,
+    };
+    if wanted <= 0.0 {
+        return m;
+    }
+    let c = o.clamped(room);
+    let [nx, ny] = seg.normal;
+    let moved_obj = |gap: f64| RoomObject { x: c.x + nx * gap, y: c.y + ny * gap, ..c };
+    let fits = |gap: f64| moved_obj(gap).fits_rotated(room);
+    let gap = if fits(wanted) {
+        wanted
+    } else {
+        let (mut ok, mut over) = (0.0, wanted);
+        for _ in 0..20 {
+            let mid = 0.5 * (ok + over);
+            if fits(mid) {
+                ok = mid;
+            } else {
+                over = mid;
+            }
+        }
+        ok
+    };
+    if gap <= 1e-6 {
+        return m;
+    }
+    let mut panel = (
+        [flush.0[0] + nx * gap, flush.0[1] + ny * gap, flush.0[2]],
+        [flush.1[0] + nx * gap, flush.1[1] + ny * gap, flush.1[2]],
+    );
+    // `solid` spans from the angled wall back face to the front face of `panel` in OBB space:
+    // center shifted by `0.5 * gap * normal` and local thin dimension grown by `gap`.
+    let (w, d) = (flush.1[0] - flush.0[0], flush.1[1] - flush.0[1]);
+    let (scx, scy) =
+        (0.5 * (flush.0[0] + flush.1[0]) + 0.5 * nx * gap, 0.5 * (flush.0[1] + flush.1[1]) + 0.5 * ny * gap);
+    let (sw, sd) = if w >= d { (w, d + gap) } else { (w + gap, d) };
+    let mut solid = ([scx - 0.5 * sw, scy - 0.5 * sd, flush.0[2]], [scx + 0.5 * sw, scy + 0.5 * sd, flush.1[2]]);
+    let max_h = min_ceiling_over_box_obb(room, solid.0, solid.1, c.yaw_rad());
+    let (lo_z, hi_z) = z_bounds(c.kind, c.height(), c.bottom, max_h);
+    for b in [&mut panel, &mut solid] {
+        b.0[2] = lo_z;
+        b.1[2] = hi_z;
+    }
+    m.gap = gap;
+    m.panel = panel;
+    m.solid = solid;
+    m
+}
+
 /// The ceiling panel `o` whose box flat against the ceiling is `flush`: lowered by its air gap,
 /// as far as its underside stays [`CEILING_PANEL_MIN_UNDERSIDE_M`] above the floor.
 fn ceiling_mounting(o: &RoomObject, flush: Box3) -> Mounting {
@@ -165,7 +262,17 @@ fn ceiling_mounting(o: &RoomObject, flush: Box3) -> Mounting {
     let mut panel = flush;
     panel.0[2] -= gap;
     panel.1[2] -= gap;
-    Mounting { backing: None, ceiling: true, gap, flush, panel, solid: (panel.0, flush.1) }
+    Mounting { backing: None, backing_normal: None, ceiling: true, gap, flush, panel, solid: (panel.0, flush.1) }
+}
+
+/// True when wall panel `o` is mounted flush against any solid wall (axis-aligned or angled).
+pub fn is_wall_mounted(room: RoomDims, o: &RoomObject) -> bool {
+    o.is_wall_panel() && mounting(room, o).is_wall_mounted()
+}
+
+/// Solid non-axis angled wall segment that wall panel `o` sits flush against, if any.
+pub fn angled_backing_segment(room: RoomDims, o: &RoomObject) -> Option<crate::room::WallSegment> {
+    crate::planner::angled_wall_backing(room, o)
 }
 
 /// The wall the wall panel `o` is mounted on in `room` ([`Mounting::backing`]); `None` if it
@@ -226,6 +333,39 @@ pub fn footprint_for_panel_at(room: RoomDims, o: &RoomObject, x: f64, y: f64) ->
     // of its back from the wall, footprint): of several, the one it stands nearest to where it is
     // asked for, then the nearest wall.
     let mut on_wall: Option<(f64, f64, (f64, f64))> = None;
+    if o.is_rotated() {
+        let (cx, cy) = c.centre();
+        let (s, cs) = c.yaw_rad().sin_cos();
+        let (half_thick, thin_axis) = if c.w >= c.d { (0.5 * c.d, [-s, cs]) } else { (0.5 * c.w, [cs, s]) };
+        for seg in room.wall_segments().into_iter().filter(|sg| !sg.bay) {
+            let dot = thin_axis[0] * seg.normal[0] + thin_axis[1] * seg.normal[1];
+            if dot.abs() < 0.96 {
+                continue;
+            }
+            let dist = seg.signed_dist(cx, cy) - half_thick;
+            if !(-WALL_FLUSH_M..=wanted + WALL_FLUSH_M).contains(&dist) {
+                continue;
+            }
+            let footprint = |off: f64| {
+                let shift = off - dist;
+                RoomObject { x: c.x + seg.normal[0] * shift, y: c.y + seg.normal[1] * shift, ..c }
+            };
+            let flush = footprint(0.002);
+            if crate::planner::angled_wall_backing(room, &flush).is_none() {
+                continue;
+            }
+            let off = dist - mounting(room, &flush).gap;
+            let away = (-off).max(0.0);
+            if off > WALL_FLUSH_M || on_wall.is_some_and(|(a, d, _)| (a, d) <= (away, dist)) {
+                continue;
+            }
+            let f = footprint(off.max(0.002));
+            if crate::planner::angled_wall_backing(room, &f).is_some() {
+                on_wall = Some((away, dist, (f.x, f.y)));
+            }
+        }
+        return on_wall.map_or((x, y), |(_, _, at)| at);
+    }
     for seg in room.wall_segments().into_iter().filter(|s| s.is_axis()) {
         // The axis across the wall, which way along it leads into the room, and the panel's back.
         let (wall, axis, into, back) = match seg.side {

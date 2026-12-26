@@ -173,6 +173,9 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
     });
 
     on_m!(ui, shared, on_note_edited, |ui, st, text: SharedString| {
+        if st.reanalysing {
+            return;
+        }
         if let Some(p) = st.selected.and_then(|s| st.positions.get_mut(s)) {
             p.note = text.to_string();
             st.touch();
@@ -181,6 +184,9 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
     });
 
     on_m!(ui, shared, on_speaker_note_edited, |ui, st, channel: i32, text: SharedString| {
+        if st.reanalysing {
+            return;
+        }
         if let Some(p) = st.selected.and_then(|s| st.positions.get_mut(s)) {
             p.speaker_notes.insert(channel.max(0) as usize, text.to_string());
             st.touch();
@@ -506,6 +512,26 @@ fn connect_actions_and_room(ui: &AppWindow, shared: &Shared) {
     on_m_shared!(ui, shared, on_open_room_planner, |ui, _shared| {
         ui.set_app_mode(0);
         ui.invoke_app_mode_changed(0);
+    });
+    on_m_shared!(ui, shared, on_apply_room_calibration, |ui, shared| {
+        let cal = {
+            let st = shared.lock().unwrap();
+            let sel = st.selected.filter(|s| *s < st.positions.len());
+            let key_now = sel.map(|s| (s, st.positions[s].takes.len(), st.room.map_index, st.version, st.room.gen));
+            st.room
+                .cache
+                .as_ref()
+                .filter(|_| st.room.cache_key.is_some() && st.room.cache_key == key_now)
+                .and_then(|p| p.calibration.clone())
+        };
+        let Some(cal) = cal else {
+            set_status(&ui, WARN, "Wait for the room model fit to finish before applying calibration.");
+            return;
+        };
+        match crate::planner_view::apply_room_calibration(cal) {
+            Ok(msg) => set_status(&ui, OK, msg),
+            Err(err) => set_status(&ui, WARN, err),
+        }
     });
     on_m_shared!(ui, shared, on_room_show_ceiling_toggled, |ui, shared, show: bool| {
         ui.set_room_show_ceiling(show);

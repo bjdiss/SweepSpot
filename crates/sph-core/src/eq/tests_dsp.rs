@@ -197,6 +197,7 @@ fn zero_eq_baseline_has_exact_before_after_symmetry() {
             delay_ms: c.base_delay_ms,
             gain_db: c.base_gain_db,
             invert: c.base_invert,
+            phase_deg: c.base_phase_deg,
             filters: Vec::new(),
         })
         .collect();
@@ -254,6 +255,7 @@ fn headroom_combines_channel_shared_and_mixed_phase_fir_gains() {
         delay_ms: 0.0,
         gain_db: 3.0,
         invert: false,
+        phase_deg: 0.0,
         filters: vec![],
     };
     let shared = vec![EqFilter {
@@ -297,6 +299,7 @@ fn camilladsp_yaml_escapes_backslashes_and_wav_sanitizes_f32_overflow() {
             delay_ms: 0.0,
             gain_db: 0.0,
             invert: false,
+            phase_deg: 0.0,
             filters: Vec::new(),
         }],
         shared_filters: Vec::new(),

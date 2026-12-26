@@ -30,6 +30,76 @@ pub fn analyze_drag(layout: &Layout, crossover_hint_hz: Option<f64>) -> Analysis
     analyze_inner(layout, SubEvalMode::AlignFast, crossover_hint_hz)
 }
 
+/// Fast score-only evaluation for previewing tip-action payoffs without rebuilding modes,
+/// per-component curves, or tips (reuses the cached `RoomKernel`).
+pub(super) fn quick_overall_score(layout: &Layout, crossover_hint_hz: f64) -> f64 {
+    if layout.speakers.iter().all(|s| s.disabled) {
+        return 0.0;
+    }
+    let room = safe_room(layout.room);
+    let seat = room.clamp(layout.seat, 0.05);
+    let grid = BassGrid::for_limits(layout.rating_limits);
+    let kernel = RoomKernel::for_layout(room, layout, &grid);
+    let (pts_arr, n_pts) = layout_points(room, layout);
+    let target_db = grid.target_curve(layout.bass_shelf_db);
+    let sub_res = planner_sub::eval_bass_for_layout_with_hint(
+        &kernel,
+        layout,
+        &pts_arr[..n_pts],
+        &target_db,
+        &grid,
+        SubEvalMode::AlignFast,
+        Some(crossover_hint_hz),
+    );
+    let eff_xo = sub_res.effective_crossover_hz;
+    let obstacles = direct_obstacles(room, &layout.objects);
+    let image_01 = find_lr(&layout.speakers)
+        .map(|(li, ri)| image_from_lr(room, seat, layout.speakers[li].pos, layout.speakers[ri].pos, &obstacles).0);
+    let los_01 = direct_los_factor(room, seat, &layout.speakers, |i| layout.speakers[i].pos, &obstacles);
+    let (_, boundary_01) = eval_boundaries(layout, room, seat, effective_boundary_band(layout, eff_xo));
+    let refl_cache = ReflectionCache::new(room, layout);
+    let reflections_01 = refl_cache.eval(layout, &obstacles, seat, |i| layout.speakers[i].pos);
+    combine_overall(sub_res.bass_01, sub_res.consistency_01, image_01, boundary_01, reflections_01, los_01)
+}
+
+fn eval_boundaries(
+    layout: &Layout,
+    room: RoomDims,
+    seat: Point3,
+    b_band: Option<(f64, f64)>,
+) -> (Vec<Boundary>, Option<f64>) {
+    let mut boundaries = Vec::new();
+    let mut bq_sum = 0.0;
+    if let Some((b_lo, b_hi)) = b_band {
+        let rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
+        for (idx, sp) in layout.speakers.iter().enumerate() {
+            if sp.is_active_main() {
+                let (wall, distance_m) = nearest_wall(room, sp.pos);
+                let (side, end, floor_m) = loading_surfaces(room, sp.pos, sp.bass_z());
+                let src = BoundarySource::from_speaker_facing(sp, layout.wall_construction, rear_is_x);
+                let power = boundary_power_in_band_for(side.1, end.1, floor_m, b_lo, b_hi, src);
+                bq_sum += boundary_q_with(power.quality, sp.bass_pos(), seat, b_lo, b_hi);
+                let floor_hz = floor_bounce_hz(sp.bass_pos(), seat);
+                boundaries.push(Boundary {
+                    speaker: idx,
+                    wall,
+                    distance_m,
+                    side,
+                    end,
+                    floor_m,
+                    dip_hz: power.dip_hz,
+                    dip_db: power.dip_db,
+                    ripple_db: power.ripple_db,
+                    floor_hz,
+                    baffle_step_hz: baffle_step_hz(sp.width()),
+                });
+            }
+        }
+    }
+    let boundary_01 = (!boundaries.is_empty()).then(|| bq_sum / boundaries.len() as f64);
+    (boundaries, boundary_01)
+}
+
 fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Option<f64>) -> Analysis {
     let room = safe_room(layout.room);
     let seat = room.clamp(layout.seat, 0.05);
@@ -54,19 +124,16 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
     let eff_xo = sub_res.effective_crossover_hz;
 
     // Normalise curve so its mean over 40–160 Hz is 0 dB.
+    let has_active = layout.speakers.iter().any(|s| !s.disabled);
     let nr = grid.norm_range.clone();
-    let norm_mean = if layout.speakers.is_empty() || nr.is_empty() {
+    let norm_mean = if !has_active || nr.is_empty() {
         0.0
     } else {
         area_db[nr.clone()].iter().sum::<f64>() / (nr.end - nr.start) as f64
     };
-    let curve: Vec<(f64, f64)> = grid
-        .out
-        .iter()
-        .zip(&area_db)
-        .map(|(&f, &db)| (f, if layout.speakers.is_empty() { 0.0 } else { db - norm_mean }))
-        .collect();
-    let seat_spread = (!layout.speakers.is_empty()).then_some(sub_res.seat_spread_raw).flatten().map(|(lo, hi)| {
+    let curve: Vec<(f64, f64)> =
+        grid.out.iter().zip(&area_db).map(|(&f, &db)| (f, if !has_active { 0.0 } else { db - norm_mean })).collect();
+    let seat_spread = has_active.then_some(sub_res.seat_spread_raw).flatten().map(|(lo, hi)| {
         let lo_v = grid.out.iter().zip(&lo).map(|(&f, &db)| (f, db - norm_mean)).collect();
         let hi_v = grid.out.iter().zip(&hi).map(|(&f, &db)| (f, db - norm_mean)).collect();
         (lo_v, hi_v)
@@ -95,7 +162,7 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
         .speakers
         .iter()
         .enumerate()
-        .filter(|(_, sp)| !sp.role.is_sub())
+        .filter(|(_, sp)| sp.is_active_main())
         .filter_map(|(idx, sp)| {
             let (_, occ) = eval_direct_path(room, sp.pos, seat, &obstacles);
             occ.map(|(by_object, loss_db)| OccludedSpeaker { speaker: idx, by_object, loss_db })
@@ -128,38 +195,14 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
         compute_ceiling_reflections(room, seat, &layout.speakers, &layout.objects, &layout.panel_types, &obstacles);
 
     let b_band = effective_boundary_band(layout, eff_xo);
-    let mut boundaries = Vec::new();
-    let mut bq_sum = 0.0;
-    if let Some((b_lo, b_hi)) = b_band {
-        for (idx, sp) in layout.speakers.iter().enumerate() {
-            if !sp.role.is_sub() {
-                let (wall, distance_m) = nearest_wall(room, sp.pos);
-                let (side, end, floor_m) = loading_surfaces(room, sp.pos, sp.bass_z());
-                let power = boundary_power_in_band(side.1, end.1, floor_m, b_lo, b_hi);
-                bq_sum += boundary_q_with(power.quality, sp.bass_pos(), seat, b_lo, b_hi);
-                let floor_hz = floor_bounce_hz(sp.bass_pos(), seat);
-                boundaries.push(Boundary {
-                    speaker: idx,
-                    wall,
-                    distance_m,
-                    side,
-                    end,
-                    floor_m,
-                    dip_hz: power.dip_hz,
-                    dip_db: power.dip_db,
-                    ripple_db: power.ripple_db,
-                    floor_hz,
-                });
-            }
-        }
-    }
-    let boundary_01 = (!boundaries.is_empty()).then(|| bq_sum / boundaries.len() as f64);
+    let (boundaries, boundary_01) = eval_boundaries(layout, room, seat, b_band);
     let refl_cache = ReflectionCache::new(room, layout);
     let reflections_01 = refl_cache.eval(layout, &obstacles, seat, |i| layout.speakers[i].pos);
     let has_sub = layout.speakers.iter().any(PlannedSpeaker::is_active_sub);
     let bass_band = bass_01.and_then(|_| grid.bass_band(has_sub));
 
-    let scores = if layout.speakers.is_empty() {
+    let has_active = layout.speakers.iter().any(|s| !s.disabled);
+    let scores = if !has_active {
         Scores::default()
     } else {
         Scores {
@@ -192,7 +235,7 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
         })
         .collect();
 
-    let tips = build_tips(
+    let mut tips = build_tips(
         layout,
         room,
         eff_xo,
@@ -207,6 +250,9 @@ fn analyze_inner(layout: &Layout, eval_mode: SubEvalMode, crossover_hint_hz: Opt
         &ceiling_reflections,
         &occluded,
     );
+    if eval_mode == SubEvalMode::FullAuto {
+        tip_actions::attach_payoff_deltas(layout, scores.overall, eff_xo, &mut tips);
+    }
 
     let eff_rt60 = crate::treatment::effective_lf_rt60(&kernel.model);
     let schroeder_hz = 2000.0 * (eff_rt60 / room.volume()).sqrt();

@@ -1,0 +1,529 @@
+// Interactive on-canvas Wall Editor overlay:
+// - Floating banner with Snap 45° toggle and Done button
+// - Layered z-order so wall pills and floating corner actions are never clipped by dots or walls:
+//   1) 45°/90° snap guide line
+//   2) Wall highlight lines
+//   3) Midpoint "+" split buttons (hidden on very short wall segments so they never crowd corners)
+//   4) Corner vertex handles
+//   5) Wall length/angle pills (box-support-function outward offset: guaranteed clear of "+" at all angles)
+//   6) Selected corner floating popover ("207° [Cut 45°] [×]") offset outward along corner bisector
+//   7) Live drag readout pill
+
+import { Theme, Tip, TipArea } from "widgets.slint";
+import { Planner, RoomView } from "planner_api.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+component WallActionPill inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 22px;
+    width: lbl.preferred-width + 12px;
+    border-radius: 6px;
+    background: root.danger
+        ? (ta.has-hover ? Theme.red : Theme.red.with-alpha(Theme.dark ? 0.24 : 0.14))
+        : root.active
+            ? Theme.accent
+            : (ta.has-hover ? Theme.accent-soft : Theme.sunken);
+    border-width: 1px;
+    border-color: root.danger
+        ? Theme.red.with-alpha(0.65)
+        : (root.active || ta.has-hover ? Theme.accent : Theme.line-strong);
+    animate background, border-color { duration: 90ms; }
+
+    lbl := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: root.danger
+            ? (ta.has-hover ? Theme.on-red : Theme.red)
+            : (root.active ? Theme.on-accent : (ta.has-hover ? Theme.accent : Theme.text));
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component WallEditBanner inherits Rectangle {
+    in property <bool> compact: false;
+    callback request-focus();
+
+    width: row.preferred-width;
+    height: 30px;
+    border-radius: 9px;
+    background: Theme.card.with-alpha(0.96);
+    border-width: 1.2px;
+    border-color: Theme.accent.with-alpha(0.65);
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.dark ? #00000055 : #0f172a1c;
+
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 4px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 6px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.accent;
+            }
+        }
+
+        Text {
+            text: root.compact
+                ? "Edit walls"
+                : "Edit walls · Drag corners/walls · + splits · Click corner to cut 45°";
+            font-size: 11px;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            WallActionPill {
+                text: "Snap 45°";
+                active: Planner.wall-snap-angle;
+                tip: "Snap dragged corners to 45° and 90° wall angles (hold Alt to drag freely)";
+                clicked => {
+                    root.request-focus();
+                    Planner.wall-snap-toggled(!Planner.wall-snap-angle);
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            WallActionPill {
+                text: "Done";
+                tip: "Finish editing walls (Hotkey: W or Esc)";
+                clicked => {
+                    root.request-focus();
+                    Planner.wall-edit-toggled(false);
+                }
+            }
+        }
+    }
+}
+
+export component PlannerCanvasWallEditor inherits Rectangle {
+    callback request-focus();
+    in property <length> ppm;
+    in property <length> floor-x;
+    in property <length> floor-y;
+    in property <bool> alt-held;
+    in property <length> top-safe-y: 90px;
+    in property <length> bottom-safe-y: 560px;
+
+    private property <int> drag-kind: 0; // 0 none, 1 vertex, 2 edge
+    private property <int> drag-idx: -1;
+    private property <int> hover-edge: -1;
+    private property <int> hover-vert: -1;
+    private property <length> drag-start-ppm: 80px;
+    private property <length> drag-start-x: 0px;
+    private property <length> drag-start-y: 0px;
+    private property <bool> drag-moved: false;
+
+    clip: false;
+
+    // ---- Layer 1: Live 45° / 90° magnetic snap guide line while dragging a corner ----
+    if Planner.wall-snap-guide-active: Path {
+        x: root.floor-x;
+        y: root.floor-y;
+        width: Planner.room-w * root.ppm;
+        height: Planner.room-l * root.ppm;
+        viewbox-width: Math.max(0.01, Planner.room-w);
+        viewbox-height: Math.max(0.01, Planner.room-l);
+        fit: fill;
+        stroke: Theme.accent;
+        stroke-width: 1.5px;
+        stroke-dash-array: [5px, 4px];
+        MoveTo { x: Planner.wall-snap-x1; y: Planner.wall-snap-y1; }
+        LineTo { x: Planner.wall-snap-x2; y: Planner.wall-snap-y2; }
+    }
+
+    // ---- Layer 2: Interactive wall highlight strokes ----
+    for edge[i] in Planner.wall-edges: Path {
+        property <bool> hot: edge.selected || (root.drag-kind == 2 && root.drag-idx == i) || root.hover-edge == i;
+        x: root.floor-x;
+        y: root.floor-y;
+        width: Planner.room-w * root.ppm;
+        height: Planner.room-l * root.ppm;
+        viewbox-width: Math.max(0.01, Planner.room-w);
+        viewbox-height: Math.max(0.01, Planner.room-l);
+        fit: fill;
+        stroke: self.hot
+            ? Theme.accent
+            : (edge.angled ? Theme.amber.with-alpha(0.85) : Theme.accent.with-alpha(0.45));
+        stroke-width: self.hot ? 4px : (edge.angled ? 3px : 2px);
+        stroke-line-cap: round;
+        MoveTo { x: edge.x0; y: edge.y0; }
+        LineTo { x: edge.x1; y: edge.y1; }
+    }
+
+    // ---- Layer 3: Midpoint "+" split buttons (only when wall has clean clearance from corner dots) ----
+    for edge[i] in Planner.wall-edges: Rectangle {
+        property <bool> show-split: edge.can-split && root.drag-kind == 0 && edge.len-m * root.ppm >= 48px;
+        visible: self.show-split;
+        x: root.floor-x + edge.mx * root.ppm - 8px;
+        y: root.floor-y + edge.my * root.ppm - 8px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: split-ta.has-hover ? Theme.accent : Theme.card;
+        border-width: 1.4px;
+        border-color: split-ta.has-hover ? Theme.accent : Theme.accent.with-alpha(0.75);
+        drop-shadow-blur: split-ta.has-hover ? 8px : 3px;
+        drop-shadow-color: Theme.dark ? #00000050 : #0f172a1c;
+        animate background { duration: 90ms; }
+
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "+";
+            font-size: 11px;
+            font-weight: 800;
+            color: split-ta.has-hover ? Theme.on-accent : Theme.accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        split-ta := TipArea {
+            enabled: parent.show-split;
+            tip: "Split wall here to add a corner or pull out a 45° wall / alcove";
+            mouse-cursor: pointer;
+            clicked => {
+                root.request-focus();
+                Planner.wall-split-edge(i);
+            }
+        }
+    }
+
+    // ---- Layer 4: Draggable corner vertex handles ----
+    for v[i] in Planner.wall-verts: v-handle := Rectangle {
+        property <length> vx: root.floor-x + v.x * root.ppm;
+        property <length> vy: root.floor-y + v.y * root.ppm;
+        property <bool> is-dragging: root.drag-kind == 1 && root.drag-idx == i;
+        property <bool> hot: v.selected || self.is-dragging || root.hover-vert == i;
+
+        x: self.vx - 13px;
+        y: self.vy - 13px;
+        width: 26px;
+        height: 26px;
+
+        Rectangle {
+            property <length> d: v-handle.hot ? 18px : 15px;
+            width: self.d;
+            height: self.d;
+            border-radius: self.d / 2;
+            background: v-handle.hot ? Theme.amber : Theme.card;
+            border-width: 2.2px;
+            border-color: v-handle.hot ? Theme.amber : Theme.accent;
+            drop-shadow-blur: v-handle.hot ? 10px : 4px;
+            drop-shadow-color: Theme.accent.with-alpha(0.42);
+            animate width, height, background, border-color { duration: 90ms; }
+
+            Rectangle {
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: v-handle.hot ? Theme.on-amber : Theme.accent;
+            }
+        }
+
+        v-ta := TouchArea {
+            private property <bool> ptr-alt: false;
+            mouse-cursor: RoomView.plan-panning ? grabbing : move;
+
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.hover-vert = i;
+                } else if (root.hover-vert == i) {
+                    root.hover-vert = -1;
+                }
+                if (self.has-hover && root.drag-kind == 0) {
+                    Tip.text = "Corner (" + v.angle-label + ") · Drag to move (snaps 45°/90°; Alt = free) · Click to cut 45°";
+                    Tip.hint = "";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.shown && root.drag-kind == 0) {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down || ev.kind == PointerEventKind.move) {
+                    self.ptr-alt = ev.modifiers.alt;
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    self.ptr-alt = false;
+                }
+                if (CanvasState.pan-over-item(ev, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y) != 0) {
+                    return;
+                }
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    root.drag-kind = 1;
+                    root.drag-idx = i;
+                    root.drag-moved = false;
+                    root.drag-start-ppm = Math.max(1px, root.ppm);
+                    root.drag-start-x = v-handle.x + self.mouse-x;
+                    root.drag-start-y = v-handle.y + self.mouse-y;
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    if (root.drag-kind == 1 && root.drag-idx == i) {
+                        let moved = root.drag-moved;
+                        root.drag-kind = 0;
+                        root.drag-idx = -1;
+                        root.drag-moved = false;
+                        if (moved) {
+                            Planner.wall-vert-drag-done();
+                        } else if (ev.kind == PointerEventKind.up) {
+                            Planner.wall-vert-clicked(i);
+                        }
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && root.drag-kind == 1 && root.drag-idx == i) {
+                    let dpx-x = v-handle.x + self.mouse-x - root.drag-start-x;
+                    let dpx-y = v-handle.y + self.mouse-y - root.drag-start-y;
+                    if (Math.abs(dpx-x) >= 3px || Math.abs(dpx-y) >= 3px) {
+                        root.drag-moved = true;
+                    }
+                    if (root.drag-moved) {
+                        Planner.wall-vert-dragged(
+                            i,
+                            dpx-x / root.drag-start-ppm,
+                            dpx-y / root.drag-start-ppm,
+                            root.alt-held || self.ptr-alt
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Layer 5: Wall length & angle pills (strictly clear of "+" dots at every angle) ----
+    for edge[i] in Planner.wall-edges: edge-pill := Rectangle {
+        property <bool> is-dragging: root.drag-kind == 2 && root.drag-idx == i;
+        property <bool> hot: edge.selected || self.is-dragging || root.hover-edge == i;
+        property <bool> has-split-dot: edge.can-split && edge.len-m * root.ppm >= 48px;
+        property <length> mx-px: root.floor-x + edge.mx * root.ppm;
+        property <length> my-px: root.floor-y + edge.my * root.ppm;
+        // Exact box support function along outward normal (nx, ny): guarantees constant clearance
+        // from the wall edge and midpoint "+" button whether the wall is 0°, 45°, 90°, or any angle.
+        property <length> half-proj: self.width * 0.5 * Math.abs(edge.nx) + self.height * 0.5 * Math.abs(edge.ny);
+        property <length> clear-px: self.has-split-dot ? 15px : 11px;
+        property <length> dist: self.half-proj + self.clear-px;
+        property <length> raw-x: self.mx-px + edge.nx * self.dist - self.width / 2;
+        property <length> raw-y: self.my-px + edge.ny * self.dist - self.height / 2;
+
+        visible: root.drag-kind == 0 || self.is-dragging;
+        width: Math.max(44px, edge-lbl.preferred-width + 14px);
+        height: 20px;
+        x: Math.max(8px, Math.min(root.width - self.width - 8px, self.raw-x));
+        y: Math.max(root.top-safe-y, Math.min(root.bottom-safe-y - self.height - 6px, self.raw-y));
+        border-radius: 6px;
+        background: self.hot
+            ? Theme.accent
+            : (edge.angled ? Theme.card : Theme.card.with-alpha(0.95));
+        border-width: 1px;
+        border-color: self.hot
+            ? Theme.accent
+            : (edge.angled ? Theme.amber.with-alpha(0.75) : Theme.line-strong);
+        drop-shadow-blur: self.hot ? 8px : 4px;
+        drop-shadow-color: Theme.dark ? #00000058 : #0f172a1e;
+        animate background, border-color { duration: 90ms; }
+
+        edge-lbl := Text {
+            width: parent.width;
+            height: parent.height;
+            text: edge.len-label;
+            font-size: 10px;
+            font-weight: 700;
+            color: edge-pill.hot ? Theme.on-accent : (edge.angled ? Theme.amber : Theme.text);
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        edge-ta := TouchArea {
+            enabled: edge-pill.visible;
+            mouse-cursor: RoomView.plan-panning ? grabbing : move;
+
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.hover-edge = i;
+                } else if (root.hover-edge == i) {
+                    root.hover-edge = -1;
+                }
+                if (self.has-hover && root.drag-kind == 0) {
+                    Tip.text = "Drag to slide wall (snap 5 cm) · Click to edit exact length & angle";
+                    Tip.hint = "";
+                    Tip.x = self.absolute-position.x;
+                    Tip.y = self.absolute-position.y;
+                    Tip.w = self.width;
+                    Tip.h = self.height;
+                    Tip.shown = true;
+                } else if (Tip.text == "Drag to slide wall (snap 5 cm) · Click to edit exact length & angle") {
+                    Tip.shown = false;
+                }
+            }
+
+            pointer-event(ev) => {
+                if (CanvasState.pan-over-item(ev, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y) != 0) {
+                    return;
+                }
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.request-focus();
+                    Tip.shown = false;
+                    root.drag-kind = 2;
+                    root.drag-idx = i;
+                    root.drag-moved = false;
+                    root.drag-start-ppm = Math.max(1px, root.ppm);
+                    root.drag-start-x = edge-pill.x + self.mouse-x;
+                    root.drag-start-y = edge-pill.y + self.mouse-y;
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    if (root.drag-kind == 2 && root.drag-idx == i) {
+                        let moved = root.drag-moved;
+                        root.drag-kind = 0;
+                        root.drag-idx = -1;
+                        root.drag-moved = false;
+                        if (moved) {
+                            Planner.wall-edge-drag-done();
+                        } else if (ev.kind == PointerEventKind.up) {
+                            Planner.wall-edge-clicked(i);
+                        }
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed && root.drag-kind == 2 && root.drag-idx == i) {
+                    let dpx-x = edge-pill.x + self.mouse-x - root.drag-start-x;
+                    let dpx-y = edge-pill.y + self.mouse-y - root.drag-start-y;
+                    if (Math.abs(dpx-x) >= 3px || Math.abs(dpx-y) >= 3px) {
+                        root.drag-moved = true;
+                    }
+                    if (root.drag-moved) {
+                        let delta-out = (dpx-x * edge.nx + dpx-y * edge.ny) / root.drag-start-ppm;
+                        Planner.wall-edge-dragged(i, delta-out);
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Layer 6: Floating quick-action popover outside the selected corner ----
+    for v[i] in Planner.wall-verts: Rectangle {
+        width: 0px;
+        height: 0px;
+        clip: false;
+
+        if v.selected && root.drag-kind == 0: Rectangle {
+            property <length> vx: root.floor-x + v.x * root.ppm;
+            property <length> vy: root.floor-y + v.y * root.ppm;
+            property <length> half-proj: self.width * 0.5 * Math.abs(v.bx) + self.height * 0.5 * Math.abs(v.by);
+            property <length> dist: self.half-proj + 16px;
+            property <length> raw-x: self.vx + v.bx * self.dist - self.width / 2;
+            property <length> raw-y: self.vy + v.by * self.dist - self.height / 2;
+
+            width: pop-row.preferred-width;
+            height: 28px;
+            x: Math.max(8px, Math.min(root.width - self.width - 8px, self.raw-x));
+            y: Math.max(root.top-safe-y, Math.min(root.bottom-safe-y - self.height - 6px, self.raw-y));
+            border-radius: 8px;
+            background: Theme.card.with-alpha(0.98);
+            border-width: 1.2px;
+            border-color: Theme.amber.with-alpha(0.75);
+            drop-shadow-blur: 14px;
+            drop-shadow-offset-y: 3px;
+            drop-shadow-color: Theme.dark ? #00000070 : #0f172a28;
+
+            pop-row := HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 4px;
+                spacing: 4px;
+                alignment: center;
+
+                Text {
+                    text: v.angle-label;
+                    font-size: 10.5px;
+                    font-weight: 800;
+                    color: Theme.amber;
+                    vertical-alignment: center;
+                }
+
+                if v.can-cut: VerticalLayout {
+                    alignment: center;
+                    WallActionPill {
+                        text: "Cut 45°";
+                        active: true;
+                        tip: "Chamfer this corner into a 45° wall";
+                        clicked => {
+                            root.request-focus();
+                            Planner.wall-cut-corner(i, Planner.wall-cut-leg-text);
+                        }
+                    }
+                }
+
+                if v.can-delete: VerticalLayout {
+                    alignment: center;
+                    WallActionPill {
+                        text: "×";
+                        danger: true;
+                        tip: "Remove this corner vertex";
+                        clicked => {
+                            root.request-focus();
+                            Planner.wall-delete-vert(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Layer 7: Floating live dimension & snap readout while dragging a wall or corner ----
+    if Planner.wall-drag-pill != "": Rectangle {
+        width: dp-lbl.preferred-width + 16px;
+        height: 24px;
+        x: Math.max(8px, Math.min(root.width - self.width - 8px, root.floor-x + Planner.wall-drag-pill-x * root.ppm - self.width / 2));
+        y: Math.max(root.top-safe-y, Math.min(root.bottom-safe-y - self.height - 6px, root.floor-y + Planner.wall-drag-pill-y * root.ppm - 40px));
+        border-radius: 7px;
+        background: Theme.accent;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: Theme.accent.with-alpha(0.45);
+
+        dp-lbl := Text {
+            width: parent.width;
+            height: parent.height;
+            text: Planner.wall-drag-pill;
+            font-size: 11px;
+            font-weight: 700;
+            color: Theme.on-accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -40,7 +40,15 @@ pub(super) fn build_seat_basis_spectra(
     let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) = planner_sub::source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, 0.0);
+        let (gm, gs) = super::calibration::source_factors_for_cal(
+            layout.calibration.as_ref(),
+            f,
+            n_mains,
+            n_subs,
+            eff_xo,
+            layout.crossover_mode,
+            0.0,
+        );
         g_main[fi] = gm;
         g_sub_base[fi] = gs;
     }
@@ -115,7 +123,9 @@ pub(super) fn build_seat_basis_spectra(
 pub(super) fn heatmap_seat_general(
     layout: &Layout,
     room: RoomDims,
-    seat: Point3,
+    _seat: Point3,
+    eval_z: f64,
+    clip_ceiling: bool,
     kernel: &RoomKernel,
     grid: &BassGrid,
     xs: &[f64],
@@ -133,10 +143,11 @@ pub(super) fn heatmap_seat_general(
     let use_f2d = f2d_count > 0;
     let n_basis = if use_f2d { f2d_count } else { n_modes };
     let (b_re, b_im, bs_re, bs_im, eff_xo) =
-        build_seat_basis_spectra(layout, room, kernel, grid, &b_roles, n_mains, n_subs, Some(seat.z));
+        build_seat_basis_spectra(layout, room, kernel, grid, &b_roles, n_mains, n_subs, Some(eval_z));
 
     let b_band = effective_boundary_band(layout, eff_xo);
-    let boundary_pow = boundary_powers(room, &layout.speakers, b_band);
+    let rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
+    let boundary_pow = boundary_powers(room, &layout.speakers, layout.wall_construction, rear_is_x, b_band);
     let n_area = area_count(layout.area);
     let lr = find_lr(&layout.speakers).map(|(li, ri)| (layout.speakers[li].pos, layout.speakers[ri].pos));
     let obstacles = direct_obstacles(room, &layout.objects);
@@ -185,11 +196,14 @@ pub(super) fn heatmap_seat_general(
                         if !room.contains_xy(x, y) {
                             continue;
                         }
+                        if clip_ceiling && !room.fits_under_ceiling(x, y, eval_z, 0.05) {
+                            continue;
+                        }
                         if !has_speakers {
                             row[i] = 0.0;
                             continue;
                         }
-                        let cell = Point3::new(x, y, seat.z.min((room.ceiling_height_at(x, y) - 0.05).max(0.05)));
+                        let cell = Point3::new(x, y, eval_z.min((room.ceiling_height_at(x, y) - 0.05).max(0.05)));
                         let (pts_arr, np) =
                             listening_points(room, cell, layout.area, snap8(listener_facing(cell, &layout.speakers)));
                         let align_dt = if both_groups && layout.sub_use_delay {
@@ -255,6 +269,7 @@ pub(super) fn heatmap_frequency(
     layout: &Layout,
     room: RoomDims,
     hz: f64,
+    slice_z: Option<f64>,
     xs: &[f64],
     ys: &[f64],
     cancel: &AtomicBool,
@@ -262,7 +277,7 @@ pub(super) fn heatmap_frequency(
     let nx = xs.len();
     let ny = ys.len();
     let kind = MapKind::Frequency { hz };
-    if layout.speakers.is_empty() {
+    if !layout.speakers.iter().any(|s| !s.disabled) {
         return Some(Heatmap {
             kind,
             nx,
@@ -276,13 +291,16 @@ pub(super) fn heatmap_frequency(
 
     let freq = if hz.is_finite() { hz.clamp(10.0, 500.0) } else { 60.0 };
     let f_max = MODAL_MAX_HZ.max(freq * 1.35).min(600.0);
-    let rt60 = safe_rt60(layout.rt60_s);
+    let rt60 = super::calibration::effective_rt60_s(layout);
     let mut model = ModalModel::new(room, f_max, rt60, SPEED_OF_SOUND);
+    super::wall_construction::apply_wall_model(&mut model, layout.wall_construction);
     crate::treatment::apply_modal_damping_typed(&mut model, &layout.objects, &layout.panel_types);
     let seat = room.clamp(layout.seat, 0.05);
+    let eval_z = slice_z.map(|z| z.clamp(0.05, (room.max_height() - 0.05).max(0.05))).unwrap_or(seat.z);
+    let clip_ceiling = slice_z.is_some();
 
     if !model.is_separable_xy() {
-        return heatmap_frequency_general(layout, room, seat, &model, freq, xs, ys, cancel);
+        return heatmap_frequency_general(layout, room, seat, eval_z, clip_ceiling, &model, freq, xs, ys, cancel);
     }
 
     let nx_count = model.ix_count();
@@ -291,7 +309,7 @@ pub(super) fn heatmap_frequency(
 
     let weights = standing_wave_mode_weights(layout, room, seat, &model, freq);
     let mut tz = vec![0.0; nz_count];
-    model.eval_z_into(seat.z, &mut tz);
+    model.eval_z_into(eval_z, &mut tz);
     let scale = 4.0 * PI * SPEED_OF_SOUND * SPEED_OF_SOUND / room.volume();
     let w = 2.0 * PI * freq;
     let w2 = w * w;
@@ -315,7 +333,7 @@ pub(super) fn heatmap_frequency(
 
     let mut cos_x = vec![0.0; nx * nx_count];
     for (i, &x) in xs.iter().enumerate() {
-        model.eval_x_into(x, seat.z, &mut cos_x[i * nx_count..(i + 1) * nx_count]);
+        model.eval_x_into(x, eval_z, &mut cos_x[i * nx_count..(i + 1) * nx_count]);
     }
 
     let n_threads = crate::threads::sim_worker_count(ny);
@@ -344,7 +362,7 @@ pub(super) fn heatmap_frequency(
                         return;
                     }
                     let y = ys[j_start + local_j];
-                    model_ref.eval_y_into(y, seat.z, &mut cos_y);
+                    model_ref.eval_y_into(y, eval_z, &mut cos_y);
                     for kx in 0..nx_count {
                         let (mut rr, mut ri) = (0.0, 0.0);
                         let off = kx * ny_count;
@@ -358,7 +376,12 @@ pub(super) fn heatmap_frequency(
                     }
                     let v_row = &mut v_chunk[local_j * nx..(local_j + 1) * nx];
                     let p_row = &mut p_chunk[local_j * nx..(local_j + 1) * nx];
-                    for i in 0..nx {
+                    for (i, &x) in xs.iter().enumerate() {
+                        if clip_ceiling && !room.fits_under_ceiling(x, y, eval_z, 0.02) {
+                            v_row[i] = f64::NAN;
+                            p_row[i] = f64::NAN;
+                            continue;
+                        }
                         let wx = &cos_x_ref[i * nx_count..(i + 1) * nx_count];
                         let (mut pr, mut pi) = (0.0, 0.0);
                         for kx in 0..nx_count {
@@ -377,9 +400,14 @@ pub(super) fn heatmap_frequency(
         return None;
     }
 
-    let mean = values.iter().sum::<f64>() / values.len().max(1) as f64;
-    for v in &mut values {
-        *v -= mean;
+    let (sum, cnt) = values.iter().filter(|v| v.is_finite()).fold((0.0, 0usize), |(s, n), &v| (s + v, n + 1));
+    if cnt > 0 {
+        let mean = sum / cnt as f64;
+        for v in &mut values {
+            if v.is_finite() {
+                *v -= mean;
+            }
+        }
     }
     Some(Heatmap { kind, nx, ny, values, phase: Some(phase), best: None, current: None })
 }
@@ -390,6 +418,8 @@ pub(super) fn heatmap_frequency_general(
     layout: &Layout,
     room: RoomDims,
     seat: Point3,
+    eval_z: f64,
+    clip_ceiling: bool,
     model: &ModalModel,
     freq: f64,
     xs: &[f64],
@@ -406,7 +436,7 @@ pub(super) fn heatmap_frequency_general(
 
     let weights = standing_wave_mode_weights(layout, room, seat, model, freq);
     let mut tz = vec![0.0; model.iz_count()];
-    model.eval_z_into(seat.z, &mut tz);
+    model.eval_z_into(eval_z, &mut tz);
     let scale = 4.0 * PI * SPEED_OF_SOUND * SPEED_OF_SOUND / room.volume();
     let w = 2.0 * PI * freq;
     let w2 = w * w;
@@ -456,10 +486,13 @@ pub(super) fn heatmap_frequency_general(
                         if !room.contains_xy(x, y) {
                             continue;
                         }
+                        if clip_ceiling && !room.fits_under_ceiling(x, y, eval_z, 0.02) {
+                            continue;
+                        }
                         if use_f2d {
                             model.eval_floor2d_into(x, y, &mut buf);
                         } else {
-                            let z = seat.z.min((room.ceiling_height_at(x, y) - 0.02).max(0.02));
+                            let z = eval_z.min((room.ceiling_height_at(x, y) - 0.02).max(0.02));
                             model.shapes_into(&Point3::new(x, y, z), &mut buf);
                         }
                         let (mut pr, mut pi) = (0.0, 0.0);

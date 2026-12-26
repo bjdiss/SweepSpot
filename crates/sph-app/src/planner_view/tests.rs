@@ -473,8 +473,16 @@ fn rays_show_the_front_and_back_wall_reflections_unless_they_are_turned_off() {
     let mains = lay.speakers.iter().filter(|s| !s.role.is_sub()).count();
     assert_eq!((fronts, backs), (mains, mains), "{:?}", a.end_reflections);
     let off_the_ends = |show_rays: bool, show_ends: bool| {
-        let (_, markers, actions) =
-            build_guides_and_markers_with_locks(&lay, &a, None, show_rays, show_ends, None, DistanceLocks::default());
+        let (_, markers, actions) = build_guides_and_markers_with_locks(
+            &lay,
+            &a,
+            None,
+            show_rays,
+            show_ends,
+            None,
+            DistanceLocks::default(),
+            false,
+        );
         assert_eq!(markers.len(), actions.len());
         markers.iter().filter(|m| m.label.contains("front wall") || m.label.contains("back wall")).count()
     };
@@ -1075,6 +1083,7 @@ fn test_controller(layout: Layout) -> Controller {
         show_reflections: false,
         show_ceiling: false,
         show_end_reflections: true,
+        tape_measure_mode: false,
         show_intro: false,
         last_bay: None,
         auto_rules: SpacingRules::default(),
@@ -1082,6 +1091,7 @@ fn test_controller(layout: Layout) -> Controller {
         active_notch_wall: SlopeWall::Back,
         active_bay_wall: SlopeWall::Back,
         l_ext_mode: false,
+        wall_edit: wall_editor::WallEditState::default(),
         canvas_ppm: 0.0,
         items_model: Rc::new(VecModel::default()),
         cards_model: Rc::new(VecModel::default()),
@@ -1093,6 +1103,12 @@ fn test_controller(layout: Layout) -> Controller {
         ghost_curve: String::new(),
         banner_tip: None,
         pending_confirm: None,
+        snapshot_index: snapshots::SnapshotIndex::default(),
+        compare: None,
+        last_snapshot_switch: None,
+        toast_action: None,
+        auto_place_before: None,
+        auto_place_offer_compare: false,
         dragging: None,
         drag_start_layout: None,
         sub_drag_start_layout: None,
@@ -1132,6 +1148,7 @@ fn test_controller(layout: Layout) -> Controller {
         toast_timer: Timer::default(),
         last_drag_analyze: Instant::now() - Duration::from_secs(1),
         drag_analyze_timer: Timer::default(),
+        busy_ui: busy_ui::BusyUi::default(),
     }
 }
 

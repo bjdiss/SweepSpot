@@ -16,14 +16,14 @@ pub fn log_grid(f_min: f64, f_max: f64, points: usize) -> Vec<f64> {
 /// The window starts `pre_s` before the peak (first half of that faded in) and ends `post_s`
 /// after it (last 30 % faded out). Returns the segment and the peak's position inside it.
 pub fn window_ir(h: &[f64], peak: f64, fs: f64, pre_s: f64, post_s: f64) -> (Vec<f64>, f64) {
-    if h.is_empty() {
+    if h.is_empty() || !peak.is_finite() || !fs.is_finite() || fs <= 0.0 {
         return (Vec::new(), 0.0);
     }
     let center = (peak.round().max(0.0) as usize).min(h.len() - 1);
-    let pre = (pre_s * fs).round() as usize;
-    let post = (post_s * fs).round() as usize;
+    let pre = if pre_s.is_finite() && pre_s > 0.0 { (pre_s * fs).round().max(0.0) as usize } else { 0 };
+    let post = if post_s.is_finite() && post_s > 0.0 { (post_s * fs).round().max(0.0) as usize } else { 0 };
     let start = center.saturating_sub(pre);
-    let end = (center + post).min(h.len());
+    let end = center.saturating_add(post).max(center + 1).min(h.len());
     let mut seg = h[start..end].to_vec();
     fade_in(&mut seg, (center - start) / 2);
     let n_out = ((end - center) as f64 * 0.3) as usize;

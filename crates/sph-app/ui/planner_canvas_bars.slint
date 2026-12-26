@@ -1,76 +1,7 @@
-// Floating map bar, legend, ceiling slope arrows, and first-time intro coach card.
+// Floating map bar, legend, and ceiling slope arrows for the Room planner canvas.
 
 import { Theme, Icons, TipArea, Segmented, ProSlider } from "widgets.slint";
 import { Planner } from "planner_api.slint";
-import { PlannerFmt, PlannerSpinner, PlannerToggle } from "planner_utils.slint";
-
-export component SlopeOverlayChip inherits Rectangle {
-    height: 26px;
-    width: row.preferred-width;
-    border-radius: 7px;
-    background: Planner.show-ceiling
-        ? (touch.has-hover ? Theme.accent.with-alpha(Theme.dark ? 0.26 : 0.18) : Theme.accent-soft)
-        : (touch.has-hover ? Theme.card-hover : Theme.sunken);
-    border-width: 1px;
-    border-color: Planner.show-ceiling ? Theme.accent.with-alpha(0.65) : Theme.line-strong;
-    animate background, border-color { duration: 120ms; }
-
-    row := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 5px;
-
-        VerticalLayout {
-            alignment: center;
-            Path {
-                width: 12px;
-                height: 12px;
-                viewbox-width: 16;
-                viewbox-height: 16;
-                stroke: Planner.show-ceiling ? Theme.accent : Theme.muted;
-                stroke-width: 1.6px;
-                stroke-line-cap: round;
-                stroke-line-join: round;
-                commands: Planner.ceiling-kind == 3
-                    ? "M 2 13 L 2 9 L 5.5 4 L 10.5 4 L 14 9 L 14 13 Z"
-                    : Planner.ceiling-kind == 2
-                        ? "M 2 13 L 2 8 L 8 3 L 14 8 L 14 13 Z"
-                        : "M 2 13 L 2 9 L 14 3 L 14 13 Z";
-            }
-        }
-
-        Text {
-            text: (Planner.ceiling-kind == 3 ? "Attic" : Planner.ceiling-kind == 2 ? "Gable" : "Slope")
-                + (Planner.ceiling-angle-label != "" ? " " + Planner.ceiling-angle-label : "");
-            font-size: 11px;
-            font-weight: 650;
-            color: Planner.show-ceiling ? Theme.accent : Theme.muted;
-            vertical-alignment: center;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
-                background: Planner.show-ceiling ? Theme.accent : Theme.faint.with-alpha(0.5);
-            }
-        }
-    }
-
-    touch := TipArea {
-        tip: Planner.show-ceiling
-            ? "Hide ceiling slope overlay on the floor plan (" + Planner.ceiling-low-label + " → " + Planner.ceiling-high-label
-                + (Planner.ceiling-angle-label != "" ? ", " + Planner.ceiling-angle-label : "") + ")"
-            : "Show ceiling slope contours, rise arrows, low-headroom zone and heights on the floor plan";
-        mouse-cursor: pointer;
-        clicked => {
-            Planner.show-ceiling = !Planner.show-ceiling;
-            Planner.options-changed();
-        }
-    }
-}
 
 // Architectural directional rise arrow + angle pill drawn on the top-down floor plan.
 // `dir`: 0 = UP (toward front wall), 1 = DOWN (back), 2 = LEFT, 3 = RIGHT.
@@ -150,7 +81,6 @@ export component TopDownSlopeArrow inherits Rectangle {
 export component FloatingMapBar inherits Rectangle {
     in property <bool> spatial;
     in property <length> max-w;
-    property <bool> inline-slope: Planner.ceiling-kind != 0 && root.max-w >= 520px;
 
     width: Math.min(root.max-w, col.preferred-width);
     height: col.preferred-height;
@@ -184,13 +114,6 @@ export component FloatingMapBar inherits Rectangle {
                 current <=> Planner.map-mode;
                 changed(i) => { Planner.map-mode-changed(i); }
             }
-
-            if !root.spatial && root.inline-slope: SlopeOverlayChip { }
-        }
-
-        if !root.spatial && Planner.ceiling-kind != 0 && !root.inline-slope: HorizontalLayout {
-            alignment: center;
-            SlopeOverlayChip { }
         }
 
         if Planner.map-mode == 2: HorizontalLayout {
@@ -292,7 +215,8 @@ export component FloatingLegend inherits Rectangle {
     in property <string> hi-label: Planner.map-mode <= 1 ? "Better" : Planner.map-hi-label;
     in property <string> raw-lo-label: Planner.map-lo-label;
     in property <string> raw-hi-label: Planner.map-hi-label;
-    in property <bool> show-palette-toggle: Planner.map-mode != 2 && Planner.map-mode != 4;
+    property <string> eff-caption: root.caption == "Relative map" && root.max-w < 340px ? "Relative" : root.caption;
+    property <bool> show-caption: self.eff-caption != "" && (root.caption == "Relative map" ? root.max-w >= 278px : root.max-w >= 235px);
     width: Math.min(root.max-w, row.preferred-width);
     height: Math.max(32px, row.preferred-height);
     border-radius: 9px;
@@ -314,17 +238,17 @@ export component FloatingLegend inherits Rectangle {
     row := VerticalLayout {
       padding-top: 5px;
       padding-bottom: 5px;
-      padding-left: 12px;
-      padding-right: 10px;
+      padding-left: 10px;
+      padding-right: 9px;
       spacing: 4px;
       alignment: center;
 
       HorizontalLayout {
-        spacing: 10px;
+        spacing: 8px;
         alignment: center;
 
-        if root.max-w >= 260px && root.caption != "": Text {
-            text: root.caption;
+        if root.show-caption: Text {
+            text: root.eff-caption;
             font-size: 11px;
             font-weight: 600;
             color: Theme.text;
@@ -334,7 +258,7 @@ export component FloatingLegend inherits Rectangle {
             horizontal-stretch: 1;
         }
 
-        if root.max-w >= 260px && root.caption != "" && (root.lo-label != "" || root.hi-label != ""): VerticalLayout {
+        if root.show-caption && (root.lo-label != "" || root.hi-label != ""): VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 1px;
@@ -378,35 +302,34 @@ export component FloatingLegend inherits Rectangle {
             }
         }
 
-        if root.show-palette-toggle && root.max-w >= 300px: VerticalLayout {
+        // Quick 1-click switch between Red–Green and Perceptual Colorblind-safe (Indigo→Gold) ramps.
+        if Planner.map-mode != 2 && root.max-w >= 260px: VerticalLayout {
             alignment: center;
-            Rectangle {
-                height: 19px;
-                width: pal-row.preferred-width;
+            cvd-pill := Rectangle {
+                height: 20px;
+                width: cvd-lbl.preferred-width + 10px;
                 border-radius: 5px;
                 background: Planner.cvd-palette
                     ? Theme.accent-soft
-                    : (pal-ta.has-hover ? Theme.line : Theme.sunken);
+                    : (cvd-ta.has-hover ? Theme.card-hover : Theme.sunken);
                 border-width: 1px;
-                border-color: Planner.cvd-palette ? Theme.accent.with-alpha(0.6) : Theme.line;
-                animate background, border-color { duration: 110ms; }
-                pal-row := HorizontalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    spacing: 4px;
-                    alignment: center;
-                    Text {
-                        text: Planner.cvd-palette ? "CVD" : "Color";
-                        font-size: Theme.fs-xs;
-                        font-weight: 700;
-                        color: Planner.cvd-palette ? Theme.accent : Theme.muted;
-                        vertical-alignment: center;
-                    }
+                border-color: Planner.cvd-palette
+                    ? Theme.accent.with-alpha(0.55)
+                    : (cvd-ta.has-hover ? Theme.line-strong : Theme.line);
+                animate background, border-color { duration: 100ms; }
+                cvd-lbl := Text {
+                    text: "CVD";
+                    font-size: 9.5px;
+                    font-weight: 800;
+                    letter-spacing: 0.3px;
+                    color: Planner.cvd-palette ? Theme.accent : Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
-                pal-ta := TipArea {
+                cvd-ta := TipArea {
                     tip: Planner.cvd-palette
-                        ? "Colorblind-safe perceptual palette active (indigo → teal → gold). Click for Classic red → green."
-                        : "Switch to Colorblind-safe perceptual heatmap palette (indigo → teal → gold).";
+                        ? "Colorblind-safe perceptual palette (Indigo → Teal → Gold) is ON — click for Red → Green"
+                        : "Switch to colorblind-safe perceptual palette (Indigo → Teal → Gold)";
                     mouse-cursor: pointer;
                     clicked => { Planner.cvd-palette-toggled(!Planner.cvd-palette); }
                 }
@@ -416,178 +339,4 @@ export component FloatingLegend inherits Rectangle {
     }
 }
 
-component IntroStep inherits HorizontalLayout {
-    in property <color> tint;
-    in property <string> icon-commands;
-    in property <bool> icon-fill;
-    in property <string> title;
-    in property <string> subtitle;
-
-    spacing: 11px;
-
-    VerticalLayout {
-        alignment: start;
-        padding-top: 1px;
-        Rectangle {
-            width: 30px;
-            height: 30px;
-            border-radius: 8px;
-            background: root.tint.with-alpha(Theme.dark ? 0.18 : 0.12);
-            border-width: 1px;
-            border-color: root.tint.with-alpha(0.28);
-
-            if !root.icon-fill: Path {
-                width: 15px;
-                height: 15px;
-                viewbox-width: 18;
-                viewbox-height: 18;
-                stroke: root.tint;
-                stroke-width: 1.7px;
-                stroke-line-cap: round;
-                stroke-line-join: round;
-                commands: root.icon-commands;
-            }
-
-            if root.icon-fill: Path {
-                width: 15px;
-                height: 15px;
-                viewbox-width: 20;
-                viewbox-height: 20;
-                fill: root.tint;
-                commands: root.icon-commands;
-            }
-        }
-    }
-
-    VerticalLayout {
-        spacing: 2px;
-        horizontal-stretch: 1;
-
-        Text {
-            text: root.title;
-            font-size: 12.5px;
-            font-weight: 700;
-            color: Theme.text;
-            wrap: word-wrap;
-        }
-
-        Text {
-            text: root.subtitle;
-            font-size: 11px;
-            color: Theme.muted;
-            wrap: word-wrap;
-        }
-    }
-}
-
-export component IntroCoach inherits Rectangle {
-    width: 356px;
-    height: col.preferred-height;
-    border-radius: 14px;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: Theme.line-strong;
-    drop-shadow-blur: 28px;
-    drop-shadow-offset-y: 8px;
-    drop-shadow-color: Theme.dark ? #00000090 : #0f172a2e;
-
-    // Absorb pointer events on the card.
-    TouchArea { }
-
-    col := VerticalLayout {
-        padding: 18px;
-        spacing: 13px;
-
-        HorizontalLayout {
-            spacing: 8px;
-
-            Text {
-                text: "Room planner";
-                font-size: 15px;
-                font-weight: 750;
-                color: Theme.text;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-
-            Rectangle {
-                width: 24px;
-                height: 24px;
-                border-radius: 6px;
-                background: x-touch.has-hover ? Theme.line : transparent;
-                animate background { duration: 100ms; }
-
-                Path {
-                    width: 9px;
-                    height: 9px;
-                    viewbox-width: 10;
-                    viewbox-height: 10;
-                    stroke: Theme.muted;
-                    stroke-width: 1.5px;
-                    stroke-line-cap: round;
-                    commands: "M 1.5 1.5 L 8.5 8.5 M 8.5 1.5 L 1.5 8.5";
-                }
-
-                x-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        Planner.show-intro = false;
-                        Planner.intro-dismissed();
-                    }
-                }
-            }
-        }
-
-        IntroStep {
-            tint: Theme.accent;
-            icon-commands: "M 9 2 L 9 16 M 2 9 L 16 9 M 6.5 4.5 L 9 2 L 11.5 4.5 M 6.5 13.5 L 9 16 L 11.5 13.5 M 4.5 6.5 L 2 9 L 4.5 11.5 M 13.5 6.5 L 16 9 L 13.5 11.5";
-            title: "Drag items & edit in the Properties panel";
-            subtitle: "Click items (or Ctrl+click for multiple) to edit values, sub alignment & toggles side-by-side in Properties without blocking the room. Hold Shift to lock a line, Alt for free move.";
-        }
-
-        IntroStep {
-            tint: Theme.green;
-            icon-commands: "M 3 13 C 5 5 8 11 10 6 C 12 2 14 9 15 4 M 2.5 15 L 15.5 15";
-            title: "Read the heatmap & contours";
-            subtitle: "Better spots sit at the high end of the legend (toggle CVD for a colorblind-safe palette). Score and advice update as you drag.";
-        }
-
-        IntroStep {
-            tint: Theme.accent;
-            icon-commands: "M 4 9 A 5 5 0 1 0 14 9 A 5 5 0 1 0 4 9 M 9 1.5 L 9 5 M 9 13 L 9 16.5 M 1.5 9 L 5 9 M 13 9 L 16.5 9";
-            title: "Auto-place";
-            subtitle: "Finds better places for the seat, speakers and panels. Pinned items stay put.";
-        }
-
-        got-btn := Rectangle {
-            height: 36px;
-            border-radius: 9px;
-            background: got-touch.pressed
-                ? Theme.accent-fill.darker(0.14)
-                : got-touch.has-hover ? Theme.accent-fill.brighter(0.08) : Theme.accent-fill;
-            animate background { duration: 110ms; }
-
-            Text {
-                text: "Start";
-                font-size: 13px;
-                font-weight: 700;
-                color: white;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-
-            got-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    Planner.show-intro = false;
-                    Planner.intro-dismissed();
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------
-// Main interactive floor-plan canvas
-// ---------------------------------------------------------------------------------------
 

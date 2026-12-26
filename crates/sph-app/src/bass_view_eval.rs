@@ -64,7 +64,7 @@ pub(super) fn eval_planner(
         .speakers
         .iter()
         .enumerate()
-        .filter(|(_, sp)| sp.role.is_sub())
+        .filter(|(_, sp)| sp.is_active_sub())
         .map(|(idx, sp)| (idx, sp.bass_pos().dist(&layout.seat)))
         .collect();
 

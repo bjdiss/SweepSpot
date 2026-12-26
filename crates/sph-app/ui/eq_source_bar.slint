@@ -1,94 +1,304 @@
-// Slim, unmistakable Active Source status header for the middle EQ visualiser.
-// Read-only identity (no duplicated pickers — source & position selection live in the Left Rail).
+// Unified top header bar for the Tune workspace (shared by Bass & Subs and EQ & DSP).
+// Consolidates the Bass/EQ sub-view switch, Plan/Measured source switcher, measured position
+// follow modes (Selected/Best/Latest/Manual), source tab jump, and contextual A/B or reset pill.
 
+import { ComboBox } from "std-widgets.slint";
+import { BassStudio } from "bass_api.slint";
 import { EqStudio } from "eq_api.slint";
 import { BassTogglePill } from "bass_component_card.slint";
-import { Theme, Badge, GhostButton, TipArea } from "widgets.slint";
+import { Theme, Icons, Badge, Segmented, GhostButton, TipArea } from "widgets.slint";
 
-export component EqSourceBar inherits Rectangle {
+component SourceStepBtn inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    callback clicked();
+
+    width: 24px;
+    height: 26px;
+    border-radius: 6px;
+    background: ta.pressed ? Theme.line-strong : ta.has-hover ? Theme.line : Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    Path {
+        width: 11px;
+        height: 11px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: Theme.text;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component TuneHeaderBar inherits Rectangle {
+    // 0 = Bass & Subs, 1 = EQ & DSP
+    in property <int> tune-submode: 0;
+    callback switch-tune-submode(int);
+
     property <color> banner-tint: EqStudio.source-is-measured ? Theme.green : Theme.accent;
 
-    height: 36px;
-    border-radius: 9px;
-    background: EqStudio.source-is-measured
-        ? Theme.green.with-alpha(Theme.dark ? 0.11 : 0.08)
-        : Theme.card;
-    border-width: 1.5px;
-    border-color: EqStudio.source-is-measured
-        ? Theme.green.with-alpha(Theme.dark ? 0.48 : 0.38)
-        : Theme.line;
+    height: col.preferred-height;
+    background: Theme.panel;
 
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 8px;
-        spacing: 8px;
-        alignment: start;
+    col := VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 6px;
 
-        // Live status dot
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 8px;
-                height: 8px;
-                border-radius: 4px;
-                background: root.banner-tint;
+        // Row 1: Sub-view switch + Source switch + Active identity + Open jump + Contextual pill
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    horizontal-stretch: 0;
+                    items: ["Bass & Subs", "EQ & DSP"];
+                    tips: [
+                        "Bass & Subs (Ctrl+3): component summation, interference, phase, crossover & live subwoofer alignment.",
+                        "EQ & DSP (Ctrl+4): Auto PEQ, Multi-Sub MSO, Active Decay (MIMO ART), Mixed-Phase & DSP export."
+                    ];
+                    current: root.tune-submode;
+                    changed(i) => { root.switch-tune-submode(i); }
+                }
             }
-        }
 
-        // Mode & rank badge
-        VerticalLayout {
-            alignment: center;
-            Badge {
-                text: EqStudio.source-badge;
-                tint: root.banner-tint;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 1px;
+                    height: 16px;
+                    background: Theme.line-strong;
+                }
             }
-        }
 
-        // Bold position / room title
-        Text {
-            text: EqStudio.source-is-measured
-                ? ("Equalizing: " + EqStudio.source-title)
-                : EqStudio.source-title;
-            font-size: 13px;
-            font-weight: 750;
-            color: Theme.text;
-            vertical-alignment: center;
-            overflow: elide;
-        }
+            VerticalLayout {
+                alignment: center;
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    horizontal-stretch: 0;
+                    items: EqStudio.has-measured
+                        ? ["Plan", "Measured (" + EqStudio.measured-count + ")"]
+                        : ["Plan", "Measured"];
+                    tips: [
+                        "Use your Room planner simulation (no microphone needed).",
+                        EqStudio.has-measured
+                            ? "Use your real microphone measurements from Measure."
+                            : "No measurements recorded yet — measure a position first or use Room planner."
+                    ];
+                    current: EqStudio.source-mode;
+                    changed(i) => { EqStudio.source-changed(i); }
+                }
+            }
 
-        // Subtle metadata (score, takes, follow mode)
-        Text {
-            text: "· " + EqStudio.source-meta;
-            font-size: 11px;
-            color: Theme.muted;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
+            if EqStudio.source-badge != "": VerticalLayout {
+                alignment: center;
+                Badge {
+                    text: EqStudio.source-badge;
+                    tint: root.banner-tint;
+                }
+            }
 
-        // Quick jump to Measured when currently viewing simulation and measurements exist
-        if !EqStudio.source-is-measured && EqStudio.has-measured: VerticalLayout {
-            alignment: center;
-            GhostButton {
-                text: "Use Measured (" + EqStudio.measured-count + ")";
-                tint: Theme.green;
-                clicked => {
-                    EqStudio.source-mode = 1;
-                    EqStudio.source-changed(1);
+            if EqStudio.source-title != "": Text {
+                text: EqStudio.source-title;
+                font-size: 12.5px;
+                font-weight: 750;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if EqStudio.source-meta != "": Text {
+                text: "· " + EqStudio.source-meta;
+                font-size: 11px;
+                color: Theme.muted;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+
+            if EqStudio.source-meta == "": Rectangle { horizontal-stretch: 1; }
+
+            VerticalLayout {
+                alignment: center;
+                GhostButton {
+                    text: "Open ↗";
+                    tint: root.banner-tint;
+                    tip: "Jump to the active source tab (" + (EqStudio.source-is-measured ? "Measure" : "Room planner") + ").";
+                    clicked => { EqStudio.open-source-tab(); }
+                }
+            }
+
+            if root.tune-submode == 0 && BassStudio.has-data && BassStudio.has-overrides: VerticalLayout {
+                alignment: center;
+                GhostButton {
+                    text: "Reset tweaks";
+                    tint: Theme.amber;
+                    tip: "Reset all mute/solo and preview speaker tweaks in Bass & Subs.";
+                    clicked => { BassStudio.reset-all(); }
+                }
+            }
+
+            if root.tune-submode == 1 && EqStudio.has-data && EqStudio.audition-playing: VerticalLayout {
+                alignment: center;
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    horizontal-stretch: 0;
+                    items: ["Full", "Bass"];
+                    tips: [
+                        "Band-limited full-range pink noise (25 Hz – 16 kHz)",
+                        "Bass pink noise (25 – 250 Hz) to isolate room modes & sub alignment"
+                    ];
+                    current: EqStudio.audition-signal;
+                    changed(i) => { EqStudio.audition-signal-changed(i); }
+                }
+            }
+
+            if root.tune-submode == 1 && EqStudio.has-data: VerticalLayout {
+                alignment: center;
+                BassTogglePill {
+                    text: EqStudio.audition-playing ? "Stop audio" : "Audition";
+                    active-color: EqStudio.audition-playing ? Theme.red : Theme.accent;
+                    checked: EqStudio.audition-playing;
+                    tip: EqStudio.audition-playing
+                        ? ("Stop live EQ audition (" + EqStudio.audition-label + ") · Hotkey: A or Esc")
+                        : "Play loudness-matched pink noise through the active EQ filters and press Space to A/B Before vs After (Hotkey: A).";
+                    toggled(_) => { EqStudio.toggle-audition(); }
+                }
+            }
+
+            if root.tune-submode == 1 && EqStudio.has-data: VerticalLayout {
+                alignment: center;
+                BassTogglePill {
+                    text: EqStudio.bypass ? "Bypassed (Before)" : "EQ Active (After)";
+                    active-color: EqStudio.bypass ? Theme.amber : Theme.green;
+                    checked: !EqStudio.bypass;
+                    tip: "Instant A/B toggle between uncorrected room response and active EQ (Hotkey: Space).";
+                    toggled(active) => { EqStudio.toggle-bypass(!active); }
                 }
             }
         }
 
-        // Prominent A/B toggle right on the visualiser header
-        VerticalLayout {
-            alignment: center;
-            BassTogglePill {
-                text: EqStudio.bypass ? "Bypassed (Before)" : "EQ Active (After)";
-                active-color: EqStudio.bypass ? Theme.amber : Theme.green;
-                checked: !EqStudio.bypass;
-                tip: "Instant A/B toggle between uncorrected room response and active EQ (Hotkey: Space).";
-                toggled(active) => { EqStudio.toggle-bypass(!active); }
+        // Guard banner when viewing the simulated Room Plan while real microphone measurements exist.
+        if EqStudio.source-mode == 0 && EqStudio.has-measured: Rectangle {
+            border-radius: 7px;
+            background: Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10);
+            border-width: 1px;
+            border-color: Theme.amber.with-alpha(0.45);
+            HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 6px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: Theme.amber;
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.tune-submode == 1
+                        ? ("Previewing simulated Room Plan — switch to your " + EqStudio.measured-count + " real measurement(s) before exporting DSP filters.")
+                        : ("Previewing simulated Room Plan — " + EqStudio.measured-count + " real microphone measurement(s) are ready.");
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: "Use Measured →";
+                        tint: Theme.amber;
+                        tip: "Switch Tune to your real microphone measurements";
+                        clicked => { EqStudio.source-changed(1); }
+                    }
+                }
             }
         }
+
+        // Row 2: Measured position follow mode + picker (shared across Bass & Subs and EQ & DSP)
+        if EqStudio.source-mode == 1 && EqStudio.has-measured: HorizontalLayout {
+            spacing: 7px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    horizontal-stretch: 0;
+                    items: ["Selected", "Best", "Latest", "Manual"];
+                    tips: [
+                        "Follow the position selected in the Measure tab.",
+                        EqStudio.has-best-rank
+                            ? "Follow the #1 ranked best position."
+                            : "Follow #1 ranked position (needs 2+ measured positions).",
+                        "Always follow the most recently measured position.",
+                        "Lock to the position chosen in the dropdown."
+                    ];
+                    current: EqStudio.measured-select-mode;
+                    changed(i) => { EqStudio.measured-select-mode-changed(i); }
+                }
+            }
+
+            if EqStudio.measured-count > 1: VerticalLayout {
+                alignment: center;
+                SourceStepBtn {
+                    icon: Icons.chevron-left;
+                    tip: "Previous measured position (switches to Manual)";
+                    clicked => { EqStudio.step-measured-position(-1); }
+                }
+            }
+
+            ComboBox {
+                height: 26px;
+                horizontal-stretch: 1;
+                min-width: 140px;
+                model: EqStudio.measured-positions;
+                current-index <=> EqStudio.measured-position-index;
+                selected => { EqStudio.measured-position-changed(self.current-index); }
+            }
+
+            if EqStudio.measured-count > 1: VerticalLayout {
+                alignment: center;
+                SourceStepBtn {
+                    icon: Icons.chevron-right;
+                    tip: "Next measured position (switches to Manual)";
+                    clicked => { EqStudio.step-measured-position(1); }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: EqStudio.source-is-measured
+            ? Theme.green.with-alpha(Theme.dark ? 0.35 : 0.28)
+            : Theme.line-strong;
     }
 }

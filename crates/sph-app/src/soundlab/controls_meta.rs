@@ -8,18 +8,54 @@ use super::svg::{chart_frame, x_tick, y_tick};
 use crate::{AppWindow, Learning, LearningLabItem, LearningLegend, LearningTick};
 
 pub(super) fn push_lab_list(ui: &AppWindow, p: &Pal) {
-    let items: Vec<LearningLabItem> = LABS
-        .iter()
-        .map(|m| LearningLabItem {
+    let items = build_filtered_labs("", p);
+    let g = ui.global::<Learning>();
+    g.set_labs(ModelRc::new(VecModel::from(items.clone())));
+    let q = g.get_filter_query();
+    if q.is_empty() {
+        g.set_filtered_labs(ModelRc::new(VecModel::from(items)));
+    } else {
+        g.set_filtered_labs(ModelRc::new(VecModel::from(build_filtered_labs(&q, p))));
+    }
+}
+
+pub(super) fn push_filtered_lab_list(ui: &AppWindow, query: &str, p: &Pal) {
+    ui.global::<Learning>().set_filtered_labs(ModelRc::new(VecModel::from(build_filtered_labs(query, p))));
+}
+
+pub(super) fn build_filtered_labs(query: &str, p: &Pal) -> Vec<LearningLabItem> {
+    let q = query.trim().to_lowercase();
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    let mut current_group = "";
+    let mut shown_group = "";
+    let mut items = Vec::with_capacity(LABS.len());
+    for m in LABS {
+        if !m.group.is_empty() {
+            current_group = m.group;
+        }
+        let matches = terms.is_empty() || {
+            let hay = format!("{} {} {} {}", current_group, m.title, m.short_sub, m.subtitle).to_lowercase();
+            terms.iter().all(|t| hay.contains(t))
+        };
+        if !matches {
+            continue;
+        }
+        let group_header = if current_group != shown_group {
+            shown_group = current_group;
+            current_group
+        } else {
+            ""
+        };
+        items.push(LearningLabItem {
             id: m.id,
-            group: m.group.into(),
+            group: group_header.into(),
             title: m.title.into(),
             subtitle: m.short_sub.into(),
             icon: m.icon.into(),
             accent: m.accent(p),
-        })
-        .collect();
-    ui.global::<Learning>().set_labs(ModelRc::new(VecModel::from(items)));
+        });
+    }
+    items
 }
 
 pub(super) fn push_static_meta(ui: &AppWindow, lab: usize, playing: bool, p: &Pal) {

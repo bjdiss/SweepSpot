@@ -33,13 +33,26 @@ struct OrderedFilter<'a> {
 }
 
 pub fn push_mode_description(studio: &EqStudio<'_>, mode_idx: i32) {
-    let text = match mode_idx {
-        0 => "Smooths room-mode peaks safely without over-boosting cancellation dips.",
-        1 => "Optimizes delay, level, phase & EQ across all subs for even bass at every seat.",
-        2 => "Uses cooperating speakers to actively cancel bass resonances and shorten ringing.",
-        _ => "Balances tonal response and tightens timing across the main listening area.",
+    let (text, hw) = match mode_idx {
+        0 => (
+            "Smooths room-mode peaks safely without over-boosting cancellation dips.",
+            "Best for: AVR · WiiM · Roon · miniDSP · EqualizerAPO",
+        ),
+        1 => (
+            "Optimizes delay, level, phase & EQ across all subs for even bass at every seat.",
+            "Best for: miniDSP 2×4 HD · multi-sub DSP · MSO",
+        ),
+        2 => (
+            "Uses cooperating speakers to actively cancel bass resonances and shorten ringing.",
+            "Requires FIR convolver (CamillaDSP · multi-ch WAV)",
+        ),
+        _ => (
+            "Balances tonal response and tightens timing across the main listening area.",
+            "Requires FIR convolver (CamillaDSP · EqualizerAPO · WAV)",
+        ),
     };
     studio.set_mode_description(SharedString::from(text));
+    studio.set_mode_hardware_hint(SharedString::from(hw));
 }
 
 pub fn push_empty(ui: &AppWindow) {
@@ -216,7 +229,7 @@ fn push_channels(studio: &EqStudio<'_>, input: &EqInput, res: &EqResult) {
                 is_sub: ch.is_sub,
                 delay_text: SharedString::from(format!("{:+.2} ms", ch.delay_ms)),
                 gain_text: SharedString::from(format!("{:+.1} dB", ch.gain_db)),
-                invert: ch.invert,
+                invert: ch.is_effectively_inverted(),
                 filter_count: ch.filters.iter().filter(|f| f.enabled).count() as i32,
                 art_active: active,
                 art_band: SharedString::from(format!("{band_lo:.0}–{band_hi:.0} Hz")),

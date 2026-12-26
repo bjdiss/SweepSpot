@@ -214,6 +214,7 @@ fn push_measure_prompts(ui: &AppWindow, st: &State, active_n: usize, stereo_tune
     ui.set_measure_detail(detail.into());
     ui.set_sequence_active(st.sequence.is_some());
     ui.set_sequence_prompt(prompt.into());
+    push_sequence_guide(ui, st);
     ui.set_stereo_sub_pending(st.pending_mains.is_some());
     ui.set_stereo_sub_prompt(stereo_prompt.into());
     let repeat = st.selected.and_then(|s| st.positions.get(s)).filter(|p| !p.hidden);
@@ -250,6 +251,36 @@ pub(super) fn mic_prompt(p: &MicPoint, demo: bool) -> String {
     } else {
         format!("{how}. Then press Measure.")
     }
+}
+
+fn sequence_guide_headline(point_index: usize, offset: &str) -> String {
+    match point_index {
+        0 => "Place mic at the seat (center)".to_string(),
+        1 => format!("Move mic {offset} LEFT"),
+        2 => format!("Move mic {offset} RIGHT"),
+        3 => format!("Move mic {offset} FORWARD"),
+        _ => format!("Move mic {offset} BACK"),
+    }
+}
+
+fn push_sequence_guide(ui: &AppWindow, st: &State) {
+    let m = ui.global::<crate::MeasureUi>();
+    let Some(seq) = &st.sequence else {
+        m.set_sequence_total(0);
+        m.set_sequence_next_step(0);
+        m.set_sequence_active_point(0);
+        m.set_sequence_offset_label("".into());
+        m.set_sequence_headline("".into());
+        return;
+    };
+    let p = seq.current().copied().unwrap_or(seq.points[0]);
+    let offset = sph_core::units::short(p.dx_m.abs().max(p.dy_m.abs()).max(st.settings.mic_spacing_m()));
+    let headline = sequence_guide_headline(p.index, &offset);
+    m.set_sequence_total(seq.points.len() as i32);
+    m.set_sequence_next_step(seq.next as i32);
+    m.set_sequence_active_point(p.index as i32);
+    m.set_sequence_offset_label(offset.into());
+    m.set_sequence_headline(headline.into());
 }
 
 pub(super) fn push_calibration(ui: &AppWindow, st: &State) {
@@ -294,6 +325,14 @@ pub(crate) fn options_changed(ui: &AppWindow, shared: &Shared) {
         push_speakers(ui, &st);
         view::push_all(ui, &st);
         return;
+    }
+    if st.countdown.take().is_some() {
+        ui.set_countdown_remaining(0);
+    }
+    // Flush any pending autosave BEFORE moving `st.positions` onto the worker so closing the
+    // window mid-reanalysis cannot lose unsaved measurements or edits.
+    if st.autosave_due.take().is_some() {
+        super::autosave(&st);
     }
     st.reanalysing = true;
     st.busy = true;
@@ -381,5 +420,19 @@ pub(super) fn previous_for(positions: &[Position], i: usize, k: usize) -> Option
             .filter(|&pi| positions[i].hidden || !positions[pi].hidden)
             .find_map(|pi| positions[pi].takes.iter().position(|x| x.data.point == t.data.point).map(|j| (pi, j))),
         TakeKind::Point => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sequence_guide_headline;
+
+    #[test]
+    fn sequence_guide_headline_covers_all_mic_pattern_directions() {
+        assert_eq!(sequence_guide_headline(0, "30 cm"), "Place mic at the seat (center)");
+        assert_eq!(sequence_guide_headline(1, "30 cm"), "Move mic 30 cm LEFT");
+        assert_eq!(sequence_guide_headline(2, "30 cm"), "Move mic 30 cm RIGHT");
+        assert_eq!(sequence_guide_headline(3, "12 in"), "Move mic 12 in FORWARD");
+        assert_eq!(sequence_guide_headline(4, "12 in"), "Move mic 12 in BACK");
     }
 }

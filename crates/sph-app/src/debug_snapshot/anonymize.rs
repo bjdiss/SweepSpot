@@ -42,9 +42,14 @@ pub fn anonymize_snapshot(snap: &mut DebugSnapshot) {
         anonymize_opt_pos_name(snap.app.ui_state.compare_position, snap.app.ui_state.compare_position_name.is_some());
 
     // 3. Anonymize MeasureSnapshot (positions, notes, takes, provenance).
+    let mut raw_pos_names: Vec<(String, String)> = Vec::with_capacity(snap.measure.positions.len());
     let mut point_counts: HashMap<usize, usize> = HashMap::with_capacity(snap.measure.positions.len());
     for pos in &mut snap.measure.positions {
-        pos.name = position_label(pos.index);
+        let anon = position_label(pos.index);
+        if !pos.name.is_empty() {
+            raw_pos_names.push((pos.name.clone(), anon.clone()));
+        }
+        pos.name = anon;
         pos.note.clear();
         pos.speaker_notes.clear();
         point_counts.insert(pos.index, pos.points.len());
@@ -53,7 +58,10 @@ pub fn anonymize_snapshot(snap: &mut DebugSnapshot) {
         }
     }
 
-    // 4. Anonymize BassGraphsSnapshot measured source label (which embeds `pos.name`).
+    // 3b. Anonymize Room Planner custom names, panel types, and room calibration provenance.
+    let planner_replacements = anonymize_planner(snap, &raw_pos_names);
+
+    // 4. Anonymize BassGraphsSnapshot measured source label (which embeds `pos.name`) and planner labels.
     if let Some(bd) = snap.bass_graphs.measured_breakdown.as_mut() {
         bd.source_label = match snap.bass_graphs.measured_pos_id {
             Some(id) => {
@@ -67,20 +75,63 @@ pub fn anonymize_snapshot(snap: &mut DebugSnapshot) {
             None => "Measured".to_string(),
         };
     }
+    if let Some(bd) = snap.bass_graphs.planner_breakdown.as_mut() {
+        scrub_text(&mut bd.source_label, &planner_replacements);
+        if let Some(note) = bd.note.as_mut() {
+            scrub_text(note, &planner_replacements);
+        }
+        for c in &mut bd.components {
+            scrub_text(&mut c.label, &planner_replacements);
+            scrub_text(&mut c.short_label, &planner_replacements);
+            scrub_text(&mut c.verdict, &planner_replacements);
+        }
+    }
 
-    // 5. Anonymize EqStudioSnapshot measured source name (which embeds `pos.name`).
+    // 5. Anonymize EqStudioSnapshot measured source name and any planner-derived channel labels.
     if let Some(inp) = snap.eq_studio.input_summary.as_mut() {
         if inp.is_measured {
             inp.source_name = match snap.eq_studio.measured_pos_id {
                 Some(id) => format!("Measured · {}", position_label(id)),
                 None => "Measured".to_string(),
             };
+        } else {
+            scrub_text(&mut inp.source_name, &planner_replacements);
+        }
+        for ch in &mut inp.channels {
+            scrub_text(&mut ch.label, &planner_replacements);
+        }
+    }
+    if let Some(res) = snap.eq_studio.result.as_mut() {
+        for ch in &mut res.channels {
+            scrub_text(&mut ch.label, &planner_replacements);
+        }
+        for (_, lbl, _) in &mut res.per_channel_before_db {
+            scrub_text(lbl, &planner_replacements);
+        }
+        for (_, lbl, _) in &mut res.per_channel_after_db {
+            scrub_text(lbl, &planner_replacements);
+        }
+        for note in &mut res.metrics.notes {
+            scrub_text(note, &planner_replacements);
+        }
+        for sc in &mut res.metrics.support_contributions {
+            scrub_text(&mut sc.label, &planner_replacements);
         }
     }
 
-    // 6. Anonymize SimVsMeasuredSnapshot position name.
+    // 6. Anonymize SimVsMeasuredSnapshot position name and propagated planner/speaker labels.
     if let Some(cmp) = snap.sim_vs_measured.as_mut() {
         cmp.measured_position_name = position_label(cmp.measured_position_index);
+        for c in &mut cmp.per_speaker_bass {
+            scrub_text(&mut c.label, &planner_replacements);
+        }
+        for d in &mut cmp.scalars.speaker_distances {
+            scrub_text(&mut d.planner_label, &planner_replacements);
+            scrub_text(&mut d.measured_label, &planner_replacements);
+        }
+        for m in &mut cmp.config_mismatches {
+            scrub_text(m, &planner_replacements);
+        }
     }
 
     // 7. Anonymize embedded raw_session when `--include-irs` was used.
@@ -91,6 +142,104 @@ pub fn anonymize_snapshot(snap: &mut DebugSnapshot) {
 
 fn position_label(index: usize) -> String {
     format!("Position {}", index + 1)
+}
+
+fn scrub_text(s: &mut String, replacements: &[(String, String)]) {
+    for (raw, repl) in replacements {
+        if !raw.is_empty() && s.contains(raw.as_str()) {
+            *s = s.replace(raw.as_str(), repl.as_str());
+        }
+    }
+}
+
+/// Scrub all user-typed names and timestamps in `snap.planner` and return `(raw, replacement)`
+/// pairs (sorted longest-first) for scrubbing propagated labels in Bass/EQ/Comparison sections.
+fn anonymize_planner(snap: &mut DebugSnapshot, raw_pos_names: &[(String, String)]) -> Vec<(String, String)> {
+    let mut repls: Vec<(String, String)> = raw_pos_names.to_vec();
+    let layout = &mut snap.planner.saved_state.layout;
+
+    if let Some(cal) = layout.calibration.as_mut() {
+        cal.captured_unix = 0;
+        let raw_src = cal.source_position.clone();
+        let anon_src = raw_pos_names
+            .iter()
+            .find(|(raw, _)| *raw == raw_src)
+            .map_or_else(|| "Measured position".to_string(), |(_, a)| a.clone());
+        if !raw_src.is_empty() {
+            repls.push((raw_src, anon_src.clone()));
+        }
+        cal.source_position = anon_src;
+    }
+
+    if !layout.seat_name.is_empty() {
+        repls.push((std::mem::take(&mut layout.seat_name), "Seat".to_string()));
+    }
+
+    let speakers_snapshot = layout.speakers.clone();
+    let mut name_repl_by_id: HashMap<u32, String> = HashMap::new();
+    for (idx, sp) in layout.speakers.iter_mut().enumerate() {
+        if sp.name_id != 0 {
+            let def = sph_core::planner::default_speaker_name(&speakers_snapshot, idx);
+            name_repl_by_id.insert(sp.name_id, def);
+            sp.name_id = 0;
+        }
+    }
+    for sa in &mut layout.set_aside {
+        sa.speaker.name_id = 0;
+    }
+    for (idx, o) in layout.objects.iter_mut().enumerate() {
+        if o.name_id != 0 {
+            name_repl_by_id.entry(o.name_id).or_insert_with(|| format!("Object {}", idx + 1));
+            o.name_id = 0;
+        }
+    }
+    let old_names = std::mem::take(&mut layout.names);
+    for (id, raw) in old_names {
+        if !raw.is_empty() {
+            let anon = name_repl_by_id.remove(&id).unwrap_or_else(|| format!("Item {id}"));
+            let truncated = sph_core::planner::truncate_label(&raw, 12);
+            if !truncated.is_empty() && truncated != raw {
+                repls.push((truncated, anon.clone()));
+            }
+            repls.push((raw, anon));
+        }
+    }
+
+    for (i, pt) in layout.panel_types.iter_mut().enumerate() {
+        let anon = format!("Panel type {}", i + 1);
+        if !pt.name.is_empty() {
+            repls.push((pt.name.clone(), anon.clone()));
+        }
+        pt.name = anon;
+    }
+
+    // Longest-first avoids partial-prefix mangling when one custom name is a prefix of another.
+    repls.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+    repls.dedup_by(|a, b| a.0 == b.0);
+
+    for tip in &mut snap.planner.analysis.tips {
+        scrub_text(&mut tip.text, &repls);
+        scrub_text(&mut tip.detail, &repls);
+    }
+    for comp in &mut snap.planner.analysis.plots.components {
+        scrub_text(&mut comp.label, &repls);
+        scrub_text(&mut comp.short_label, &repls);
+    }
+    if let Some(ac) = snap.planner.acoustics.as_mut() {
+        for tip in &mut ac.tips {
+            scrub_text(&mut tip.text, &repls);
+            scrub_text(&mut tip.detail, &repls);
+        }
+        for row in &mut ac.absorption {
+            scrub_text(&mut row.name, &repls);
+        }
+        for sp in &mut ac.speakers {
+            for rf in &mut sp.reflections {
+                scrub_text(&mut rf.material, &repls);
+            }
+        }
+    }
+    repls
 }
 
 fn anonymize_opt_pos_name(index: Option<usize>, had_name: bool) -> Option<String> {

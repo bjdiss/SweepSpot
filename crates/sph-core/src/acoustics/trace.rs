@@ -115,9 +115,16 @@ pub(super) fn trace(
         for b in 0..NB {
             e[b] = g[b] / norm_g[b] / rays as f64;
         }
+        const MAX_BOUNCE_ORDER: u32 = 2_000;
         let e0 = e;
         let (mut pos, mut dir, mut travelled, mut order) = (src, d0, 0.0, 0u32);
         loop {
+            if order >= MAX_BOUNCE_ORDER {
+                break;
+            }
+            if (order & 63) == 63 && cancel.load(Ordering::Relaxed) {
+                return None;
+            }
             let (t, normal, mat) = scene.hit(pos, dir);
             if !t.is_finite() || t <= 0.0 {
                 #[cfg(test)]
@@ -316,7 +323,7 @@ pub(super) fn first_reflections(
                 if ax == 2 && !high && ob.lo[2] < 0.01 {
                     continue; // standing on the floor
                 }
-                let Some((image, p)) = box_face_bounce(s, r, ob.lo, ob.hi, ax, high) else { continue };
+                let Some((image, p)) = obb::obb_face_bounce(s, r, ob.lo, ob.hi, ob.yaw_rad, ax, high) else { continue };
                 let surface = Surface::Object { index: ob.object, top: ax == 2 && high };
                 if let Some(refl) = emit(surface, &ob.mat, image, p) {
                     out.push(refl);
@@ -402,7 +409,7 @@ fn simulate_speaker(
     let mut clear_below_m: Vec<f64> = Vec::with_capacity(blocked_obs.len());
     for &obs_idx in &blocked_obs {
         if let Some(ob) = scene.obstacle_at(obs_idx) {
-            let clr = clip_2d(s, seat, ob.lo, ob.hi)
+            let clr = obb::clip_2d_obb(s, seat, ob.lo, ob.hi, ob.yaw_rad)
                 .map(|(u0, u1)| lerp3(s, seat, u0)[2].min(lerp3(s, seat, u1)[2]))
                 .unwrap_or(0.0)
                 - 0.05;
@@ -490,7 +497,7 @@ pub fn simulate(layout: &Layout, opts: &SimOptions, cancel: &AtomicBool) -> Opti
         .speakers
         .iter()
         .enumerate()
-        .filter(|(_, sp)| !sp.role.is_sub())
+        .filter(|(_, sp)| sp.is_active_main())
         .map(|(i, sp)| (i, PlannedSpeaker { pos: room.clamp(sp.pos, 0.02), ..*sp }))
         .collect();
     let threads = crate::threads::sim_worker_count(mains.len().min(8));

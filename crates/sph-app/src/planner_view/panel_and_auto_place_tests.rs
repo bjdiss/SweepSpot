@@ -115,7 +115,7 @@ fn a_move_that_an_edit_ends_still_says_what_it_did() {
         started_at: Instant::now(),
         duration: Duration::from_millis(700),
         last_analyze: Instant::now(),
-        banner_on_finish: Some(PlannerTip { kind: 1, text: "Moved.".into(), detail: "".into(), lab_id: -1 }),
+        banner_on_finish: Some(tip_actions::banner_tip(1, "Moved.", "")),
     });
     let ctrl = Rc::new(RefCell::new(c));
     // An edit that changes nothing ends it too, with the layout to be saved.

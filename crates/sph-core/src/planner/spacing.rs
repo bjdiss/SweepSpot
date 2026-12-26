@@ -242,7 +242,7 @@ pub(super) fn optimize_spaced(
 ) -> Option<(Layout, SpacingFound)> {
     /// The least share of the widest spacing that is still worth it.
     const LEAST: f64 = 0.4;
-    let Some(rules) = rules.filter(|r| optimize::limits_of(layout, what, keep, *r, None).is_some()) else {
+    let Some(rules) = rules.filter(|r| optimize::limits_of(layout, what, keep, *r, None, None).is_some()) else {
         return optimize_search::optimize_ruled(layout, layout, what, keep, rules, cancel)
             .map(|l| (l, SpacingFound::Kept));
     };
@@ -251,6 +251,7 @@ pub(super) fn optimize_spaced(
     let held = keep.lr || keep.head;
     let lengths = KeptLengths::of(layout, keep, None);
     let head = lengths.head();
+    let spacing = lengths.spacing;
     let starts = match &rules.room {
         Some(r) => usable::squared(layout, moves, r),
         None => vec![layout.clone()],
@@ -261,7 +262,7 @@ pub(super) fn optimize_spaced(
         tries.extend(starts.iter().map(|l| (l, SpacingRules { room: None, ..rules })));
     }
     for (start, rules) in tries {
-        let Some(limits) = optimize::limits_of(start, what, keep, rules, head) else { continue };
+        let Some(limits) = optimize::limits_of(start, what, keep, rules, head, spacing) else { continue };
         let clear = |l: &Layout| limits.usable.as_ref().is_none_or(|u| u.clear_of_subs(l));
         let kept = |fill: f64| start == layout && limits.with_fill(fill).allow(layout, room) && clear(layout);
         let with = |from: &Layout, fill: f64| -> Option<Option<Layout>> {

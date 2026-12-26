@@ -68,11 +68,36 @@ pub(super) fn connect_ux_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>
         parse_float_clamped_value(text.as_str(), fallback, min, max, step)
     });
     {
+        let weak = Rc::downgrade(ctrl);
+        p.on_toast_action_clicked(move || {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let action = ctrl.borrow().toast_action;
+            match action {
+                Some(item_ops::ToastAction::Undo) => {
+                    item_ops::dismiss_toast(&ctrl);
+                    apply_history_step(&ctrl, true);
+                }
+                Some(item_ops::ToastAction::AutoPlaceCompare) | None => {
+                    snapshots::activate_auto_place_compare(&ctrl);
+                }
+            }
+        });
+    }
+    {
         let weak = ui.as_weak();
         p.on_open_measure(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_app_mode(1);
                 ui.invoke_app_mode_changed(1);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        p.on_open_tune(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_app_mode(2);
+                ui.invoke_app_mode_changed(2);
             }
         });
     }

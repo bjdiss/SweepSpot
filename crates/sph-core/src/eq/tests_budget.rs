@@ -34,6 +34,7 @@ fn synthetic_input(fs: f64, seat_irs: Vec<Vec<f64>>, seat_peaks: Vec<f64>) -> Eq
             base_delay_ms: 0.0,
             base_gain_db: 0.0,
             base_invert: false,
+            base_phase_deg: 0.0,
             seat_irs,
             seat_peaks,
         }],

@@ -73,11 +73,29 @@ pub(super) fn side_slice_mesh(m: &mut Mesh, slice_pos: f64, paint: Vec3, outline
     let (s_ax, u_ax) = if slice_is_y { (1usize, 0usize) } else { (0usize, 1usize) };
 
     let mut cuts = vec![0.0_f64, span];
-    for rect in &rects {
-        cuts.push(rect[u_ax]);
-        cuts.push(rect[u_ax + 2]);
+    let walls = r.wall_segments();
+    if r.is_polygon() {
+        for seg in &walls {
+            let (s0, u0) = if slice_is_y { (seg.y0, seg.x0) } else { (seg.x0, seg.y0) };
+            let (s1, u1) = if slice_is_y { (seg.y1, seg.x1) } else { (seg.x1, seg.y1) };
+            if u0 > 1e-5 && u0 < span - 1e-5 {
+                cuts.push(u0);
+            }
+            let ds = s1 - s0;
+            if ds.abs() > 1e-9 {
+                let t = (slice_pos - s0) / ds;
+                if (0.0..=1.0).contains(&t) {
+                    cuts.push(u0 + t * (u1 - u0));
+                }
+            }
+        }
+    } else {
+        for rect in &rects {
+            cuts.push(rect[u_ax]);
+            cuts.push(rect[u_ax + 2]);
+        }
+        push_bay_slice_cuts(r, slice_is_y, slice_pos, span, &mut cuts);
     }
-    push_bay_slice_cuts(r, slice_is_y, slice_pos, span, &mut cuts);
     for i in 0..planes.len() {
         for j in (i + 1)..planes.len() {
             let (p, q) = (&planes[i], &planes[j]);
@@ -104,6 +122,23 @@ pub(super) fn side_slice_mesh(m: &mut Mesh, slice_pos: f64, paint: Vec3, outline
                 (Some(cur), false) => cur.min(v),
             });
         };
+        if r.is_polygon() {
+            for seg in &walls {
+                let (s0, u0) = if slice_is_y { (seg.y0, seg.x0) } else { (seg.x0, seg.y0) };
+                let (s1, u1) = if slice_is_y { (seg.y1, seg.x1) } else { (seg.x1, seg.y1) };
+                if u < u0.min(u1) - 1e-6 || u > u0.max(u1) + 1e-6 {
+                    continue;
+                }
+                let du = u1 - u0;
+                if du.abs() < 1e-9 {
+                    update(s0);
+                    update(s1);
+                } else {
+                    update(s0 + ((u - u0) / du).clamp(0.0, 1.0) * (s1 - s0));
+                }
+            }
+            return best;
+        }
         for rect in &rects {
             if u >= rect[u_ax] - 1e-6 && u <= rect[u_ax + 2] + 1e-6 {
                 update(if far_side { rect[s_ax + 2] } else { rect[s_ax] });

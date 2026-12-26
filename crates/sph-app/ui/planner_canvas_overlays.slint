@@ -6,11 +6,51 @@ import { CanvasState } from "planner_canvas_state.slint";
 
 export component PlannerCanvasOverlaysLayer inherits Rectangle {
     callback request-focus();
-    callback open-distance-editor(int, int, length, length, string);
     in property <length> ppm;
-    in property <length> floor-x;
-    in property <length> floor-y;
     clip: false;
+
+    // ---- A/B reference snapshot ghosts (moved/removed seat and speakers) ----
+    if Planner.compare-active: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        for gh in Planner.compare-ghosts: Rectangle {
+            width: parent.width;
+            height: parent.height;
+
+            if gh.has-connector: Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: Math.max(1, parent.width / 1px);
+                viewbox-height: Math.max(1, parent.height / 1px);
+                fit: fill;
+                stroke: Theme.amber.with-alpha(0.65);
+                stroke-width: 1.5px;
+                stroke-dash-array: [4px, 3px];
+                MoveTo { x: gh.x * root.ppm / 1px; y: gh.y * root.ppm / 1px; }
+                LineTo { x: gh.cur-x * root.ppm / 1px; y: gh.cur-y * root.ppm / 1px; }
+            }
+
+            Rectangle {
+                x: gh.x * root.ppm - 10px;
+                y: gh.y * root.ppm - 10px;
+                width: 20px;
+                height: 20px;
+                border-radius: gh.kind == 0 ? 10px : 5px;
+                background: Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10);
+                border-width: 1.5px;
+                border-color: Theme.amber.with-alpha(0.80);
+
+                Text {
+                    text: gh.label;
+                    y: parent.height + 2px;
+                    x: (parent.width - self.preferred-width) / 2;
+                    font-size: Theme.fs-xs;
+                    font-weight: 700;
+                    color: Theme.amber;
+                }
+            }
+        }
+    }
 
     // ---- Absorbing panels on the walls (click to remove) ----
     for pn[i] in Planner.panels: Rectangle {
@@ -47,9 +87,59 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
         }
     }
 
-    // ---- Guides (wall distances, stereo triangle, reflection paths, suggestion arrows) ----
+    // ---- Guide lines pass 1: reflection rays (faintest, rendered under primary guides) ----
+    if Planner.show-reflections: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        for g in Planner.guides: refl-g := Rectangle {
+            visible: g.kind == 2;
+            width: parent.width;
+            height: parent.height;
+            property <color> gcol: g.color == transparent ? Theme.accent : g.color;
+            property <float> gx1: g.x1 * root.ppm / 1px;
+            property <float> gy1: g.y1 * root.ppm / 1px;
+            property <float> gx2: g.x2 * root.ppm / 1px;
+            property <float> gy2: g.y2 * root.ppm / 1px;
+            property <float> dx: self.gx2 - self.gx1;
+            property <float> dy: self.gy2 - self.gy1;
+            property <float> glen: Math.max(0.001, Math.sqrt(self.dx * self.dx + self.dy * self.dy));
+            property <float> ux: self.dx / self.glen;
+            property <float> uy: self.dy / self.glen;
+            property <float> px: -self.uy;
+            property <float> py: self.ux;
+
+            Path {
+                viewbox-width: Math.max(1, refl-g.width / 1px);
+                viewbox-height: Math.max(1, refl-g.height / 1px);
+                fit: fill;
+                stroke: refl-g.gcol;
+                stroke-width: 1.15px;
+                stroke-line-cap: round;
+                stroke-dash-array: [3px, 4px];
+                opacity: 0.62;
+                MoveTo { x: refl-g.gx1; y: refl-g.gy1; }
+                LineTo { x: refl-g.gx2; y: refl-g.gy2; }
+            }
+
+            if g.label != "" && (Math.abs(g.label-dx * refl-g.px + g.label-dy * refl-g.py) > 10
+                || Math.abs(g.label-dx * refl-g.ux + g.label-dy * refl-g.uy) > refl-g.glen * 0.5 + 2): Path {
+                viewbox-width: Math.max(1, refl-g.width / 1px);
+                viewbox-height: Math.max(1, refl-g.height / 1px);
+                fit: fill;
+                stroke: refl-g.gcol;
+                stroke-width: 1px;
+                stroke-line-cap: round;
+                opacity: 0.45;
+                MoveTo { x: (refl-g.gx1 + refl-g.gx2) / 2; y: (refl-g.gy1 + refl-g.gy2) / 2; }
+                LineTo { x: (refl-g.gx1 + refl-g.gx2) / 2 + g.label-dx; y: (refl-g.gy1 + refl-g.gy2) / 2 + g.label-dy; }
+            }
+        }
+    }
+
+    // ---- Guide lines pass 2: wall distances, stereo triangle, and suggestion arrows ----
+    // Distance pills are rendered in PlannerCanvasLabelsLayer above items and lines.
     for g in Planner.guides: guide := Rectangle {
-        visible: g.kind != 2 || Planner.show-reflections;
+        visible: g.kind != 2;
 
         property <color> gcol: g.color == transparent ? Theme.accent : g.color;
         property <float> gx1: g.x1 * root.ppm / 1px;
@@ -93,20 +183,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             LineTo { x: guide.tx; y: guide.ty; }
         }
 
-        if g.kind == 2: Path {
-            viewbox-width: Math.max(1, guide.width / 1px);
-            viewbox-height: Math.max(1, guide.height / 1px);
-            fit: fill;
-            stroke: guide.gcol;
-            stroke-width: 1.15px;
-            stroke-line-cap: round;
-            stroke-dash-array: [3px, 4px];
-            opacity: 0.68;
-            MoveTo { x: guide.gx1; y: guide.gy1; }
-            LineTo { x: guide.tx; y: guide.ty; }
-        }
-
-        if g.kind != 1 && g.kind != 2: Path {
+        if g.kind != 1: Path {
             viewbox-width: Math.max(1, guide.width / 1px);
             viewbox-height: Math.max(1, guide.height / 1px);
             fit: fill;
@@ -145,80 +222,6 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             opacity: 0.45;
             MoveTo { x: (guide.gx1 + guide.gx2) / 2; y: (guide.gy1 + guide.gy2) / 2; }
             LineTo { x: (guide.gx1 + guide.gx2) / 2 + g.label-dx; y: (guide.gy1 + guide.gy2) / 2 + g.label-dy; }
-        }
-
-        // Small pill label at the midpoint (clickable for stereo-triangle distances).
-        if g.label != "": pill := Rectangle {
-            property <length> mid-x: (guide.gx1 + guide.gx2) / 2 * 1px + g.label-dx * 1px;
-            property <length> mid-y: (guide.gy1 + guide.gy2) / 2 * 1px + g.label-dy * 1px;
-            x: self.mid-x - self.width / 2;
-            y: self.mid-y - self.height / 2;
-            width: pill-row.preferred-width;
-            height: Math.max(18px, pill-row.preferred-height);
-            border-radius: 8px;
-            background: g.edit-kind > 0 && pill-ta.has-hover
-                ? Theme.card-hover
-                : g.locked ? Theme.card.with-alpha(0.96) : Theme.card.with-alpha(0.92);
-            border-width: g.locked || (g.edit-kind > 0 && pill-ta.has-hover) ? 1.3px : 1px;
-            border-color: g.locked
-                ? Theme.accent.with-alpha(0.85)
-                : (g.edit-kind > 0 && pill-ta.has-hover) ? Theme.accent.with-alpha(0.80) : guide.gcol.with-alpha(0.45);
-            drop-shadow-blur: 5px;
-            drop-shadow-offset-y: 1px;
-            drop-shadow-color: Theme.dark ? #00000040 : #0f172a14;
-            animate background, border-color { duration: 100ms; }
-
-            pill-row := HorizontalLayout {
-                padding-left: g.locked ? 5px : 6px;
-                padding-right: 6px;
-                padding-top: 2px;
-                padding-bottom: 2px;
-                spacing: 3px;
-                alignment: center;
-
-                if g.locked: VerticalLayout {
-                    alignment: center;
-                    Path {
-                        width: 9px;
-                        height: 9px;
-                        viewbox-width: 16;
-                        viewbox-height: 16;
-                        stroke: Theme.accent;
-                        stroke-width: 1.8px;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                        commands: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5";
-                    }
-                }
-
-                Text {
-                    text: g.label;
-                    font-size: Theme.fs-xs;
-                    font-weight: 700;
-                    color: g.locked ? Theme.accent : Theme.text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-
-            pill-ta := TipArea {
-                enabled: g.edit-kind > 0;
-                tip: g.edit-kind == 1
-                    ? "L ↔ R spacing (click to edit" + (g.locked ? " · locked)" : ")")
-                    : g.edit-kind == 2
-                        ? "Left speaker to listener's head (click to edit" + (g.locked ? " · locked)" : ")")
-                        : "Right speaker to listener's head (click to edit" + (g.locked ? " · locked)" : ")");
-                mouse-cursor: pointer;
-                clicked => {
-                    root.open-distance-editor(
-                        g.edit-kind,
-                        g.edit-item,
-                        root.floor-x + pill.mid-x,
-                        root.floor-y + pill.mid-y,
-                        g.edit-value
-                    );
-                }
-            }
         }
     }
 
@@ -532,25 +535,6 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
                 }
             }
 
-            if m.label != "": Rectangle {
-                x: (parent.width - self.width) / 2 + m.label-dx * 1px;
-                y: parent.height + 1px + m.label-dy * 1px;
-                width: blbl.preferred-width + 10px;
-                height: blbl.preferred-height + 4px;
-                border-radius: 7px;
-                background: best-touch.has-hover ? mcol : Theme.card.with-alpha(0.94);
-                border-width: 1px;
-                border-color: mcol.with-alpha(0.65);
-                animate background { duration: 110ms; }
-
-                blbl := Text {
-                    text: m.label;
-                    font-size: Theme.fs-xs;
-                    font-weight: 700;
-                    color: best-touch.has-hover ? white : Theme.text;
-                }
-            }
-
             best-touch := TipArea {
                 tip: "Click to move to " + (m.label != "" ? m.label : "the best spot on this map");
                 mouse-cursor: pointer;
@@ -595,25 +579,6 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
                     stroke-width: 1.7px;
                     stroke-line-cap: round;
                     commands: "M 5 1.8 L 5 8.2 M 1.8 5 L 8.2 5";
-                }
-            }
-
-            Rectangle {
-                x: (parent.width - self.width) / 2 + m.label-dx * 1px;
-                y: parent.height + 1px + m.label-dy * 1px;
-                width: slbl.preferred-width + 10px;
-                height: slbl.preferred-height + 4px;
-                border-radius: 7px;
-                background: sug-touch.has-hover ? mcol : Theme.card.with-alpha(0.94);
-                border-width: 1px;
-                border-color: mcol.with-alpha(0.75);
-                animate background { duration: 110ms; }
-
-                slbl := Text {
-                    text: m.label != "" ? m.label : "Try here";
-                    font-size: Theme.fs-xs;
-                    font-weight: 700;
-                    color: sug-touch.has-hover ? white : Theme.text;
                 }
             }
 

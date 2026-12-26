@@ -9,40 +9,42 @@ export component ResultsOverviewSection inherits VerticalLayout {
     in property <bool> wide;
     in property <bool> compact: false;
     callback request-focus();
-    spacing: 14px;
+    spacing: 10px;
+    vertical-stretch: 0;
 
     // ---- Hero: score + breakdown ----
-    if MeasureUi.results-tab == 0 || MeasureUi.results-tab == 3: Card {
+    if MeasureUi.results-tab == 0: Card {
+        vertical-stretch: 0;
         border-color: MeasureUi.is-best ? Theme.gold.with-alpha(0.7) : Theme.line;
         VerticalLayout {
         HorizontalLayout {
-            padding: 18px;
-            spacing: 18px;
+            padding: 13px;
+            spacing: 13px;
             VerticalLayout {
                 alignment: center;
-                spacing: 6px;
+                spacing: 4px;
                 ScoreRing {
-                    size: root.compact ? 88px : 116px;
-                    thickness: root.compact ? 9px : 11px;
+                    size: root.compact ? 82px : 96px;
+                    thickness: root.compact ? 8px : 9.5px;
                     value: MeasureUi.position-score;
                     caption: MeasureUi.position-sigma > 0 ? "± " + Math.round(MeasureUi.position-sigma * 10) / 10 : "of 100";
                 }
             }
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: 9px;
+                spacing: 6px;
                 alignment: start;
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 7px;
                     if MeasureUi.is-best && !MeasureUi.is-tied: VerticalLayout {
                         alignment: center;
-                        Crown { width: 22px; height: 22px; }
+                        Crown { width: 18px; height: 18px; }
                     }
                     VerticalLayout {
                         alignment: center;
                         ElideText {
                             text: MeasureUi.result-title;
-                            font-size: 22px;
+                            font-size: 19px;
                             font-weight: 750;
                             text-color: Theme.text;
                         }
@@ -92,7 +94,7 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 background: Theme.line;
             }
             if root.wide: WhyScore {
-                width: 256px;
+                width: root.compact ? 228px : 248px;
                 parts: MeasureUi.parts;
             }
         }
@@ -101,15 +103,16 @@ export component ResultsOverviewSection inherits VerticalLayout {
             background: Theme.line;
         }
         if !root.wide: WhyScore {
-            padding: 18px;
+            padding: 13px;
             parts: MeasureUi.parts;
         }
         }
     }
 
     // ---- Prioritized "What to try next" card ----
-    if (MeasureUi.results-tab == 0 || MeasureUi.results-tab == 3) && MeasureUi.next-move-title != "": Rectangle {
-        border-radius: 12px;
+    if MeasureUi.results-tab == 0 && MeasureUi.next-move-title != "": Rectangle {
+        vertical-stretch: 0;
+        border-radius: 11px;
         background: MeasureUi.next-move-kind == 2
             ? Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10)
             : MeasureUi.next-move-kind == 1
@@ -122,8 +125,10 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 ? Theme.green.with-alpha(0.5)
                 : Theme.accent.with-alpha(0.45);
         HorizontalLayout {
-            padding: 13px;
-            spacing: 12px;
+            padding: 10px;
+            padding-left: 11px;
+            padding-right: 11px;
+            spacing: 10px;
             Rectangle {
                 width: 4px;
                 border-radius: 2px;
@@ -166,10 +171,11 @@ export component ResultsOverviewSection inherits VerticalLayout {
     }
 
     // ---- What changed since the previous placement ----
-    if (MeasureUi.results-tab == 0 || MeasureUi.results-tab == 3) && MeasureUi.change-hints.length > 0: Card {
+    if MeasureUi.results-tab == 0 && MeasureUi.change-hints.length > 0: Card {
+        vertical-stretch: 0;
         VerticalLayout {
-            padding: 14px;
-            spacing: 8px;
+            padding: 11px;
+            spacing: 6px;
             Overline { text: "WHAT CHANGED"; }
             for h in MeasureUi.change-hints: HintLine {
                 kind: h.kind;
@@ -180,14 +186,15 @@ export component ResultsOverviewSection inherits VerticalLayout {
 
 
     // ---- Best of each speaker ----
-    if (MeasureUi.results-tab == 0 || MeasureUi.results-tab == 3) && MeasureUi.best-picks.length > 0: Rectangle {
-        border-radius: 12px;
+    if MeasureUi.results-tab == 0 && MeasureUi.best-picks.length > 0: Rectangle {
+        vertical-stretch: 0;
+        border-radius: 11px;
         background: Theme.gold.with-alpha(Theme.dark ? 0.1 : 0.09);
         border-width: 1px;
         border-color: Theme.gold.with-alpha(0.55);
         HorizontalLayout {
-            padding: 14px;
-            spacing: 12px;
+            padding: 11px;
+            spacing: 10px;
             VerticalLayout {
                 alignment: start;
                 Crown { width: 22px; height: 22px; }

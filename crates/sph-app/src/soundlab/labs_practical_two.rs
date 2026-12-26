@@ -187,23 +187,24 @@ pub fn render_smoothing(st: &LabState, pal: &Pal) -> FrameOut {
     let mode = st.sm_mode.clamp(0, 3); // 0 raw, 1 1/12 oct, 2 1/3 oct, 3 psychoacoustic
     let freqs: Vec<f64> = (0..N).map(|i| 45.0 * (2000.0_f64 / 45.0).powf(i as f64 / (N - 1) as f64)).collect();
     let raw: Vec<f64> = freqs.iter().map(|&f| raw_sweep_db(f)).collect();
+    let psy_smooth = || -> Vec<f64> {
+        // Psychoacoustic-inspired: finer in bass (1/6 oct), wider above 300 Hz (1/2 oct).
+        let bass = smooth_power_db(&freqs, &raw, 1.0 / 6.0);
+        let wide = smooth_power_db(&freqs, &raw, 0.5);
+        freqs
+            .iter()
+            .enumerate()
+            .map(|(i, &f)| {
+                let t = ((f / 120.0).ln() / (500.0_f64 / 120.0).ln()).clamp(0.0, 1.0);
+                bass[i] * (1.0 - t) + wide[i] * t
+            })
+            .collect()
+    };
     let sm = match mode {
         0 => raw.clone(),
         1 => smooth_power_db(&freqs, &raw, 1.0 / 12.0),
         2 => smooth_power_db(&freqs, &raw, 1.0 / 3.0),
-        _ => {
-            // Psychoacoustic-inspired: finer in bass (1/6 oct), wider above 300 Hz (1/2 oct).
-            let bass = smooth_power_db(&freqs, &raw, 1.0 / 6.0);
-            let wide = smooth_power_db(&freqs, &raw, 0.5);
-            freqs
-                .iter()
-                .enumerate()
-                .map(|(i, &f)| {
-                    let t = ((f / 120.0).ln() / (500.0_f64 / 120.0).ln()).clamp(0.0, 1.0);
-                    bass[i] * (1.0 - t) + wide[i] * t
-                })
-                .collect()
-        }
+        _ => psy_smooth(),
     };
     let eq_curve: Vec<f64> = (0..N)
         .map(|i| {
@@ -258,10 +259,15 @@ pub fn render_smoothing(st: &LabState, pal: &Pal) -> FrameOut {
     let (cx0, cy0, cx1, cy1) = chart_frame();
     let fy_c = |v: f64| cy1 - (v / 24.0).clamp(0.0, 1.0) * (cy1 - cy0);
     let mut chart_layers = mini_grid(cx0, cy0, cx1, cy1, &[fy_c(8.0), fy_c(16.0)], &[], pal);
-    let spans = [0.0, 1.0 / 12.0, 1.0 / 3.0, 0.5].map(|w| {
-        let s = smooth_power_db(&freqs, &raw, w);
+    let swing_of = |s: &[f64]| {
         s.iter().cloned().fold(f64::NEG_INFINITY, f64::max) - s.iter().cloned().fold(f64::INFINITY, f64::min)
-    });
+    };
+    let spans = [
+        swing_of(&raw),
+        swing_of(&smooth_power_db(&freqs, &raw, 1.0 / 12.0)),
+        swing_of(&smooth_power_db(&freqs, &raw, 1.0 / 3.0)),
+        swing_of(&psy_smooth()),
+    ];
     let step = (cx1 - cx0) / 4.0;
     for (i, &v) in spans.iter().enumerate() {
         let mut bar = SvgBuf::new();
@@ -314,7 +320,7 @@ pub fn render_noise(st: &LabState, pal: &Pal) -> FrameOut {
 
     let mut stage_layers = Vec::new();
     let (bx0, bx1, by0, by1) = (64.0, STAGE_W - 64.0, 58.0, STAGE_H - 64.0);
-    let fy = |d: f64| by1 - ((d + 21.0) / 36.0).clamp(0.0, 1.0) * (by1 - by0);
+    let fy = |d: f64| by1 - ((d + 22.0) / 44.0).clamp(0.0, 1.0) * (by1 - by0);
     let mut g = mini_grid(bx0, by0, bx1, by1, &[fy(-12.0), fy(0.0), fy(12.0)], &[], pal);
     stage_layers.append(&mut g);
     let mut z = SvgBuf::new();
@@ -359,7 +365,7 @@ pub fn render_noise(st: &LabState, pal: &Pal) -> FrameOut {
     sum_layers.push(stroke_layer(wn.finish(), col, 2.2, 1.0));
 
     let (cx0, cy0, cx1, cy1) = chart_frame();
-    let fy_c = |d: f64| cy1 - ((d + 21.0) / 36.0).clamp(0.0, 1.0) * (cy1 - cy0);
+    let fy_c = |d: f64| cy1 - ((d + 22.0) / 44.0).clamp(0.0, 1.0) * (cy1 - cy0);
     let mut chart_layers = mini_grid(cx0, cy0, cx1, cy1, &[fy_c(-12.0), fy_c(0.0), fy_c(12.0)], &[], pal);
     for (k, c) in [(0, pal.red), (1, pal.green), (2, pal.violet)] {
         let sl = noise_slope_db_oct(k, log_rta);

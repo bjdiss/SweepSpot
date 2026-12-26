@@ -31,22 +31,33 @@ fn sofa(m: &mut Mesh, b: Block, count: usize, base: Vec3) {
 }
 
 fn oriented_block(b: Block, facing: u8) -> Block {
-    let w = b.width.x;
-    let d = b.depth.y;
-    let h = b.up.z;
     let center = b.at(0.5, 0.5, 0.);
-    match facing & 3 {
-        1 => Block::oriented(center, Vec3::NEG_X, vec3(d, w, h)),
-        2 => Block::oriented(center, Vec3::NEG_Y, vec3(w, d, h)),
-        3 => Block::oriented(center, Vec3::X, vec3(d, w, h)),
-        _ => b,
+    let u = b.width.normalize_or(Vec3::X);
+    let v = b.depth.normalize_or(Vec3::Y);
+    let w = b.width.length();
+    let d = b.depth.length();
+    let (width, depth) = match facing & 3 {
+        1 => (v * d, -u * w),
+        2 => (-u * w, -v * d),
+        3 => (-v * d, u * w),
+        _ => return b,
+    };
+    Block { base: center - (width + depth) * 0.5, width, depth, up: b.up }
+}
+
+fn object_block(o: &RoomObject, z0: f32, h: f32) -> Block {
+    if o.is_rotated() {
+        let (cx, cy) = o.centre();
+        let (s, c) = (o.yaw_rad() as f32).sin_cos();
+        Block::oriented(vec3(cx as f32, cy as f32, z0), vec3(-s, c, 0.), vec3(o.w as f32, o.d as f32, h))
+    } else {
+        Block::aligned(vec3(o.x as f32, o.y as f32, z0), vec3((o.x + o.w) as f32, (o.y + o.d) as f32, z0 + h))
     }
 }
 
 fn interior_wall(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
-    let [x, y, w, d] = [o.x, o.y, o.w, o.d].map(|v| v as f32);
     let h = o.wall_height(m.room) as f32;
-    let b = Block::aligned(vec3(x, y, 0.), vec3(x + w, y + d, h));
+    let b = object_block(o, 0., h);
     let paint = color.unwrap_or_else(|| rgb(if m.dark { 0x748298 } else { 0xdde5ee }));
     let trim = color.unwrap_or_else(|| rgb(if m.dark { 0x9caec2 } else { 0xf6f7fa }));
     let outline = rgb(if m.dark { 0x99a9c2 } else { 0x7d8da5 });
@@ -61,10 +72,10 @@ fn object(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
     if o.kind == ObjectKind::Wall {
         return interior_wall(m, &o, color);
     }
-    let [x, y, w, d] = [o.x, o.y, o.w, o.d].map(|v| v as f32);
-    let top = (m.room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d) - 0.05).max(0.05);
+    let (w, d) = (o.w as f32, o.d as f32);
+    let top = (o.min_ceiling_in(m.room) - 0.05).max(0.05);
     let h = o.height().min(top) as f32;
-    let b = Block::aligned(vec3(x, y, 0.), vec3(x + w, y + d, h));
+    let b = object_block(&o, 0., h);
     let full = [0., 1.];
     // A ceiling panel, ceiling soffit, or wall opening stands on nothing; a TV hangs on the wall.
     if !matches!(o.kind, ObjectKind::Rug | ObjectKind::Door | ObjectKind::Window | ObjectKind::Opening | ObjectKind::Tv)
@@ -74,7 +85,7 @@ fn object(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
     }
     match o.kind {
         ObjectKind::Sofa => {
-            let facing = if o.facing == 0 && w < d { 3 } else { o.facing_steps() };
+            let facing = if !o.is_rotated() && o.facing == 0 && w < d { 3 } else { o.facing_steps() };
             let seat = oriented_block(b, facing);
             sofa(m, seat, ((seat.width.length() / 0.6).round() as usize).clamp(1, 6), color.unwrap_or(rgb(0x88839c)));
         }
@@ -134,7 +145,7 @@ fn object(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
         }
         ObjectKind::Tv => {
             let (lo_z, hi_z) = o.tv_z(m.room);
-            let tv_box = Block::aligned(vec3(x, y, lo_z as f32), vec3(x + w, y + d, hi_z as f32));
+            let tv_box = object_block(&o, lo_z as f32, (hi_z - lo_z) as f32);
             let tv = oriented_block(tv_box, o.facing_steps());
             let bezel = color.unwrap_or(rgb(0x1f2733));
             m.block_mat(tv, bezel, MAT_CABINET);
@@ -200,18 +211,51 @@ fn object(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
                 }
             }
         }
-        ObjectKind::Opening => return Block::aligned(vec3(x, y, 0.), vec3(x + w, y + d, 0.02)),
+        ObjectKind::Opening => return opening_frame(m, &o, color),
         ObjectKind::Door => return openings::door(m, &o, b, color),
         ObjectKind::Window => return openings::window(m, &o, color),
         _ => {
             // Where it stands: a wall panel with an air gap is off its wall by the gap, a
-            // ceiling panel hangs under the ceiling.
+            // ceiling panel or ceiling–wall soffit hangs under the ceiling.
             let (lo, hi) = mounting(m.room, &o).panel;
-            let panel = Block::aligned(Vec3::from_array(lo.map(|x| x as f32)), Vec3::from_array(hi.map(|x| x as f32)));
+            let panel = if o.is_rotated() {
+                let cx = 0.5 * (lo[0] + hi[0]) as f32;
+                let cy = 0.5 * (lo[1] + hi[1]) as f32;
+                let (s, c) = (o.yaw_rad() as f32).sin_cos();
+                Block::oriented(
+                    vec3(cx, cy, lo[2] as f32),
+                    vec3(-s, c, 0.),
+                    vec3((hi[0] - lo[0]) as f32, (hi[1] - lo[1]) as f32, (hi[2] - lo[2]) as f32),
+                )
+            } else {
+                Block::aligned(Vec3::from_array(lo.map(|x| x as f32)), Vec3::from_array(hi.map(|x| x as f32)))
+            };
             m.block_mat(panel, color.unwrap_or(rgb(0x3f9686)), MAT_ACOUSTIC);
             return panel;
         }
     }
+    b
+}
+
+/// Draw a subtle wooden/painted doorway casing (left & right jambs, top lintel, and floor threshold)
+/// for [`ObjectKind::Opening`] so pass-through openings are crisp and selectable in 3D/Side view.
+fn opening_frame(m: &mut Mesh, o: &RoomObject, color: Option<Vec3>) -> Block {
+    let top = sph_core::openings::opening_top(m.room, o).max(0.5) as f32;
+    let b = object_block(o, 0.0, top);
+    let col = color.unwrap_or(rgb(0x8f6b48));
+    let span = b.width.length().max(b.depth.length()).max(0.2);
+    let jamb_f = (0.045 / span).clamp(0.02, 0.14);
+    let lintel_f = (0.055 / top).clamp(0.02, 0.12);
+    let full = [0.0, 1.0];
+    if b.width.length() >= b.depth.length() {
+        m.block_mat(b.section([0.0, jamb_f], full, full), col, MAT_WOOD);
+        m.block_mat(b.section([1.0 - jamb_f, 1.0], full, full), col, MAT_WOOD);
+    } else {
+        m.block_mat(b.section(full, [0.0, jamb_f], full), col, MAT_WOOD);
+        m.block_mat(b.section(full, [1.0 - jamb_f, 1.0], full), col, MAT_WOOD);
+    }
+    m.block_mat(b.section(full, full, [1.0 - lintel_f, 1.0]), col, MAT_WOOD);
+    m.block_mat(b.section(full, full, [0.0, 0.012]), col * 0.85, MAT_WOOD);
     b
 }
 

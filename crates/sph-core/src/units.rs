@@ -441,25 +441,30 @@ impl<'a> Parser<'a> {
 /// number with a unit; not after another division). A whole number directly before a fraction
 /// is added to it: "1 1/2 in" is an inch and a half, and "1 1/2" is one and a half of the
 /// field's unit.
-fn join_fractions(tokens: Vec<Token>) -> Vec<Token> {
+fn join_fractions(tokens: Vec<Token>, allow_unitless_mixed: bool) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
         let after_slash = matches!(out.last(), Some(Token::Slash));
         if let [Token::Num(whole, uw), Token::Num(a, ua), Token::Slash, Token::Num(b, ub), ..] = &tokens[i..] {
             let plain = uw.is_empty() && ua.is_empty() && whole.fract() == 0.0;
-            let after_num = matches!(out.last(), Some(Token::Num(..)));
-            if plain && *b != 0.0 && !after_slash && !after_num {
+            // Reject three consecutive bare numbers like "1 1 1/2 in", but allow a unit-qualified
+            // feet term before inches like `1' 6 1/2"`.
+            let after_bare_num = matches!(out.last(), Some(Token::Num(_, u)) if u.is_empty());
+            let unit_ok = allow_unitless_mixed || !ub.is_empty();
+            if plain && unit_ok && *b != 0.0 && !after_slash && !after_bare_num {
                 out.push(Token::Num(whole + a / b, ub.clone()));
                 i += 4;
                 continue;
             }
         }
-        if let [Token::Num(a, ua), Token::Slash, Token::Num(b, ub), ..] = &tokens[i..] {
-            if ua.is_empty() && !ub.is_empty() && *b != 0.0 && !after_slash {
-                out.push(Token::Num(a / b, ub.clone()));
-                i += 3;
-                continue;
+        if allow_unitless_mixed {
+            if let [Token::Num(a, ua), Token::Slash, Token::Num(b, ub), ..] = &tokens[i..] {
+                if ua.is_empty() && !ub.is_empty() && *b != 0.0 && !after_slash {
+                    out.push(Token::Num(a / b, ub.clone()));
+                    i += 3;
+                    continue;
+                }
             }
         }
         out.push(tokens[i].clone());
@@ -481,7 +486,7 @@ fn parse_eval_with(text: &str, imperial: bool, small: bool) -> Option<EvalVal> {
     if tokens.is_empty() {
         return None;
     }
-    let tokens = if small { join_fractions(tokens) } else { tokens };
+    let tokens = join_fractions(tokens, small);
     let mut p = Parser { tokens: &tokens, pos: 0, imperial, allow_units: true, small };
     let val = p.parse_expr()?;
     if p.pos != tokens.len() || !val.value.is_finite() {
@@ -554,8 +559,8 @@ pub fn parse_field_range(text: &str, current: f64, min_m: f64, max_m: f64) -> Op
 
 /// [`parse_field_range`] with the unit system given instead of taken from the setting.
 fn parse_field_range_in(text: &str, current: f64, min_m: f64, max_m: f64, imperial: bool) -> Option<f64> {
-    if text.trim() == field_in(current, imperial) {
-        return (current.is_finite() && (min_m..=max_m).contains(&current)).then_some(current);
+    if current.is_finite() && text.trim() == field_in(current, imperial) {
+        return (min_m..=max_m).contains(&current).then_some(current);
     }
     let val = parse_eval_in(text, imperial)?;
     let in_range = |m: f64| m.is_finite() && (min_m..=max_m).contains(&m);

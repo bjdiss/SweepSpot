@@ -446,13 +446,13 @@ export component BigButton inherits Rectangle {
             text: root.text;
             font-size: 14px;
             font-weight: 700;
-            color: root.enabled ? white : Theme.faint;
+            color: !root.enabled ? Theme.faint : (root.running && !Theme.dark ? Theme.text : white);
             horizontal-alignment: center;
         }
         if root.subtext != "": Text {
             text: root.subtext;
             font-size: 11px;
-            color: root.enabled ? #ffffffd8 : Theme.faint;
+            color: !root.enabled ? Theme.faint : (root.running && !Theme.dark ? Theme.muted : #ffffffd8);
             horizontal-alignment: center;
         }
     }
@@ -460,5 +460,38 @@ export component BigButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Draggable vertical pane splitter shared across workspaces.
+export component PaneSplitter inherits Rectangle {
+    in property <bool> active: true;
+    callback dragged(length);
+    callback drag-ended();
+
+    width: root.active ? 5px : 1px;
+    background: transparent;
+    horizontal-stretch: 0;
+
+    Rectangle {
+        x: parent.width / 2 - 0.5px;
+        width: (ta.has-hover || ta.pressed) && root.active ? 2px : 1px;
+        background: (ta.has-hover || ta.pressed) && root.active ? Theme.accent : Theme.line;
+        animate background { duration: 100ms; }
+    }
+
+    ta := TouchArea {
+        enabled: root.active;
+        mouse-cursor: root.active ? col-resize : default;
+        moved => {
+            if (self.pressed) {
+                root.dragged(self.mouse-x - self.pressed-x);
+            }
+        }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                root.drag-ended();
+            }
+        }
     }
 }

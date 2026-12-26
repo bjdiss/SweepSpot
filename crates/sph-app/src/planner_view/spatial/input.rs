@@ -125,6 +125,9 @@ pub(in crate::planner_view) fn apply_height_drag(c: &mut Controller, idx: usize,
 }
 
 fn begin(ui: &AppWindow, state: &mut State, pos: Vec2, action: i32, c: &Rc<RefCell<Controller>>) -> bool {
+    if state.drag.is_some() {
+        end(ui, state);
+    }
     let Some(mesh) = &state.mesh else { return false };
     let v = ui.global::<RoomView>();
     let p = ui.global::<Planner>();
@@ -174,33 +177,31 @@ fn motion(ui: &AppWindow, state: &mut State, pos: Vec2, c: &Rc<RefCell<Controlle
         }
         let delta = projection.delta(pixels, drag.action == 3);
         let (x, y) = xy_target(&c.borrow(), idx, start, delta);
+        let want_z = delta.z != 0. || drag.action == 3 || projection.side;
+        let z_changed = if want_z { apply_height_drag(&mut c.borrow_mut(), idx, start.z, delta.z) } else { false };
         ui.global::<Planner>().invoke_item_moved(idx as i32, x, y);
-        if delta.z != 0. || drag.action == 3 || projection.side {
+        if z_changed {
             let (ui_opt, patch, schedule_trailing) = {
                 let mut ctrl = c.borrow_mut();
-                if apply_height_drag(&mut ctrl, idx, start.z, delta.z) {
-                    let ui_opt = ctrl.ui.upgrade();
-                    let mut p = UiPatch::empty();
-                    p.items_update = Some(prepare_items_update(&mut ctrl));
-                    p.orientation = Some(orientation_of(&ctrl.layout));
-                    let do_analyze = ctrl.last_drag_analyze.elapsed() >= Duration::from_millis(DRAG_ANALYZE_MS);
-                    if do_analyze {
-                        ctrl.drag_analyze_timer.stop();
-                        drag::fill_drag_analysis_patch(&mut ctrl, ui_opt.as_ref(), &mut p);
-                    } else {
-                        p.selection_card = Some(build_selection_card_with_locks(
-                            &ctrl.layout,
-                            &ctrl.analysis,
-                            ctrl.selection.primary(),
-                            ctrl.mirror_lock,
-                            &ctrl.axis_locks,
-                        ));
-                        p.cards_update = Some(selection::prepare_cards_update(&mut ctrl));
-                    }
-                    (ui_opt, Some(p), !do_analyze)
+                let ui_opt = ctrl.ui.upgrade();
+                let mut p = UiPatch::empty();
+                p.items_update = Some(prepare_items_update(&mut ctrl));
+                p.orientation = Some(orientation_of(&ctrl.layout));
+                let do_analyze = ctrl.last_drag_analyze.elapsed() >= Duration::from_millis(DRAG_ANALYZE_MS);
+                if do_analyze {
+                    ctrl.drag_analyze_timer.stop();
+                    drag::fill_drag_analysis_patch(&mut ctrl, ui_opt.as_ref(), &mut p);
                 } else {
-                    (None, None, false)
+                    p.selection_card = Some(build_selection_card_with_locks(
+                        &ctrl.layout,
+                        &ctrl.analysis,
+                        ctrl.selection.primary(),
+                        ctrl.mirror_lock,
+                        &ctrl.axis_locks,
+                    ));
+                    p.cards_update = Some(selection::prepare_cards_update(&mut ctrl));
                 }
+                (ui_opt, Some(p), !do_analyze)
             };
             if let (Some(u), Some(p)) = (ui_opt, patch) {
                 p.apply(&u);
@@ -224,18 +225,38 @@ fn motion(ui: &AppWindow, state: &mut State, pos: Vec2, c: &Rc<RefCell<Controlle
     true
 }
 
-fn end(ui: &AppWindow, state: &mut State) -> bool {
-    let Some(drag) = state.drag.take() else { return false };
-    let p = ui.global::<Planner>();
-    let v = ui.global::<RoomView>();
-    v.set_coordinates("".into());
-    if let Some((idx, _)) = drag.item {
-        p.invoke_item_released(idx as i32, f32::NAN, f32::NAN);
-    } else if drag.action == 0 && !drag.moved {
-        v.set_path_row(-1);
-        p.invoke_background_clicked();
+enum EndAction {
+    None,
+    ReleaseItem(i32),
+    BackgroundClick,
+}
+
+impl EndAction {
+    fn dispatch(self, ui: &AppWindow) {
+        let p = ui.global::<Planner>();
+        let v = ui.global::<RoomView>();
+        match self {
+            EndAction::None => {}
+            EndAction::ReleaseItem(idx) => p.invoke_item_released(idx, f32::NAN, f32::NAN),
+            EndAction::BackgroundClick => {
+                v.set_path_row(-1);
+                p.invoke_background_clicked();
+            }
+        }
     }
-    true
+}
+
+fn end(ui: &AppWindow, state: &mut State) -> (bool, EndAction) {
+    let Some(drag) = state.drag.take() else { return (false, EndAction::None) };
+    ui.global::<RoomView>().set_coordinates("".into());
+    let act = if let Some((idx, _)) = drag.item {
+        EndAction::ReleaseItem(idx as i32)
+    } else if drag.action == 0 && !drag.moved {
+        EndAction::BackgroundClick
+    } else {
+        EndAction::None
+    };
+    (true, act)
 }
 
 pub(super) fn connect(ui: &AppWindow, state: Rc<RefCell<State>>) {
@@ -245,15 +266,22 @@ pub(super) fn connect(ui: &AppWindow, state: Rc<RefCell<State>>) {
     v.on_pointer(move |kind, x, y, action| {
         let Some(ui) = weak.upgrade() else { return };
         let pos = vec2(x, y);
-        let mut state = shared.borrow_mut();
-        let mut changed = false;
-        with_active(|c| {
-            changed = match kind {
-                0 => begin(&ui, &mut state, pos, action, &c),
-                1 => motion(&ui, &mut state, pos, &c),
-                _ => end(&ui, &mut state),
-            };
-        });
+        let (changed, end_act) = {
+            let mut state = shared.borrow_mut();
+            let mut changed = false;
+            let mut end_act = EndAction::None;
+            with_active(|c| match kind {
+                0 => changed = begin(&ui, &mut state, pos, action, &c),
+                1 => changed = motion(&ui, &mut state, pos, &c),
+                _ => {
+                    let (ch, act) = end(&ui, &mut state);
+                    changed = ch;
+                    end_act = act;
+                }
+            });
+            (changed, end_act)
+        };
+        end_act.dispatch(&ui);
         if changed {
             ui.window().request_redraw();
         }
@@ -262,7 +290,12 @@ pub(super) fn connect(ui: &AppWindow, state: Rc<RefCell<State>>) {
     let shared = state.clone();
     v.on_view_changed(move || {
         if let Some(ui) = weak.upgrade() {
-            end(&ui, &mut shared.borrow_mut());
+            let (_, end_act) = end(&ui, &mut shared.borrow_mut());
+            end_act.dispatch(&ui);
+            // Wall Editor operates in 2D Plan only; exit it cleanly when switching to 3D/Side.
+            if ui.global::<RoomView>().get_mode() != 0 && ui.global::<Planner>().get_wall_edit_mode() {
+                ui.global::<Planner>().invoke_wall_edit_toggled(false);
+            }
             ui.window().request_redraw();
         }
     });
@@ -270,9 +303,13 @@ pub(super) fn connect(ui: &AppWindow, state: Rc<RefCell<State>>) {
     let shared = state.clone();
     v.on_side_wall_changed(move || {
         if let Some(ui) = weak.upgrade() {
-            let mut s = shared.borrow_mut();
-            end(&ui, &mut s);
-            s.cameras[1].pan = Vec2::ZERO;
+            let end_act = {
+                let mut s = shared.borrow_mut();
+                let (_, act) = end(&ui, &mut s);
+                s.cameras[1].pan = Vec2::ZERO;
+                act
+            };
+            end_act.dispatch(&ui);
             ui.window().request_redraw();
         }
     });

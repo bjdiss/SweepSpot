@@ -46,17 +46,24 @@ fn prefix(v: &[f64]) -> Vec<f64> {
 
 /// Power-weighted fractional-octave average of `num/den` at each grid frequency.
 fn weighted_smooth(num: &[f64], den: &[f64], df: f64, grid: &[f64], octave_fraction: f64) -> Vec<f64> {
+    if num.is_empty() || den.len() < num.len() || !df.is_finite() || df <= 0.0 {
+        return vec![0.0; grid.len()];
+    }
     let pn = prefix(num);
     let pd = prefix(den);
     let last = num.len() - 1;
-    let k = 2f64.powf(1.0 / (2.0 * octave_fraction.max(1.0)));
+    let frac = if octave_fraction.is_finite() { octave_fraction.max(1.0) } else { 6.0 };
+    let k = 2f64.powf(1.0 / (2.0 * frac));
     grid.iter()
         .map(|&f| {
-            let c = (f / df).round() as usize;
-            let mut lo = ((f / k) / df).ceil() as usize;
-            let mut hi = (((f * k) / df).floor() as usize).min(last);
+            if !f.is_finite() || f <= 0.0 {
+                return 0.0;
+            }
+            let c = ((f / df).round().max(0.0) as usize).min(last);
+            let mut lo = (((f / k) / df).ceil().max(0.0) as usize).min(last);
+            let mut hi = (((f * k) / df).floor().max(0.0) as usize).min(last);
             if hi < lo {
-                lo = c.min(last);
+                lo = c;
                 hi = lo;
             }
             // At least ±1 bin, so the derivative-based value is never a single noisy bin.
@@ -75,7 +82,7 @@ fn weighted_smooth(num: &[f64], den: &[f64], df: f64, grid: &[f64], octave_fract
 /// Compute total / minimum-phase / excess group delay of `ir` (time zero at `peak_in_ir`),
 /// smoothed to 1/`octave_fraction` octave, on `grid`.
 pub fn group_delay(ir: &[f64], peak_in_ir: f64, fs: f64, grid: &[f64], octave_fraction: f64) -> GroupDelay {
-    if ir.len() < 16 || grid.is_empty() {
+    if ir.len() < 16 || grid.is_empty() || !fs.is_finite() || fs <= 0.0 || !peak_in_ir.is_finite() {
         return GroupDelay::default();
     }
     let n = fft_len(ir);

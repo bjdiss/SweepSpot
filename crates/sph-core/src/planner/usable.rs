@@ -110,8 +110,16 @@ impl Usable {
         let p = cand.seat;
         let sofa = |o: &RoomObject| {
             let gap = o.gap(p.x, p.y);
-            // Someone on a sofa looks across it, not along it.
-            let across = if self.axis.0.abs() > self.axis.1.abs() { o.w <= o.d } else { o.d <= o.w };
+            // Someone on a sofa looks across it (along its shorter/depth axis), not along it.
+            let across = if o.is_rotated() {
+                let (s, c) = o.yaw_rad().sin_cos();
+                let short = if o.d <= o.w { (-s, c) } else { (c, s) };
+                (short.0 * self.axis.0 + short.1 * self.axis.1).abs() >= 0.5
+            } else if self.axis.0.abs() > self.axis.1.abs() {
+                o.w <= o.d
+            } else {
+                o.d <= o.w
+            };
             gap >= self.rules.off_sofa - 1e-6 || (gap <= -ON_SOFA_M && (across || self.corner))
         };
         room.signed_wall_distance_xy_in(&self.walls, p.x, p.y) >= self.rules.off_wall - 1e-6
@@ -208,9 +216,7 @@ impl Walk {
             return None;
         }
         // What stands on the floor: not a panel on a wall, nor one that Auto-place hangs there.
-        let hung = |o: &RoomObject| {
-            o.kind.is_wall_panel() && (!o.pinned || crate::mounting::backing_wall_coord(room, o).is_some())
-        };
+        let hung = |o: &RoomObject| o.kind.is_wall_panel() && (!o.pinned || crate::mounting::is_wall_mounted(room, o));
         let in_the_way: Vec<RoomObject> = active()
             .filter(|o| o.blocks_speakers() && !matches!(o.kind, ObjectKind::Door | ObjectKind::Tv) && !hung(o))
             .map(|o| crate::mounting::occupied(room, o))
@@ -433,9 +439,14 @@ fn faced(
         return vec![out];
     }
     if square || !seat_moves {
+        let room = safe_room(layout.room);
         for (i, side) in [(li, half), (ri, -half)] {
-            let p = &mut out.speakers[i].pos;
-            (p.x, p.y) = (seat.x + ahead * d.0 + side * lv.0, seat.y + ahead * d.1 + side * lv.1);
+            let raw = Point3::new(
+                seat.x + ahead * d.0 + side * lv.0,
+                seat.y + ahead * d.1 + side * lv.1,
+                out.speakers[i].pos.z,
+            );
+            out.speakers[i].pos = room.clamp(raw, 0.12);
         }
         return vec![out];
     }

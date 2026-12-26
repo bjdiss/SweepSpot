@@ -1,6 +1,7 @@
 //! Precomputed per-speaker modal bass breakdown for the Room planner.
 
-use super::planner_sub::{eval_bass_for_layout, source_factors_for_mode, sub_align_dt, SubEvalMode};
+use super::calibration::source_factors_for_cal;
+use super::planner_sub::{eval_bass_for_layout, sub_align_dt, SubEvalMode};
 use super::{
     bass_roles, layout_points, listener_facing, manual_sub_tune_for, safe_room, safe_xover, same_bass_geometry,
     smooth_sixth_oct, snap8, speaker_bass_pos_in, sub_driver_wall_gap_in, sub_wall_loading_factor, BassGrid, BassRole,
@@ -50,6 +51,7 @@ pub struct PlannerBassContext {
     eq: EqPlan,
     default_crossover_hz: f64,
     crossover_mode: CrossoverFilterMode,
+    calibration: Option<super::RoomCalibration>,
     auto_align_subs: bool,
     align_dt: f64,
     seat_weights: [f64; 5],
@@ -168,6 +170,7 @@ impl PlannerBassContext {
             eq: layout.eq,
             default_crossover_hz: sub_res.effective_crossover_hz,
             crossover_mode: layout.crossover_mode,
+            calibration: layout.calibration.clone(),
             auto_align_subs: layout.auto_align_subs,
             align_dt,
             seat_weights,
@@ -214,6 +217,7 @@ impl PlannerBassContext {
         self.align_dt = if next.sub_use_delay && n_pts > 0 { sub_align_dt(room, pts[0], &next.speakers) } else { 0.0 };
         self.default_crossover_hz = safe_xover(next.crossover_hz);
         self.crossover_mode = next.crossover_mode;
+        self.calibration = next.calibration.clone();
         self.auto_align_subs = false;
         for (slot, &idx) in self.base_tunes.iter_mut().zip(&self.ids) {
             *slot = manual_sub_tune_for(&next.speakers[idx], next.sub_use_delay);
@@ -230,7 +234,8 @@ impl PlannerBassContext {
         let mut g_main = [Complex64::new(0.0, 0.0); FINE_POINTS];
         let mut g_sub_base = [Complex64::new(0.0, 0.0); FINE_POINTS];
         for fi in 0..FINE_POINTS {
-            let (gm, gs) = source_factors_for_mode(
+            let (gm, gs) = source_factors_for_cal(
+                self.calibration.as_ref(),
                 self.grid_fine[fi],
                 self.n_mains,
                 self.n_subs,

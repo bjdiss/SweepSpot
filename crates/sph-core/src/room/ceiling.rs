@@ -10,7 +10,7 @@ impl RoomDims {
             Ceiling::Slanted { high_height, .. } => (high_height - self.height).abs() < 1e-4,
             Ceiling::Gable { peak_height, .. } => (peak_height - self.height).abs() < 1e-4,
             Ceiling::DoubleGable { flat_height, slope_run } => {
-                (flat_height - self.height).abs() < 1e-4 || slope_run <= 1e-4
+                (flat_height - self.height).abs() < 1e-4 || (slope_run > 0.0 && slope_run <= 1e-4)
             }
         }
     }
@@ -250,6 +250,9 @@ impl RoomDims {
             return planes;
         }
         let r = self.normalized();
+        if r.is_flat() {
+            return vec![RoomPlane { normal: [0.0, 0.0, -1.0], offset: r.height, kind: RoomPlaneKind::Ceiling(0) }];
+        }
         let w = r.width.max(1e-6);
         let l = r.length.max(1e-6);
         match r.ceiling {

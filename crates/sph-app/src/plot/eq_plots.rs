@@ -331,7 +331,7 @@ pub fn build_eq_gd_plot(res: &EqResult, bypass: bool, dark: bool) -> PlotData {
         2,
     ));
 
-    let bef_col = if dark { Color::from_argb_u8(180, 156, 163, 175) } else { Color::from_argb_u8(190, 100, 116, 139) };
+    let bef_col = if dark { Color::from_argb_u8(180, 166, 166, 166) } else { Color::from_argb_u8(190, 100, 116, 139) };
     curves.push(data_line(
         axes.dashed_path(g, &res.before_gd.total_ms, 10.0, 6.0),
         bef_col,

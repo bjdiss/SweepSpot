@@ -51,8 +51,9 @@ export component NoteField inherits Rectangle {
     in property <bool> enabled: true;
     callback edited(string);
     callback blurred();
-    height: 34px;
-    border-radius: 8px;
+    height: 31px;
+    vertical-stretch: 0;
+    border-radius: 7px;
     background: edit.has-focus ? Theme.card : Theme.sunken;
     border-width: 1px;
     border-color: edit.has-focus ? Theme.accent : Theme.line;
@@ -132,8 +133,8 @@ export component PositionRow inherits Rectangle {
     callback stash();
     callback delete();
     private property <bool> confirm-delete: false;
-    height: 102px;
-    border-radius: 11px;
+    height: 88px;
+    border-radius: 10px;
     background: root.selected ? Theme.accent-soft : root.item.is-compared ? Theme.violet.with-alpha(Theme.dark ? 0.14 : 0.08) : touch.has-hover ? Theme.card-hover : Theme.card;
     border-width: root.item.best || root.selected || root.item.is-compared ? 1.5px : 1px;
     border-color: root.item.best ? Theme.gold.with-alpha(0.85) : root.selected ? Theme.accent.with-alpha(0.75) : root.item.is-compared ? Theme.violet.with-alpha(0.75) : Theme.line;
@@ -153,25 +154,25 @@ export component PositionRow inherits Rectangle {
 
     VerticalLayout {
         alignment: start;
-        padding: 9px;
-        padding-left: 12px;
-        padding-right: 10px;
-        spacing: 6px;
+        padding: 7px;
+        padding-left: 10px;
+        padding-right: 9px;
+        spacing: 5px;
         HorizontalLayout {
-            spacing: 10px;
+            spacing: 8px;
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                spacing: 3px;
+                spacing: 1.5px;
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 5px;
                     if root.item.best && !root.item.tied: VerticalLayout {
                         alignment: center;
-                        Crown { }
+                        Crown { width: 14px; height: 14px; }
                     }
                     Text {
                         text: root.item.title;
-                        font-size: 13.5px;
+                        font-size: 13px;
                         font-weight: 700;
                         color: Theme.text;
                         vertical-alignment: center;
@@ -193,7 +194,7 @@ export component PositionRow inherits Rectangle {
                 }
                 note-lbl := Text {
                     text: root.item.note != "" ? root.item.note : "Initial placement";
-                    font-size: 11.5px;
+                    font-size: 11px;
                     font-italic: root.item.note-auto || root.item.note == "";
                     color: root.item.note-auto || root.item.note == "" ? Theme.faint : Theme.muted;
                     overflow: elide;
@@ -208,8 +209,8 @@ export component PositionRow inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 ScoreRing {
-                    size: 42px;
-                    thickness: 5px;
+                    size: 38px;
+                    thickness: 4.5px;
                     value: root.item.score;
                     empty: !root.item.has-score;
                 }
@@ -218,15 +219,15 @@ export component PositionRow inherits Rectangle {
         // Speaker chips: a grid of `chip-cols` equal columns. Narrow chips show the change as an
         // arrow only and mark the best placement with the gold outline alone.
         Rectangle {
-            height: Math.max(20px, Math.ceil(root.item.chips.length / Math.max(1, root.chip-cols)) * 25px - 5px);
+            height: Math.max(19px, Math.ceil(root.item.chips.length / Math.max(1, root.chip-cols)) * 23px - 4px);
             min-width: 0px;
             clip: true;
             for c[k] in root.item.chips: Rectangle {
                 x: Math.mod(k, Math.max(1, root.chip-cols)) * (root.chip-w + 5px);
-                y: Math.floor(k / Math.max(1, root.chip-cols)) * 25px;
+                y: Math.floor(k / Math.max(1, root.chip-cols)) * 23px;
                 width: root.chip-w;
-                height: 20px;
-                border-radius: 10px;
+                height: 19px;
+                border-radius: 9.5px;
                 background: c.color.with-alpha(Theme.dark ? 0.2 : 0.1);
                 border-width: c.best ? 1px : 0px;
                 border-color: Theme.gold.with-alpha(0.85);
@@ -272,11 +273,11 @@ export component PositionRow inherits Rectangle {
     // Floating quick actions on hover: placed on top row beside ScoreRing (never occludes speaker chips).
     Rectangle {
         visible: !root.pinned;
-        x: parent.width - self.width - 56px;
-        y: 6px;
+        x: parent.width - self.width - 50px;
+        y: 5px;
         width: act-row.preferred-width;
-        height: 26px;
-        border-radius: 13px;
+        height: 24px;
+        border-radius: 12px;
         background: Theme.card.with-alpha(0.97);
         border-width: 1px;
         border-color: Theme.line-strong;
@@ -391,11 +392,12 @@ export component SpeakerPanel inherits Card {
     callback note-edited(int, string);
     callback note-blurred();
     callback select-position(int);
+    vertical-stretch: 0;
     VerticalLayout {
-        padding: 16px;
-        spacing: 12px;
+        padding: 12px;
+        spacing: 9px;
         HorizontalLayout {
-            spacing: 12px;
+            spacing: 10px;
             Rectangle {
                 width: 4px;
                 border-radius: 2px;
@@ -403,13 +405,13 @@ export component SpeakerPanel inherits Card {
             }
             VerticalLayout {
                 alignment: center;
-                spacing: 3px;
+                spacing: 2px;
                 horizontal-stretch: 1;
                 HorizontalLayout {
-                    spacing: 7px;
+                    spacing: 6px;
                     Text {
                         text: root.card.name;
-                        font-size: 16px;
+                        font-size: 15px;
                         font-weight: 750;
                         color: Theme.text;
                         vertical-alignment: center;
@@ -431,7 +433,7 @@ export component SpeakerPanel inherits Card {
                         horizontal-stretch: 1;
                         ElideText {
                             text: root.card.delta-ref;
-                            font-size: 11.5px;
+                            font-size: 11px;
                             text-color: Theme.muted;
                         }
                     }
@@ -446,7 +448,7 @@ export component SpeakerPanel inherits Card {
                         horizontal-stretch: 1;
                         min-width: 0px;
                         text: root.card.best-text;
-                        font-size: 11.5px;
+                        font-size: 11px;
                         color: best-touch.has-hover ? Theme.accent : Theme.muted;
                         vertical-alignment: center;
                         overflow: elide;
@@ -459,8 +461,8 @@ export component SpeakerPanel inherits Card {
                 }
             }
             ScoreRing {
-                size: 68px;
-                thickness: 7px;
+                size: 56px;
+                thickness: 6px;
                 value: root.card.score;
             }
         }
@@ -469,7 +471,7 @@ export component SpeakerPanel inherits Card {
             background: Theme.line;
         }
         VerticalLayout {
-            spacing: 9px;
+            spacing: 6px;
             for p in root.card.parts: ScoreBar {
                 compact: true;
                 label: p.label;
@@ -523,8 +525,10 @@ export component OptionRow inherits HorizontalLayout {
 export component CheckToggle inherits HorizontalLayout {
     in-out property <bool> checked;
     in property <string> text;
+    in property <bool> enabled: true;
     callback toggled();
     spacing: 6px;
+    opacity: root.enabled ? 1.0 : 0.48;
     VerticalLayout {
         alignment: center;
         box := Rectangle {
@@ -544,7 +548,8 @@ export component CheckToggle inherits HorizontalLayout {
                 commands: "M 1.8 5.3 L 4.1 7.5 L 8.4 2.6";
             }
             TouchArea {
-                mouse-cursor: pointer;
+                enabled: root.enabled;
+                mouse-cursor: root.enabled ? pointer : default;
                 clicked => {
                     root.checked = !root.checked;
                     root.toggled();
@@ -558,7 +563,8 @@ export component CheckToggle inherits HorizontalLayout {
         color: Theme.text;
         vertical-alignment: center;
         TouchArea {
-            mouse-cursor: pointer;
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : default;
             clicked => {
                 root.checked = !root.checked;
                 root.toggled();

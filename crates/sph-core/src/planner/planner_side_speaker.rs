@@ -37,7 +37,7 @@ struct SideSpeakerCtx<'a> {
     n_mains: usize,
     has_sub: bool,
     b_band: Option<(f64, f64)>,
-    fixed_bq_sum: f64,
+    fixed_bq_sum: [f64; 2],
     total_non_sub: usize,
     lr_idx: Option<(usize, usize)>,
     obstacles: &'a [DirectObstacle],
@@ -165,8 +165,15 @@ fn eval_side_speaker_cell(
         (Point3::new(x, y, sp_bz), None)
     };
 
+    let p_mir_bass = p_mir.zip(mir_bz).map(|(pm, bz)| {
+        if let Some(m) = ctx.mir_sp.filter(|m| m.role.is_sub()) {
+            speaker_bass_pos_in(ctx.room, ctx.room_walls, pre.cls_axis, &m.at_pos(pm))
+        } else {
+            Point3::new(pm.x, pm.y, bz)
+        }
+    });
+
     let align_dt = if ctx.both_groups && ctx.layout.sub_use_delay {
-        let p_mir_bass = p_mir.zip(mir_bz).map(|(pm, bz)| Point3::new(pm.x, pm.y, bz));
         sub_align_dt_by(ctx.seat, &ctx.layout.speakers, |idx| {
             if idx == ctx.index {
                 p_sp_bass
@@ -183,8 +190,8 @@ fn eval_side_speaker_cell(
     let clamped_sp_bz =
         p_sp_bass.z.clamp(0.02, (ctx.room.ceiling_height_at(p_sp_bass.x, p_sp_bass.y) - 0.02).max(0.02));
     ctx.kernel.model.shapes_into(&Point3::new(p_sp_bass.x, p_sp_bass.y, clamped_sp_bz), &mut sc.w_sp);
-    if let (Some(pm), Some(mbz)) = (p_mir, mir_bz) {
-        let pmc = ctx.room.clamp(Point3::new(pm.x, pm.y, mbz), 0.02);
+    if let Some(pmb) = p_mir_bass {
+        let pmc = ctx.room.clamp(pmb, 0.02);
         ctx.kernel.model.shapes_into(&pmc, &mut sc.w_mir);
         if ctx.same_mir {
             for (a, &b) in sc.w_sp.iter_mut().zip(&sc.w_mir) {
@@ -279,13 +286,30 @@ fn eval_side_speaker_cell(
         ctx.lr_idx.map(|(li, ri)| image_from_lr(ctx.room, ctx.seat, pos_of(li), pos_of(ri), ctx.obstacles).0);
     let los_01 = direct_los_factor(ctx.room, ctx.seat, &ctx.layout.speakers, pos_of, ctx.obstacles);
     let boundary_01 = if let (Some((b_lo, b_hi)), true) = (ctx.b_band, ctx.total_non_sub > 0) {
-        let mut bsum = ctx.fixed_bq_sum;
-        if !ctx.sp.role.is_sub() {
-            bsum += speaker_boundary_q(ctx.room, p_new, sp_bz, ctx.seat, b_lo, b_hi);
+        let rear_is_x = speakers_rear_is_x(&ctx.layout.speakers, pos_of);
+        let mut bsum = ctx.fixed_bq_sum[usize::from(rear_is_x)];
+        if ctx.sp.is_active_main() {
+            bsum += speaker_boundary_q_for(
+                ctx.room,
+                p_new,
+                sp_bz,
+                ctx.seat,
+                b_lo,
+                b_hi,
+                BoundarySource::from_speaker_facing(&ctx.sp, ctx.layout.wall_construction, rear_is_x),
+            );
         }
         if let (Some(m), Some(pm), Some(mbz)) = (ctx.mir_sp, p_mir, mir_bz) {
-            if !m.role.is_sub() {
-                bsum += speaker_boundary_q(ctx.room, pm, mbz, ctx.seat, b_lo, b_hi);
+            if m.is_active_main() {
+                bsum += speaker_boundary_q_for(
+                    ctx.room,
+                    pm,
+                    mbz,
+                    ctx.seat,
+                    b_lo,
+                    b_hi,
+                    BoundarySource::from_speaker_facing(&m, ctx.layout.wall_construction, rear_is_x),
+                );
             }
         }
         Some(bsum / ctx.total_non_sub as f64)
@@ -340,7 +364,15 @@ pub(super) fn side_heatmap_speaker(
     let mut g_sub = [Complex64::new(0.0, 0.0); FINE_POINTS];
     let g_zero = [Complex64::new(0.0, 0.0); FINE_POINTS];
     for (fi, &f) in grid.fine.iter().enumerate() {
-        let (gm, gs) = planner_sub::source_factors_for_mode(f, n_mains, n_subs, eff_xo, layout.crossover_mode, 0.0);
+        let (gm, gs) = super::calibration::source_factors_for_cal(
+            layout.calibration.as_ref(),
+            f,
+            n_mains,
+            n_subs,
+            eff_xo,
+            layout.crossover_mode,
+            0.0,
+        );
         g_main[fi] = gm;
         g_sub[fi] = gs;
     }
@@ -378,14 +410,24 @@ pub(super) fn side_heatmap_speaker(
     }
 
     let b_band = effective_boundary_band(layout, eff_xo);
-    let mut fixed_bq_sum = 0.0;
+    let mut fixed_bq_sum = [0.0; 2];
     let mut total_non_sub = 0usize;
     if let Some((b_lo, b_hi)) = b_band {
         for (idx, s) in layout.speakers.iter().enumerate() {
-            if !s.role.is_sub() {
+            if s.is_active_main() {
                 total_non_sub += 1;
                 if idx != index && Some(idx) != partner {
-                    fixed_bq_sum += speaker_boundary_q(room, s.pos, s.bass_z(), seat, b_lo, b_hi);
+                    for rear_is_x in [false, true] {
+                        fixed_bq_sum[usize::from(rear_is_x)] += speaker_boundary_q_for(
+                            room,
+                            s.pos,
+                            s.bass_z(),
+                            seat,
+                            b_lo,
+                            b_hi,
+                            BoundarySource::from_speaker_facing(s, layout.wall_construction, rear_is_x),
+                        );
+                    }
                 }
             }
         }
@@ -413,7 +455,7 @@ pub(super) fn side_heatmap_speaker(
         mf: n_modes * FINE_POINTS,
         sp_bass,
         mir_bass,
-        same_mir: mir_sp.is_some() && mir_bass == sp_bass,
+        same_mir: mir_sp.is_some_and(|m| !sp.role.is_sub() && !m.role.is_sub()) && mir_bass == sp_bass,
         both_groups: n_mains > 0 && n_subs > 0,
         n_mains,
         has_sub: n_subs > 0,

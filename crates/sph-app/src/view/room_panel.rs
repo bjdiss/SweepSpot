@@ -8,6 +8,8 @@ use slint::{ComponentHandle, SharedString, Weak};
 use sph_core::assess::{mic_pattern, SystemView};
 use sph_core::channels::Role;
 use sph_core::insights::bass_grid;
+use sph_core::panel_type::PanelType;
+use sph_core::planner::{build_calibration_from_fit_with_wall, RoomCalibration, RoomObject, WallConstruction};
 use sph_core::room::{bass_map, fit, fit_in_band, BassMap, Ceiling, Geometry, MapRequest, Point3, PredictMember};
 use sph_core::score::EqPlan;
 use sph_core::stereo_sub::StereoSubKind;
@@ -94,6 +96,7 @@ pub(super) fn selected_system(st: &State) -> Option<&SystemView> {
 pub struct RoomPrediction {
     pub map: Option<BassMap>,
     pub fit_residual_db: Option<f64>,
+    pub calibration: Option<RoomCalibration>,
     pub move_title: String,
     pub move_detail: String,
     pub text: String,
@@ -121,6 +124,11 @@ pub(super) fn format_move_units(dx_m: f64, dy_m: f64) -> String {
 pub(super) struct RoomJob {
     geometry: Geometry,
     measured: BTreeMap<usize, Vec<f64>>,
+    roles: BTreeMap<usize, Role>,
+    source_position: String,
+    planner_wall: WallConstruction,
+    planner_objects: Vec<RoomObject>,
+    planner_types: Vec<PanelType>,
     members: Vec<PredictMember>,
     moving: usize,
     mirror: Option<usize>,
@@ -198,10 +206,28 @@ pub(super) fn room_job(st: &State) -> Result<RoomJob, String> {
     let pts = p.eval.as_ref().map_or_else(|| vec![0], |e| e.assessment.points.clone());
     let points: Vec<Point3> =
         pts.iter().filter_map(|i| pattern.get(*i)).map(|m| geometry.offset(m.dx_m, m.dy_m)).collect();
+    let roles: BTreeMap<usize, Role> = sv
+        .channels
+        .iter()
+        .map(|ch| {
+            let r = p.speaker(*ch).map_or_else(|| st.role(*ch), |s| s.role);
+            (*ch, r)
+        })
+        .collect();
+    let planner_layout = crate::planner_view::current_layout();
+    let room_matches = sph_core::planner::rooms_match(planner_layout.room, geometry.room);
+    let planner_wall = if room_matches { planner_layout.wall_construction } else { WallConstruction::Standard };
+    let planner_objects = if room_matches { planner_layout.objects } else { Vec::new() };
+    let planner_types = if room_matches { planner_layout.panel_types } else { Vec::new() };
     let front_only = !subs.contains(&sv.channels[moving]);
     Ok(RoomJob {
         geometry,
         measured,
+        roles,
+        source_position: p.name.clone(),
+        planner_wall,
+        planner_objects,
+        planner_types,
         members,
         moving,
         mirror,
@@ -222,11 +248,24 @@ pub(super) fn run_room_job(job: RoomJob) -> RoomPrediction {
         return RoomPrediction {
             map: None,
             fit_residual_db: None,
+            calibration: None,
             move_title: String::new(),
             move_detail: String::new(),
             text: "The room model could not be fitted (check the room size in Room Planner).".to_string(),
         };
     };
+    let captured_unix =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let cal = build_calibration_from_fit_with_wall(
+        &f,
+        &job.roles,
+        job.planner_wall,
+        &job.planner_objects,
+        &job.planner_types,
+        job.source_position,
+        job.band,
+        captured_unix,
+    );
     let req = MapRequest {
         members: &job.members,
         moving: job.moving,
@@ -258,7 +297,14 @@ pub(super) fn run_room_job(job: RoomJob) -> RoomPrediction {
     } else {
         "Weak model fit (furniture, open doorways or wall flex) — treat this map as a rough hint only.".to_string()
     };
-    RoomPrediction { map: Some(map), fit_residual_db: Some(f.residual_db), move_title, move_detail, text }
+    RoomPrediction {
+        map: Some(map),
+        fit_residual_db: Some(f.residual_db),
+        calibration: Some(cal),
+        move_title,
+        move_detail,
+        text,
+    }
 }
 
 /// Compute the room map on a worker if the Room tab is open OR a room layout is entered (so the
@@ -280,6 +326,7 @@ pub fn maybe_compute_room(ui: &AppWindow, shared: &Shared) {
             st.room.cache = Some(RoomPrediction {
                 map: None,
                 fit_residual_db: None,
+                calibration: None,
                 move_title: String::new(),
                 move_detail: String::new(),
                 text: msg,
@@ -414,6 +461,20 @@ pub fn push_room(ui: &AppWindow, st: &State) {
     };
     ui.set_room_fit_label(fit_label.into());
     ui.set_room_fit_kind(fit_kind);
+    let cal_opt = pred.and_then(|p| p.calibration.as_ref());
+    ui.set_room_has_calibration(cal_opt.is_some());
+    let cal_summary = cal_opt
+        .map(|cal| {
+            let scope = match (!cal.mains_corr_db.is_empty(), !cal.subs_corr_db.is_empty()) {
+                (true, true) => "RT60 + mains & sub curve",
+                (true, false) => "RT60 + mains curve",
+                (false, true) => "RT60 + sub curve",
+                (false, false) => "RT60 only",
+            };
+            format!("Transfers {scope} ({:.2} s, fit ±{:.1} dB)", cal.measured_rt60_s, cal.residual_db)
+        })
+        .unwrap_or_default();
+    ui.set_room_calibration_summary(cal_summary.into());
     if st.room.computing {
         ui.set_room_move_title("".into());
         ui.set_room_move_detail("".into());
@@ -456,19 +517,22 @@ pub fn export_csv(ui: &AppWindow, shared: &Shared) {
         let target = st.options().report.target;
         let off = plot::target_offset(r, &target);
         let system = pos.eval.as_ref().and_then(|e| e.assessment.system.as_ref());
+        let clean_hdr = |s: &str| s.replace([',', '"', '\r', '\n'], " ");
         let mut csv = String::from("frequency_hz");
         for s in &r.speakers {
-            let _ = write!(csv, ",{} (dB)", s.label.replace(',', " "));
+            let _ = write!(csv, ",{} (dB)", clean_hdr(&s.label));
         }
         if let Some(sv) = system {
-            let _ = write!(csv, ",{} sum (dB)", sv.label.replace(',', " "));
+            let _ = write!(csv, ",{} sum (dB)", clean_hdr(&sv.label));
         }
         let _ = write!(csv, ",target bass +{} dB (dB)", st.settings.bass_shelf_db);
         csv.push('\n');
         for (i, f) in r.grid.iter().enumerate() {
-            let _ = write!(csv, "{f:.2}");
+            if f.is_finite() {
+                let _ = write!(csv, "{f:.2}");
+            }
             for s in &r.speakers {
-                match s.curve_db.get(i) {
+                match s.curve_db.get(i).copied().filter(|v| v.is_finite()) {
                     Some(v) => {
                         let _ = write!(csv, ",{v:.2}");
                     }
@@ -476,19 +540,30 @@ pub fn export_csv(ui: &AppWindow, shared: &Shared) {
                 }
             }
             if let Some(sv) = system {
-                match sv.grid.iter().position(|g| (g - f).abs() < 1e-6).and_then(|k| sv.curve_db.get(k)) {
+                match sv
+                    .grid
+                    .iter()
+                    .position(|g| (g - f).abs() < 1e-6)
+                    .and_then(|k| sv.curve_db.get(k).copied())
+                    .filter(|v| v.is_finite())
+                {
                     Some(v) => {
                         let _ = write!(csv, ",{v:.2}");
                     }
                     None => csv.push(','),
                 }
             }
-            let _ = write!(csv, ",{:.2}", target.db_at(*f) + off);
+            let tv = target.db_at(*f) + off;
+            if tv.is_finite() {
+                let _ = write!(csv, ",{tv:.2}");
+            } else {
+                csv.push(',');
+            }
             csv.push('\n');
         }
         (pos.name.clone(), csv)
     };
-    let file_name = format!("{}.csv", name.to_lowercase().replace(' ', "-"));
+    let file_name = format!("{}.csv", sanitize_filename_stem(&name));
     crate::file_dialog::save_file(
         ui,
         |d| d.set_file_name(&file_name).add_filter("CSV", &["csv"]),
@@ -500,4 +575,54 @@ pub fn export_csv(ui: &AppWindow, shared: &Shared) {
             }
         },
     );
+}
+
+fn sanitize_filename_stem(name: &str) -> String {
+    let mut s: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            ' ' => '-',
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    while s.ends_with(['.', ' ', '-']) {
+        s.pop();
+    }
+    if s.is_empty() {
+        return "measurement".into();
+    }
+    let upper = s.to_ascii_uppercase();
+    let reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if reserved {
+        format!("_{s}")
+    } else {
+        s
+    }
 }

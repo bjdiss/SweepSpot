@@ -16,7 +16,7 @@ fn ceiling_panel_bounce(
     obstacles: &[DirectObstacle],
 ) -> Option<(usize, Point3, f64)> {
     let r = [seat.x, seat.y, seat.z];
-    let (image, p) = crate::acoustics::box_face_bounce([s.x, s.y, s.z], r, ob.lo, ob.hi, 2, false)?;
+    let (image, p) = crate::acoustics::obb_face_bounce([s.x, s.y, s.z], r, ob.lo, ob.hi, ob.yaw_rad, 2, false)?;
     let point = Point3::new(p[0], p[1], p[2]);
     if bounce_blocked(room, s, point, seat, obstacles, ob.object) {
         return None;
@@ -57,7 +57,7 @@ pub(super) fn compute_ceiling_reflections(
     // The face of each active ceiling panel, worked out once for all the speakers and planes.
     let faces = crate::treatment::ceiling_panel_faces(room, objects);
     let mut out = Vec::new();
-    for (idx, sp) in speakers.iter().enumerate().filter(|(_, sp)| !sp.role.is_sub()) {
+    for (idx, sp) in speakers.iter().enumerate().filter(|(_, sp)| sp.is_active_main()) {
         let s = [sp.pos.x, sp.pos.y, sp.pos.z];
         // The panels whose underside already has a reflection of this speaker.
         let mut used: Vec<usize> = Vec::new();

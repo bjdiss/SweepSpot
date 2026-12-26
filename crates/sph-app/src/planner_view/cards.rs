@@ -253,25 +253,27 @@ fn object_what_text(layout: &Layout, o: &RoomObject, mounted: Option<&sph_core::
              the mids and treble; the bass doesn't change. For a wall-to-wall carpeted room, set Room → Floor instead."
         }
         ObjectKind::Sofa => "The seat can be on it; Auto-place keeps the speakers off it.",
-        ObjectKind::Door if sph_core::openings::standing_wall(layout.room, o).is_none() => {
+        ObjectKind::Door if !sph_core::openings::is_standing_door(layout.room, o) => {
             "Not against a wall, so it is not a doorway: for that its whole width must be flush with one \
              stretch of wall. Auto-place keeps the speakers and the seat off it. Double-click to open or close."
         }
         ObjectKind::Door => "Auto-place keeps the speakers and the seat off it. Double-click to open or close.",
-        ObjectKind::Opening => match sph_core::openings::wall_opening_wall(layout.room, o) {
-            Some(_) => {
+        ObjectKind::Opening => {
+            if sph_core::openings::is_mounted_opening(layout.room, o) {
                 "Open pass-through to another room (no door installed): rays escape through the opening with \
                  no swing zone or door leaf. Speakers and the seat can stand near it."
+            } else {
+                "Not against a wall, so it has no effect. Drag it flush to a wall (Rotate 90° for a side wall, or Align flush to an angled wall)."
             }
-            None => "Not against a wall, so it has no effect. Drag it flush to a wall (Rotate 90° for a side wall).",
-        },
-        ObjectKind::Window => match sph_core::openings::window_wall(layout.room, o) {
-            Some(_) => {
+        }
+        ObjectKind::Window => {
+            if sph_core::openings::is_mounted_opening(layout.room, o) {
                 "Glass flexes and soaks up some bass (single glazing more than double); closed drapes soak up the \
                  mids and treble. Speakers and the seat can stand in front of it. Double-click to open or close drapes."
+            } else {
+                "Not against a wall, so it has no effect. Drag it flush to a wall (Rotate 90° for a side wall, or Align flush to an angled wall)."
             }
-            None => "Not against a wall, so it has no effect. Drag it flush to a wall (Rotate 90° for a side wall).",
-        },
+        }
         ObjectKind::Desk | ObjectKind::DiningTable => {
             if layout.seat_style.is_head() && layout.seat.z > o.height() {
                 "Head position can sit over it (ears are above the top); lifted or desktop speakers can sit on top, while floor-standing speakers stay off it."
@@ -355,7 +357,7 @@ fn build_object_card(layout: &Layout, k: usize, lock_x: bool, lock_y: bool) -> S
         )
     } else if o.kind == ObjectKind::Wall {
         let h = o.wall_height(room);
-        let ceil = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
+        let ceil = o.min_ceiling_in(room);
         let kind_note = if o.h <= 0.0 || (h - ceil).abs() < 1e-3 { "full height" } else { "half-wall" };
         format!("{} × {} × {} high ({kind_note})", units::len(o.w), units::len(o.d), units::len(h))
     } else if o.kind.has_height() {

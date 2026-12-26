@@ -264,6 +264,16 @@ impl Mesh {
         }
     }
 
+    /// One triangulated floor face for custom polygonal rooms.
+    pub fn floor_tri(&mut self, p: [Vec3; 3], tint: Vec3) {
+        let (mat, coord) =
+            if self.covering.is_hard() { (MAT_FLOOR, [0., 0.]) } else { (MAT_CARPET, [pile(self.covering), 0.]) };
+        for v in p {
+            self.vertices.push([v.x, v.y, v.z, tint.x, tint.y, tint.z, coord[0], coord[1], mat]);
+        }
+        self.ids.push(self.item);
+    }
+
     fn face_coords(&mut self, p: [Vec3; 4], tint: Vec3, coords: [[f32; 2]; 4], material: f32) {
         for i in [0, 1, 2, 0, 2, 3] {
             let v = p[i];

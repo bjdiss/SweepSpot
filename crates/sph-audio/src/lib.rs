@@ -13,11 +13,14 @@
 //!
 //! Streams are created, run and dropped on the calling thread; run it on a worker thread.
 
+pub mod audition;
 pub mod demo;
 mod devices;
 mod engine;
 pub mod media;
 mod meter;
+
+pub use audition::{AuditionChain, AuditionChannel, AuditionPlayer, AuditionSignal, AuditionStarted};
 
 pub use devices::{
     find_device, is_demo_id, list_devices, output_format, suggest_microphone, DeviceInfo, OutputFormat, DEMO_ID,

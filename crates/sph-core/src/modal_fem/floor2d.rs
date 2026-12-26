@@ -1,14 +1,15 @@
 //! Conformal biquadratic ($Q_2$) 2D floor-plan Helmholtz FEM solver.
 
 use super::band_lanczos::{lanczos_shift_invert, BandSym};
+use super::tri_mesh::TriMeshP2;
 use super::{bays_key, footprint_key, notches_key, MAX_FEM_NODES};
 use crate::modal2d::SolveCache;
-use crate::room::RoomDims;
+use crate::room::{Footprint, RoomDims};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
 /// Exact 1D $Q_2$ reference mass matrix on `[-1, 1]` divided by 2 (multiply by element length `h`).
-const M1D_Q2: [[f64; 3]; 3] = [
+pub(super) const M1D_Q2: [[f64; 3]; 3] = [
     [4.0 / 30.0, 2.0 / 30.0, -1.0 / 30.0],
     [2.0 / 30.0, 16.0 / 30.0, 2.0 / 30.0],
     [-1.0 / 30.0, 2.0 / 30.0, 4.0 / 30.0],
@@ -72,6 +73,8 @@ pub(crate) struct FloorModes2D {
     /// Map `(iy * nx_cells + ix)` -> index into `cells`, or `usize::MAX` for cutout cells.
     pub(super) cell_map: Vec<usize>,
     pub(super) cells: Vec<FemCell>,
+    /// Unstructured conformal $P_2$ triangular mesh when solved on a [`Footprint::Polygon`].
+    pub(super) tri_mesh: Option<TriMeshP2>,
     pub(crate) modes: Vec<FloorMode2D>,
 }
 
@@ -293,7 +296,25 @@ impl FloorModes2D {
     }
 
     pub(crate) fn solve(room: RoomDims, f_max: f64, c: f64) -> Self {
-        let r = room.normalized();
+        let mut r = room.normalized();
+        if let Footprint::Polygon(poly) = r.footprint {
+            if poly.is_simple() && !poly.triangulate().is_empty() {
+                let (tri_mesh, modes) = super::tri2d::solve_polygon_modes(r, &poly, f_max, c);
+                if !tri_mesh.elems.is_empty() {
+                    return Self {
+                        x_grid: Vec::new(),
+                        y_grid: Vec::new(),
+                        nx_cells: 0,
+                        ny_cells: 0,
+                        cell_map: Vec::new(),
+                        cells: Vec::new(),
+                        tri_mesh: Some(tri_mesh),
+                        modes,
+                    };
+                }
+            }
+            r = r.with_footprint(Footprint::Rectangle).normalized();
+        }
         let perim: f64 = r.wall_segments().iter().map(|s| s.len()).sum();
         let k_max = 2.0 * PI * f_max.max(1.0) / c.max(1.0);
         let k_max_sq = k_max * k_max * (1.0 + 1e-4);
@@ -389,7 +410,7 @@ impl FloorModes2D {
             modes.push(FloorMode2D { k2, values, gamma, x_energy_frac, max_abs });
         }
 
-        Self { x_grid, y_grid, nx_cells, ny_cells, cell_map, cells, modes }
+        Self { x_grid, y_grid, nx_cells, ny_cells, cell_map, cells, tri_mesh: None, modes }
     }
 
     /// Locate the active cell containing `(x, y)` (falling back to the nearest active cell if
@@ -425,6 +446,10 @@ impl FloorModes2D {
     /// Evaluate every 2D floor mode `φ_m(x, y)` into `out` (`out.len() == self.modes.len()`).
     pub(crate) fn eval_into(&self, x: f64, y: f64, out: &mut [f64]) {
         debug_assert_eq!(out.len(), self.modes.len());
+        if let Some(mesh) = &self.tri_mesh {
+            super::tri2d::eval_tri_into(mesh, &self.modes, x, y, out);
+            return;
+        }
         let (cell, xi, eta) = self.locate(x, y);
         let sx = q2_shapes(xi);
         let sy = q2_shapes(eta);
@@ -453,6 +478,9 @@ impl FloorModes2D {
     #[inline]
     pub(crate) fn eval_one(&self, m_idx: usize, x: f64, y: f64) -> f64 {
         let Some(m) = self.modes.get(m_idx) else { return 0.0 };
+        if let Some(mesh) = &self.tri_mesh {
+            return super::tri2d::eval_tri_one(mesh, m, x, y);
+        }
         let (cell, xi, eta) = self.locate(x, y);
         let sx = q2_shapes(xi);
         let sy = q2_shapes(eta);

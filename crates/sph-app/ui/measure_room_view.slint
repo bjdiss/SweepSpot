@@ -20,6 +20,8 @@ export component MeasurementRoomView inherits HorizontalLayout {
     in-out property <int> map-index;
     in property <string> room-fit-label;
     in property <int> room-fit-kind; // 0 none, 1 good (green), 2 rough (amber), 3 weak (red)
+    in property <bool> room-has-calibration;
+    in property <string> room-calibration-summary;
     in property <string> room-move-title;
     in property <string> room-move-detail;
     in property <string> room-text;
@@ -27,6 +29,7 @@ export component MeasurementRoomView inherits HorizontalLayout {
     in property <[LegendItem]> room-legend;
     callback import-planner-room();
     callback open-room-planner();
+    callback apply-room-calibration();
     callback room-show-ceiling-toggled(bool);
     callback room-clicked(float, float);
     callback place-changed(int);
@@ -305,6 +308,39 @@ export component MeasurementRoomView inherits HorizontalLayout {
                 font-size: 11px;
                 wrap: word-wrap;
                 color: Theme.muted;
+            }
+
+            if root.room-entered && root.room-has-calibration && !root.room-busy: VerticalLayout {
+                spacing: 4px;
+                Rectangle {
+                    height: 28px;
+                    border-radius: 7px;
+                    background: cal-ta.pressed
+                        ? Theme.green.with-alpha(Theme.dark ? 0.28 : 0.20)
+                        : cal-ta.has-hover ? Theme.green.with-alpha(Theme.dark ? 0.20 : 0.14) : Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.green.with-alpha(cal-ta.has-hover ? 0.78 : 0.45);
+                    animate background, border-color { duration: 110ms; }
+                    Text {
+                        text: "Apply calibration to Room Planner";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: Theme.green;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    cal-ta := TipArea {
+                        tip: root.room-calibration-summary + ". Transfers measured RT60 (without double-counting drawn treatment) and smooth speaker bass shape.";
+                        mouse-cursor: pointer;
+                        clicked => { root.apply-room-calibration(); }
+                    }
+                }
+                if root.room-calibration-summary != "": Text {
+                    text: root.room-calibration-summary;
+                    font-size: 10px;
+                    color: Theme.faint;
+                    wrap: word-wrap;
+                }
             }
 
             // ---- Optional marker nudge on map ----

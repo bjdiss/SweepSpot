@@ -1,10 +1,11 @@
 mod gpu;
 mod horiz_map;
 mod input;
-mod interior;
-mod items;
-mod mesh;
+pub(super) mod interior;
+pub(super) mod items;
+pub(super) mod mesh;
 mod openings;
+mod openings_angled;
 mod side_map;
 mod side_slice;
 mod wave_vol;
@@ -481,7 +482,10 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             let Some(a) = c.acoustics.as_ref().filter(|_| c.acoustics_for.as_ref() == Some(&c.layout)) else { return };
             let Some(r) = ranked(a).get(row as usize).copied() else { return };
             let v = ui.global::<RoomView>();
-            v.set_layer(layer(&c.layout, r.surface));
+            let l = layer(&c.layout, r.surface);
+            // Layer 5 marks freestanding furniture reflections internally (`prepare.rs`);
+            // map it onto tab 0 (Room) in the 3D/Side layer bar while `path_row` renders the ray.
+            v.set_layer(if l == 5 { 0 } else { l });
             v.set_path_row(row);
             v.set_mode(1);
             ui.window().request_redraw();
@@ -490,15 +494,23 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
 
     let weak = ui.as_weak();
     let ctrl = Rc::downgrade(ctrl);
-    let mut renderer = None;
+    let mut renderer: Option<gpu::Renderer> = None;
     let mut previous = None;
     let _ = ui.window().set_rendering_notifier(move |phase, api| {
-        let GraphicsAPI::WGPU30 { device, queue, .. } = api else { return };
         let (Some(ui), Some(ctrl)) = (weak.upgrade(), ctrl.upgrade()) else { return };
+        if matches!(phase, RenderingState::BeforeRendering) {
+            sync_wave_timer(&ui, &ctrl);
+        }
+        let GraphicsAPI::WGPU30 { device, queue, .. } = api else { return };
         let v = ui.global::<RoomView>();
         if matches!(phase, RenderingState::RenderingTeardown) {
             v.set_frame(Image::default());
             v.set_supported(false);
+            if let Ok(mut s) = state.try_borrow_mut() {
+                s.side_map.deactivate();
+                s.horiz_map.deactivate();
+                s.wave_vol.deactivate();
+            }
             renderer = None;
             previous = None;
             return;
@@ -509,7 +521,6 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
         if !v.get_supported() {
             v.set_supported(true);
         }
-        sync_wave_timer(&ui, &ctrl);
         if ui.get_app_mode() != 0
             || ui.window().is_minimized()
             || v.get_mode() == 0
@@ -520,6 +531,12 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 s.side_map.deactivate();
                 s.horiz_map.deactivate();
                 s.wave_vol.deactivate();
+            }
+            if previous.take().is_some() {
+                v.set_frame(Image::default());
+                if let Some(gpu) = renderer.as_mut() {
+                    gpu.release_targets();
+                }
             }
             return;
         }

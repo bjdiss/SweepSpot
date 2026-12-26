@@ -134,27 +134,47 @@ pub(super) fn start_measure(ui: &AppWindow, shared: &Shared, repeat: bool) {
 }
 
 pub(super) fn start_measure_with(ui: &AppWindow, shared: &Shared, repeat: bool, force_full: bool) {
-    {
+    let repeat_pos = {
         let mut st = shared.lock().unwrap();
         if st.busy || st.noise_playing || st.reanalysing || st.countdown.is_some() {
             return;
         }
+        let rpos = if repeat {
+            let Some(sel) = st.selected.filter(|&s| s < st.positions.len() && !st.positions[s].hidden) else {
+                return;
+            };
+            Some(sel)
+        } else {
+            None
+        };
         let secs = st.settings.countdown_s();
         if secs > 0 && st.autorun == 0 {
-            st.countdown = Some((Instant::now() + Duration::from_secs(secs as u64), repeat, force_full));
+            st.countdown = Some(PendingCountdown {
+                deadline: Instant::now() + Duration::from_secs(secs as u64),
+                repeat,
+                repeat_pos: rpos,
+                force_full,
+            });
             ui.set_countdown_remaining(secs as i32);
             set_status(ui, INFO, format!("Starting in {secs} s… step back and keep quiet (Space/Esc to cancel)."));
             return;
         }
-    }
-    launch_measure(ui, shared, repeat, force_full);
+        rpos
+    };
+    launch_measure_target(ui, shared, repeat, repeat_pos, force_full);
 }
 
 /// Launch the measurement immediately: the next mic point of a running sequence, a repeat of the
 /// selected position (`repeat`), or a new position (with fast chirp-anchored sweeps when tuning
 /// one stereo speaker or fast-tail sweeps on Positions 2+).
-pub(super) fn launch_measure(ui: &AppWindow, shared: &Shared, repeat: bool, force_full: bool) {
-    let Some(prep) = prepare_measure(ui, shared, repeat, force_full) else { return };
+pub(super) fn launch_measure_target(
+    ui: &AppWindow,
+    shared: &Shared,
+    repeat: bool,
+    repeat_pos: Option<usize>,
+    force_full: bool,
+) {
+    let Some(prep) = prepare_measure(ui, shared, repeat, repeat_pos, force_full) else { return };
     let PreparedMeasure { job, plan, kind, template, run_mode, cal, opts } = prep;
     ui.set_measuring(true);
     let what = match (&run_mode, kind) {
@@ -188,7 +208,13 @@ struct PreparedMeasure {
     opts: crate::model::Options,
 }
 
-fn prepare_measure(ui: &AppWindow, shared: &Shared, repeat: bool, force_full: bool) -> Option<PreparedMeasure> {
+fn prepare_measure(
+    ui: &AppWindow,
+    shared: &Shared,
+    repeat: bool,
+    repeat_pos: Option<usize>,
+    force_full: bool,
+) -> Option<PreparedMeasure> {
     let mut st = shared.lock().unwrap();
     if st.noise_playing || st.reanalysing {
         return None;
@@ -196,17 +222,26 @@ fn prepare_measure(ui: &AppWindow, shared: &Shared, repeat: bool, force_full: bo
     if st.pending_mains.is_some() {
         return prepare_pending_pass2(ui, &mut st);
     }
-    prepare_standard_measure(ui, &mut st, repeat, force_full)
+    prepare_standard_measure(ui, &mut st, repeat, repeat_pos, force_full)
 }
 
 fn prepare_pending_pass2(ui: &AppWindow, st: &mut State) -> Option<PreparedMeasure> {
     let pending = st.pending_mains.as_ref()?;
-    if pending.output_id != st.output_id() {
+    let in_id = st.inputs.get(st.input).map(|d| d.id.as_str()).unwrap_or("");
+    let sweep = st.settings.plan_settings().sweep;
+    let compatible = pending.output_id == st.output_id()
+        && pending.input_id == in_id
+        && (pending.level_dbfs - st.settings.level_dbfs).abs() <= 0.05
+        && pending
+            .sweep_band_hz
+            .is_none_or(|(lo, hi)| (lo - sweep.f_start).abs() <= 0.5 && (hi - sweep.f_end).abs() <= 0.5);
+    if !compatible {
         st.pending_mains = None;
         push_speakers(ui, st);
-        set_status(ui, WARN, "Output device changed since Step 1; start Step 1/2 again.");
+        set_status(ui, WARN, "Audio devices, level, or sweep range changed since Step 1; start Step 1/2 again.");
         return None;
     }
+    let pending_rate = pending.sample_rate;
     let kind = pending.kind;
     let template = pending.template.clone();
     let left_ch = pending.left_ch;
@@ -218,6 +253,13 @@ fn prepare_pending_pass2(ui: &AppWindow, st: &mut State) -> Option<PreparedMeasu
     let moved = pending.moved.clone();
     let geometry_demo = pending.geometry_demo.clone();
     let mut job = prepare_job(ui, st)?;
+    if job.sample_rate != pending_rate {
+        st.pending_mains = None;
+        finish_job(ui, st);
+        push_speakers(ui, st);
+        set_status(ui, WARN, "Sample rate changed since Step 1; start Step 1/2 again.");
+        return None;
+    }
     job.speakers = mains_measurement.speakers.iter().map(|s| s.channel).collect();
     if st.is_demo_stereo_sub() {
         sph_audio::demo::set_shared_sub_muted(false);
@@ -251,7 +293,13 @@ fn prepare_pending_pass2(ui: &AppWindow, st: &mut State) -> Option<PreparedMeasu
     }
 }
 
-fn prepare_standard_measure(ui: &AppWindow, st: &mut State, repeat: bool, force_full: bool) -> Option<PreparedMeasure> {
+fn prepare_standard_measure(
+    ui: &AppWindow,
+    st: &mut State,
+    repeat: bool,
+    repeat_pos: Option<usize>,
+    force_full: bool,
+) -> Option<PreparedMeasure> {
     let kind = match (&st.sequence, repeat) {
         (Some(seq), _) => match seq.current() {
             Some(p) => Kind::Point { position: seq.position, point: *p },
@@ -261,7 +309,7 @@ fn prepare_standard_measure(ui: &AppWindow, st: &mut State, repeat: bool, force_
             }
         },
         (None, true) => {
-            let s = st.selected.filter(|s| *s < st.positions.len())?;
+            let s = repeat_pos.or(st.selected).filter(|&s| s < st.positions.len() && !st.positions[s].hidden)?;
             Kind::Repeat { position: s, point: st.positions[s].main().data.point }
         }
         (None, false) => Kind::NewPosition,
@@ -310,7 +358,8 @@ fn prepare_standard_measure(ui: &AppWindow, st: &mut State, repeat: bool, force_
         }
         job.speakers = order;
     }
-    // Check sample-rate compatibility for single-speaker chirp-anchored splicing.
+    // Check sample-rate compatibility for cached baselines and chirp-anchored splicing.
+    let reuse_baseline = reuse_baseline && st.mains_baseline.as_ref().is_some_and(|b| b.sample_rate == job.sample_rate);
     let single_anchor = single_anchor.filter(|(_, _, b)| (b.fs - job.sample_rate as f64).abs() <= 1.0);
     // The demo room follows what the user says.
     if st.is_demo() {

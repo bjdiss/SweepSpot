@@ -170,44 +170,100 @@ pub fn output_format(id: &str) -> Result<OutputFormat, AudioError> {
     Ok(OutputFormat { sample_rate: cfg.sample_rate(), channels: cfg.channels() })
 }
 
-/// Prefer the device's default (shared-mode) format; if that is not 44.1/48 kHz, try 48 kHz
-/// with the same channel count and sample format (keeps FFT sizes and CPU reasonable).
+fn is_supported_sample_format(fmt: cpal::SampleFormat) -> bool {
+    matches!(
+        fmt,
+        cpal::SampleFormat::F32
+            | cpal::SampleFormat::I16
+            | cpal::SampleFormat::I32
+            | cpal::SampleFormat::I24
+            | cpal::SampleFormat::U16
+            | cpal::SampleFormat::I8
+            | cpal::SampleFormat::U8
+            | cpal::SampleFormat::F64
+    )
+}
+
+fn format_rank(fmt: cpal::SampleFormat) -> u8 {
+    match fmt {
+        cpal::SampleFormat::F32 => 0,
+        cpal::SampleFormat::I16 => 1,
+        cpal::SampleFormat::I32 => 2,
+        cpal::SampleFormat::I24 => 3,
+        cpal::SampleFormat::F64 => 4,
+        cpal::SampleFormat::U16 => 5,
+        cpal::SampleFormat::I8 => 6,
+        cpal::SampleFormat::U8 => 7,
+        _ => 99,
+    }
+}
+
+fn pick_supported_config(
+    def: &cpal::SupportedStreamConfig,
+    ranges: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+    target_rate: u32,
+) -> Option<cpal::SupportedStreamConfig> {
+    let mut best_target: Option<(u8, cpal::SupportedStreamConfig)> = None;
+    let mut best_def_rate: Option<(u8, cpal::SupportedStreamConfig)> = None;
+    for r in ranges {
+        if r.channels() != def.channels() || !is_supported_sample_format(r.sample_format()) {
+            continue;
+        }
+        let rank = if r.sample_format() == def.sample_format() { 0 } else { 1 + format_rank(r.sample_format()) };
+        if let Some(c) = r.try_with_sample_rate(target_rate) {
+            if best_target.as_ref().is_none_or(|(br, _)| rank < *br) {
+                best_target = Some((rank, c));
+            }
+        }
+        if !is_supported_sample_format(def.sample_format()) {
+            if let Some(c) = r.try_with_sample_rate(def.sample_rate()) {
+                if best_def_rate.as_ref().is_none_or(|(br, _)| rank < *br) {
+                    best_def_rate = Some((rank, c));
+                }
+            }
+        }
+    }
+    best_target.or(best_def_rate).map(|(_, c)| c)
+}
+
+/// Prefer the device's default (shared-mode) format; if that is not 44.1/48 kHz or uses an
+/// unsupported sample format, pick a supported 48 kHz (or default-rate) config with the same channels.
 pub(crate) fn choose_output_config(dev: &cpal::Device) -> Result<cpal::SupportedStreamConfig, AudioError> {
     let def = dev.default_output_config()?;
-    if matches!(def.sample_rate(), 44_100 | 48_000) {
+    if is_supported_sample_format(def.sample_format()) && matches!(def.sample_rate(), 44_100 | 48_000) {
         return Ok(def);
     }
     if let Ok(ranges) = dev.supported_output_configs() {
-        for r in ranges {
-            if r.channels() == def.channels() && r.sample_format() == def.sample_format() {
-                if let Some(c) = r.try_with_sample_rate(48_000) {
-                    return Ok(c);
-                }
-            }
+        if let Some(c) = pick_supported_config(&def, ranges, 48_000) {
+            return Ok(c);
         }
     }
     Ok(def)
 }
 
-/// Prefer the output's rate (no resampling needed), otherwise the device default.
-pub(crate) fn choose_input_config(
+/// Prefer the output's rate (no resampling needed) and a supported sample format, returning an
+/// optional fallback to the device's default config if the driver rejects a rate switch.
+pub(crate) fn choose_input_configs(
     dev: &cpal::Device,
     preferred_rate: u32,
-) -> Result<cpal::SupportedStreamConfig, AudioError> {
+) -> Result<(cpal::SupportedStreamConfig, Option<cpal::SupportedStreamConfig>), AudioError> {
     let def = dev.default_input_config()?;
-    if def.sample_rate() == preferred_rate {
-        return Ok(def);
+    let def_ok = is_supported_sample_format(def.sample_format());
+    if def_ok && def.sample_rate() == preferred_rate {
+        return Ok((def, None));
     }
     if let Ok(ranges) = dev.supported_input_configs() {
-        for r in ranges {
-            if r.channels() == def.channels() && r.sample_format() == def.sample_format() {
-                if let Some(c) = r.try_with_sample_rate(preferred_rate) {
-                    return Ok(c);
-                }
-            }
+        if let Some(c) = pick_supported_config(&def, ranges, preferred_rate) {
+            let fallback =
+                if def_ok && (c.sample_rate() != def.sample_rate() || c.sample_format() != def.sample_format()) {
+                    Some(def)
+                } else {
+                    None
+                };
+            return Ok((c, fallback));
         }
     }
-    Ok(def)
+    Ok((def, None))
 }
 
 /// Target callback period (~21.3 ms: 1024 frames at 48 kHz), scaled proportionally to

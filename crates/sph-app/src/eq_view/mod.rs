@@ -1,6 +1,7 @@
 //! Equalisation (EQ) tab controller: bridges `EqStudio` Slint state with the SOTA DSP engine
 //! (`sph_core::eq`) running on a background worker thread, synced with Room Planner & Measure.
 
+mod audition;
 mod callbacks;
 mod export_ui;
 mod position_select;
@@ -24,7 +25,7 @@ use crate::app::{Shared, State};
 use crate::view;
 use crate::{AppWindow, EqStudio};
 
-pub(crate) use export_ui::snapshot_data;
+pub(crate) use export_ui::{copy_text_to_clipboard, snapshot_data};
 use position_select::{
     build_source_info, push_source_info, resolve_measured_pos_id, MeasureSnapshot, MeasuredSelectMode,
 };
@@ -66,6 +67,10 @@ pub(super) struct EqController {
     pub(super) highlighted_filter_id: i32,
     /// Snapshot captured before clearing all filters/trims for Undo toast recovery.
     pub(super) undo_reset: Option<EqResetSnapshot>,
+    /// Fingerprint of the last measured position data optimized `(pos_id, state_version, takes, count)`.
+    last_measured_sig: Option<(usize, u64, usize, usize)>,
+    pub(super) audition: Option<sph_audio::AuditionPlayer>,
+    pub(super) audition_signal: sph_audio::AuditionSignal,
     generation: u64,
 }
 
@@ -89,6 +94,14 @@ pub(super) fn matching_target_preset(shelf_db: f32, tilt_db_oct: f32) -> i32 {
         3
     } else {
         -1
+    }
+}
+
+pub(super) fn recommended_eq_mode(sub_count: usize) -> i32 {
+    if sub_count >= 2 {
+        1
+    } else {
+        0
     }
 }
 
@@ -133,6 +146,9 @@ impl EqController {
             applied_filter_ids: HashSet::new(),
             highlighted_filter_id: -1,
             undo_reset: None,
+            last_measured_sig: None,
+            audition: None,
+            audition_signal: sph_audio::AuditionSignal::PinkBass,
             generation: 0,
         }
     }
@@ -160,15 +176,17 @@ impl EqController {
         let studio = ui.global::<EqStudio>();
         let snap = MeasureSnapshot::from_state(st);
         let has_measured = !snap.active.is_empty();
+        let prev_source = (self.source_mode, self.measured_pos_id);
 
         if has_measured {
             self.measured_pos_id = resolve_measured_pos_id(&snap, self.measured_select_mode, self.measured_pos_id);
-        } else {
+        } else if !st.reanalysing {
             self.measured_pos_id = None;
-            if self.source_mode == 1 {
-                self.source_mode = 0;
-                studio.set_source_mode(0);
-            }
+            self.source_mode = 0;
+        }
+        studio.set_source_mode(self.source_mode);
+        if (self.source_mode, self.measured_pos_id) != prev_source {
+            self.undo_reset = None;
         }
 
         let built = if self.source_mode == 1 && has_measured {
@@ -183,6 +201,16 @@ impl EqController {
             build_source_info(&snap, self.source_mode, self.measured_select_mode, self.measured_pos_id, planner_name);
         push_source_info(ui, &info);
 
+        let sub_count = built.as_ref().map_or(0, |b| b.channels.iter().filter(|c| c.is_sub).count());
+        let has_subs = sub_count > 0;
+        studio.set_has_subs(has_subs);
+        studio.set_recommended_mode(recommended_eq_mode(sub_count));
+        if !has_subs && self.cfg.mode == EqMode::MultiSubMso {
+            self.cfg.mode = EqMode::AutoPeq;
+            studio.set_mode_index(0);
+            push::push_mode_description(&studio, 0);
+        }
+
         if let Some(ref inp) = built {
             if inp.fs.is_finite() && inp.fs > 10.0 {
                 self.cfg.sample_rate = inp.fs;
@@ -190,6 +218,12 @@ impl EqController {
             self.cfg.art_excluded_channels.retain(|ch| inp.channels.iter().any(|c| c.channel == *ch));
         }
         self.input = built.map(Arc::new);
+        self.last_measured_sig = (self.source_mode == 1)
+            .then(|| {
+                self.measured_pos_id
+                    .and_then(|id| st.positions.get(id).map(|p| (id, st.version, p.takes.len(), st.positions.len())))
+            })
+            .flatten();
     }
 
     pub(super) fn sync_display_from_ui(&mut self, ui: &AppWindow) {
@@ -263,27 +297,31 @@ impl EqController {
             self.is_dark(ui, &st)
         };
         match (&self.input, &self.result) {
-            (Some(inp), Some(res)) => push::push_result(
-                ui,
-                inp,
-                res,
-                push::PushDisplayOpts {
-                    range_index: self.range_index,
-                    bottom_tab: self.bottom_tab,
-                    show_before: self.show_before,
-                    show_target: self.show_target,
-                    show_filter_curve: self.show_filter_curve,
-                    bypass: self.bypass,
-                    dark,
-                },
-                &self.applied_filter_ids,
-            ),
+            (Some(inp), Some(res)) => {
+                audition::sync_chain(self);
+                push::push_result(
+                    ui,
+                    inp,
+                    res,
+                    push::PushDisplayOpts {
+                        range_index: self.range_index,
+                        bottom_tab: self.bottom_tab,
+                        show_before: self.show_before,
+                        show_target: self.show_target,
+                        show_filter_curve: self.show_filter_curve,
+                        bypass: self.bypass,
+                        dark,
+                    },
+                    &self.applied_filter_ids,
+                );
+            }
             _ => push::push_empty(ui),
         }
     }
 
     pub(super) fn spawn_optimize(&mut self, ui: &AppWindow) {
         let Some(input) = self.input.clone() else {
+            audition::stop(ui, self);
             self.generation = self.generation.wrapping_add(1);
             self.result = None;
             self.bypass = false;
@@ -300,6 +338,7 @@ impl EqController {
         };
         self.generation = self.generation.wrapping_add(1);
         let gen = self.generation;
+        self.undo_reset = None;
         let cfg = self.cfg.clone();
         let studio = ui.global::<EqStudio>();
         studio.set_busy(true);
@@ -308,7 +347,7 @@ impl EqController {
 
         let weak: Weak<AppWindow> = ui.as_weak();
         std::thread::spawn(move || {
-            let result = optimize_eq(&input, &cfg);
+            let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| optimize_eq(&input, &cfg)));
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = weak.upgrade() else { return };
                 with_active(|ctrl_rc| {
@@ -316,14 +355,19 @@ impl EqController {
                     if ctrl.generation != gen {
                         return;
                     }
+                    let studio = ui.global::<EqStudio>();
+                    studio.set_busy(false);
+                    let Ok(result) = worked else {
+                        studio.set_status_kind(2);
+                        studio.set_status_text(SharedString::from("EQ solver failed unexpectedly."));
+                        return;
+                    };
                     ctrl.bypass = false;
                     ctrl.applied_filter_ids.clear();
                     ctrl.highlighted_filter_id = -1;
                     ctrl.cfg.schroeder_hz = result.config.schroeder_hz;
                     ctrl.cfg.sample_rate = result.config.sample_rate;
                     ctrl.result = Some(result);
-                    let studio = ui.global::<EqStudio>();
-                    studio.set_busy(false);
                     studio.set_bypass(false);
                     studio.set_highlighted_filter_id(-1);
                     studio.set_status_kind(1);
@@ -336,6 +380,9 @@ impl EqController {
 
     pub(super) fn mutate_filters(&mut self, ui: &AppWindow, f: impl FnOnce(&EqInput, &mut EqResult)) {
         let (Some(input), Some(mut res)) = (self.input.clone(), self.result.clone()) else { return };
+        // Invalidate any in-flight background solve so it cannot overwrite manual edits.
+        self.generation = self.generation.wrapping_add(1);
+        ui.global::<EqStudio>().set_busy(false);
         f(&input, &mut res);
         let notes = res.metrics.notes.clone();
         let eval_cfg = res.config.clone();
@@ -376,7 +423,17 @@ pub fn setup(ui: &AppWindow, shared: Shared) -> EqHandle {
         push::push_mode_description(&studio, 0);
     }
     callbacks::connect_callbacks(ui, &ctrl);
+    audition::connect_audition_callbacks(ui, &ctrl);
     EqHandle { _ctrl: ctrl }
+}
+
+/// Stop live EQ audition playback (called when switching away from EQ & DSP).
+pub fn stop_audition(ui: &AppWindow) {
+    with_active(|ctrl_rc| {
+        if let Ok(mut ctrl) = ctrl_rc.try_borrow_mut() {
+            audition::stop(ui, &mut ctrl);
+        }
+    });
 }
 
 /// Sync the Equalisation target curve's bass shelf when the user changes the preference curve
@@ -390,7 +447,10 @@ pub fn set_bass_shelf_db(ui: &AppWindow, shelf_db: i32) {
     });
 }
 
-pub fn on_tab_entered(ui: &AppWindow, prev_mode: i32) {
+/// Enter either Tune sub-view (`2` = Bass & Subs, `3` = EQ & DSP), keeping the shared
+/// `TuneHeaderBar` source and measured position synchronized across both views.
+pub fn on_tune_mode_entered(ui: &AppWindow, mode: i32, prev_mode: i32) {
+    let mut synced: Option<(i32, Option<usize>)> = None;
     with_active(|ctrl_rc| {
         let mut ctrl = ctrl_rc.borrow_mut();
         let st_shared = ctrl.shared.clone();
@@ -405,28 +465,36 @@ pub fn on_tab_entered(ui: &AppWindow, prev_mode: i32) {
         }
         ctrl.sync_preference_from_settings(ui, st.settings.bass_shelf_db);
         ctrl.sync_positions_and_input(ui, &st);
+        synced = Some((ctrl.source_mode, ctrl.measured_pos_id));
         drop(st);
-        ctrl.sync_cfg_from_ui(ui);
-        ctrl.spawn_optimize(ui);
+        if mode == 3 {
+            ctrl.sync_cfg_from_ui(ui);
+            ctrl.spawn_optimize(ui);
+        }
     });
+    if let Some((src, pid)) = synced {
+        crate::bass_view::sync_source(ui, src, pid);
+    }
 }
 
 pub fn refresh_with_state(ui: &AppWindow, st: &State) {
-    if ui.get_app_mode() != 3 {
+    let mode = ui.get_app_mode();
+    if mode != 2 && mode != 3 {
         return;
     }
+    let mut bass_sync: Option<(i32, Option<usize>)> = None;
     with_active(|ctrl_rc| {
-        let mut ctrl = ctrl_rc.borrow_mut();
-        let prev_pos = ctrl.measured_pos_id;
+        let Ok(mut ctrl) = ctrl_rc.try_borrow_mut() else { return };
+        let prev_sig = ctrl.last_measured_sig;
         let prev_source = ctrl.source_mode;
         ctrl.sync_positions_and_input(ui, st);
-        let pos_changed =
-            ctrl.source_mode == 1 && (ctrl.measured_pos_id != prev_pos || prev_source != ctrl.source_mode);
-        if pos_changed {
-            ctrl.spawn_optimize(ui);
+        if mode == 2 {
+            bass_sync = Some((ctrl.source_mode, ctrl.measured_pos_id));
             return;
         }
-        if ctrl.input.is_none() {
+        let data_changed =
+            ctrl.source_mode != prev_source || (ctrl.source_mode == 1 && ctrl.last_measured_sig != prev_sig);
+        if data_changed || ctrl.input.is_none() || ctrl.result.is_none() {
             ctrl.spawn_optimize(ui);
             return;
         }
@@ -449,6 +517,9 @@ pub fn refresh_with_state(ui: &AppWindow, st: &State) {
             );
         }
     });
+    if let Some((src, pid)) = bass_sync {
+        crate::bass_view::sync_source_with_state(ui, st, src, pid);
+    }
 }
 
 /// Restore the EQ filters and channel trims captured right before the last Clear action.
@@ -457,11 +528,20 @@ pub(crate) fn undo_last_reset(ui: &AppWindow) -> bool {
     with_active(|ctrl_rc| {
         let mut ctrl = ctrl_rc.borrow_mut();
         let Some(snap) = ctrl.undo_reset.take() else { return };
+        let matches_input = ctrl.input.as_ref().is_some_and(|inp| {
+            inp.channels.len() == snap.result.channels.len()
+                && inp.channels.iter().zip(&snap.result.channels).all(|(a, b)| a.channel == b.channel)
+        });
+        if !matches_input {
+            return;
+        }
+        ctrl.generation = ctrl.generation.wrapping_add(1);
         ctrl.result = Some(snap.result);
         ctrl.applied_filter_ids = snap.applied_filter_ids;
         ctrl.bypass = snap.bypass;
         ctrl.highlighted_filter_id = snap.highlighted_filter_id;
         let studio = ui.global::<EqStudio>();
+        studio.set_busy(false);
         studio.set_bypass(snap.bypass);
         studio.set_highlighted_filter_id(snap.highlighted_filter_id);
         ctrl.redraw(ui);
@@ -472,7 +552,15 @@ pub(crate) fn undo_last_reset(ui: &AppWindow) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{matching_peq_band_preset, matching_target_preset};
+    use super::{matching_peq_band_preset, matching_target_preset, recommended_eq_mode};
+
+    #[test]
+    fn recommended_eq_mode_picks_mso_for_multi_sub_and_auto_peq_otherwise() {
+        assert_eq!(recommended_eq_mode(0), 0);
+        assert_eq!(recommended_eq_mode(1), 0);
+        assert_eq!(recommended_eq_mode(2), 1);
+        assert_eq!(recommended_eq_mode(4), 1);
+    }
 
     #[test]
     fn target_preset_matching_recognizes_presets_and_custom_curves() {

@@ -251,6 +251,9 @@ fn match_speakers_by_role<'a>(
     let mut used = vec![false; rep.speakers.len()];
     let mut matched = Vec::new();
     for (p_idx, sp) in layout.speakers.iter().enumerate() {
+        if sp.disabled {
+            continue;
+        }
         if let Some(m_idx) = rep
             .speakers
             .iter()
@@ -396,7 +399,7 @@ fn detect_config_mismatches(
     }
     let planner_subs = layout.speakers.iter().filter(|s| s.is_active_sub()).count();
     let measured_subs = pos.report().speakers.iter().filter(|s| s.is_sub).count();
-    let planner_mains = layout.speakers.iter().filter(|s| !s.role.is_sub()).count();
+    let planner_mains = layout.speakers.iter().filter(|s| !s.disabled && !s.role.is_sub()).count();
     let measured_mains = pos.report().speakers.iter().filter(|s| !s.is_sub).count();
     if planner_mains != measured_mains || planner_subs != measured_subs {
         out.push(format!(

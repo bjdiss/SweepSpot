@@ -146,7 +146,9 @@ pub(super) fn optimize_diagonal(
                     }
                 }
             }
-            (kept.apply(&mut cand, what) && kept.allows(&cand, room, what)).then_some(cand)
+            let check_what =
+                if what.subs && !groups.subs.is_empty() { OptimizeWhat { subs: false, ..what } } else { what };
+            (kept.apply(&mut cand, what) && kept.allows(&cand, room, check_what)).then_some(cand)
         };
 
         let fwd = ray_to_wall(room, o, a).1;
@@ -258,11 +260,14 @@ pub(super) fn optimize_diagonal(
         };
         // A subwoofer on furniture or in the way from a door leaves it even if that costs points.
         let stays = movable_clear_of_objects(&best, room, what) && kept.clear_of_subs(&best);
+        let out_valid = movable_clear_of_objects(&out, room, what) && kept.clear_of_subs(&out);
         let cur_sc = if stays { eval_final(&best) } else { f64::NEG_INFINITY };
-        let sc = eval_final(&out);
+        let sc = if out_valid { eval_final(&out) } else { f64::NEG_INFINITY };
         if sc > cur_sc + 1e-9 {
             best = out;
             best_score = sc;
+        } else if !stays {
+            best_score = f64::NEG_INFINITY;
         }
     }
 
@@ -271,7 +276,10 @@ pub(super) fn optimize_diagonal(
     } else {
         base_score
     };
-    let final_score = if use_full_stage2 && movable_clear_of_objects(&best, room, what) {
+    let final_valid = movable_clear_of_objects(&best, room, what) && kept.clear_of_subs(&best);
+    let final_score = if !final_valid {
+        f64::NEG_INFINITY
+    } else if use_full_stage2 {
         eval_overall_with_kernel_full(&best, &kernel, &grid)
     } else {
         best_score
@@ -569,7 +577,14 @@ fn sweep_subs_for_seed(
             break;
         }
     }
-    Some((if cur_sc > f64::NEG_INFINITY { cur_sc } else { start_sc }, cur))
+    let final_sc = if cur_sc > f64::NEG_INFINITY {
+        cur_sc
+    } else if kept.allows_subs(&cur, room, what) {
+        start_sc
+    } else {
+        f64::NEG_INFINITY
+    };
+    Some((final_sc, cur))
 }
 
 /// [`optimize`] for a layout facing the front wall: mirror pairs stay symmetric about the
@@ -615,6 +630,8 @@ pub(super) fn optimize_front(
         let mut thread_results: Vec<Vec<(f64, Layout)>> = vec![Vec::new(); n_threads];
         let (kernel_ref, grid_ref, groups_ref, seat_grid_ref, kept_ref) = (&kernel, &grid, &groups, &seat_grid, &kept);
 
+        let what_coarse =
+            if what.subs && !groups.subs.is_empty() { OptimizeWhat { subs: false, ..what } } else { what };
         std::thread::scope(|scope| {
             for (ti, out_vec) in thread_results.iter_mut().enumerate() {
                 let start = ti * chunk;
@@ -626,7 +643,7 @@ pub(super) fn optimize_front(
                     *out_vec = sweep_front_seat_chunk(
                         layout,
                         room,
-                        what,
+                        what_coarse,
                         groups_ref,
                         &seat_grid_ref[start..end],
                         kept_ref,
@@ -719,6 +736,9 @@ pub(super) fn optimize_front(
         base_score
     };
     for (cand, coarse_sc) in refined.into_iter().flatten() {
+        if coarse_sc <= f64::NEG_INFINITY {
+            continue;
+        }
         let sc = if use_full_stage2 { eval_overall_with_kernel_full(&cand, &kernel, &grid) } else { coarse_sc };
         if sc > best_score + 1e-9 {
             best_score = sc;

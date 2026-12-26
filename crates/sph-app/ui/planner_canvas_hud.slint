@@ -106,84 +106,76 @@ export component CanvasViewBar inherits CanvasFloat {
     }
 }
 
-component PlanLayers inherits HorizontalLayout {
-    property <string> lock-closed: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5";
-    property <string> lock-open: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 3.6";
-    spacing: 4px;
-    HudPillBtn {
-        text: "Mirror";
-        active: Planner.mirror-lock;
-        tip: "Mirror L/R: moving Left moves Right symmetrically about the listening axis";
-        clicked => {
-            Planner.mirror-lock = !Planner.mirror-lock;
-            Planner.options-changed();
-        }
-    }
-
-    HudPillBtn {
-        text: "L–R";
-        leading-icon: Planner.lr-distance-lock ? parent.lock-closed : parent.lock-open;
-        active: Planner.lr-distance-lock;
-        enabled: Planner.has-lr-pair;
-        tip: !Planner.has-lr-pair
-            ? "Add Left and Right speakers to lock L–R spacing"
-            : Planner.lr-distance-lock
-                ? "L–R spacing locked — drag L or R to move the pair together (click to unlock)"
-                : "Lock L–R speaker spacing (drag L or R to move the pair together)";
-        clicked => {
-            Planner.distance-locks-changed(!Planner.lr-distance-lock, Planner.head-distance-lock);
-        }
-    }
-
-    HudPillBtn {
-        text: "Head–Spk";
-        leading-icon: Planner.head-distance-lock ? parent.lock-closed : parent.lock-open;
-        active: Planner.head-distance-lock;
-        enabled: Planner.has-any-speaker;
-        tip: !Planner.has-any-speaker
-            ? "Add a speaker to lock Head–Speaker distance"
-            : Planner.head-distance-lock
-                ? "Head–Speaker distance locked — drag Seat to move the whole group (lock L–R too or press G to drag from L/R)"
-                : "Lock Head–Speaker distance to drag the whole group across the room (Hotkey: G locks both)";
-        clicked => {
-            Planner.distance-locks-changed(Planner.lr-distance-lock, !Planner.head-distance-lock);
-        }
-    }
-
-    HudPillBtn {
-        text: "Rays";
-        active: Planner.show-reflections;
-        tip: "Show first-reflection rays & clickable wall and ceiling panel markers";
-        clicked => {
-            Planner.show-reflections = !Planner.show-reflections;
-            Planner.options-changed();
-        }
-    }
-
-    HudPillBtn {
-        text: "Front/back";
-        active: Planner.show-reflections && Planner.show-end-reflections;
-        enabled: Planner.show-reflections;
-        tip: !Planner.show-reflections
-            ? "Turn on Rays to show the reflections off the front and back walls"
-            : Planner.show-end-reflections
-                ? "Hide the reflections off the wall in front of you and the wall behind you"
-                : "Show the reflections off the wall in front of you and the wall behind you too";
-        clicked => {
-            Planner.show-end-reflections = !Planner.show-end-reflections;
-            Planner.options-changed();
-        }
-    }
-}
-
-export component CanvasLayersBar inherits CanvasFloat {
+export component TapeMeasureBanner inherits Rectangle {
+    in property <bool> compact: false;
     width: row.preferred-width;
-    row := PlanLayers { padding: 4px; }
+    height: 30px;
+    border-radius: 9px;
+    background: Theme.card.with-alpha(0.95);
+    border-width: 1px;
+    border-color: Theme.green.with-alpha(0.55);
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
+
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 4px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 6px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.green;
+            }
+        }
+
+        Text {
+            text: root.compact
+                ? "Tape mode"
+                : (Planner.compare-active ? "Tape mode · wall distances & moves" : "Tape mode · nearest-wall distances");
+            font-size: 11px;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            HudPillBtn {
+                text: "Setup Sheet →";
+                active: true;
+                active-color: Theme.accent;
+                compact: root.compact;
+                tip: "Open printable Setup Sheet & tape-measure checklist (Ctrl+P)";
+                clicked => { Planner.open-setup-sheet(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            HudPillBtn {
+                text: "Done";
+                compact: root.compact;
+                tip: "Exit Tape-measure mode (T)";
+                clicked => {
+                    Planner.tape-measure-mode = false;
+                    Planner.tape-measure-toggled(false);
+                }
+            }
+        }
+    }
 }
 
 export component CanvasZoomBar inherits CanvasFloat {
     in property <float> zoom: 1.0;
-    in property <bool> show-layers: true;
+    in property <bool> show-layers: false;
     callback zoom-in();
     callback zoom-out();
     callback reset-view();
@@ -193,11 +185,6 @@ export component CanvasZoomBar inherits CanvasFloat {
         padding: 4px;
         spacing: 4px;
         alignment: center;
-        if root.show-layers: PlanLayers { }
-        if root.show-layers: VerticalLayout {
-            alignment: center;
-            Rectangle { width: 1px; height: 16px; background: Theme.line-strong; }
-        }
         HudPillBtn {
             text: "−";
             tip: "Zoom out (or scroll wheel)";
@@ -233,11 +220,11 @@ export component CanvasQuickSelectionBar inherits Rectangle {
     drop-shadow-color: Theme.dark ? #00000055 : #0f172a1a;
 
     row := HorizontalLayout {
-        padding-left: root.compact ? 4px : 10px;
+        padding-left: root.compact ? 5px : 10px;
         padding-right: 4px;
         padding-top: 4px;
         padding-bottom: 4px;
-        spacing: 6px;
+        spacing: 5px;
         alignment: center;
 
         if !root.compact: Text {
@@ -254,8 +241,37 @@ export component CanvasQuickSelectionBar inherits Rectangle {
             alignment: center;
             HudPillBtn {
                 text: "Rotate";
+                compact: root.compact;
                 tip: Planner.selected-count > 1 ? "Rotate group 90° clockwise (R)" : "Rotate 90° (R)";
                 clicked => { Planner.rotate-selected(); }
+            }
+        }
+
+        if Planner.selected-any-pinnable: VerticalLayout {
+            alignment: center;
+            HudPillBtn {
+                text: Planner.selected-all-pinned ? "Pinned" : "Pin";
+                active: Planner.selected-all-pinned;
+                active-color: Theme.amber;
+                compact: root.compact;
+                tip: Planner.selected-all-pinned
+                    ? "Unpin from Auto-place so it can move again"
+                    : "Pin in place so Auto-place leaves it put";
+                clicked => { Planner.pin-toggled(); }
+            }
+        }
+
+        if Planner.selected-any-disableable: VerticalLayout {
+            alignment: center;
+            HudPillBtn {
+                text: Planner.selected-all-disabled ? "Off" : "Mute";
+                active: Planner.selected-all-disabled;
+                active-color: Theme.amber;
+                compact: root.compact;
+                tip: Planner.selected-all-disabled
+                    ? "Re-enable selected item(s) (D)"
+                    : "Temporarily disable selected item(s) from acoustics & maps (D)";
+                clicked => { Planner.toggle-disable-selected(); }
             }
         }
 
@@ -264,6 +280,7 @@ export component CanvasQuickSelectionBar inherits Rectangle {
             HudPillBtn {
                 text: "Props ↗";
                 active: true;
+                compact: root.compact;
                 tip: "Open Properties inspector for the selected item(s) (or double-click item)";
                 clicked => {
                     Planner.inspector-open = true;
@@ -273,105 +290,17 @@ export component CanvasQuickSelectionBar inherits Rectangle {
                 }
             }
         }
-    }
-}
 
-export component CanvasToast inherits Rectangle {
-    in property <string> text;
-    in property <int> kind: 0; // 0 info, 1 good, 2 warning
-    in property <length> max-w: 420px;
-    callback dismissed();
-
-    property <color> tint: root.kind == 1 ? Theme.green : root.kind == 2 ? Theme.amber : Theme.accent;
-
-    width: Math.min(root.max-w, toast-row.preferred-width);
-    height: toast-row.preferred-height;
-    border-radius: 9px;
-    background: Theme.card.with-alpha(0.96);
-    border-width: 1px;
-    border-color: self.tint.with-alpha(0.50);
-    drop-shadow-blur: 16px;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-color: Theme.dark ? #00000066 : #0f172a24;
-
-    toast-row := HorizontalLayout {
-        padding-left: 9px;
-        padding-right: 9px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 7px;
-
-        VerticalLayout {
+        if Planner.selected-any-removable: VerticalLayout {
             alignment: center;
-            Rectangle {
-                width: 16px;
-                height: 16px;
-                border-radius: 8px;
-                background: root.tint.with-alpha(0.20);
-
-                if root.kind == 0: Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: "i";
-                    font-size: Theme.fs-xs;
-                    font-weight: 800;
-                    color: root.tint;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                if root.kind == 1: Path {
-                    width: 9px;
-                    height: 9px;
-                    viewbox-width: 12;
-                    viewbox-height: 12;
-                    stroke: root.tint;
-                    stroke-width: 2px;
-                    stroke-line-cap: round;
-                    stroke-line-join: round;
-                    commands: "M 2.2 6.4 L 4.8 9.0 L 9.8 3.2";
-                }
-                if root.kind == 2: Path {
-                    width: 9px;
-                    height: 9px;
-                    viewbox-width: 12;
-                    viewbox-height: 12;
-                    stroke: root.tint;
-                    stroke-width: 1.9px;
-                    stroke-line-cap: round;
-                    commands: "M 6 2.5 L 6 6.8 M 6 9.3 L 6 9.6";
-                }
+            HudPillBtn {
+                text: "×";
+                active-color: Theme.red;
+                compact: true;
+                tip: "Remove selected item(s) (Del · Ctrl+Z to undo)";
+                clicked => { Planner.remove-selected(); }
             }
         }
-
-        Text {
-            text: root.text;
-            font-size: 11.5px;
-            font-weight: 600;
-            color: Theme.text;
-            wrap: word-wrap;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Path {
-                width: 8px;
-                height: 8px;
-                viewbox-width: 16;
-                viewbox-height: 16;
-                stroke: dismiss-ta.has-hover ? Theme.text : Theme.faint;
-                stroke-width: 2px;
-                stroke-line-cap: round;
-                commands: Icons.close;
-            }
-        }
-    }
-
-    dismiss-ta := TipArea {
-        tip: "Click to dismiss";
-        mouse-cursor: pointer;
-        clicked => { root.dismissed(); }
     }
 }
 
@@ -553,22 +482,6 @@ export component CanvasContextMenu inherits Rectangle {
         }
 
         if root.item.kind <= 1 && Planner.has-lr-pair: CtxMenuRow {
-            label: Planner.lr-distance-lock ? "Unlock L–R spacing" : "Lock L–R spacing";
-            clicked => {
-                Planner.distance-locks-changed(!Planner.lr-distance-lock, Planner.head-distance-lock);
-                root.close();
-            }
-        }
-
-        if root.item.kind <= 1 && Planner.has-any-speaker: CtxMenuRow {
-            label: Planner.head-distance-lock ? "Unlock Head–Spk" : "Lock Head–Spk";
-            clicked => {
-                Planner.distance-locks-changed(Planner.lr-distance-lock, !Planner.head-distance-lock);
-                root.close();
-            }
-        }
-
-        if root.item.kind <= 1 && Planner.has-lr-pair: CtxMenuRow {
             label: (Planner.lr-distance-lock && Planner.head-distance-lock) ? "Unlock stereo group" : "Lock stereo group";
             shortcut: "G";
             clicked => { Planner.toggle-group-lock(); root.close(); }
@@ -630,15 +543,18 @@ export component CanvasContextMenu inherits Rectangle {
     }
 }
 
-// Small pop-up that asks before Reset or Import replaces a room holding the user's work, or tells
-// the user something they need to read (then it has only the confirm button).
+// Small pop-up that asks before Reset, Import, or Snapshot switching replaces a room holding the
+// user's work, or tells the user something they need to read (then it has only the confirm button).
 export component ConfirmPopup inherits Rectangle {
     in property <string> title;
     in property <string> text;
     in property <string> confirm-label: "OK";
     in property <bool> can-cancel: true;
     in property <bool> danger: false;
+    in property <string> alt-label: "";
+    in property <bool> alt-danger: false;
     callback chosen(bool);
+    callback alt-chosen();
 
     background: Theme.window.with-alpha(Theme.dark ? 0.45 : 0.35);
 
@@ -664,7 +580,7 @@ export component ConfirmPopup inherits Rectangle {
     }
 
     card := Rectangle {
-        width: Math.min(400px, root.width - 40px);
+        width: Math.min(root.alt-label != "" ? 468px : 400px, root.width - 40px);
         height: col.preferred-height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -721,6 +637,30 @@ export component ConfirmPopup inherits Rectangle {
                         clicked => { root.chosen(false); }
                     }
                 }
+                if root.alt-label != "": Rectangle {
+                    height: 28px;
+                    width: alt-lbl.preferred-width + 22px;
+                    border-radius: 6px;
+                    background: alt-ta.pressed
+                        ? (root.alt-danger ? Theme.red.with-alpha(0.22) : Theme.line-strong)
+                        : alt-ta.has-hover
+                            ? (root.alt-danger ? Theme.red.with-alpha(0.14) : Theme.line)
+                            : transparent;
+                    border-width: 1px;
+                    border-color: root.alt-danger ? Theme.red.with-alpha(0.55) : Theme.line-strong;
+                    alt-lbl := Text {
+                        text: root.alt-label;
+                        font-size: 12px;
+                        font-weight: 650;
+                        color: root.alt-danger ? Theme.red : Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    alt-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.alt-chosen(); }
+                    }
+                }
                 Rectangle {
                     height: 28px;
                     width: ok-lbl.preferred-width + 22px;
@@ -731,7 +671,7 @@ export component ConfirmPopup inherits Rectangle {
                         text: root.confirm-label;
                         font-size: 12px;
                         font-weight: 700;
-                        color: white;
+                        color: root.danger ? Theme.on-red : white;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }

@@ -1,0 +1,157 @@
+// Always-on-top canvas distance pills and map-marker label pills.
+// Rendered above guide lines, reflection markers, items (seat/speakers), and ceiling panels
+// so measurement text is never crossed by lines or clipped under furniture.
+
+import { Theme, TipArea } from "widgets.slint";
+import { Planner } from "planner_api.slint";
+import { CanvasState } from "planner_canvas_state.slint";
+
+export component PlannerCanvasLabelsLayer inherits Rectangle {
+    callback request-focus();
+    callback open-distance-editor(int, int, length, length, string);
+    in property <length> ppm;
+    in property <length> floor-x;
+    in property <length> floor-y;
+    clip: false;
+
+    // ---- Guide distance & stereo-angle pills ----
+    for g in Planner.guides: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        clip: false;
+
+        if g.label != "" && (g.kind != 2 || Planner.show-reflections): pill := Rectangle {
+            property <color> gcol: g.color == transparent ? Theme.accent : g.color;
+            property <length> mid-x: (g.x1 + g.x2) * 0.5 * root.ppm + g.label-dx * 1px;
+            property <length> mid-y: (g.y1 + g.y2) * 0.5 * root.ppm + g.label-dy * 1px;
+            property <bool> editable: g.edit-kind > 0 && !CanvasState.drag-pressed;
+
+            x: self.mid-x - self.width / 2;
+            y: self.mid-y - self.height / 2;
+            width: pill-row.preferred-width;
+            height: Math.max(20px, pill-row.preferred-height);
+            border-radius: 7px;
+            background: self.editable && pill-ta.has-hover
+                ? Theme.card-hover
+                : g.locked ? Theme.card.with-alpha(0.98) : Theme.card.with-alpha(0.96);
+            border-width: g.locked || (self.editable && pill-ta.has-hover) ? 1.4px : 1.1px;
+            border-color: g.locked
+                ? Theme.accent.with-alpha(0.90)
+                : (self.editable && pill-ta.has-hover)
+                    ? Theme.accent.with-alpha(0.85)
+                    : self.gcol.with-alpha(Theme.dark ? 0.58 : 0.48);
+            drop-shadow-blur: 6px;
+            drop-shadow-offset-y: 1.5px;
+            drop-shadow-color: Theme.dark ? #00000066 : #0f172a20;
+            animate background, border-color { duration: 100ms; }
+
+            pill-row := HorizontalLayout {
+                padding-left: g.locked ? 6px : 7px;
+                padding-right: 7px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                spacing: 3.5px;
+                alignment: center;
+
+                if g.locked: VerticalLayout {
+                    alignment: center;
+                    Path {
+                        width: 9px;
+                        height: 9px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        stroke: Theme.accent;
+                        stroke-width: 1.8px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        commands: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5";
+                    }
+                }
+
+                Text {
+                    text: g.label;
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: g.locked ? Theme.accent : Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            pill-ta := TipArea {
+                enabled: pill.editable;
+                tip: g.edit-kind == 1
+                    ? "L ↔ R spacing (click to edit" + (g.locked ? " · locked)" : ")")
+                    : g.edit-kind == 2
+                        ? "Left speaker to listener's head (click to edit" + (g.locked ? " · locked)" : ")")
+                        : "Right speaker to listener's head (click to edit" + (g.locked ? " · locked)" : ")");
+                mouse-cursor: pointer;
+                clicked => {
+                    root.open-distance-editor(
+                        g.edit-kind,
+                        g.edit-item,
+                        root.floor-x + pill.mid-x,
+                        root.floor-y + pill.mid-y,
+                        g.edit-value
+                    );
+                }
+            }
+        }
+    }
+
+    // ---- Map marker label pills ("Best seat", "Best spot", "Try here (+N)") ----
+    for m[i] in Planner.markers: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        clip: false;
+
+        if (m.kind == 1 && m.label != "") || m.kind == 2: mpill := Rectangle {
+            property <color> mcol: m.color == transparent
+                ? (m.kind == 1 ? Theme.gold : Theme.green)
+                : m.color;
+            property <string> text-str: m.label != "" ? m.label : "Try here";
+
+            x: m.x * root.ppm - self.width / 2 + m.label-dx * 1px;
+            y: m.y * root.ppm + 17px + m.label-dy * 1px;
+            width: mlbl.preferred-width + 12px;
+            height: Math.max(19px, mlbl.preferred-height + 5px);
+            border-radius: 7px;
+            background: m-ta.has-hover ? self.mcol : Theme.card.with-alpha(0.96);
+            border-width: 1.1px;
+            border-color: self.mcol.with-alpha(m.kind == 2 ? 0.78 : 0.68);
+            drop-shadow-blur: 6px;
+            drop-shadow-offset-y: 1.5px;
+            drop-shadow-color: Theme.dark ? #00000066 : #0f172a20;
+            animate background { duration: 110ms; }
+
+            mlbl := Text {
+                width: parent.width;
+                height: parent.height;
+                text: mpill.text-str;
+                font-size: 10.5px;
+                font-weight: 700;
+                color: m-ta.has-hover
+                    ? (m.color == transparent ? (m.kind == 1 ? Theme.on-gold : Theme.on-green) : white)
+                    : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            m-ta := TipArea {
+                enabled: !CanvasState.drag-pressed;
+                tip: m.kind == 1
+                    ? "Click to move to " + mpill.text-str
+                    : "Click to move the selected item here";
+                mouse-cursor: pointer;
+                clicked => {
+                    root.request-focus();
+                    Planner.marker-clicked(i);
+                }
+            }
+        }
+    }
+}

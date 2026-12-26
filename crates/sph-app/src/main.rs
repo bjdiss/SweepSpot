@@ -15,6 +15,7 @@ mod planner_view;
 mod plot;
 mod session;
 mod settings;
+mod setup_sheet;
 mod soundlab;
 mod storage;
 mod view;
@@ -32,9 +33,7 @@ fn main() -> Result<(), slint::PlatformError> {
             _ => a.strip_prefix("--demo=").and_then(|n| n.parse::<u32>().ok()),
         }
     });
-    if std::env::var_os("SLINT_BACKEND").is_none() {
-        slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg-wgpu".into()).select()?;
-    }
+    select_backend()?;
     let ui = AppWindow::new()?;
     plot::setup_probe(&ui);
     center_on_screen(&ui);
@@ -44,10 +43,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let _bass = bass_view::setup(&ui, _app.shared());
     let _eq = eq_view::setup(&ui, _app.shared());
     let _soundlab = soundlab::setup(&ui);
-    if ui.get_app_mode() == 3 {
-        eq_view::on_tab_entered(&ui, 0);
-    } else if ui.get_app_mode() == 4 {
-        soundlab::on_app_mode_changed(&ui, true);
+    setup_sheet::setup(&ui, _app.shared());
+    let start_mode = ui.get_app_mode();
+    if start_mode == 2 || start_mode == 3 {
+        eq_view::on_tune_mode_entered(&ui, start_mode, 0);
+    } else if start_mode == 4 {
+        soundlab::on_app_mode_changed(&ui, true, None);
     }
     build_info::setup(&ui);
     {
@@ -64,6 +65,30 @@ fn main() -> Result<(), slint::PlatformError> {
     let res = ui.run();
     settings::flush_saves();
     res
+}
+
+/// Prefer WGPU (needed for 3D and Side views), falling back cleanly to OpenGL or software
+/// rendering when no WGPU adapter/driver is available so 2D Plan, Measure, Bass, EQ, and
+/// Sound Lab still open with the built-in 3D fallback banner instead of crashing at startup.
+fn select_backend() -> Result<(), slint::PlatformError> {
+    if std::env::var_os("SLINT_BACKEND").is_some() {
+        return Ok(());
+    }
+    if slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("femtovg-wgpu".into())
+        .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::default())
+        .select()
+        .is_ok()
+    {
+        return Ok(());
+    }
+    for renderer in ["femtovg", "software"] {
+        if slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer.into()).select().is_ok() {
+            return Ok(());
+        }
+    }
+    slint::BackendSelector::new().select()
 }
 
 /// Gives the window the exe's own icon (assets/app.ico, embedded by build.rs) for the taskbar
@@ -160,12 +185,25 @@ fn center_on_screen(ui: &AppWindow) {
         right: i32,
         bottom: i32,
     }
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
     #[link(name = "user32")]
     extern "system" {
         fn SystemParametersInfoW(action: u32, param: u32, out: *mut Rect, win_ini: u32) -> i32;
+        fn MonitorFromPoint(pt: Point, flags: u32) -> isize;
         fn GetDpiForSystem() -> u32;
     }
+    #[link(name = "shcore")]
+    extern "system" {
+        fn GetDpiForMonitor(hmonitor: isize, dpi_type: u32, dpi_x: *mut u32, dpi_y: *mut u32) -> i32;
+    }
     const SPI_GETWORKAREA: u32 = 0x0030;
+    const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
+    const MDT_EFFECTIVE_DPI: u32 = 0;
     // AppWindow's preferred and minimum size in app.slint, logical px.
     const PREFERRED: (f32, f32) = (1480.0, 800.0);
     const MINIMUM: (f32, f32) = (1024.0, 560.0);
@@ -173,8 +211,20 @@ fn center_on_screen(ui: &AppWindow) {
     const MARGIN: f32 = 16.0;
 
     let mut area = Rect::default();
-    // SAFETY: plain Win32 queries writing into a properly sized local struct.
-    let (ok, dpi) = unsafe { (SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut area, 0) != 0, GetDpiForSystem()) };
+    // SAFETY: plain Win32 queries writing into properly sized local structs.
+    let (ok, dpi) = unsafe {
+        let ok = SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut area, 0) != 0;
+        let hmon = MonitorFromPoint(Point { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut dpi_x = 0u32;
+        let mut dpi_y = 0u32;
+        let live_dpi =
+            if hmon != 0 && GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0 && dpi_x > 0 {
+                dpi_x
+            } else {
+                GetDpiForSystem()
+            };
+        (ok, live_dpi)
+    };
     if !ok || area.right <= area.left || area.bottom <= area.top {
         return;
     }
@@ -184,6 +234,14 @@ fn center_on_screen(ui: &AppWindow) {
     let fit_w = (aw as f32 / scale - MARGIN).min(PREFERRED.0);
     let fit_h = (ah as f32 / scale - MARGIN).min(PREFERRED.1);
     if fit_w < MINIMUM.0 || fit_h < MINIMUM.1 {
+        // Set bounded restore size & centered position before maximizing so unmaximizing fits cleanly.
+        let rw = fit_w.max(320.0).min(MINIMUM.0);
+        let rh = fit_h.max(240.0).min(MINIMUM.1);
+        ui.window().set_size(slint::LogicalSize::new(rw, rh));
+        let (w, h) = ((rw * scale).round() as i32, (rh * scale).round() as i32);
+        let x = area.left + ((aw - w) / 2).max(0);
+        let y = area.top + ((ah - h) / 2).max(0);
+        ui.window().set_position(slint::PhysicalPosition::new(x, y));
         ui.window().set_maximized(true);
         return;
     }

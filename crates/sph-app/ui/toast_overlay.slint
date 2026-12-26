@@ -1,20 +1,26 @@
-// Transient bottom-center undo / confirmation toast overlay.
+// Unified transient bottom-center toast overlay across all workspaces.
+// Supports semantic severity styling (`kind`: 0 info, 1 good, 2 warning),
+// optional clickable action pill (e.g. Undo / Compare before), and dismiss.
 
 import { Theme, Icons } from "widgets.slint";
 
 export component ToastOverlay inherits Rectangle {
     in property <string> message;
     in property <string> action-label;
+    // 0 info (accent), 1 good (green), 2 warning (amber)
+    in property <int> kind: 0;
     in property <length> width-limit: 640px;
     callback action-clicked();
     callback dismiss();
 
-    height: 40px;
+    property <color> tint: root.kind == 1 ? Theme.green : root.kind == 2 ? Theme.amber : Theme.accent;
+
+    height: Math.max(40px, pill-row.preferred-height);
     width: Math.min(root.width-limit, pill-row.preferred-width + 2px);
     border-radius: 10px;
-    background: Theme.card;
+    background: Theme.card.with-alpha(0.97);
     border-width: 1px;
-    border-color: Theme.line-strong;
+    border-color: root.kind == 0 ? Theme.line-strong : self.tint.with-alpha(0.55);
     drop-shadow-blur: 18px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.dark ? #00000090 : #0f172a2e;
@@ -22,15 +28,59 @@ export component ToastOverlay inherits Rectangle {
     TouchArea {}
 
     pill-row := HorizontalLayout {
-        padding-left: 14px;
+        padding-left: 11px;
         padding-right: 8px;
-        spacing: 10px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 9px;
         alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: root.tint.with-alpha(Theme.dark ? 0.22 : 0.16);
+
+                if root.kind == 0: Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "i";
+                    font-size: Theme.fs-xs;
+                    font-weight: 800;
+                    color: root.tint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if root.kind == 1: Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    stroke: root.tint;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: "M 2.2 6.4 L 4.8 9.0 L 9.8 3.2";
+                }
+                if root.kind == 2: Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    stroke: root.tint;
+                    stroke-width: 1.9px;
+                    stroke-line-cap: round;
+                    commands: "M 6 2.5 L 6 6.8 M 6 9.3 L 6 9.6";
+                }
+            }
+        }
 
         Text {
             text: root.message;
             font-size: 12px;
-            font-weight: 550;
+            font-weight: 600;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;

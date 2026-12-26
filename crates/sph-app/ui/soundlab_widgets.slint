@@ -1,6 +1,6 @@
 // Shared blueprint primitives for the Sound lab workspace (`soundlab_view.slint`).
 
-import { Theme } from "widgets.slint";
+import { Theme, Tip } from "widgets.slint";
 import { LearningLabItem, LearningNode, LearningPill, LearningHandle } from "soundlab_api.slint";
 
 export component BlueprintNode inherits Rectangle {
@@ -276,6 +276,21 @@ export component DragHandle inherits TouchArea {
 
     property <bool> is-dragging: false;
 
+    changed has-hover => {
+        if (self.has-hover && !root.is-dragging && root.handle.tip != "") {
+            Tip.text = root.handle.tip;
+            Tip.hint = "";
+            Tip.x = self.absolute-position.x;
+            Tip.y = self.absolute-position.y;
+            Tip.w = self.width;
+            Tip.h = self.height;
+            Tip.shown = true;
+        } else if (!self.has-hover && Tip.text == root.handle.tip) {
+            Tip.shown = false;
+            Tip.ready = false;
+        }
+    }
+
     Rectangle {
         visible: parent.has-hover || parent.pressed;
         x: 2px;
@@ -290,6 +305,7 @@ export component DragHandle inherits TouchArea {
 
     pointer-event(ev) => {
         if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+            Tip.dismiss();
             root.is-dragging = true;
         } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
             if (root.is-dragging) {

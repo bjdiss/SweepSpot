@@ -73,7 +73,7 @@ pub fn fit_in_band(
     c: f64,
     band: (f64, f64),
 ) -> Option<RoomFit> {
-    if !geometry.room.is_valid() {
+    if !geometry.room.is_valid() || !c.is_finite() || c <= 0.0 {
         return None;
     }
     let lo = band.0.max(FIT_BAND.0);
@@ -83,7 +83,11 @@ pub fn fit_in_band(
     let chans: Vec<usize> = measured
         .keys()
         .copied()
-        .filter(|ch| geometry.speakers.contains_key(ch) && measured[ch].len() >= bass_grid.len())
+        .filter(|ch| {
+            geometry.speakers.contains_key(ch)
+                && measured[ch].len() >= bass_grid.len()
+                && sel.iter().all(|&i| measured[ch][i].is_finite())
+        })
         .collect();
     if chans.is_empty() || grid.len() < 8 {
         return None;
@@ -97,8 +101,8 @@ pub fn fit_in_band(
     let srcs: Vec<(usize, Vec<f64>)> =
         chans.iter().map(|&ch| (ch, base_model.shapes(&geometry.speakers[&ch]))).collect();
 
-    let mut best: Option<(f64, RoomFit)> = None;
-    for rt in [0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2] {
+    const RT_GRID: [f64; 11] = [0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2];
+    let eval_rt = |rt: f64| -> (f64, RoomFit) {
         let model = base_model.with_rt60(rt);
         let mut corrections = BTreeMap::new();
         let mut err = 0.0;
@@ -116,11 +120,29 @@ pub fn fit_in_band(
             corrections.insert(*ch, corr);
         }
         let rms = (err / count.max(1) as f64).sqrt();
-        if best.as_ref().is_none_or(|(e, _)| rms < *e) {
-            best = Some((
-                rms,
-                RoomFit { geometry: geometry.clone(), model, grid: grid.clone(), corrections, residual_db: rms },
-            ));
+        (rms, RoomFit { geometry: geometry.clone(), model, grid: grid.clone(), corrections, residual_db: rms })
+    };
+
+    let mut best_idx = 0usize;
+    let mut best: Option<(f64, RoomFit)> = None;
+    for (idx, &rt) in RT_GRID.iter().enumerate() {
+        let cand = eval_rt(rt);
+        if best.as_ref().is_none_or(|(e, _)| cand.0 < *e) {
+            best_idx = idx;
+            best = Some(cand);
+        }
+    }
+    // Refine RT60 locally in log space without re-solving room eigenmodes (including outer bounds).
+    let lo_rt = if best_idx == 0 { 0.14 } else { RT_GRID[best_idx - 1] };
+    let hi_rt = if best_idx + 1 >= RT_GRID.len() { 1.6 } else { RT_GRID[best_idx + 1] };
+    let start = usize::from(best_idx != 0);
+    let end = if best_idx + 1 >= RT_GRID.len() { 7 } else { 6 };
+    for step in start..=end {
+        let frac = step as f64 / 7.0;
+        let rt = (lo_rt.ln() + frac * (hi_rt.ln() - lo_rt.ln())).exp();
+        let cand = eval_rt(rt);
+        if best.as_ref().is_none_or(|(e, _)| cand.0 < *e) {
+            best = Some(cand);
         }
     }
     best.map(|(_, f)| f)

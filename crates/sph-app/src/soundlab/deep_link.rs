@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use super::catalog::LAB_COUNT;
 use super::{controls_meta, LearningCtrl};
@@ -19,9 +19,23 @@ pub(super) fn mode_back_label(mode: i32) -> &'static str {
     match mode {
         0 => "Back to Room planner",
         1 => "Back to Measure",
-        2 => "Back to Bass graphs",
-        3 => "Back to Equalisation",
+        2 => "Back to Tune (Bass & Subs)",
+        3 => "Back to Tune (EQ & DSP)",
         _ => "",
+    }
+}
+
+/// Pick the next visible lab id when stepping by `delta` (`-1` or `+1`) through `visible_ids`.
+pub(super) fn step_visible_lab(visible_ids: &[i32], current: i32, delta: i32) -> Option<i32> {
+    if visible_ids.is_empty() {
+        return None;
+    }
+    match visible_ids.iter().position(|&id| id == current) {
+        Some(pos) => {
+            let next = (pos as isize + delta as isize).clamp(0, visible_ids.len() as isize - 1) as usize;
+            Some(visible_ids[next])
+        }
+        None => Some(if delta < 0 { *visible_ids.last()? } else { visible_ids[0] }),
     }
 }
 
@@ -35,6 +49,7 @@ pub(super) fn wire(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
             let Some(ui) = m.ui.upgrade() else { return };
             let prev_mode = ui.get_app_mode();
             let next = clamp_lab_id(id);
+            m.st.g_dragging = false;
             m.lab = next;
 
             if (0..=3).contains(&prev_mode) {
@@ -42,6 +57,10 @@ pub(super) fn wire(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
             }
             let back_label = m.return_mode.map(mode_back_label).unwrap_or("");
             let lg = ui.global::<Learning>();
+            if !lg.get_filter_query().is_empty() {
+                lg.set_filter_query("".into());
+                controls_meta::push_filtered_lab_list(&ui, "", &m.pal());
+            }
             lg.set_return_label(back_label.into());
             lg.set_scroll_request(lg.get_scroll_request().wrapping_add(1));
 
@@ -65,10 +84,36 @@ pub(super) fn wire(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
     });
 
     let c = ctrl.clone();
+    g.on_step_lab(move |delta| {
+        let target = {
+            let m = c.borrow();
+            let Some(ui) = m.ui.upgrade() else { return };
+            let lg = ui.global::<Learning>();
+            let visible: Vec<i32> = lg.get_filtered_labs().iter().map(|it| it.id).collect();
+            step_visible_lab(&visible, lg.get_selected_lab(), delta).map(|id| (ui, id))
+        };
+        if let Some((ui, id)) = target {
+            let lg = ui.global::<Learning>();
+            lg.invoke_select_lab(id);
+            if lg.get_filter_query().is_empty() {
+                lg.set_scroll_request(lg.get_scroll_request().wrapping_add(1));
+            }
+        }
+    });
+
+    let c = ctrl.clone();
+    g.on_filter_query_changed(move |query| {
+        let m = c.borrow();
+        if let Some(ui) = m.ui.upgrade() {
+            controls_meta::push_filtered_lab_list(&ui, &query, &m.pal());
+        }
+    });
+
+    let c = ctrl.clone();
     g.on_go_back(move || {
         let (ui_opt, target) = {
             let mut m = c.borrow_mut();
-            let target = m.return_mode.take();
+            let target = m.return_mode.take().unwrap_or(0);
             let ui_opt = m.ui.upgrade();
             if let Some(ref ui) = ui_opt {
                 ui.global::<Learning>().set_return_label("".into());
@@ -76,11 +121,22 @@ pub(super) fn wire(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
             (ui_opt, target)
         };
         // Invoke mode switch after dropping `RefCell` borrow to avoid re-entrancy panic.
-        if let (Some(ui), Some(mode)) = (ui_opt, target) {
-            ui.set_app_mode(mode);
-            ui.invoke_app_mode_changed(mode);
+        if let Some(ui) = ui_opt {
+            ui.set_app_mode(target);
+            ui.invoke_app_mode_changed(target);
         }
     });
+}
+
+/// Record the workspace the user came from when entering Sound lab via TitleBar or Ctrl+5.
+pub(super) fn on_enter_soundlab(m: &mut LearningCtrl, ui: &AppWindow, prev_mode: Option<i32>) {
+    if m.return_mode.is_none() {
+        if let Some(prev) = prev_mode.filter(|p| (0..=3).contains(p)) {
+            m.return_mode = Some(prev);
+        }
+    }
+    let back_label = m.return_mode.map(mode_back_label).unwrap_or("Back to Room planner");
+    ui.global::<Learning>().set_return_label(back_label.into());
 }
 
 /// Clear the deep-link return banner whenever the user leaves Sound lab.
@@ -112,10 +168,22 @@ mod tests {
 
         assert_eq!(mode_back_label(0), "Back to Room planner");
         assert_eq!(mode_back_label(1), "Back to Measure");
-        assert_eq!(mode_back_label(2), "Back to Bass graphs");
-        assert_eq!(mode_back_label(3), "Back to Equalisation");
+        assert_eq!(mode_back_label(2), "Back to Tune (Bass & Subs)");
+        assert_eq!(mode_back_label(3), "Back to Tune (EQ & DSP)");
         assert_eq!(mode_back_label(4), "");
         assert_eq!(mode_back_label(-1), "");
+    }
+
+    #[test]
+    fn step_visible_lab_stays_within_filtered_matches() {
+        assert_eq!(step_visible_lab(&[], 0, 1), None);
+        assert_eq!(step_visible_lab(&[2, 7, 19], 2, -1), Some(2));
+        assert_eq!(step_visible_lab(&[2, 7, 19], 2, 1), Some(7));
+        assert_eq!(step_visible_lab(&[2, 7, 19], 19, 1), Some(19));
+        assert_eq!(step_visible_lab(&[2, 7, 19], 19, -1), Some(7));
+        // Current lab filtered out: Down picks first match, Up picks last match.
+        assert_eq!(step_visible_lab(&[2, 7, 19], 0, 1), Some(2));
+        assert_eq!(step_visible_lab(&[2, 7, 19], 0, -1), Some(19));
     }
 
     #[test]
@@ -184,5 +252,20 @@ mod tests {
             assert_eq!(mapped, id, "wrong lab id for {topic:?}");
             assert_eq!(LABS[mapped as usize].title, title, "catalog title changed for {topic:?} ({mapped})");
         }
+    }
+
+    #[test]
+    fn lab_filter_matches_title_group_and_keeps_group_headers() {
+        let pal = super::super::catalog::Pal::new(true);
+        let all = controls_meta::build_filtered_labs("", &pal);
+        assert_eq!(all.len(), LAB_COUNT);
+
+        let sub_hits = controls_meta::build_filtered_labs("sub", &pal);
+        assert!(!sub_hits.is_empty());
+        assert!(sub_hits.len() < LAB_COUNT);
+        assert!(!sub_hits[0].group.is_empty(), "first filtered lab should carry its group header");
+
+        let none = controls_meta::build_filtered_labs("zzzznotalab", &pal);
+        assert!(none.is_empty());
     }
 }

@@ -1,7 +1,7 @@
-// Middle Positions column for Measure mode (ranked list, pinned best bar, stash tray).
+// Middle Positions column for Measure mode (full-height ranked list, pinned best, stash tray).
 
 import { ComboBox, ScrollView } from "std-widgets.slint";
-import { Theme, Icons, Card, Overline, Badge, Crown, Segmented, ScoreRing, ElideText, GhostButton, IconButton, InfoTip, TipArea } from "widgets.slint";
+import { Theme, Icons, Overline, Segmented, ScoreRing, ElideText, GhostButton, IconButton, InfoTip, TipArea } from "widgets.slint";
 import { StashedItem } from "app_types.slint";
 import { MeasureUi } from "measure_api.slint";
 import { PositionRow } from "measure_widgets.slint";
@@ -17,7 +17,7 @@ component StashRow inherits Rectangle {
         root.confirm-delete = false;
     }
 
-    height: 40px;
+    height: 36px;
     border-radius: 7px;
     background: Theme.card;
     border-width: 1px;
@@ -120,13 +120,14 @@ component StashRow inherits Rectangle {
 
 export component PositionsColumn inherits Rectangle {
     callback request-focus();
-    property <length> chip-area-w: list-area.width - 8px - 22px - 6px;
-    property <int> chip-rows: MeasureUi.chip-max <= 0 ? 1 : Math.ceil(MeasureUi.chip-max / Math.max(1, Math.floor((root.chip-area-w + 5px) / 65px)));
+    property <length> chip-area-w: list-area.width - 8px - 20px - 6px;
+    property <int> chip-rows: MeasureUi.chip-max <= 0 ? 1 : Math.ceil(MeasureUi.chip-max / Math.max(1, Math.floor((root.chip-area-w + 5px) / 62px)));
     property <int> chip-cols: MeasureUi.chip-max <= 0 ? 1 : Math.ceil(MeasureUi.chip-max / root.chip-rows);
-    property <length> row-h: 102px + (root.chip-rows - 1) * 25px;
-    property <length> pitch: root.row-h + 8px;
-    property <bool> best-above: MeasureUi.best-index >= 0 && MeasureUi.positions.length > 1 && MeasureUi.best-index * root.pitch + plist.content-y < -4px;
-    property <bool> best-below: MeasureUi.best-index >= 0 && MeasureUi.positions.length > 1 && !root.best-above && MeasureUi.best-index * root.pitch + root.row-h + plist.content-y > plist.visible-height + 4px;
+    property <length> row-h: 88px + (root.chip-rows - 1) * 23px;
+    property <length> pitch: root.row-h + 6px;
+    property <bool> can-pin: plist.visible-height >= root.row-h * 1.9;
+    property <bool> best-above: root.can-pin && MeasureUi.best-index >= 0 && MeasureUi.positions.length > 1 && MeasureUi.best-index * root.pitch + plist.content-y < -4px;
+    property <bool> best-below: root.can-pin && MeasureUi.best-index >= 0 && MeasureUi.positions.length > 1 && !root.best-above && MeasureUi.best-index * root.pitch + root.row-h + plist.content-y > plist.visible-height + 4px;
 
     public function scroll-positions-to(i: int) {
         if (i * root.pitch + plist.content-y < 0) {
@@ -137,12 +138,18 @@ export component PositionsColumn inherits Rectangle {
     }
 
     background: Theme.panel;
+
     VerticalLayout {
-        padding: 14px;
-        padding-right: 12px;
-        spacing: 10px;
+        padding-left: 11px;
+        padding-right: 9px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 7px;
+
+        // ---- Header ----
         HorizontalLayout {
-            spacing: 6px;
+            vertical-stretch: 0;
+            spacing: 5px;
             Overline {
                 text: "POSITIONS" + (MeasureUi.positions.length > 0 ? "  ·  " + MeasureUi.positions.length : "");
                 vertical-alignment: center;
@@ -176,14 +183,16 @@ export component PositionsColumn inherits Rectangle {
                 clicked => { MeasureUi.new-session(); }
             }
         }
+
         if MeasureUi.session-label != "": HorizontalLayout {
+            vertical-stretch: 0;
             spacing: 6px;
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
                 ElideText {
                     text: MeasureUi.session-label;
-                    font-size: 11px;
+                    font-size: 10.5px;
                     text-color: Theme.faint;
                 }
             }
@@ -192,8 +201,10 @@ export component PositionsColumn inherits Rectangle {
                 clicked => { MeasureUi.export-csv(); }
             }
         }
+
         if MeasureUi.focus-options.length > 2: HorizontalLayout {
-            spacing: 6px;
+            vertical-stretch: 0;
+            spacing: 5px;
             if MeasureUi.focus-options.length <= 4: Segmented {
                 horizontal-stretch: 1;
                 small: true;
@@ -215,8 +226,11 @@ export component PositionsColumn inherits Rectangle {
             }
         }
 
+        // ---- Full-height scrollable positions list ----
         list-area := Rectangle {
             vertical-stretch: 1;
+            clip: true;
+
             plist := ScrollView {
                 width: 100%;
                 height: 100%;
@@ -239,20 +253,20 @@ export component PositionsColumn inherits Rectangle {
                 }
                 if MeasureUi.positions.length == 0: VerticalLayout {
                     width: plist.visible-width - 8px;
-                    padding-top: 40px;
+                    padding-top: 36px;
                     spacing: 10px;
                     alignment: start;
                     HorizontalLayout {
                         alignment: center;
                         ScoreRing {
-                            size: 64px;
-                            thickness: 6px;
+                            size: 58px;
+                            thickness: 5.5px;
                             empty: true;
                         }
                     }
                     Text {
                         text: MeasureUi.stashed-positions.length > 0 ? "All positions are stashed" : "No positions yet";
-                        font-size: 14px;
+                        font-size: 13.5px;
                         font-weight: 700;
                         color: Theme.text;
                         horizontal-alignment: center;
@@ -261,7 +275,7 @@ export component PositionsColumn inherits Rectangle {
                         text: MeasureUi.stashed-positions.length > 0
                             ? "Restore any position from the Stash below, or take a new measurement."
                             : "Each measurement appears here with its score.";
-                        font-size: 12px;
+                        font-size: 11.5px;
                         color: Theme.muted;
                         wrap: word-wrap;
                         horizontal-alignment: center;
@@ -269,13 +283,13 @@ export component PositionsColumn inherits Rectangle {
                 }
             }
 
-            // The best position, pinned over the list while it is scrolled out of view.
+            // The best position, pinned cleanly over the list edge while scrolled out of view.
             if root.best-above: Rectangle {
                 y: 0;
-                height: root.row-h + 14px;
+                height: root.row-h + 12px;
                 width: parent.width - 8px;
                 x: 0;
-                background: @linear-gradient(180deg, Theme.panel 0%, Theme.panel 85%, Theme.panel.with-alpha(0) 100%);
+                background: @linear-gradient(180deg, Theme.panel 0%, Theme.panel 84%, Theme.panel.with-alpha(0) 100%);
                 PositionRow {
                     y: 0;
                     width: parent.width;
@@ -293,12 +307,12 @@ export component PositionsColumn inherits Rectangle {
             }
             if root.best-below: Rectangle {
                 y: parent.height - self.height;
-                height: root.row-h + 14px;
+                height: root.row-h + 12px;
                 width: parent.width - 8px;
                 x: 0;
-                background: @linear-gradient(0deg, Theme.panel 0%, Theme.panel 85%, Theme.panel.with-alpha(0) 100%);
+                background: @linear-gradient(0deg, Theme.panel 0%, Theme.panel 84%, Theme.panel.with-alpha(0) 100%);
                 PositionRow {
-                    y: 14px;
+                    y: 12px;
                     width: parent.width;
                     height: root.row-h;
                     chip-cols: root.chip-cols;
@@ -316,13 +330,14 @@ export component PositionsColumn inherits Rectangle {
 
         // ---- Collapsible Stash (hidden positions, recoverable anytime) ----
         if MeasureUi.stashed-positions.length > 0: Rectangle {
-            border-radius: 10px;
+            vertical-stretch: 0;
+            border-radius: 9px;
             background: Theme.sunken;
             border-width: 1px;
             border-color: Theme.line-strong;
             VerticalLayout {
-                padding: 8px;
-                spacing: 6px;
+                padding: 7px;
+                spacing: 5px;
                 HorizontalLayout {
                     spacing: 6px;
                     VerticalLayout {
@@ -348,7 +363,7 @@ export component PositionsColumn inherits Rectangle {
                                 }
                                 Text {
                                     text: "Stash  ·  " + MeasureUi.stashed-positions.length + " hidden";
-                                    font-size: 11.5px;
+                                    font-size: 11px;
                                     font-weight: 700;
                                     color: Theme.muted;
                                     vertical-alignment: center;
@@ -372,7 +387,7 @@ export component PositionsColumn inherits Rectangle {
                     }
                 }
                 if MeasureUi.stash-expanded: stash-scroll := ScrollView {
-                    height: Math.min(176px, MeasureUi.stashed-positions.length * 44px);
+                    height: Math.min(160px, MeasureUi.stashed-positions.length * 40px);
                     content-width: self.visible-width;
                     content-height: stash-col.preferred-height;
                     stash-col := VerticalLayout {

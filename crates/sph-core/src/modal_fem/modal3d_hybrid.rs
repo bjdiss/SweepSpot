@@ -179,6 +179,9 @@ impl Modal3D {
             ranked.truncate(MAX_HYBRID_BASIS);
         }
         let pairs: Vec<(usize, usize)> = ranked.into_iter().map(|(_, mi, rv)| (mi, rv)).collect();
+        if floor.modes.is_empty() || pairs.is_empty() {
+            return Self { room: r, basis: Basis3D::HybridFem { floor, pairs, r_max: 0 }, modes: Vec::new() };
+        }
 
         let m2 = pairs.iter().map(|&(mi, _)| mi).max().unwrap_or(0) + 1;
         let rc = pairs.iter().map(|&(_, rv)| rv).max().unwrap_or(0) + 1;
@@ -323,20 +326,23 @@ impl Modal3D {
     }
 }
 
-struct Floor2DMatrices {
-    a_h: Vec<f64>,
-    bx_h: Vec<f64>,
-    by_h: Vec<f64>,
-    cx_mat: Vec<f64>,
-    cy_mat: Vec<f64>,
-    d_inv: Vec<f64>,
-    d_gx2: Vec<f64>,
-    d_gy2: Vec<f64>,
-    floor_m: Vec<f64>,
-    ceil_m: Vec<f64>,
+pub(super) struct Floor2DMatrices {
+    pub(super) a_h: Vec<f64>,
+    pub(super) bx_h: Vec<f64>,
+    pub(super) by_h: Vec<f64>,
+    pub(super) cx_mat: Vec<f64>,
+    pub(super) cy_mat: Vec<f64>,
+    pub(super) d_inv: Vec<f64>,
+    pub(super) d_gx2: Vec<f64>,
+    pub(super) d_gy2: Vec<f64>,
+    pub(super) floor_m: Vec<f64>,
+    pub(super) ceil_m: Vec<f64>,
 }
 
 fn assemble_floor_2d_matrices(r: &RoomDims, floor: &FloorModes2D, m2: usize) -> Floor2DMatrices {
+    if let Some(mesh) = &floor.tri_mesh {
+        return super::tri2d::assemble_floor_2d_matrices_tri(r, mesh, &floor.modes, m2);
+    }
     // 5×5 Gauss-Legendre per active Q2 cell improves accuracy across non-aligned roof creases.
     let (gp, gw) = gauss_legendre(5);
     let mut a_h = vec![0.0; m2 * m2];
@@ -443,6 +449,9 @@ fn assemble_floor_2d_matrices(r: &RoomDims, floor: &FloorModes2D, m2: usize) -> 
 }
 
 fn assemble_wall_boundary_matrix(r: &RoomDims, floor: &FloorModes2D, m2: usize) -> Vec<f64> {
+    if let Some(mesh) = &floor.tri_mesh {
+        return super::tri2d::assemble_wall_boundary_matrix_tri(r, mesh, &floor.modes, m2);
+    }
     let mut wall_m = vec![0.0; m2 * m2];
     let mut phi = vec![0.0; m2];
     let (egp, egw) = gauss_legendre(4);

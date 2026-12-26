@@ -207,17 +207,17 @@ pub(super) fn apply_stereo_tune(ui: &AppWindow, st: &mut State, mode: StereoTune
     view::push_results(ui, st);
 }
 
-/// Advance the walk-away countdown on each UI tick. Returns `Some((repeat, force_full))` the
-/// moment the countdown expires and the sweep should begin.
-pub(super) fn tick_countdown(ui: &AppWindow, st: &mut State) -> Option<(bool, bool)> {
-    let (deadline, repeat, force_full) = st.countdown?;
+/// Advance the walk-away countdown on each UI tick. Returns `Some((repeat, repeat_pos, force_full))`
+/// the moment the countdown expires and the sweep should begin.
+pub(super) fn tick_countdown(ui: &AppWindow, st: &mut State) -> Option<(bool, Option<usize>, bool)> {
+    let cd = st.countdown?;
     let now = Instant::now();
-    if now >= deadline {
+    if now >= cd.deadline {
         st.countdown = None;
         ui.set_countdown_remaining(0);
-        return Some((repeat, force_full));
+        return Some((cd.repeat, cd.repeat_pos, cd.force_full));
     }
-    let rem = (deadline - now).as_secs_f64().ceil() as i32;
+    let rem = (cd.deadline - now).as_secs_f64().ceil() as i32;
     if ui.get_countdown_remaining() != rem {
         ui.set_countdown_remaining(rem);
         set_status(ui, INFO, format!("Starting in {rem} s… step back and keep quiet (Space/Esc to cancel)."));

@@ -1,7 +1,7 @@
 use super::*;
 use crate::planner_view::render::{render_heatmap, render_wave_frame, RenderedHeatmap, WaveField, CVD_PALETTE};
 use slint::{Timer, TimerMode};
-use sph_core::planner::heatmap;
+use sph_core::planner::heatmap_at_z;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,26 +21,33 @@ pub(super) fn default_slice_z(layout: &Layout, kind: MapKind) -> f64 {
     z.clamp(0.05, (max_h - 0.05).max(0.05))
 }
 
-fn layout_at_z(layout: &Layout, kind: MapKind, z: f64) -> Layout {
+fn layout_at_z(layout: &Layout, kind: MapKind, z: f64) -> (Layout, Option<f64>) {
     let mut out = layout.clone();
     let max_h = out.room.max_height();
     let zc = z.clamp(0.05, (max_h - 0.05).max(0.05));
     match kind {
         MapKind::Speaker { index, mirror } => {
-            if let Some(sp) = out.speakers.get_mut(index) {
+            let shift_sp = |sp: &mut sph_core::planner::PlannedSpeaker| {
+                let dz = zc - sp.pos.z;
                 sp.pos.z = zc;
+                if sp.is_tower() && sp.woofer_z.is_finite() && sp.woofer_z > 0.0 {
+                    sp.woofer_z = (sp.woofer_z + dz).clamp(0.05, zc.max(0.05));
+                }
+            };
+            if let Some(sp) = out.speakers.get_mut(index) {
+                shift_sp(sp);
             }
             if mirror {
                 if let Some(partner) = out.mirror_of(index) {
-                    out.speakers[partner].pos.z = zc;
+                    shift_sp(&mut out.speakers[partner]);
                 }
             }
+            (out, None)
         }
-        MapKind::Seat | MapKind::Frequency { .. } | MapKind::Clarity => {
-            out.seat.z = zc;
-        }
+        // Keep physical `seat.z` untouched so sub alignment, crossover, and sloped-ceiling
+        // clamping never distort; pass `Some(zc)` as explicit horizontal evaluation height.
+        MapKind::Seat | MapKind::Frequency { .. } | MapKind::Clarity => (out, Some(zc)),
     }
-    out
 }
 
 #[derive(Clone, PartialEq)]
@@ -53,7 +60,7 @@ struct Key {
 
 impl Key {
     fn new(layout: &Layout, kind: MapKind, z: f64, coarse: bool) -> Self {
-        let mut norm = layout_at_z(layout, kind, z);
+        let (mut norm, _) = layout_at_z(layout, kind, z);
         // What no map of this kind reads (for the bass maps the floor covering) is no part of
         // the key.
         norm.keep_map_inputs(kind);
@@ -81,6 +88,7 @@ pub(super) fn same_key(a: &Layout, b: &Layout, kind: MapKind, z: f64) -> bool {
 struct Job {
     key: Key,
     layout: Layout,
+    slice_z: Option<f64>,
     cells_per_m: f64,
     dark: bool,
     cvd: bool,
@@ -134,6 +142,7 @@ impl HorizMap {
         self.cached_wave = None;
         self.static_image = Image::default();
         self.image = Image::default();
+        self.last_drag_dur = Duration::ZERO;
         if self.running {
             self.gen = self.gen.wrapping_add(1);
         }
@@ -156,12 +165,25 @@ impl HorizMap {
         let cvd = CVD_PALETTE.load(Ordering::Relaxed);
         let key = Key::new(&c.layout, kind, z_slice, coarse);
         if self.requested_key.as_ref() != Some(&key) {
+            let major_change = self
+                .requested_key
+                .as_ref()
+                .is_some_and(|prev| prev.kind != key.kind || prev.layout.room != key.layout.room);
+            if major_change {
+                self.wave_timer.stop();
+                self.cached_hm = None;
+                self.cached_wave = None;
+                self.static_image = Image::default();
+                self.image = Image::default();
+                self.last_drag_dur = Duration::ZERO;
+            }
             let cells_per_m = if coarse || self.last_drag_dur > HORIZ_SLOW_THRESHOLD {
                 HORIZ_DRAG_CELLS_PER_M
             } else {
                 HORIZ_IDLE_CELLS_PER_M
             };
-            let job = Job { key: key.clone(), layout: layout_at_z(&c.layout, kind, z_slice), cells_per_m, dark, cvd };
+            let (layout, slice_z) = layout_at_z(&c.layout, kind, z_slice);
+            let job = Job { key: key.clone(), layout, slice_z, cells_per_m, dark, cvd };
             let force_cancel = !coarse;
             self.requested_key = Some(key);
             self.last_dark = dark;
@@ -226,12 +248,15 @@ impl HorizMap {
         std::thread::spawn(move || {
             sph_core::threads::lower_current_thread_priority();
             let t0 = Instant::now();
-            let res = heatmap(&job.layout, job.key.kind, job.cells_per_m, &cancel);
+            let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                heatmap_at_z(&job.layout, job.key.kind, job.slice_z, job.cells_per_m, &cancel).map(|hm| {
+                    let img = render_heatmap(&hm, dark);
+                    (hm, img)
+                })
+            }))
+            .ok()
+            .flatten();
             let elapsed = t0.elapsed();
-            let rendered = res.map(|hm| {
-                let img = render_heatmap(&hm, dark);
-                (hm, img)
-            });
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 with_state(|state_rc| {
                     on_finished(&ui, state_rc, generation, was_coarse, (dark, cvd), elapsed, rendered);

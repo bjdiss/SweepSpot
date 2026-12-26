@@ -5,7 +5,7 @@ use super::speaker_color;
 use crate::{Planner, PlannerBassComp, PlannerMode, PlannerSeatWeight, PlannerTip};
 use slint::Color;
 use sph_core::freq_limits::RatingFreqLimits;
-use sph_core::planner::{Analysis, Layout, ObjectKind, RoomObject, TipKind};
+use sph_core::planner::{Analysis, Layout, ObjectKind, RoomObject};
 use sph_core::room::RoomDims;
 use sph_core::{mounting, seat_weights, treatment, units};
 use std::fmt::Write;
@@ -472,13 +472,7 @@ pub(super) fn build_tips(analysis: &Analysis, banner: Option<&PlannerTip>) -> Ve
         out.push(b.clone());
     }
     for t in &analysis.tips {
-        let kind = match t.kind {
-            TipKind::Info => 0,
-            TipKind::Good => 1,
-            TipKind::Warn => 2,
-        };
-        let lab_id = t.topic.map_or(-1, lab_id_for_topic);
-        out.push(PlannerTip { kind, text: t.text.clone().into(), detail: t.detail.clone().into(), lab_id });
+        out.push(super::tip_actions::build_planner_tip(t));
     }
     out
 }

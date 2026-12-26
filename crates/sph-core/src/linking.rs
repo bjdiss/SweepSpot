@@ -222,7 +222,8 @@ pub fn splice_anchored(
     let new_moved = anchored.capture(moved_channel).ok_or(SpliceError::IncompatibleBaseline)?;
 
     // Verify that neither the microphone, amplifier volume, nor the unmoved anchor speaker changed.
-    let (chk_lo, chk_hi) = clamp_compare_band(500.0, 8_000.0, prev.sweep_band_hz);
+    let common_band = crate::freq_limits::intersect_sweep_bands(prev.sweep_band_hz, anchored.sweep_band_hz);
+    let (chk_lo, chk_hi) = clamp_compare_band(500.0, 8_000.0, common_band);
     let check = compare_channel_band(prev, None, anchored, None, anchor_channel, chk_lo, chk_hi)
         .ok_or(SpliceError::IncompatibleBaseline)?;
     if check.response_rms_db > ANCHOR_CHIRP_MAX_RMS_DB || check.level_diff_db.abs() > ANCHOR_CHIRP_MAX_LEVEL_DB {

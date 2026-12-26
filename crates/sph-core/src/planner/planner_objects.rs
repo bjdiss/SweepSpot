@@ -315,10 +315,20 @@ pub struct RoomObject {
     /// Compact key into [`super::Layout::names`] for a user-assigned custom name (`0` = unnamed).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub name_id: u32,
+    /// Coupled adjacent room or stairwell behind a wall opening or open door.
+    #[serde(default, skip_serializing_if = "crate::coupled_space::CoupledSpace::is_free_space")]
+    pub coupled: crate::coupled_space::CoupledSpace,
+    /// Optional clockwise plan rotation angle in degrees (`0.0` = axis-aligned; e.g. `45.0` for a 45° wall or corner panel).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub angle_deg: f64,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
     *v == 0
+}
+
+fn is_zero_f64(v: &f64) -> bool {
+    v.abs() <= 1e-6
 }
 
 /// The largest air gap a wall panel can have behind it, m ([`RoomObject::air_gap`]).
@@ -368,6 +378,8 @@ impl RoomObject {
             facing: 0,
             mount_z: None,
             name_id: 0,
+            coupled: crate::coupled_space::CoupledSpace::FreeSpace,
+            angle_deg: 0.0,
         }
     }
 
@@ -446,12 +458,29 @@ impl RoomObject {
         }
     }
 
-    /// Build a [`ObjectKind::Tv`] aligned along the rear edge of an existing TV console `tc`.
+    /// Build a [`ObjectKind::Tv`] aligned along the rear edge of an existing TV console `tc`
+    /// (preserving custom rotation angles when the console sits against an angled wall).
     pub fn tv_above_console(tc: &Self) -> Self {
         let facing = tc.facing_steps();
         let (bw, bd) = ObjectKind::Tv.default_size();
         let (w, d) = if facing % 2 == 1 { (bd, bw) } else { (bw, bd) };
         let (tcx, tcy) = tc.centre();
+        if tc.is_rotated() {
+            let (lx, ly) = match facing {
+                1 => (0.5 * (tc.w - w), 0.0),
+                2 => (0.0, 0.5 * (tc.d - d)),
+                3 => (-0.5 * (tc.w - w), 0.0),
+                _ => (0.0, -0.5 * (tc.d - d)),
+            };
+            let (s, c) = tc.yaw_rad().sin_cos();
+            let cx = tcx + lx * c - ly * s;
+            let cy = tcy + lx * s + ly * c;
+            return Self {
+                facing,
+                angle_deg: tc.angle_deg,
+                ..Self::sized(ObjectKind::Tv, cx - 0.5 * w, cy - 0.5 * d, w, d)
+            };
+        }
         let (x, y) = match facing {
             1 => (tc.x + tc.w - w, tcy - 0.5 * d),
             2 => (tcx - 0.5 * w, tc.y + tc.d - d),
@@ -464,7 +493,7 @@ impl RoomObject {
     /// Vertical `[bottom, top]` bounds of a [`ObjectKind::Tv`] in `room`, m.
     pub fn tv_z(&self, room: RoomDims) -> (f64, f64) {
         let c = self.clamped(room);
-        let ceil = (room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d) - 0.02).max(MIN_TV_HEIGHT_M + 0.05);
+        let ceil = (c.min_ceiling_in(room) - 0.02).max(MIN_TV_HEIGHT_M + 0.05);
         let top = c.height().min(ceil).max(MIN_TV_HEIGHT_M);
         let raw_lo = self.mount_z.filter(|v| v.is_finite()).unwrap_or(TV_BOTTOM_M);
         let lo = raw_lo.clamp(0.0, (top - MIN_TV_HEIGHT_M).max(0.0));
@@ -480,12 +509,28 @@ impl RoomObject {
         !self.disabled && self.kind.blocks() && !self.is_overhead()
     }
 
+    /// Effective height of this object inside `room`, clamped to any sloped ceiling above it.
+    pub fn effective_height_in(&self, room: RoomDims) -> f64 {
+        self.height().min(self.min_ceiling_in(room)).max(0.0)
+    }
+
     /// Whether this object blocks a speaker whose assembly bottom rests at `support_z`.
     pub fn blocks_speaker_at(&self, support_z: f64) -> bool {
         if !self.blocks_speakers() {
             return false;
         }
         if self.kind.supports_speaker() && support_z >= self.height() - super::SUPPORT_SURFACE_TOL_M {
+            return false;
+        }
+        true
+    }
+
+    /// Room-aware variant of [`Self::blocks_speaker_at`] that respects sloped-ceiling height clamping.
+    pub fn blocks_speaker_at_in(&self, room: RoomDims, support_z: f64) -> bool {
+        if !self.blocks_speakers() {
+            return false;
+        }
+        if self.kind.supports_speaker() && support_z >= self.effective_height_in(room) - super::SUPPORT_SURFACE_TOL_M {
             return false;
         }
         true
@@ -510,11 +555,25 @@ impl RoomObject {
         true
     }
 
+    /// Room-aware variant of [`Self::blocks_seat_for`] that respects sloped-ceiling height clamping.
+    pub fn blocks_seat_for_in(&self, room: RoomDims, seat_z: f64, seat_style: SeatStyle) -> bool {
+        if !self.blocks_seat() {
+            return false;
+        }
+        if seat_style.is_head()
+            && matches!(self.kind, ObjectKind::Desk | ObjectKind::DiningTable)
+            && seat_z > self.effective_height_in(room)
+        {
+            return false;
+        }
+        true
+    }
+
     /// Height of an interior [`ObjectKind::Wall`] above the floor in `room`, m: full ceiling
     /// height when `h == 0` (the default), otherwise clamped to `[OBJECT_HEIGHT_RANGE_M.0, ceiling]`.
     pub fn wall_height(&self, room: RoomDims) -> f64 {
         let c = self.clamped(room);
-        let ceil = room.min_ceiling_over_rect(c.x, c.y, c.x + c.w, c.y + c.d).max(OBJECT_HEIGHT_RANGE_M.0);
+        let ceil = c.min_ceiling_in(room).max(OBJECT_HEIGHT_RANGE_M.0);
         if c.h.is_finite() && c.h > 0.0 {
             c.h.clamp(OBJECT_HEIGHT_RANGE_M.0, ceil)
         } else {
@@ -540,6 +599,9 @@ impl RoomObject {
 
     /// Signed distance from `(px, py)` to the object, m: positive outside, negative inside.
     pub fn gap(&self, px: f64, py: f64) -> f64 {
+        if self.is_rotated() {
+            return self.obb_gap(px, py);
+        }
         let (cx, cy) = self.centre();
         let dx = (px - cx).abs() - 0.5 * self.w;
         let dy = (py - cy).abs() - 0.5 * self.d;
@@ -552,10 +614,16 @@ impl RoomObject {
 
     /// The same object kept inside `room` (shrunk only if it does not fit inside any wing).
     pub fn clamped(&self, room: RoomDims) -> Self {
-        let (x, y, w, d) = room.clamp_rect(self.x, self.y, self.w, self.d);
-        let max_h = room.min_ceiling_over_rect(x, y, x + w, y + d);
+        let angle_deg = super::planner_objects_obb::normalize_angle_deg(self.angle_deg);
+        let base = Self { angle_deg, ..*self };
+        let (x, y, w, d) = if base.is_rotated() {
+            base.clamp_rotated_in(room)
+        } else {
+            room.clamp_rect(self.x, self.y, self.w, self.d)
+        };
+        let max_h = (Self { x, y, w, d, ..base }).min_ceiling_in(room);
         let h = if self.h.is_finite() { self.h.clamp(0.0, max_h) } else { 0.0 };
-        let mut out = Self { x, y, w, d, h, ..*self };
+        let mut out = Self { x, y, w, d, h, angle_deg, ..*self };
         // Wall panels may use `Wall`/`Ceiling`; soffits may use `Wall`/`CeilingCorner`; others `Wall`.
         out.mount = match out.kind {
             k if k.is_wall_panel() => {

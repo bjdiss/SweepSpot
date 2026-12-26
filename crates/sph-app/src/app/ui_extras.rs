@@ -163,8 +163,6 @@ pub(super) fn handle_units_changed(ui: &AppWindow, sh: &Shared, imperial: bool) 
     view::push_positions(ui, &st);
     view::push_results(ui, &st);
     view::push_room(ui, &st);
-    crate::bass_view::refresh_with_state(ui, &st);
-    crate::eq_view::refresh_with_state(ui, &st);
 }
 
 /// Accept a typed room temperature using the active unit system as default when no suffix is given.
@@ -193,8 +191,23 @@ fn undo_delete_position(ui: &AppWindow, sh: &Shared) {
         let insert_at = undo.index.min(st.positions.len());
         let name = undo.position.name.clone();
         st.positions.insert(insert_at, undo.position);
-        st.compare =
-            undo.prev_compare.map(|c| if c >= insert_at { c + 1 } else { c }).filter(|&c| c < st.positions.len());
+        // `prev_compare` was captured before deletion (pre-delete coordinates), so do not shift it again.
+        st.compare = undo.prev_compare.filter(|&c| c < st.positions.len() && !st.positions[c].hidden);
+        if let Some(seq) = &mut st.sequence {
+            if seq.position >= insert_at {
+                seq.position += 1;
+            }
+        }
+        if let Some(pm) = &mut st.pending_mains {
+            match &mut pm.kind {
+                super::Kind::Repeat { position, .. } | super::Kind::Point { position, .. } => {
+                    if *position >= insert_at {
+                        *position += 1;
+                    }
+                }
+                super::Kind::NewPosition => {}
+            }
+        }
         st.selected = undo
             .prev_selected
             .filter(|&s| s < st.positions.len() && !st.positions[s].hidden)

@@ -75,13 +75,21 @@ impl TargetCurve {
     }
 
     fn shelf(&self, f: f64, gain: f64) -> f64 {
-        gain / (1.0 + (f / self.shelf_hz).powi(2))
+        let shelf_hz = if self.shelf_hz.is_finite() && self.shelf_hz > 0.0 { self.shelf_hz } else { 105.0 };
+        let g = if gain.is_finite() { gain } else { 0.0 };
+        if !f.is_finite() || f <= 0.0 {
+            return g;
+        }
+        g / (1.0 + (f / shelf_hz).powi(2))
     }
 
     /// Target level at `f`, dB relative to 1 kHz.
     pub fn db_at(&self, f: f64) -> f64 {
-        self.tilt_db_per_oct * (f / 1000.0).log2() + self.shelf(f, self.bass_shelf_db)
-            - self.shelf(1000.0, self.bass_shelf_db)
+        if !f.is_finite() || f <= 0.0 {
+            return 0.0;
+        }
+        let tilt = if self.tilt_db_per_oct.is_finite() { self.tilt_db_per_oct } else { 0.0 };
+        tilt * (f / 1000.0).log2() + self.shelf(f, self.bass_shelf_db) - self.shelf(1000.0, self.bass_shelf_db)
     }
 
     /// Allowed tolerance at `f` (± dB): `tolerance_db` from 200 Hz to 5 kHz, widening to
@@ -276,13 +284,19 @@ pub fn score_speaker(
     let lfx_hz = low_frequency_extension(&grid, &third);
 
     // Quasi-anechoic: 1 ms before the direct sound to ON_GATE_S after it, half-Hann fade-out.
-    let nbd_on_db = {
-        let p = peak_in_ir.round().max(0.0) as usize;
-        let start = p.saturating_sub((0.001 * fs) as usize);
-        let end = (p + (ON_GATE_S * fs) as usize).min(ir.len());
+    let nbd_on_db = if peak_in_ir.is_finite()
+        && peak_in_ir >= 0.0
+        && peak_in_ir < ir.len() as f64
+        && fs.is_finite()
+        && fs > 0.0
+        && !ir.is_empty()
+    {
+        let p = (peak_in_ir.round() as usize).min(ir.len().saturating_sub(1));
+        let start = p.saturating_sub((0.001 * fs).round().max(0.0) as usize);
+        let end = p.saturating_add((ON_GATE_S * fs).round().max(0.0) as usize).min(ir.len());
         if end > start + 16 {
             let mut g = ir[start..end].to_vec();
-            let fade = (end - p) / 2;
+            let fade = end.saturating_sub(p) / 2;
             fade_out(&mut g, fade);
             let gs = Spectrum::from_ir(&g, fs, 32_768);
             let on = gs.smoothed_db(&grid, FEATURE_SMOOTHING, cal);
@@ -290,6 +304,8 @@ pub fn score_speaker(
         } else {
             None
         }
+    } else {
+        None
     };
 
     // Target comparison (1/3 octave).

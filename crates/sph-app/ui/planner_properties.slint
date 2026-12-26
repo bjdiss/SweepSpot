@@ -3,7 +3,7 @@
 // and pinned side-by-side on wide displays when the user opts into a 4-pane view.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Icons, Overline, GhostButton, TipArea, Segmented } from "widgets.slint";
+import { Theme, Icons, Overline, GhostButton, TipArea } from "widgets.slint";
 import { Planner, PlannerItem } from "planner_api.slint";
 import { PlannerGeometryCard } from "planner_geometry_card.slint";
 import { PlannerItemCard } from "planner_item_card.slint";
@@ -147,71 +147,6 @@ export component PlannerPropertiesPanel inherits Rectangle {
             background: Theme.line;
         }
 
-        // Scope switch + fold-all control bar.
-        HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-top: 7px;
-            padding-bottom: 7px;
-            spacing: 6px;
-
-            Segmented {
-                horizontal-stretch: 1;
-                small: true;
-                controlled: true;
-                height: 24px;
-                items: ["Selected only", "All in room"];
-                tips: [
-                    "Show property cards only for currently selected item(s)",
-                    "Show property cards for every item in the room"
-                ];
-                current: Planner.properties-show-all ? 1 : 0;
-                changed(i) => {
-                    let show-all = (i == 1);
-                    Planner.properties-show-all = show-all;
-                    Planner.properties-show-all-toggled(show-all);
-                }
-            }
-
-            if Planner.selected-cards.length >= 2: VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 6px;
-                    background: fold-touch.has-hover ? Theme.line : Theme.sunken;
-                    border-width: 1px;
-                    border-color: Theme.line;
-                    Path {
-                        width: 11px;
-                        height: 11px;
-                        viewbox-width: 14;
-                        viewbox-height: 14;
-                        stroke: fold-touch.has-hover ? Theme.text : Theme.muted;
-                        stroke-width: 1.5px;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                        commands: Planner.all-cards-collapsed
-                            ? "M 3 5 L 7 2 L 11 5 M 3 9 L 7 12 L 11 9"
-                            : "M 3 3 L 7 6 L 11 3 M 3 11 L 7 8 L 11 11";
-                    }
-                    fold-touch := TipArea {
-                        tip: Planner.all-cards-collapsed ? "Expand all cards" : "Collapse all cards";
-                        mouse-cursor: pointer;
-                        clicked => {
-                            Planner.all-cards-collapsed = !Planner.all-cards-collapsed;
-                            Planner.cards-collapse-all(Planner.all-cards-collapsed);
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            height: 1px;
-            background: Theme.line;
-        }
-
         // Scrollable body: Room Items quick-select chips + selected item property cards.
         scroll := ScrollView {
             vertical-stretch: 1;
@@ -266,6 +201,73 @@ export component PlannerPropertiesPanel inherits Rectangle {
                         }
 
                         Rectangle { horizontal-stretch: 1; }
+
+                        // Compact scope toggle (Selected only vs All cards in room).
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 20px;
+                                width: all-lbl.preferred-width + 12px;
+                                border-radius: 5px;
+                                background: Planner.properties-show-all
+                                    ? Theme.accent-soft
+                                    : (all-ta.has-hover ? Theme.line : Theme.sunken);
+                                border-width: 1px;
+                                border-color: Planner.properties-show-all ? Theme.accent.with-alpha(0.6) : Theme.line;
+                                all-lbl := Text {
+                                    text: "All";
+                                    font-size: 10px;
+                                    font-weight: Planner.properties-show-all ? 700 : 600;
+                                    color: Planner.properties-show-all ? Theme.accent : Theme.muted;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                all-ta := TipArea {
+                                    tip: Planner.properties-show-all
+                                        ? "Showing cards for every item in the room — click to show selected only"
+                                        : "Show property cards for every item in the room";
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        let show-all = !Planner.properties-show-all;
+                                        Planner.properties-show-all = show-all;
+                                        Planner.properties-show-all-toggled(show-all);
+                                    }
+                                }
+                            }
+                        }
+
+                        if Planner.selected-cards.length >= 2: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 20px;
+                                height: 20px;
+                                border-radius: 5px;
+                                background: fold-touch.has-hover ? Theme.line : Theme.sunken;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                Path {
+                                    width: 10px;
+                                    height: 10px;
+                                    viewbox-width: 14;
+                                    viewbox-height: 14;
+                                    stroke: fold-touch.has-hover ? Theme.text : Theme.muted;
+                                    stroke-width: 1.5px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    commands: Planner.all-cards-collapsed
+                                        ? "M 3 5 L 7 2 L 11 5 M 3 9 L 7 12 L 11 9"
+                                        : "M 3 3 L 7 6 L 11 3 M 3 11 L 7 8 L 11 11";
+                                }
+                                fold-touch := TipArea {
+                                    tip: Planner.all-cards-collapsed ? "Expand all cards" : "Collapse all cards";
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        Planner.all-cards-collapsed = !Planner.all-cards-collapsed;
+                                        Planner.cards-collapse-all(Planner.all-cards-collapsed);
+                                    }
+                                }
+                            }
+                        }
 
                         if Planner.items.length > 0: GhostButton {
                             text: Planner.selected-count > 0 ? "Clear" : "Select all";

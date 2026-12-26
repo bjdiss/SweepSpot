@@ -35,8 +35,13 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
             property <bool> hovered: CanvasState.hovered-index == i;
             property <float> cx: self.is-dragging ? CanvasState.drag-x : it.x;
             property <float> cy: self.is-dragging ? CanvasState.drag-y : it.y;
-            property <float> pw: Math.max(1, self.width / 1px);
-            property <float> ph: Math.max(1, self.height / 1px);
+            property <bool> rotated: Math.abs(it.rot-deg) > 0.01;
+            property <float> ca: self.rotated ? Math.abs(Math.cos(it.rot-deg * 1deg)) : 1.0;
+            property <float> sa: self.rotated ? Math.abs(Math.sin(it.rot-deg * 1deg)) : 0.0;
+            property <length> raw-w: Math.max(8px, it.width * root.ppm);
+            property <length> raw-h: Math.max(8px, it.depth * root.ppm);
+            property <float> pw: Math.max(1, self.raw-w / 1px);
+            property <float> ph: Math.max(1, self.raw-h / 1px);
             // Whether the panel was already selected when the current press began.
             property <bool> was-selected: false;
             // Whether the current press is the second of a double-click, which asks for the
@@ -45,10 +50,15 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
 
             x: self.cx * root.ppm - self.width / 2;
             y: self.cy * root.ppm - self.height / 2;
-            width: Math.max(8px, it.width * root.ppm);
-            height: Math.max(8px, it.depth * root.ppm);
+            width: self.rotated ? self.raw-w * self.ca + self.raw-h * self.sa : self.raw-w;
+            height: self.rotated ? self.raw-w * self.sa + self.raw-h * self.ca : self.raw-h;
 
             if root.visuals: Rectangle {
+                x: (cp.width - self.width) / 2;
+                y: (cp.height - self.height) / 2;
+                width: cp.raw-w;
+                height: cp.raw-h;
+                transform-rotation: cp.rotated ? it.rot-deg * 1deg : 0deg;
                 opacity: it.disabled ? 0.55 : 1.0;
                 border-radius: 2.5px;
                 background: it.disabled
@@ -104,6 +114,8 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
             if root.visuals && it.pinned: PinMark { x: 0px; y: 0px; }
 
             if !root.visuals: TouchArea {
+                private property <bool> ptr-shift: false;
+                private property <bool> ptr-alt: false;
                 mouse-cursor: cp.is-dragging || RoomView.plan-panning ? grabbing : grab;
 
                 changed has-hover => {
@@ -125,9 +137,16 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                 }
 
                 pointer-event(e) => {
-                    // A right, middle or Alt + left drag pans the view; a right press released
-                    // without moving opens the panel's menu, an Alt-click selects it.
-                    let pan = CanvasState.pan(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    if (e.kind == PointerEventKind.down || e.kind == PointerEventKind.move) {
+                        self.ptr-shift = e.modifiers.shift;
+                        self.ptr-alt = e.modifiers.alt;
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        self.ptr-shift = false;
+                        self.ptr-alt = false;
+                    }
+                    // A right or middle drag pans the view; Alt+left passes through so Alt+drag
+                    // disables snapping. A right press released without moving opens the panel's menu.
+                    let pan = CanvasState.pan-over-item(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                     if (pan == 2 && e.button == PointerEventButton.right) {
                         root.request-focus();
                         Planner.item-pressed(i);
@@ -152,7 +171,8 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                         root.request-focus();
                         CanvasState.ctx-open = false;
                         CanvasState.dist-edit-open = false;
-                        if (root.ctrl-held) {
+                        CanvasState.display-menu-open = false;
+                        if (e.modifiers.control || root.ctrl-held) {
                             Planner.item-toggle-select(i);
                             return;
                         }
@@ -217,9 +237,9 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                             }
                         }
                         if (CanvasState.drag-moved) {
-                            // The whole item stays inside the room.
-                            let half-w = Planner.items[i].width / 2;
-                            let half-d = Planner.items[i].depth / 2;
+                            // Keep inside the room; in polygon rooms or when rotated allow dragging close to angled walls.
+                            let half-w = Planner.is-polygon-room || cp.rotated ? 0.02 : Planner.items[i].width / 2;
+                            let half-d = Planner.is-polygon-room || cp.rotated ? 0.02 : Planner.items[i].depth / 2;
                             let raw-x = PlannerFmt.clamp(
                                 (cp.x + self.mouse-x - CanvasState.press-off-x) / root.ppm,
                                 half-w,
@@ -230,7 +250,7 @@ export component PlannerCanvasCeilingPanels inherits Rectangle {
                                 half-d,
                                 Math.max(half-d, Planner.room-l - half-d)
                             );
-                            CanvasState.apply-drag-constraints(raw-x, raw-y, Planner.items[i].lock-x, Planner.items[i].lock-y, root.ppm, root.shift-held, root.alt-held, root.drag-axis-override);
+                            CanvasState.apply-drag-constraints(raw-x, raw-y, Planner.items[i].lock-x, Planner.items[i].lock-y, root.ppm, root.shift-held || self.ptr-shift, root.alt-held || self.ptr-alt, root.drag-axis-override);
                             Planner.item-moved(i, CanvasState.drag-x, CanvasState.drag-y);
                             CanvasState.drag-x = Planner.items[i].x;
                             CanvasState.drag-y = Planner.items[i].y;

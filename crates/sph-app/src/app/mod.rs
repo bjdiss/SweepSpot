@@ -203,7 +203,11 @@ pub(super) enum Kind {
 pub(super) struct PendingMainsPass {
     pub(super) kind: Kind,
     pub(super) template: Option<TakeData>,
+    pub(super) input_id: String,
     pub(super) output_id: String,
+    pub(super) level_dbfs: f64,
+    pub(super) sweep_band_hz: Option<(f64, f64)>,
+    pub(super) sample_rate: u32,
     pub(super) left_ch: usize,
     pub(super) right_ch: usize,
     pub(super) sub_ch: usize,
@@ -217,10 +221,23 @@ pub(super) struct PendingMainsPass {
 /// Cached mains-only pass at the main seat (`point == 0`), reused during a sub crawl when the
 /// user declares only the subwoofer moved (always verified acoustically above 500 Hz).
 pub(super) struct MainsBaseline {
+    pub(super) input_id: String,
     pub(super) output_id: String,
+    pub(super) level_dbfs: f64,
+    pub(super) sweep_band_hz: Option<(f64, f64)>,
+    pub(super) sample_rate: u32,
     pub(super) left_ch: usize,
     pub(super) right_ch: usize,
     pub(super) measurement: Measurement,
+}
+
+/// Active walk-away countdown before launching a sweep.
+#[derive(Clone, Copy, Debug)]
+pub struct PendingCountdown {
+    pub deadline: Instant,
+    pub repeat: bool,
+    pub repeat_pos: Option<usize>,
+    pub force_full: bool,
 }
 
 /// Sticky move target in simple 2.0 stereo mode.
@@ -354,8 +371,8 @@ pub struct State {
     pub moved: BTreeSet<usize>,
     /// Sticky move target in simple 2.0 stereo mode (`Both | Left | Right`).
     pub stereo_tune: StereoTuneMode,
-    /// Active walk-away countdown before launching a sweep: `(deadline, repeat, force_full)`.
-    pub countdown: Option<(Instant, bool, bool)>,
+    /// Active walk-away countdown before launching a sweep.
+    pub countdown: Option<PendingCountdown>,
     pub sequence: Option<Sequence>,
     /// Pending Pass 1 (Sub OFF) waiting for Pass 2 (Sub ON) in separated stereo 2.1 mode.
     pending_mains: Option<PendingMainsPass>,
@@ -489,11 +506,17 @@ impl State {
 
     /// Latest active position's seat measurement compatible with fast single-speaker splicing.
     pub fn single_anchor_baseline(&self, moved_ch: usize, anchor_ch: usize) -> Option<&Measurement> {
+        let in_id = self.inputs.get(self.input).map(|d| d.id.as_str()).unwrap_or("");
         let out_id = self.output_id();
+        let sweep = self.settings.plan_settings().sweep;
         self.positions.iter().rev().filter(|p| !p.hidden).find_map(|p| {
             let t = p.takes.iter().find(|t| t.data.point == 0)?;
             let m = &t.data.measurement;
             (t.data.provenance.output_id == out_id
+                && t.data.provenance.input_id == in_id
+                && (t.data.provenance.level_dbfs - self.settings.level_dbfs).abs() <= 0.05
+                && m.sweep_band_hz
+                    .is_none_or(|(lo, hi)| (lo - sweep.f_start).abs() <= 0.5 && (hi - sweep.f_end).abs() <= 0.5)
                 && t.data.stereo_sub == StereoSubKind::None
                 && m.capture(moved_ch).is_some()
                 && m.capture(anchor_ch).is_some())
@@ -543,8 +566,14 @@ impl State {
         }
         let Some(b) = &self.mains_baseline else { return false };
         let Some((l, r)) = self.stereo_pair_channels() else { return false };
+        let in_id = self.inputs.get(self.input).map(|d| d.id.as_str()).unwrap_or("");
+        let sweep = self.settings.plan_settings().sweep;
         let vsub = self.virtual_sub_channel();
         b.output_id == self.output_id()
+            && b.input_id == in_id
+            && (b.level_dbfs - self.settings.level_dbfs).abs() <= 0.05
+            && b.sweep_band_hz
+                .is_none_or(|(lo, hi)| (lo - sweep.f_start).abs() <= 0.5 && (hi - sweep.f_end).abs() <= 0.5)
             && b.left_ch == l
             && b.right_ch == r
             && self.moved.len() == 1

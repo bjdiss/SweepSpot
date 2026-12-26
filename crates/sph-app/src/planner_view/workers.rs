@@ -128,7 +128,7 @@ pub(super) fn start_wave_timer(ctrl: &Rc<RefCell<Controller>>) {
 /// - `force_cancel = false`: throttled live mode while dragging/scrubbing (keeps the in-flight
 ///   drag job alive so live frames publish, queuing only the newest state as pending).
 pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, force_cancel: bool) {
-    let (ui_weak, dark, launch, patch) = {
+    let (ui_weak, dark, launch, patch, busy) = {
         let mut c = ctrl.borrow_mut();
         if c.ui.upgrade().is_some_and(|u| u.get_app_mode() != 0) {
             c.sim_dirty_while_hidden = true;
@@ -148,12 +148,11 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
                 c.stop_wave_animation();
                 let mut patch = UiPatch::empty();
                 patch.heatmap_image = Some(empty_image());
-                patch.heatmap_busy = Some(false);
                 patch.legend = Some(prepare_legend_patch(&c, None));
                 let (guides, markers) = prepare_guides_and_markers(&mut c);
                 patch.guides = Some(guides);
                 patch.markers = Some(markers);
-                (c.ui.clone(), false, None, Some(patch))
+                (c.ui.clone(), false, None, Some(patch), false)
             }
             Some(kind) => {
                 let cells_per_m = if is_coarse { DRAG_CELLS_PER_M } else { c.idle_cells_per_m() };
@@ -167,9 +166,7 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
                         c.heatmap_gen = c.heatmap_gen.wrapping_add(1);
                     }
                     c.heatmap_pending = None;
-                    let mut patch = UiPatch::empty();
-                    patch.heatmap_busy = Some(false);
-                    (c.ui.clone(), dark, None, Some(patch))
+                    (c.ui.clone(), dark, None, None, false)
                 } else if c.heatmap_running {
                     if force_cancel {
                         c.heatmap_cancel.store(true, Ordering::Relaxed);
@@ -177,9 +174,8 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
                     }
                     c.heatmap_pending = Some(req);
                     let mut patch = UiPatch::empty();
-                    patch.heatmap_busy = Some(true);
                     patch.legend = Some(prepare_legend_patch(&c, None));
-                    (c.ui.clone(), dark, None, Some(patch))
+                    (c.ui.clone(), dark, None, Some(patch), true)
                 } else {
                     c.heatmap_gen = c.heatmap_gen.wrapping_add(1);
                     let generation = c.heatmap_gen;
@@ -188,9 +184,8 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
                     c.heatmap_running = true;
                     c.heatmap_pending = None;
                     let mut patch = UiPatch::empty();
-                    patch.heatmap_busy = Some(true);
                     patch.legend = Some(prepare_legend_patch(&c, None));
-                    (c.ui.clone(), dark, Some((req, generation, cancel)), Some(patch))
+                    (c.ui.clone(), dark, Some((req, generation, cancel)), Some(patch), true)
                 }
             }
         }
@@ -199,6 +194,7 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
     if let (Some(ui), Some(patch)) = (ui_weak.upgrade(), patch) {
         patch.apply(&ui);
     }
+    busy_ui::set_heatmap_busy(ctrl, busy);
     if let Some((req, generation, cancel)) = launch {
         spawn_heatmap_thread(ui_weak, req, generation, cancel, (dark, render::CVD_PALETTE.load(Ordering::Relaxed)));
     }
@@ -292,18 +288,14 @@ pub(super) fn on_heatmap_finished(
         }
 
         // Launch any pending request (at most one job in flight at a time).
-        let next_launch = if let Some(req) = c.heatmap_pending.take() {
+        let next_launch = c.heatmap_pending.take().map(|req| {
             c.heatmap_gen = c.heatmap_gen.wrapping_add(1);
             let next_gen = c.heatmap_gen;
             let cancel = Arc::new(AtomicBool::new(false));
             c.heatmap_cancel = cancel.clone();
             c.heatmap_running = true;
-            patch.heatmap_busy = Some(true);
-            Some((req, next_gen, cancel))
-        } else {
-            patch.heatmap_busy = Some(false);
-            None
-        };
+            (req, next_gen, cancel)
+        });
 
         (patch, next_launch, start_wave)
     };
@@ -321,6 +313,7 @@ pub(super) fn on_heatmap_finished(
             start_wave_timer(ctrl);
         }
     }
+    let busy = next_launch.is_some() && ui.get_app_mode() == 0;
     if let Some((req, next_gen, cancel)) = next_launch {
         if ui.get_app_mode() == 0 {
             let pal = (dark, cvd);
@@ -331,6 +324,7 @@ pub(super) fn on_heatmap_finished(
             c.sim_dirty_while_hidden = true;
         }
     }
+    busy_ui::set_heatmap_busy(ctrl, busy);
 }
 
 /// Simulate the room acoustics of the current layout in the background, unless that result is
@@ -360,11 +354,7 @@ pub(super) fn request_acoustics(ctrl: &Rc<RefCell<Controller>>) {
             (c.ui.clone(), Some((c.layout.clone(), cancel)), true)
         }
     };
-    if let Some(ui) = ui_weak.upgrade() {
-        let mut patch = UiPatch::empty();
-        patch.acoustics_busy = Some(busy);
-        patch.apply(&ui);
-    }
+    busy_ui::set_acoustics_busy(ctrl, busy);
     if let Some((layout, cancel)) = launch {
         spawn_acoustics_thread(ui_weak, layout, cancel);
     }
@@ -373,7 +363,11 @@ pub(super) fn request_acoustics(ctrl: &Rc<RefCell<Controller>>) {
 pub(super) fn spawn_acoustics_thread(ui_weak: Weak<AppWindow>, layout: Layout, cancel: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         sph_core::threads::lower_current_thread_priority();
-        let result = acoustics::simulate(&layout, &SimOptions::default(), &cancel);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            acoustics::simulate(&layout, &SimOptions::default(), &cancel)
+        }))
+        .ok()
+        .flatten();
         let _ = ui_weak.upgrade_in_event_loop(move |ui| {
             with_active(|ctrl| on_acoustics_finished(&ui, &ctrl, layout, result));
         });
@@ -406,13 +400,13 @@ pub(super) fn on_acoustics_finished(
             c.ac_running = true;
             (l, cancel)
         });
-        patch.acoustics_busy = Some(next.is_some());
         (patch, next)
     };
     patch.apply(ui);
     if ui.global::<crate::RoomView>().get_mode() != 0 {
         ui.window().request_redraw();
     }
+    let busy = next.is_some() && ui.get_app_mode() == 0;
     if let Some((layout, cancel)) = next {
         if ui.get_app_mode() == 0 {
             spawn_acoustics_thread(ui.as_weak(), layout, cancel);
@@ -422,6 +416,7 @@ pub(super) fn on_acoustics_finished(
             c.sim_dirty_while_hidden = true;
         }
     }
+    busy_ui::set_acoustics_busy(ctrl, busy);
 }
 
 pub(super) fn spawn_modes_thread(ui_weak: Weak<AppWindow>, layout: Layout) {
@@ -490,7 +485,7 @@ pub(super) fn start_move_animation(
     let c = ctrl.borrow();
     c.move_timer.start(TimerMode::Repeated, Duration::from_millis(MOVE_FRAME_MS), move || {
         let Some(ctrl) = weak.upgrade() else { return };
-        let (ui, patch, finished, toast) = {
+        let (ui, patch, finished, toast, offer_compare) = {
             let mut c = ctrl.borrow_mut();
             let Some(anim) = c.move_anim.as_mut() else {
                 c.move_timer.stop();
@@ -504,9 +499,10 @@ pub(super) fn start_move_animation(
                 c.push_undo_step(anim.start);
                 c.banner_tip = anim.banner_on_finish;
                 let toast = c.banner_tip.as_ref().map(|t| (t.kind, t.text.to_string()));
+                let offer_compare = std::mem::take(&mut c.auto_place_offer_compare);
                 c.run_analyze();
                 let patch = prepare_full_patch(&mut c, false);
-                (c.ui.upgrade(), patch, true, toast)
+                (c.ui.upgrade(), patch, true, toast, offer_compare)
             } else {
                 let eased = ease_out_cubic(raw_t);
                 let interp = lerp_layout(&anim.start, &anim.target, eased);
@@ -533,7 +529,7 @@ pub(super) fn start_move_animation(
                 }
                 patch.items_update = Some(prepare_items_update(&mut c));
                 patch.orientation = Some(orientation_of(&c.layout));
-                (c.ui.upgrade(), patch, false, None)
+                (c.ui.upgrade(), patch, false, None, false)
             }
         };
 
@@ -545,7 +541,11 @@ pub(super) fn start_move_animation(
             schedule_save(&ctrl);
             schedule_ghost_clear(&ctrl, GHOST_CLEAR_MS);
             if let Some((kind, text)) = toast {
-                item_ops::show_toast(&ctrl, kind, text);
+                if offer_compare {
+                    item_ops::show_toast_with_action(&ctrl, kind, text, "Compare before");
+                } else {
+                    item_ops::show_toast(&ctrl, kind, text);
+                }
             }
         }
     });
@@ -617,42 +617,38 @@ pub(super) fn on_optimize_finished(
                     || matches!(found, SpacingFound::Set | SpacingFound::Narrower)) =>
             {
                 let freed_lower = freed(&best) && new_score < old_score;
-                let tip = PlannerTip {
-                    kind: if freed_lower { 0 } else { 1 },
-                    lab_id: -1,
-                    detail: {
-                        let mut detail = spacing_text(&best, found).unwrap_or_default();
-                        if freed_lower {
-                            let why = "The best spots were under furniture. Pin what must stay, or move the \
-                                       furniture, to compare.";
-                            detail = format!("{why} {detail}").trim_end().to_string();
-                        }
-                        detail.into()
-                    },
-                    text: if freed(&best) {
-                        if freed_lower {
-                            format!("Auto-place moved items off the furniture: score {old_score:.0} → {new_score:.0}.")
-                        } else {
-                            format!("Auto-place moved things off the furniture and raised the score to {new_score:.0}.")
-                        }
-                    } else if panels_moved > 0 {
-                        let others_too = best.seat != start_layout.seat || best.speakers != start_layout.speakers;
-                        panels_moved_text(panels_moved, others_too, reflections_drop_db, old_score, new_score)
-                    } else if way_cleared && !matches!(found, SpacingFound::Set | SpacingFound::Narrower) {
-                        format!(
-                            "Auto-place moved a subwoofer out of the way from the door: score {old_score:.0} → {new_score:.0}."
-                        )
-                    } else if new_score.round() > old_score.round() {
-                        format!("Auto-place raised the score from {old_score:.0} to {new_score:.0}.")
-                    } else if new_score < old_score {
-                        format!(
-                            "Auto-place set the seat and speakers by its settings: score {old_score:.0} → {new_score:.0}."
-                        )
-                    } else {
-                        format!("Auto-place fine-tuned the layout (+{:.1} points).", new_score - old_score)
+                let detail = {
+                    let mut d = spacing_text(&best, found).unwrap_or_default();
+                    if freed_lower {
+                        let why = "The best spots were under furniture. Pin what must stay, or move the \
+                                   furniture, to compare.";
+                        d = format!("{why} {d}").trim_end().to_string();
                     }
-                    .into(),
+                    d
                 };
+                let text = if freed(&best) {
+                    if freed_lower {
+                        format!("Auto-place moved items off the furniture: score {old_score:.0} → {new_score:.0}.")
+                    } else {
+                        format!("Auto-place moved things off the furniture and raised the score to {new_score:.0}.")
+                    }
+                } else if panels_moved > 0 {
+                    let others_too = best.seat != start_layout.seat || best.speakers != start_layout.speakers;
+                    panels_moved_text(panels_moved, others_too, reflections_drop_db, old_score, new_score)
+                } else if way_cleared && !matches!(found, SpacingFound::Set | SpacingFound::Narrower) {
+                    format!(
+                        "Auto-place moved a subwoofer out of the way from the door: score {old_score:.0} → {new_score:.0}."
+                    )
+                } else if new_score.round() > old_score.round() {
+                    format!("Auto-place raised the score from {old_score:.0} to {new_score:.0}.")
+                } else if new_score < old_score {
+                    format!(
+                        "Auto-place set the seat and speakers by its settings: score {old_score:.0} → {new_score:.0}."
+                    )
+                } else {
+                    format!("Auto-place fine-tuned the layout (+{:.1} points).", new_score - old_score)
+                };
+                let tip = tip_actions::banner_tip(if freed_lower { 0 } else { 1 }, text, detail);
                 Ok((best, tip))
             }
             Some((placement, _)) => {
@@ -672,7 +668,7 @@ pub(super) fn on_optimize_finished(
                 };
                 let detail = spacing_text(&start_layout, placement.spacing).unwrap_or_default();
                 let text = if detail.is_empty() { text.to_string() } else { format!("{text} {detail}") };
-                c.banner_tip = Some(PlannerTip { kind: 0, text: text.as_str().into(), detail: "".into(), lab_id: -1 });
+                c.banner_tip = Some(tip_actions::banner_tip(0, text.as_str(), ""));
                 Err((build_tips(&c.analysis, c.banner_tip.as_ref()), Some((0, text.to_string()))))
             }
             None => Err((build_tips(&c.analysis, c.banner_tip.as_ref()), None)),
@@ -682,6 +678,7 @@ pub(super) fn on_optimize_finished(
     ui.global::<Planner>().set_optimizing(false);
     match outcome {
         Ok((best, tip)) => {
+            snapshots::stash_auto_place_before(&mut ctrl.borrow_mut(), &start_layout);
             start_move_animation(ctrl, best, AUTO_PLACE_ANIM_MS, Some(tip));
         }
         Err((tips, toast)) => {
@@ -711,6 +708,7 @@ pub(super) fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) 
         let rating_limits = c.layout.rating_limits;
         c.layout = next;
         c.layout.rating_limits = rating_limits;
+        snapshots_guard::sync_active_on_history(&mut c);
         c.sync_active_walls();
         let n = item_count(&c.layout);
         c.selection.clamp_to_count(n);

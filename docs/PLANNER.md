@@ -161,14 +161,28 @@ to 2·Tm (at least 0.4 s) for living rooms.
 ## Known limits
 
 - Rectangular, L-shaped and U-shaped footprints with flat, single-slope, symmetric gable or 4-way
-  attic (hipped-to-flat) ceilings and rigid, locally reacting walls; curved walls, open stairwells
-  and coupled adjacent rooms are not modelled. Lightweight walls or rafters leak bass, which reads
-  as more damping.
-- Speakers are point sources below 300 Hz; the boundary model ignores the cabinet's own
-  diffraction (baffle step) and assumes the woofer sits at the front baffle.
+  attic (hipped-to-flat) ceilings; curved walls are not modelled. Vertical **wall construction**
+  (`Standard`, `Concrete`, `Drywall`, `Timber`) adjusts the boundary-to-volume absorption share,
+  diaphragmatic low-frequency wall damping (stud-wall bass leakage), and SBIR wall reflectivity.
+  **Wall openings and open doors** can model a coupled adjacent space (`Free space`, `Small hallway`,
+  `Adjacent room`, `Stairwell`, `Open plan`) using the Sabine coupled-volume energy balance
+  `α_eff = A₂ / (S_open + A₂)` (excess absorption `max(0, α_eff − α_wall)` in the bass model),
+  though 3D Acoustics ray tracing still treats open apertures as `α = 1` and modal frequency shifts
+  caused by strongly coupled cavities are not yet solved explicitly.
+- Boundary interference (SBIR) incorporates front-baffle diffraction shielding (using the speaker's
+  configured cabinet width and height with aspect-capped edges so tall narrow towers and wide
+  horizontal centers do not over-shield, with baffle step ≈ `115 / W` Hz) and wall-compliance
+  reflectivity, while assuming the woofer radiates from the front baffle and that internal
+  baffle-step compensation is already voiced into the speaker.
 - Furniture does not change the bass model (wavelengths of metres).
 - The 70 % boundary share of low-frequency absorption is an assumption, not a measurement.
-  The *Measure* tab's room fit estimates the room's actual RT60 from a measurement.
+  Use *Measure → Room → Apply calibration to Room Planner* to transfer a measured RT60 (adjusted
+  for treatment already drawn so damping is not double-counted) and smooth per-role bass response
+  shape (replacing the default 45 Hz bookshelf / 22 Hz sub high-pass roll-offs). Both can be
+  toggled independently or cleared under *Seats & target*.
+- Saved snapshots (`snapshots.json` + `snapshots/<id>.json`) keep `planner.json` untouched as
+  the working copy and let you pin any snapshot as reference A to overlay its bass curve, score
+  deltas, and moved seat/speaker ghosts in real time.
 
 ## References
 

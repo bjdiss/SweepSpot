@@ -135,7 +135,7 @@ pub fn render_diffraction(st: &LabState, pal: &Pal) -> FrameOut {
     let mut cp = SvgBuf::with_capacity(1024);
     cp.polyline(&pts, false);
     chart_layers.push(stroke_layer(cp.finish(), col, 2.2, 1.0));
-    let pass_db = 20.0 * pass_amp.max(0.1).log10();
+    let pass_db = 20.0 * (1.0 - shadow_strength * 0.85).max(0.1).log10();
     let mut dot = SvgBuf::new();
     dot.circle(fx(freq), fy(pass_db), 4.5, 16);
     chart_layers.push(fill_layer(dot.finish(), col, 1.0));

@@ -128,6 +128,16 @@ pub fn input_from_measured(
             seat_peaks.push(pk);
         }
 
+        let (base_invert, base_phase_deg) = if is_sub {
+            let eff = manual.effective_phase_deg();
+            if (eff - 180.0).abs() < 0.5 {
+                (true, 0.0)
+            } else {
+                (false, eff)
+            }
+        } else {
+            (false, 0.0)
+        };
         channels.push(EqChannelInput {
             channel: ch,
             label,
@@ -137,7 +147,8 @@ pub fn input_from_measured(
             f_high_hz,
             base_delay_ms: if is_sub { manual.delay_ms } else { 0.0 },
             base_gain_db: if is_sub { manual.gain_db } else { 0.0 },
-            base_invert: if is_sub { manual.invert } else { false },
+            base_invert,
+            base_phase_deg,
             seat_irs,
             seat_peaks,
         });
@@ -172,9 +183,11 @@ pub fn input_from_planner_layout(layout: &Layout, fs: f64) -> Option<EqInput> {
     let raw_w = crate::seat_weights::normalize(layout.seat_weights, seat_pts.len());
     let seat_weights = raw_w[..seat_pts.len()].to_vec();
 
-    let mut modal = ModalModel::new(layout.room, 340.0, layout.rt60_s, crate::SPEED_OF_SOUND);
+    let eff_rt60 = crate::planner::effective_rt60_s(layout);
+    let mut modal = ModalModel::new(layout.room, 340.0, eff_rt60, crate::SPEED_OF_SOUND);
+    crate::planner::wall_construction::apply_wall_model(&mut modal, layout.wall_construction);
     crate::treatment::apply_modal_damping_typed(&mut modal, &layout.objects, &layout.panel_types);
-    let rt60 = if layout.rt60_s.is_finite() { layout.rt60_s.max(0.0) } else { 0.4 };
+    let rt60 = crate::treatment::effective_lf_rt60(&modal);
     let schroeder = (2000.0 * (rt60 / layout.room.volume().max(1.0)).sqrt()).clamp(90.0, 450.0);
 
     let has_subs = active_speakers.iter().any(|(_, sp)| sp.role.is_sub());
@@ -225,6 +238,9 @@ pub fn input_from_planner_layout(layout: &Layout, fs: f64) -> Option<EqInput> {
         );
         let label = if is_sub { format!("Sub {}", idx + 1) } else { sp.role.name().to_string() };
         let sub_tune = if is_sub && !layout.auto_align_subs { sp.sub_tune } else { Default::default() };
+        let eff_phase = sub_tune.effective_phase_deg();
+        let (base_invert, base_phase_deg) =
+            if (eff_phase - 180.0).abs() < 0.5 { (true, 0.0) } else { (false, eff_phase) };
         channels.push(EqChannelInput {
             channel: idx,
             label,
@@ -234,7 +250,8 @@ pub fn input_from_planner_layout(layout: &Layout, fs: f64) -> Option<EqInput> {
             f_high_hz,
             base_delay_ms: sub_tune.delay_ms,
             base_gain_db: sub_tune.gain_db,
-            base_invert: sub_tune.invert,
+            base_invert,
+            base_phase_deg,
             seat_irs,
             seat_peaks,
         });
@@ -381,6 +398,7 @@ pub fn evaluate_eq(
             delay_ms: c.base_delay_ms,
             gain_db: c.base_gain_db,
             invert: c.base_invert,
+            phase_deg: c.base_phase_deg,
             filters: Vec::new(),
         })
         .collect();

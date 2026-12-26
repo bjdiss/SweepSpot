@@ -108,11 +108,28 @@ impl Layout {
                 candidates.push(RoomObject::ceiling_soffit(cx, cy, w, d).clamped(room));
             }
         }
+        for s in room.wall_segments().into_iter().filter(|s| !s.is_axis() && !s.bay && s.len() >= 0.35) {
+            let span = len_pref.min((s.len() - 0.004).max(0.25));
+            let depth = depth_pref.min(room.width.min(room.length) * 0.5).max(0.10);
+            for t in [0.5, 0.25, 0.75] {
+                let cx = s.x0 + t * (s.x1 - s.x0);
+                let cy = s.y0 + t * (s.y1 - s.y0);
+                let base = RoomObject::ceiling_soffit(cx, cy, span, depth);
+                if let Some(snapped) = base.snap_to_wall_segment(room, s) {
+                    candidates.push(snapped);
+                }
+            }
+        }
         let overlaps = |c: &RoomObject| {
             existing.iter().any(|e| {
-                let ox = (c.x + c.w).min(e.x + e.w) - c.x.max(e.x);
-                let oy = (c.y + c.d).min(e.y + e.d) - c.y.max(e.y);
-                ox > 0.02 && oy > 0.02
+                crate::planner::obb_overlaps_xy(
+                    [c.x, c.y, 0.0],
+                    [c.x + c.w, c.y + c.d, 1.0],
+                    c.yaw_rad(),
+                    [e.x, e.y, 0.0],
+                    [e.x + e.w, e.y + e.d, 1.0],
+                    e.yaw_rad(),
+                )
             })
         };
         candidates.iter().copied().find(|c| !overlaps(c)).or_else(|| candidates.into_iter().next()).unwrap_or_else(
@@ -150,26 +167,40 @@ impl Layout {
         let first = panels.first()?;
         let there: Vec<&RoomObject> = self.objects.iter().filter(|o| o.is_ceiling_panel()).collect();
         // The box around the panels: its edges are what is put next to the panels there.
-        let (x0, y0, x1, y1) = panels.iter().fold((first.x, first.y, first.x + first.w, first.y + first.d), |b, p| {
-            (b.0.min(p.x), b.1.min(p.y), b.2.max(p.x + p.w), b.3.max(p.y + p.d))
+        let [fx0, fy0, fx1, fy1] = first.obb_aabb();
+        let (x0, y0, x1, y1) = panels.iter().fold((fx0, fy0, fx1, fy1), |b, p| {
+            let [px0, py0, px1, py1] = p.obb_aabb();
+            (b.0.min(px0), b.1.min(py0), b.2.max(px1), b.3.max(py1))
         });
         let mut steps_x = vec![0.0];
         let mut steps_y = vec![0.0];
         for e in &there {
-            steps_x.extend([e.x + e.w + gap - x0, e.x - gap - x1]);
-            steps_y.extend([e.y + e.d + gap - y0, e.y - gap - y1]);
+            let [ex0, ey0, ex1, ey1] = e.obb_aabb();
+            steps_x.extend([ex1 + gap - x0, ex0 - gap - x1]);
+            steps_y.extend([ey1 + gap - y0, ey0 - gap - y1]);
         }
         let clear = |dx: f64, dy: f64| {
             panels.iter().all(|p| {
-                let (x, y) = (p.x + dx, p.y + dy);
-                let (cx, cy, cw, cd) = self.room.clamp_rect(x, y, p.w, p.d);
-                let inside = (cx - x).abs() < 1e-9
-                    && (cy - y).abs() < 1e-9
-                    && (cw - p.w).abs() < 1e-9
-                    && (cd - p.d).abs() < 1e-9;
-                let covers = over.is_none_or(|(px, py)| px >= x && px <= x + p.w && py >= y && py <= y + p.d);
+                let moved = RoomObject { x: p.x + dx, y: p.y + dy, ..*p };
+                let inside = if moved.is_rotated() {
+                    moved.fits_rotated(self.room)
+                } else {
+                    let (cx, cy, cw, cd) = self.room.clamp_rect(moved.x, moved.y, moved.w, moved.d);
+                    (cx - moved.x).abs() < 1e-9
+                        && (cy - moved.y).abs() < 1e-9
+                        && (cw - moved.w).abs() < 1e-9
+                        && (cd - moved.d).abs() < 1e-9
+                };
+                let covers = over.is_none_or(|(px, py)| moved.gap(px, py) <= 1e-9);
                 let apart = |e: &&RoomObject| {
-                    x + p.w <= e.x + 1e-9 || e.x + e.w <= x + 1e-9 || y + p.d <= e.y + 1e-9 || e.y + e.d <= y + 1e-9
+                    !crate::planner::obb_overlaps_xy(
+                        [moved.x, moved.y, 0.0],
+                        [moved.x + moved.w, moved.y + moved.d, 1.0],
+                        moved.yaw_rad(),
+                        [e.x, e.y, 0.0],
+                        [e.x + e.w, e.y + e.d, 1.0],
+                        e.yaw_rad(),
+                    )
                 };
                 inside && covers && there.iter().all(apart)
             })
@@ -193,12 +224,7 @@ impl Layout {
     pub fn ceiling_panel_treating(&self, r: &CeilingReflection) -> Option<usize> {
         let over = |o: &RoomObject| {
             let c = o.clamped(self.room);
-            !o.disabled
-                && o.is_ceiling_panel()
-                && r.x >= c.x - 0.02
-                && r.x <= c.x + c.w + 0.02
-                && r.y >= c.y - 0.02
-                && r.y <= c.y + c.d + 0.02
+            !o.disabled && o.is_ceiling_panel() && c.gap(r.x, r.y) <= 0.02
         };
         let hung = |o: &RoomObject| !o.disabled && o.is_ceiling_panel();
         r.panel

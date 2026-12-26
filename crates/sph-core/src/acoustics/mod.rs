@@ -34,11 +34,16 @@
 //!
 //! Coordinates as in [`crate::room`]: x from the left wall, y from the front wall, z up, metres.
 
+mod obb;
 mod report;
 mod scene;
 mod trace;
 
-pub use report::{clarity_map, clarity_side_map, clarity_side_map_y, describe_surface, rt_target, surface_wall};
+pub(crate) use obb::{obb_contains, obb_detour_in_room, obb_detour_m, obb_face_bounce};
+
+pub use report::{
+    clarity_map, clarity_map_at_z, clarity_side_map, clarity_side_map_y, describe_surface, rt_target, surface_wall,
+};
 use scene::safe_room;
 pub use scene::Scene;
 pub(crate) use trace::first_reflections_at;
@@ -319,7 +324,7 @@ pub fn object_absorption_on(
     }
     if o.kind == ObjectKind::Wall {
         let (lo, hi) = obstacle_box(room, o)?;
-        let (exp, cov) = crate::treatment::exposed_and_covered_areas(room, lo, hi);
+        let (exp, cov) = crate::treatment::exposed_and_covered_areas_obb(room, lo, hi, o.yaw_rad());
         let floor_cover = (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0);
         let fa = floor.material().alpha;
         return Some(std::array::from_fn(|b| (exp - cov) * WALLS.alpha[b] - floor_cover * fa[b]));
@@ -348,7 +353,7 @@ pub fn treatment_absorption_on(
         }));
     }
     let (lo, hi) = m.flush;
-    let (exposed, covered_wall) = crate::treatment::exposed_and_covered_areas(room, lo, hi);
+    let (exposed, covered_wall) = crate::treatment::exposed_and_covered_areas_obb(room, lo, hi, o.yaw_rad());
     let floor_cover = if lo[2] < 0.01 { (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0) } else { 0.0 };
     Some(std::array::from_fn(|b| exposed * mat.alpha[b] - covered_wall * WALLS.alpha[b] - floor_cover * floor_alpha[b]))
 }
@@ -446,6 +451,7 @@ pub enum Surface {
 pub(super) struct Obstacle {
     pub(super) lo: V3,
     pub(super) hi: V3,
+    pub(super) yaw_rad: f64,
     pub(super) mat: Material,
     object: usize,
     /// Its panel type, if it has one: the position of the type's name in `Scene::type_names`.
@@ -459,7 +465,7 @@ pub(super) struct Obstacle {
 
 impl Obstacle {
     pub(super) fn contains(&self, p: V3) -> bool {
-        (0..3).all(|i| p[i] > self.lo[i] && p[i] < self.hi[i])
+        obb::obb_contains(p, self.lo, self.hi, self.yaw_rad)
     }
 }
 
@@ -533,6 +539,15 @@ pub(crate) fn box_face_bounce(s: V3, r: V3, lo: V3, hi: V3, ax: usize, high: boo
     inside.then_some((image, p))
 }
 
+/// 3D oriented box `(lo, hi, yaw_rad)` of a furniture, treatment, or open single-door leaf
+/// obstacle that interacts with sound.
+pub(crate) fn obstacle_obb(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3], f64)> {
+    if o.kind == ObjectKind::Door {
+        return crate::openings::door_leaf_obb(room, o);
+    }
+    obstacle_box(room, o).map(|(lo, hi)| (lo, hi, o.yaw_rad()))
+}
+
 /// 3D bounding box `(lo, hi)` of a furniture or treatment object that interacts with sound
 /// (`None` for rugs, windows and doors, but for the leaf of an open single door).
 pub(crate) fn obstacle_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], [f64; 3])> {
@@ -555,50 +570,13 @@ pub(crate) fn obstacle_box(room: RoomDims, o: &RoomObject) -> Option<([f64; 3], 
     if o.kind == ObjectKind::Wall {
         return Some(([o.x, o.y, 0.0], [o.x + o.w, o.y + o.d, o.wall_height(room)]));
     }
-    let max_h = room.min_ceiling_over_rect(o.x, o.y, o.x + o.w, o.y + o.d);
+    let max_h = o.min_ceiling_in(room);
     let h = o.height().min((max_h - 0.05).max(0.05));
     let lo_z = match o.kind {
         ObjectKind::Desk | ObjectKind::DiningTable => (h - DESK_TOP_M).max(0.0),
         _ => 0.0,
     };
     Some(([o.x, o.y, lo_z], [o.x + o.w, o.y + o.d, h]))
-}
-
-/// If the 3D segment `s → r` passes through the axis-aligned box `[lo, hi]`, return the shortest
-/// detour over, under (a desk) or around the box compared to the direct distance `|r − s|`, m.
-pub(crate) fn box_detour_m(s: [f64; 3], r: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
-    let d = sub(r, s);
-    let (t0, _, t1) = ray_box(s, d, lo, hi)?;
-    if t1.min(1.0) - t0.max(0.0) <= 1e-6 {
-        return None;
-    }
-    let direct = dist(s, r);
-    let (u0, u1) = clip_2d(s, r, lo, hi).unwrap_or((0.0, 1.0));
-    let (a, b) = (lerp3(s, r, u0), lerp3(s, r, u1));
-    let over = |z: f64| {
-        let (a, b) = ([a[0], a[1], z], [b[0], b[1], z]);
-        dist(s, a) + dist(a, b) + dist(b, r)
-    };
-    let mut best = over(hi[2]);
-    if lo[2] > 0.05 {
-        best = best.min(over(lo[2]));
-    }
-    // Around a vertical edge on either side of the line (top view).
-    let (dx, dy) = (r[0] - s[0], r[1] - s[1]);
-    let len2 = (dx * dx + dy * dy).max(1e-12);
-    let corners = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]];
-    for side in [1.0, -1.0] {
-        let far = corners
-            .iter()
-            .map(|c| (side * (dx * (c[1] - s[1]) - dy * (c[0] - s[0])), c))
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, c)) = far.filter(|f| f.0 > 0.0) {
-            let u = (((c[0] - s[0]) * dx + (c[1] - s[1]) * dy) / len2).clamp(0.0, 1.0);
-            let p = [c[0], c[1], s[2] + u * (r[2] - s[2])];
-            best = best.min(dist(s, p) + dist(p, r));
-        }
-    }
-    Some((best - direct).max(0.0))
 }
 
 /// If the 2D segment `s → r` crosses outside a non-convex room cutout (L-shape or U-shape),
@@ -767,7 +745,7 @@ pub(super) fn mid(v: &Bands) -> f64 {
 /// Schroeder frequency f = 2000·√(T(f)/V), with T the reverberation time *at* f (interpolated
 /// between the octave bands on a log-frequency axis) rather than in the mids: the modes stop
 /// standing out where their own damping makes them overlap, and a room's bass usually rings
-/// differently from its mids. Solved by damped fixed-point iteration from the mid-band value.
+/// differently from its mids. Solved by guaranteed-convergent bisection on `[f_min, f_max]`.
 pub(super) fn schroeder_frequency(rt60: &Bands, volume_m3: f64) -> f64 {
     let v = volume_m3.max(1.0);
     let t_at = |f: f64| {
@@ -776,11 +754,23 @@ pub(super) fn schroeder_frequency(rt60: &Bands, volume_m3: f64) -> f64 {
         let w = x - i as f64;
         (rt60[i] * (1.0 - w) + rt60[i + 1] * w).max(0.05)
     };
-    let mut f = 2000.0 * (mid(rt60).max(0.05) / v).sqrt();
-    for _ in 0..40 {
-        f = 0.5 * (f + 2000.0 * (t_at(f) / v).sqrt());
+    let t_min = rt60.iter().copied().filter(|t| t.is_finite()).fold(f64::INFINITY, f64::min).max(0.05);
+    let t_max = rt60.iter().copied().filter(|t| t.is_finite()).fold(0.0_f64, f64::max).max(t_min);
+    let mut lo = 2000.0 * (t_min / v).sqrt();
+    let mut hi = 2000.0 * (t_max / v).sqrt();
+    if !lo.is_finite() || !hi.is_finite() {
+        return 2000.0 * (mid(rt60).max(0.05) / v).sqrt();
     }
-    f
+    for _ in 0..48 {
+        let m = 0.5 * (lo + hi);
+        let rhs = 2000.0 * (t_at(m) / v).sqrt();
+        if m < rhs {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    0.5 * (lo + hi)
 }
 
 /// How hard [`simulate`] works.

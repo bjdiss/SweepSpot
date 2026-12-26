@@ -1,7 +1,6 @@
 // Speaker external dimensions (H × W × D), front-baffle acoustic axis offsets (X, Y, optional
 // tower woofer Y), and mounting height from floor to cabinet bottom (#34).
 
-import { Theme, InfoTip } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
 import { PropField } from "planner_item_card_parts.slint";
 
@@ -9,25 +8,6 @@ export component SpeakerSpecsSection inherits VerticalLayout {
     in property <PlannerSelectedCard> card;
     spacing: 5px;
     opacity: root.card.disabled ? 0.62 : 1.0;
-
-    HorizontalLayout {
-        spacing: 4px;
-        Text {
-            text: "CABINET & ACOUSTIC AXIS";
-            font-size: Theme.fs-xs;
-            font-weight: 700;
-            letter-spacing: 0.3px;
-            color: Theme.faint;
-            vertical-alignment: center;
-        }
-        Rectangle { horizontal-stretch: 1; }
-        VerticalLayout {
-            alignment: center;
-            InfoTip {
-                text: "External cabinet dimensions (Height × Width × Depth), baffle-relative acoustic axis offset (X: + right / − left from cabinet centre; Y: height from bottom of cabinet), and mounting height from the floor to the cabinet bottom.\n\nType \"auto\" in any optional field to revert to the speaker type's default dimension or offset.";
-            }
-        }
-    }
 
     HorizontalLayout {
         spacing: 4px;
