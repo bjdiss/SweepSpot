@@ -32,9 +32,11 @@ export component ResultsOverviewSection inherits VerticalLayout {
             }
             VerticalLayout {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 spacing: 6px;
                 alignment: start;
                 HorizontalLayout {
+                    min-width: 0px;
                     spacing: 7px;
                     if MeasureUi.is-best && !MeasureUi.is-tied: VerticalLayout {
                         alignment: center;
@@ -42,6 +44,7 @@ export component ResultsOverviewSection inherits VerticalLayout {
                     }
                     VerticalLayout {
                         alignment: center;
+                        min-width: 0px;
                         ElideText {
                             text: MeasureUi.result-title;
                             font-size: 19px;
@@ -60,20 +63,28 @@ export component ResultsOverviewSection inherits VerticalLayout {
                     Rectangle { horizontal-stretch: 1; }
                 }
                 HorizontalLayout {
+                    min-width: 0px;
                     spacing: 6px;
-                    if MeasureUi.position-has-delta: Delta {
-                        value: MeasureUi.position-delta;
-                        large: true;
+                    if MeasureUi.position-has-delta: VerticalLayout {
+                        alignment: center;
+                        Delta {
+                            value: MeasureUi.position-delta;
+                            large: true;
+                        }
                     }
                     if MeasureUi.position-delta-ref != "": Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
                         text: MeasureUi.position-delta-ref;
                         font-size: 12.5px;
                         color: Theme.muted;
                         vertical-alignment: center;
+                        wrap: word-wrap;
                     }
-                    Rectangle { horizontal-stretch: 1; }
+                    if MeasureUi.position-delta-ref == "": Rectangle { horizontal-stretch: 1; }
                 }
                 if MeasureUi.position-vs-best != "": Text {
+                    min-width: 0px;
                     text: MeasureUi.position-vs-best;
                     font-size: 12.5px;
                     color: Theme.muted;
@@ -82,6 +93,7 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 NoteField {
                     focus-request: MeasureUi.note-focus-request;
                     text <=> MeasureUi.current-note;
+                    enabled: !MeasureUi.busy;
                     placeholder: MeasureUi.imperial
                         ? "Describe this placement, e.g. \"both 12 in further from the front wall, toe-in 10°\""
                         : "Describe this placement, e.g. \"both 30 cm further from the front wall, toe-in 10°\"";
@@ -94,7 +106,7 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 background: Theme.line;
             }
             if root.wide: WhyScore {
-                width: root.compact ? 228px : 248px;
+                width: root.compact ? 240px : 260px;
                 parts: MeasureUi.parts;
             }
         }
@@ -136,12 +148,14 @@ export component ResultsOverviewSection inherits VerticalLayout {
             }
             VerticalLayout {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 spacing: 3px;
                 Overline {
                     text: "WHAT TO TRY NEXT";
                     color: MeasureUi.next-move-kind == 2 ? Theme.amber : MeasureUi.next-move-kind == 1 ? Theme.green : Theme.accent;
                 }
                 Text {
+                    min-width: 0px;
                     text: MeasureUi.next-move-title;
                     font-size: 13.5px;
                     font-weight: 700;
@@ -149,6 +163,7 @@ export component ResultsOverviewSection inherits VerticalLayout {
                     wrap: word-wrap;
                 }
                 if MeasureUi.next-move-detail != "": Text {
+                    min-width: 0px;
                     text: MeasureUi.next-move-detail;
                     font-size: 12px;
                     color: Theme.muted;
@@ -202,55 +217,70 @@ export component ResultsOverviewSection inherits VerticalLayout {
             VerticalLayout {
                 spacing: 8px;
                 horizontal-stretch: 1;
+                min-width: 0px;
                 Text {
+                    min-width: 0px;
                     text: "Best of each speaker";
                     font-size: 13.5px;
                     font-weight: 750;
                     color: Theme.text;
                 }
                 Text {
+                    min-width: 0px;
                     text: MeasureUi.combo-text;
                     font-size: 12.5px;
                     wrap: word-wrap;
                     color: Theme.text;
                 }
                 VerticalLayout {
+                    min-width: 0px;
                     spacing: 6px;
-                    for b in MeasureUi.best-picks: Rectangle {
-                        height: 28px;
-                        width: pick-row.preferred-width;
-                        border-radius: 14px;
-                        background: pick-touch.has-hover ? Theme.card-hover : Theme.card;
-                        border-width: 1px;
-                        border-color: b.color.with-alpha(0.6);
-                        pick-row := HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 12px;
-                            spacing: 6px;
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 4px;
-                                    background: b.color;
+                    for b in MeasureUi.best-picks: HorizontalLayout {
+                        min-width: 0px;
+                        Rectangle {
+                            height: 28px;
+                            min-width: 0px;
+                            preferred-width: pick-row.preferred-width;
+                            max-width: pick-row.preferred-width;
+                            border-radius: 14px;
+                            background: pick-touch.has-hover ? Theme.card-hover : Theme.card;
+                            border-width: 1px;
+                            border-color: b.color.with-alpha(0.6);
+                            clip: true;
+                            pick-row := HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 12px;
+                                spacing: 6px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: b.color;
+                                    }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: b.label + "  →  " + b.position + "  (" + Math.round(b.score) + ")";
+                                    font-size: 12px;
+                                    font-weight: 650;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
                                 }
                             }
-                            Text {
-                                text: b.label + "  →  " + b.position + "  (" + Math.round(b.score) + ")";
-                                font-size: 12px;
-                                font-weight: 650;
-                                color: Theme.text;
-                                vertical-alignment: center;
+                            pick-touch := TipArea {
+                                tip: b.label + " → " + b.position + " (" + Math.round(b.score) + ")";
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    MeasureUi.select-position(b.index);
+                                    root.request-focus();
+                                }
                             }
                         }
-                        pick-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                MeasureUi.select-position(b.index);
-                                root.request-focus();
-                            }
-                        }
+                        Rectangle { horizontal-stretch: 1; }
                     }
                 }
             }

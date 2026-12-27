@@ -408,3 +408,104 @@ pub(super) fn system_view(
         notes,
     })
 }
+
+/// Re-smooth only the display curves of an existing [`SystemView`] (`curve_db`,
+/// `curve_as_measured_db`, `power_sum_db`, `spread_db`) at `display_smoothing` (1/N octave),
+/// skipping subwoofer alignment optimization, ringing analysis, and scoring.
+pub fn resmooth_system_view(
+    takes: &[TakeInput],
+    sv: &SystemView,
+    crossover_mode: CrossoverFilterMode,
+    display_smoothing: f64,
+) -> SystemView {
+    let prepared: Vec<(&TakeInput, Prepared)> =
+        takes.iter().filter_map(|t| Prepared::new(t.measurement, &sv.channels).map(|p| (t, p))).collect();
+    if prepared.is_empty() || sv.grid.is_empty() {
+        return sv.clone();
+    }
+
+    let fc = sv.effective_crossover_hz.filter(|_| !sv.active_subs.is_empty());
+    let mut base = Vec::with_capacity(sv.channels.len());
+    let mut cfg = Vec::with_capacity(sv.channels.len());
+    for &ch in &sv.channels {
+        let sub = sv.active_subs.iter().find(|s| s.channel == ch);
+        let xover = match (fc, sub.is_some(), crossover_mode) {
+            (Some(f), true, _) => Xover::LowPass(f),
+            (Some(f), false, CrossoverFilterMode::Lr24Both) => Xover::HighPass(f),
+            (Some(_), false, CrossoverFilterMode::MainsFullRange) | (None, _, _) => Xover::None,
+        };
+        let b = MemberCfg { xover, ..Default::default() };
+        let c = match sub {
+            Some(s) => {
+                MemberCfg { xover, delay_ms: s.delay_ms, invert: s.invert, phase_deg: s.phase_deg, gain_db: s.gain_db }
+            }
+            None => b,
+        };
+        base.push(b);
+        cfg.push(c);
+    }
+
+    let want_measured = sv.curve_as_measured_db.is_some();
+    let dgrid = &sv.grid;
+    struct Curves {
+        point: usize,
+        display: Vec<f64>,
+        measured: Option<Vec<f64>>,
+        power_sum: Vec<f64>,
+    }
+    let per: Vec<Curves> = prepared
+        .iter()
+        .map(|(t, p)| {
+            let df = p.df();
+            let spec_of =
+                |c: &[MemberCfg]| Spectrum::from_power(p.combine(c).iter().map(|v| v.norm_sqr()).collect(), df);
+            let display = spec_of(&cfg).smoothed_db(dgrid, display_smoothing, t.calibration);
+            let measured = want_measured.then(|| spec_of(&base).smoothed_db(dgrid, display_smoothing, t.calibration));
+            let mut inc = vec![0.0; p.bins()];
+            for (k, c) in cfg.iter().enumerate() {
+                let mut single = vec![MemberCfg { gain_db: -300.0, ..Default::default() }; cfg.len()];
+                single[k] = *c;
+                for (acc, v) in inc.iter_mut().zip(p.combine(&single)) {
+                    *acc += v.norm_sqr();
+                }
+            }
+            let power_sum = Spectrum::from_power(inc, df).smoothed_db(dgrid, display_smoothing, t.calibration);
+            Curves { point: t.point, display, measured, power_sum }
+        })
+        .collect();
+
+    let power_avg = |curves: &[&Vec<f64>]| -> Vec<f64> {
+        let n = curves.len().max(1) as f64;
+        (0..curves[0].len())
+            .map(|i| 10.0 * (curves.iter().map(|c| 10f64.powf(c[i] / 10.0)).sum::<f64>() / n).max(1e-30).log10())
+            .collect()
+    };
+    let mut by_point: BTreeMap<usize, Vec<&Curves>> = BTreeMap::new();
+    for t in &per {
+        by_point.entry(t.point).or_default().push(t);
+    }
+    let point_display: Vec<Vec<f64>> =
+        by_point.values().map(|v| power_avg(&v.iter().map(|t| &t.display).collect::<Vec<_>>())).collect();
+    let curve_db = power_avg(&point_display.iter().collect::<Vec<_>>());
+    let point_measured: Option<Vec<Vec<f64>>> = by_point
+        .values()
+        .map(|v| v.iter().map(|t| t.measured.as_ref()).collect::<Option<Vec<_>>>().map(|c| power_avg(&c)))
+        .collect();
+    let curve_as_measured_db = point_measured.as_ref().map(|pts| power_avg(&pts.iter().collect::<Vec<_>>()));
+    let point_power_sum: Vec<Vec<f64>> =
+        by_point.values().map(|v| power_avg(&v.iter().map(|t| &t.power_sum).collect::<Vec<_>>())).collect();
+    let power_sum_db = power_avg(&point_power_sum.iter().collect::<Vec<_>>());
+    let spread_db = (point_display.len() >= 2).then(|| {
+        let lo = (0..dgrid.len()).map(|i| point_display.iter().map(|c| c[i]).fold(f64::INFINITY, f64::min)).collect();
+        let hi =
+            (0..dgrid.len()).map(|i| point_display.iter().map(|c| c[i]).fold(f64::NEG_INFINITY, f64::max)).collect();
+        (lo, hi)
+    });
+
+    let mut out = sv.clone();
+    out.curve_db = curve_db;
+    out.curve_as_measured_db = curve_as_measured_db;
+    out.power_sum_db = power_sum_db;
+    out.spread_db = spread_db;
+    out
+}

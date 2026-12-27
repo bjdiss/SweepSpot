@@ -65,6 +65,7 @@ export component PlannerCanvas inherits Rectangle {
 
     function zoom-by(factor: float) {
         CanvasState.dist-edit-open = false;
+        CanvasState.ctx-open = false;
         let next = Math.max(0.5, Math.min(3.0, root.zoom * factor));
         root.zoom = Math.abs(next - 1.0) < 0.04 ? 1.0 : next;
         if (root.zoom == 1.0) {
@@ -80,9 +81,17 @@ export component PlannerCanvas inherits Rectangle {
     property <float> rw: Math.max(0.5, Planner.room-w);
     property <float> rl: Math.max(0.5, Planner.room-l);
     property <length> wall-t: 9px;
+    property <bool> quick-sel-shown: Planner.selected-count > 0
+        && !CanvasState.drag-moved
+        && !Planner.wall-edit-mode
+        && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned));
+    property <bool> quick-sel-below: self.quick-sel-shown && (14px + quick-sel.width + 10px > map-bar.x);
+    property <bool> tape-banner-shown: Planner.tape-measure-mode && !Planner.wall-edit-mode && !CanvasState.drag-moved;
+    property <length> top-banner-extra: (self.quick-sel-below ? quick-sel.height + 8px : 0px)
+        + (self.tape-banner-shown ? 38px : 0px);
     property <length> pad-top: Planner.wall-edit-mode
         ? map-bar.y + map-bar.height + self.wall-t + 88px
-        : map-bar.y + map-bar.height + self.wall-t + 41px;
+        : map-bar.y + map-bar.height + self.wall-t + 41px + self.top-banner-extra;
     property <bool> compact-layers: root.width < 780px;
     property <bool> split-layers: root.width < 520px;
     property <bool> stack-legend: self.split-layers && (root.width - layers-bar.width - 36px < 210px);
@@ -610,10 +619,8 @@ export component PlannerCanvas inherits Rectangle {
 
     // ---- Quick contextual selection bar when editing while viewing Analysis ----
     // Hidden during active drags and Wall Edit mode to keep the canvas calm and collision-free.
-    if Planner.selected-count > 0
-        && !CanvasState.drag-moved
-        && !Planner.wall-edit-mode
-        && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned)): quick-sel := CanvasQuickSelectionBar {
+    quick-sel := CanvasQuickSelectionBar {
+        visible: root.quick-sel-shown;
         compact: root.width < 680px;
         props-pinned: root.props-pinned;
         property <bool> fits-beside: 14px + self.width + 10px <= map-bar.x;
@@ -630,13 +637,11 @@ export component PlannerCanvas inherits Rectangle {
     }
 
     // ---- Tape-Measure Mode banner (quick access to Setup Sheet while viewing all wall callouts) ----
-    if Planner.tape-measure-mode && !Planner.wall-edit-mode && !CanvasState.drag-moved: TapeMeasureBanner {
+    if root.tape-banner-shown: TapeMeasureBanner {
         compact: root.width < 560px;
         x: (root.width - self.width) / 2;
-        y: Planner.selected-count > 0
-            && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned))
-            && root.width < 880px
-            ? map-bar.y + map-bar.height + 46px
+        y: root.quick-sel-below
+            ? map-bar.y + map-bar.height + 8px + quick-sel.height + 8px
             : map-bar.y + map-bar.height + 8px;
     }
 

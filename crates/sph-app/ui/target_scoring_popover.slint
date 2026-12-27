@@ -84,6 +84,7 @@ export component TargetScoringRow inherits Rectangle {
 // Unified modal popover rendered at window level in `app.slint`.
 export component TargetScoringOverlay inherits Rectangle {
     in property <int> app-mode: 0;
+    in property <bool> open: true;
     callback close();
 
     property <int> shelf: root.app-mode == 0 ? Planner.bass-shelf-index : MeasureUi.bass-shelf-index;
@@ -97,7 +98,7 @@ export component TargetScoringOverlay inherits Rectangle {
     private property <bool> min-dirty: false;
     private property <bool> max-dirty: false;
 
-    function commit-and-close() {
+    public function commit-and-close() {
         if (root.min-dirty) {
             root.min-dirty = false;
             MeasureUi.rating-min-accepted(min-edit.text);
@@ -118,27 +119,42 @@ export component TargetScoringOverlay inherits Rectangle {
 
     function apply-eq-plan(idx: int) {
         let clamped = Math.max(0, Math.min(2, idx));
-        MeasureUi.eq-plan-index = clamped;
-        MeasureUi.analysis-changed();
         Planner.eq-index = clamped;
         Planner.options-changed();
+        MeasureUi.eq-plan-index = clamped;
+        MeasureUi.analysis-changed();
     }
 
+    visible: root.open;
     background: Theme.window.with-alpha(Theme.dark ? 0.62 : 0.45);
-    init => { modal-focus.focus(); }
+    init => {
+        if (root.open) {
+            modal-focus.focus();
+        }
+    }
+    changed open => {
+        if (self.open) {
+            modal-focus.focus();
+        }
+    }
 
     modal-focus := FocusScope {
         width: parent.width;
         height: parent.height;
+        enabled: root.open;
         key-pressed(ev) => {
             if (ev.text == Key.Escape) {
                 root.commit-and-close();
+                return accept;
+            }
+            if (ev.text == Key.Tab || ev.text == Key.Backtab) {
                 return accept;
             }
             return reject;
         }
 
         TouchArea {
+            enabled: root.open;
             scroll-event(ev) => { return accept; }
             clicked => {
                 root.commit-and-close();
@@ -155,6 +171,7 @@ export component TargetScoringOverlay inherits Rectangle {
             drop-shadow-color: Theme.dark ? #00000080 : #0f172a2e;
 
             TouchArea {
+                enabled: root.open;
                 scroll-event(ev) => { return accept; }
             }
 
@@ -334,7 +351,7 @@ export component TargetScoringOverlay inherits Rectangle {
                             horizontal-stretch: 1;
                             text <=> MeasureUi.rating-min-hz;
                             placeholder-text: "Auto low (Hz)";
-                            enabled: !MeasureUi.busy;
+                            enabled: root.open && !MeasureUi.busy;
                             edited => { root.min-dirty = true; }
                             accepted(t) => {
                                 root.min-dirty = false;
@@ -357,7 +374,7 @@ export component TargetScoringOverlay inherits Rectangle {
                             horizontal-stretch: 1;
                             text <=> MeasureUi.rating-max-hz;
                             placeholder-text: "Auto high (Hz)";
-                            enabled: !MeasureUi.busy;
+                            enabled: root.open && !MeasureUi.busy;
                             edited => { root.max-dirty = true; }
                             accepted(t) => {
                                 root.max-dirty = false;

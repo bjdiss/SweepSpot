@@ -51,6 +51,9 @@ export component PlotMarkerBadges inherits Rectangle {
         property <color> tint: m.applied
             ? Theme.green
             : m.kind == 1 ? Theme.accent : m.kind == 2 ? Theme.amber : m.kind == 3 ? Theme.violet : Theme.muted;
+        property <color> fg: m.applied
+            ? Theme.on-green
+            : m.kind == 1 ? Theme.on-accent : m.kind == 2 ? Theme.on-amber : m.kind == 3 ? Theme.on-violet : Theme.card;
 
         visible: self.in-bounds;
         x: Math.max(2px, Math.min(root.width - self.sz - 2px, self.raw-cx - self.sz / 2));
@@ -65,10 +68,10 @@ export component PlotMarkerBadges inherits Rectangle {
 
         Text {
             text: m.label;
-            font-size: self.active ? 10.5px : 9.5px;
+            font-size: Theme.fs-xs;
             property <bool> active: parent.active;
             font-weight: 800;
-            color: m.enabled ? #ffffff : parent.tint;
+            color: m.enabled ? parent.fg : parent.tint;
             horizontal-alignment: center;
             vertical-alignment: center;
         }

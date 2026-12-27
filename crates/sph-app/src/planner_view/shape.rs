@@ -209,6 +209,15 @@ pub(super) fn commit_room(ctrl: &Rc<RefCell<Controller>>, parsed: Option<RoomDim
     commit_room_with_shift(ctrl, parsed.map(|d| (d, 0.0)));
 }
 
+/// Compute the origin shift `(dx, dy)` to apply to room contents when replacing `prev` with `next`.
+/// Polygon rooms preserve existing bounding-box coordinates (e.g., bay windows stay at `[0, depth]`),
+/// so skip the `main_box()` delta when `next` is a polygon.
+pub(super) fn room_origin_shift(prev: RoomDims, next: RoomDims, shift_dx: f64) -> (f64, f64) {
+    let ([ox, oy, ..], [nx, ny, ..]) = (prev.main_box(), next.main_box());
+    let (bx, by) = if next.is_polygon() { (0.0, 0.0) } else { (nx - ox, ny - oy) };
+    (bx + shift_dx, by)
+}
+
 /// Like [`commit_room`], plus an extra horizontal shift (`shift_dx`, m) so additive Wing edits
 /// keep room contents anchored to the main listening rectangle when a left-side wing changes.
 pub(super) fn commit_room_with_shift(ctrl: &Rc<RefCell<Controller>>, parsed: Option<(RoomDims, f64)>) {
@@ -221,8 +230,7 @@ pub(super) fn commit_room_with_shift(ctrl: &Rc<RefCell<Controller>>, parsed: Opt
                 c.banner_tip = None;
                 c.ghost_curve.clear();
                 let prev = c.layout.clone();
-                let ([ox, oy, ..], [nx, ny, ..]) = (prev.room.main_box(), dims.main_box());
-                let (dx, dy) = ((nx - ox) + shift_dx, ny - oy);
+                let (dx, dy) = room_origin_shift(prev.room, dims, shift_dx);
                 if dx.abs() > 1e-9 || dy.abs() > 1e-9 {
                     c.layout.shift_contents(prev.room, dx, dy);
                 }

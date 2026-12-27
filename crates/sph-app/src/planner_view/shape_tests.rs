@@ -168,3 +168,26 @@ fn inner_wall_note_reports_true_distance_beside_front_left_cutout() {
     let card = build_selection_card(&lay, &analysis, Some(1));
     assert!(card.detail.contains("4′ 6″ from inner left wall"), "{}", card.detail);
 }
+
+#[test]
+fn room_origin_shift_skips_main_box_delta_when_converting_bay_to_polygon() {
+    let bay_room = RoomDims::new(5.3, 6.0, 2.6).with_bay(Some(Bay {
+        wall: SlopeWall::Left,
+        opening: 2.4,
+        depth: 0.8,
+        front: 1.6,
+        offset: 0.0,
+        head_gap: 0.0,
+        glass: sph_core::planner::WindowSpec::default(),
+    }));
+    let poly_room = bay_room.to_polygon();
+    assert!(poly_room.is_polygon());
+    let (dx, dy) = room_origin_shift(bay_room, poly_room, 0.0);
+    assert!(dx.abs() < 1e-9 && dy.abs() < 1e-9, "bay->polygon must not shift by -bay.depth, got ({dx}, {dy})");
+
+    // Non-polygon bay removal still shifts contents with main_box().
+    let mut no_bay = bay_room;
+    no_bay.bay = None;
+    let (dx_nb, dy_nb) = room_origin_shift(bay_room, no_bay, 0.0);
+    assert!((dx_nb + 0.8).abs() < 1e-6 && dy_nb.abs() < 1e-9, "got ({dx_nb}, {dy_nb})");
+}

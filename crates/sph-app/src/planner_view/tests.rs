@@ -1128,6 +1128,7 @@ fn test_controller(layout: Layout) -> Controller {
         last_drag_map_duration: Duration::ZERO,
         acoustics: None,
         acoustics_for: None,
+        ac_gen: 0,
         ac_running: false,
         ac_cancel: Arc::new(AtomicBool::new(false)),
         ac_pending: None,
@@ -1360,4 +1361,40 @@ fn the_settings_of_auto_place_are_saved_only_when_changed() {
     let mut back: SavedPlanner = serde_json::from_str(r#"{"auto_rules": {"side_share": 0.3, "fill": 7}}"#).unwrap();
     back.sanitize();
     assert_eq!(back.auto_rules, SpacingRules { side_share: 0.3, ..SpacingRules::default() });
+}
+
+#[test]
+fn set_layout_preserving_prefs_keeps_bass_shelf_and_rating_limits() {
+    let mut c = test_controller(sample_layout());
+    c.layout.bass_shelf_db = 7.5;
+    c.layout.rating_limits = sph_core::freq_limits::RatingFreqLimits { min_hz: Some(30.0), max_hz: Some(250.0) };
+    let mut old_frame = sample_layout();
+    old_frame.room = RoomDims::new(5.2, 6.4, 2.7);
+    old_frame.bass_shelf_db = 2.0;
+    old_frame.rating_limits = sph_core::freq_limits::RatingFreqLimits::default();
+
+    c.set_layout_preserving_prefs(old_frame);
+    assert!((c.layout.room.width - 5.2).abs() < 1e-9);
+    assert!((c.layout.bass_shelf_db - 7.5).abs() < 1e-9);
+    assert_eq!(c.layout.rating_limits.min_hz, Some(30.0));
+    assert_eq!(c.layout.rating_limits.max_hz, Some(250.0));
+}
+
+#[test]
+fn prepare_cards_update_tracks_all_cards_collapsed() {
+    let mut c = test_controller(sample_layout());
+    let (head_empty, _) = selection::prepare_cards_update(&mut c);
+    assert!(!head_empty.all_cards_collapsed, "empty card list must not report all collapsed");
+
+    c.selection.select_single(0);
+    let (head_open, _) = selection::prepare_cards_update(&mut c);
+    assert!(!head_open.all_cards_collapsed);
+
+    c.selection.toggle_collapsed(0);
+    let (head_collapsed, _) = selection::prepare_cards_update(&mut c);
+    assert!(head_collapsed.all_cards_collapsed);
+
+    c.selection.select_all(2);
+    let (head_mixed, _) = selection::prepare_cards_update(&mut c);
+    assert!(!head_mixed.all_cards_collapsed, "mixed collapse state must report false");
 }

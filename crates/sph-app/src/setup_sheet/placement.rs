@@ -50,12 +50,13 @@ pub(super) fn describe_arch(layout: &Layout) -> String {
 }
 
 pub(super) fn describe_room_dims(r: RoomDims) -> String {
+    let [mx0, my0, mx1, my1] = r.main_box();
     let h = if r.is_flat() {
         units::len(r.height)
     } else {
         format!("{}–{}", units::len(r.min_height()), units::len(r.max_height()))
     };
-    format!("{} × {} × {h} (W × L × H)", units::len(r.width), units::len(r.length))
+    format!("{} × {} × {h} (W × L × H)", units::len(mx1 - mx0), units::len(my1 - my0))
 }
 
 pub(super) fn nearest_wall_texts(room: RoomDims, x: f64, y: f64) -> (String, String) {

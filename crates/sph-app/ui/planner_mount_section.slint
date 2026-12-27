@@ -99,7 +99,9 @@ export component SpeakerMountSection inherits VerticalLayout {
             step: 0.01;
             has-reset: true;
             reset-value: 0.65;
-            tip: "Drag to adjust stand height (Shift = fine · Double-click = standard 65 cm)";
+            tip: Planner.imperial
+                ? "Drag to adjust stand height (Shift = fine · Double-click = standard 26″)"
+                : "Drag to adjust stand height (Shift = fine · Double-click = standard 65 cm)";
             value: Math.min(root.card.stand-height-m, Math.max(0.05, root.card.stand-height-max-m));
             changed(v) => { Planner.item-stand-height-live(root.card.item-index, Math.round(v * 100) / 100); }
             released(v) => { Planner.item-stand-height-changed(root.card.item-index, Math.round(v * 100) / 100); }
@@ -165,7 +167,7 @@ export component SpeakerMountSection inherits VerticalLayout {
                     : "Base elevation above the floor (Enter to apply; supports units like 75cm, 30in, or \"floor\")";
                 value: root.card.lift-text;
                 focus-request: root.req-lift;
-                has-tab-prev: root.card.kind-editable && root.card.kind-index == 0;
+                has-tab-prev: root.card.kind-editable && root.card.kind-index == 0 && root.card.stand-mode != 2;
                 tab-prev => { root.req-stand += 1; }
                 commit => { Planner.item-lift-text-entered(root.card.item-index, lift-field.text); }
             }

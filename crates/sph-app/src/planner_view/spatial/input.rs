@@ -125,9 +125,6 @@ pub(in crate::planner_view) fn apply_height_drag(c: &mut Controller, idx: usize,
 }
 
 fn begin(ui: &AppWindow, state: &mut State, pos: Vec2, action: i32, c: &Rc<RefCell<Controller>>) -> bool {
-    if state.drag.is_some() {
-        end(ui, state);
-    }
     let Some(mesh) = &state.mesh else { return false };
     let v = ui.global::<RoomView>();
     let p = ui.global::<Planner>();
@@ -266,12 +263,28 @@ pub(super) fn connect(ui: &AppWindow, state: Rc<RefCell<State>>) {
     v.on_pointer(move |kind, x, y, action| {
         let Some(ui) = weak.upgrade() else { return };
         let pos = vec2(x, y);
-        let (changed, end_act) = {
+        let (changed, end_act) = if kind == 0 {
+            // End any active drag outside the RefCell borrow so EndAction::ReleaseItem runs
+            // drag::finish (and pushes undo) before begin() overwrites drag_start_layout.
+            let prev_end = {
+                let mut state = shared.borrow_mut();
+                state.drag.is_some().then(|| end(&ui, &mut state))
+            };
+            let prev_changed = if let Some((ch, act)) = prev_end {
+                act.dispatch(&ui);
+                ch
+            } else {
+                false
+            };
+            let mut state = shared.borrow_mut();
+            let mut changed = false;
+            with_active(|c| changed = begin(&ui, &mut state, pos, action, &c));
+            (changed || prev_changed, EndAction::None)
+        } else {
             let mut state = shared.borrow_mut();
             let mut changed = false;
             let mut end_act = EndAction::None;
             with_active(|c| match kind {
-                0 => changed = begin(&ui, &mut state, pos, action, &c),
                 1 => changed = motion(&ui, &mut state, pos, &c),
                 _ => {
                     let (ch, act) = end(&ui, &mut state);

@@ -342,7 +342,7 @@ pub(super) fn same_bass_geometry(a: &Layout, b: &Layout) -> bool {
     strip(a) == strip(b)
 }
 
-pub(super) fn layout_points(room: RoomDims, layout: &Layout) -> ([Point3; 5], usize) {
+pub(crate) fn layout_points(room: RoomDims, layout: &Layout) -> ([Point3; 5], usize) {
     let seat = room.clamp(layout.seat, 0.05);
     listening_points(room, seat, layout.area, snap8(listener_facing(seat, &layout.speakers)))
 }

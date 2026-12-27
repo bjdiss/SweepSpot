@@ -143,7 +143,7 @@ export component RoomShapeDiagram inherits Rectangle {
         y: root.by + root.bh + 5px;
         width: root.bw;
         text: root.outer-w-label;
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 700;
         color: Theme.muted;
         horizontal-alignment: center;
@@ -153,7 +153,7 @@ export component RoomShapeDiagram inherits Rectangle {
         y: root.by + root.bh / 2 - 6px;
         width: 40px;
         text: root.outer-l-label;
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 700;
         color: Theme.muted;
         horizontal-alignment: root.left-cut ? left : right;
@@ -163,7 +163,7 @@ export component RoomShapeDiagram inherits Rectangle {
         y: root.top-cut ? root.by + 4px : root.by + root.bh - 14px;
         width: root.bw - root.cw;
         text: root.rem-w-label;
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 700;
         color: Theme.text.with-alpha(0.75);
         horizontal-alignment: center;
@@ -175,7 +175,7 @@ export component RoomShapeDiagram inherits Rectangle {
             : (root.top-cut ? root.cy0 + root.ch - 13px : root.cy0 + 3px);
         width: 44px;
         text: root.cut-w-label;
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 800;
         color: Theme.amber;
         horizontal-alignment: center;
@@ -187,7 +187,7 @@ export component RoomShapeDiagram inherits Rectangle {
             : root.cy0 + root.ch / 2 - 6px;
         width: 40px;
         text: root.cut-l-label;
-        font-size: 9px;
+        font-size: Theme.fs-xs;
         font-weight: 800;
         color: Theme.accent;
         horizontal-alignment: root.left-cut ? right : left;

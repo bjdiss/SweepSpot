@@ -143,19 +143,28 @@ pub fn open_local_html(path: &Path) -> Result<(), String> {
     if path.extension().and_then(|e| e.to_str()) != Some("html") {
         return Err("Only generated .html setup sheets can be opened.".into());
     }
+    open_local_file_checked(path)
+}
+
+/// Open a local document/config file (`.md`, `.json`, `.txt`, `.html`) in the OS default app.
+pub fn open_local_file(path: &Path) -> Result<(), String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(), "md" | "json" | "txt" | "html" | "toml") {
+        return Err(format!("Refusing to open unsupported file type '.{ext}'."));
+    }
+    open_local_file_checked(path)
+}
+
+fn open_local_file_checked(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         let p = clean_windows_path(path);
-        shell_open_wide(p.as_os_str()).map_err(|e| format!("Could not open browser: {e}"))
+        shell_open_wide(p.as_os_str()).map_err(|e| format!("Could not open file: {e}"))
     }
     #[cfg(target_os = "macos")]
     {
         let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        std::process::Command::new("open")
-            .arg(p)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("Could not open browser: {e}"))
+        std::process::Command::new("open").arg(p).spawn().map(|_| ()).map_err(|e| format!("Could not open file: {e}"))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -164,7 +173,7 @@ pub fn open_local_html(path: &Path) -> Result<(), String> {
             .arg(p)
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("Could not open browser: {e}"))
+            .map_err(|e| format!("Could not open file: {e}"))
     }
 }
 

@@ -113,6 +113,8 @@ fn geometry_from_planner_maps_roles_room_and_seat() {
         positions: Vec::new(),
         ranking: Ranking::default(),
         selected: None,
+        multi_selected: BTreeSet::new(),
+        selection_anchor: None,
         compare: None,
         pending_note: String::new(),
         next_position: 1,
@@ -187,6 +189,8 @@ fn simple_stereo_tune_channels_and_next_move_guidance() {
         positions: Vec::new(),
         ranking: Ranking::default(),
         selected: None,
+        multi_selected: BTreeSet::new(),
+        selection_anchor: None,
         compare: None,
         pending_note: String::new(),
         next_position: 1,
@@ -299,6 +303,8 @@ fn geometry_from_planner_skips_disabled_subwoofer() {
         positions: Vec::new(),
         ranking: Ranking::default(),
         selected: None,
+        multi_selected: BTreeSet::new(),
+        selection_anchor: None,
         compare: None,
         pending_note: String::new(),
         next_position: 1,
@@ -408,6 +414,8 @@ fn freq_limits_edit_validation_badge_and_mismatch_warning() {
         positions: Vec::new(),
         ranking: Ranking::default(),
         selected: None,
+        multi_selected: BTreeSet::new(),
+        selection_anchor: None,
         compare: None,
         pending_note: String::new(),
         next_position: 1,
@@ -473,4 +481,178 @@ fn meter_timer_idles_outside_measure_mode() {
     }
     // Measure mode (1): always active.
     assert!(setup::needs_meter_timer(1, false, false));
+}
+
+fn empty_test_state() -> State {
+    State {
+        settings: Settings::default(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        input: 0,
+        output: 0,
+        output_channels: 2,
+        enabled: vec![true, true],
+        roles: vec![Role::Left, Role::Right],
+        reference: Some(0),
+        calibration: None,
+        positions: Vec::new(),
+        ranking: Ranking::default(),
+        selected: None,
+        multi_selected: BTreeSet::new(),
+        selection_anchor: None,
+        compare: None,
+        pending_note: String::new(),
+        next_position: 1,
+        busy: false,
+        reanalysing: false,
+        reanalyse_again: false,
+        version: 1,
+        cancel: Arc::new(AtomicBool::new(false)),
+        autorun: 0,
+        focus: None,
+        meter: Arc::new(InputMeter::new()),
+        monitor: None,
+        meter_ui: MeterUi::default(),
+        noise_playing: false,
+        level_ok: false,
+        moved: BTreeSet::new(),
+        stereo_tune: StereoTuneMode::Both,
+        countdown: None,
+        sequence: None,
+        pending_mains: None,
+        mains_baseline: None,
+        paused: None,
+        geometry: None,
+        chain: None,
+        room: RoomUi::default(),
+        autosave_due: None,
+        session_path: None,
+        demo_session: false,
+        deleted_undo: None,
+    }
+}
+
+fn sim_test_position(st: &State, name: &str, seed: u64, hidden: bool) -> Position {
+    use sph_core::sim::{simulate_recording, SimRoom};
+    let room = SimRoom::typical(2, seed);
+    let plan = MeasurementPlan::new(48_000, &[0, 1], &PlanSettings::default()).unwrap();
+    let meas =
+        analyze(&simulate_recording(&plan.program(), &room), room.input_rate, &plan, &AnalysisSettings::default())
+            .unwrap();
+    let take = Take::new(
+        TakeData {
+            measurement: meas,
+            kind: TakeKind::New,
+            point: 0,
+            channel_count: 2,
+            roles: vec![Role::Left, Role::Right],
+            moved: None,
+            ref_distance_m: None,
+            geometry: None,
+            stereo_sub: StereoSubKind::None,
+            stereo_sub_crossover_hz: None,
+            provenance: Provenance::default(),
+        },
+        None,
+        &st.options(),
+    );
+    let mut pos = Position::new(name.into(), take);
+    pos.hidden = hidden;
+    pos
+}
+
+#[test]
+fn live_001_desktop_reload_rescore_flags_avoid_self_block() {
+    use crate::live_reload::desktop_reload_rescore_flags;
+
+    assert_eq!(desktop_reload_rescore_flags(false, false), (true, false));
+    assert_eq!(desktop_reload_rescore_flags(true, false), (false, true));
+    assert_eq!(desktop_reload_rescore_flags(false, true), (false, false));
+    assert_eq!(desktop_reload_rescore_flags(true, true), (false, false));
+}
+
+#[test]
+fn measure_01_visible_multi_select_count_filters_hidden_and_oob() {
+    let mut st = empty_test_state();
+    st.positions.push(sim_test_position(&st, "Position 1", 10, false));
+    st.positions.push(sim_test_position(&st, "Position 2", 11, true));
+    st.positions.push(sim_test_position(&st, "Position 3", 12, false));
+    st.multi_selected = BTreeSet::from([0, 1, 2, 99]);
+
+    assert_eq!(visible_multi_select_count(&st), 2);
+    st.positions[2].hidden = true;
+    assert_eq!(visible_multi_select_count(&st), 1);
+    st.clear_multi_select();
+    assert_eq!(visible_multi_select_count(&st), 0);
+}
+
+#[test]
+fn measure_02_can_mutate_positions_blocked_during_countdown_busy_or_reanalysing() {
+    let mut st = empty_test_state();
+    assert!(can_mutate_positions(&st));
+
+    st.countdown = Some(PendingCountdown {
+        deadline: Instant::now() + Duration::from_secs(3),
+        repeat: true,
+        repeat_pos: Some(0),
+        force_full: false,
+    });
+    assert!(!can_mutate_positions(&st));
+
+    st.countdown = None;
+    st.busy = true;
+    assert!(!can_mutate_positions(&st));
+
+    st.busy = false;
+    st.reanalysing = true;
+    assert!(!can_mutate_positions(&st));
+}
+
+#[test]
+fn measure_05_select_loaded_and_live_selector_skip_hidden_positions() {
+    let mut st = empty_test_state();
+    st.positions.push(sim_test_position(&st, "Position 1", 20, true));
+    st.positions.push(sim_test_position(&st, "Position 2", 21, true));
+
+    assert_eq!(session_io::select_loaded_position(&st.positions, SessionSelectTarget::Latest), None);
+    assert_eq!(session_io::select_loaded_position(&st.positions, SessionSelectTarget::Index(0)), None);
+    assert_eq!(live_sync::resolve_live_position_selector(&st.positions, &[], "latest"), None);
+    assert_eq!(live_sync::resolve_live_position_selector(&st.positions, &[], "0"), None);
+    assert_eq!(live_sync::resolve_live_position_selector(&st.positions, &[], "Position 1"), None);
+
+    st.positions[0].hidden = false;
+    assert_eq!(session_io::select_loaded_position(&st.positions, SessionSelectTarget::Latest), Some(0));
+    assert_eq!(session_io::select_loaded_position(&st.positions, SessionSelectTarget::Index(1)), Some(0));
+    assert_eq!(live_sync::resolve_live_position_selector(&st.positions, &[0], "latest"), Some(0));
+    assert_eq!(live_sync::resolve_live_position_selector(&st.positions, &[0], "1"), None);
+    assert_eq!(live_sync::resolve_live_position_selector(&st.positions, &[0], "Position 2"), None);
+    assert_eq!(live_sync::resolve_live_position_selector(&st.positions, &[0], "Position 1"), Some(0));
+}
+
+#[test]
+fn live_004_apply_crossover_patch_updates_legacy_index_and_clears_auto() {
+    let mut s = Settings::default();
+    s.crossover_auto = true;
+    s.crossover_hz = Some(80);
+    s.crossover_index = 2;
+
+    assert!(live_sync::apply_crossover_patch(&mut s, Some(100), None));
+    assert_eq!(s.crossover_hz, Some(100));
+    assert_eq!(s.crossover_index, 3);
+    assert!(!s.crossover_auto);
+
+    assert!(live_sync::apply_crossover_patch(&mut s, Some(120), Some(true)));
+    assert_eq!(s.crossover_hz, Some(120));
+    assert_eq!(s.crossover_index, 4);
+    assert!(s.crossover_auto);
+
+    assert!(live_sync::apply_crossover_patch(&mut s, Some(0), None));
+    assert_eq!(s.crossover_hz, Some(0));
+    assert_eq!(s.crossover_index, 0);
+    assert!(!s.crossover_auto);
+
+    assert!(live_sync::apply_crossover_patch(&mut s, None, Some(true)));
+    assert!(s.crossover_auto);
+    assert_eq!(s.crossover_hz, Some(80));
+    assert_eq!(s.crossover_index, 2);
 }

@@ -49,15 +49,17 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
             mouse-cursor: RoomView.plan-panning ? grabbing : (l-cut-handle.left-cut == l-cut-handle.top-cut) ? nwse-resize : nesw-resize;
 
             changed has-hover => {
+                let snap = Planner.imperial ? "2 in" : "5 cm";
+                let msg = "Drag inner corner to resize L-shape cutout (snap " + snap + ")";
                 if (self.has-hover && CanvasState.resize-mode == 0) {
-                    Tip.text = "Drag inner corner to resize L-shape cutout (snap 5 cm)";
+                    Tip.text = msg;
                     Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
                     Tip.h = self.height;
                     Tip.shown = true;
-                } else if (Tip.text == "Drag inner corner to resize L-shape cutout (snap 5 cm)") {
+                } else if (Tip.text == msg) {
                     Tip.shown = false;
                 }
             }
@@ -137,15 +139,17 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
             mouse-cursor: RoomView.plan-panning ? grabbing : u-depth-handle.fb ? ns-resize : ew-resize;
 
             changed has-hover => {
+                let snap = Planner.imperial ? "2 in" : "5 cm";
+                let msg = "Drag to adjust U-notch depth (snap " + snap + ")";
                 if (self.has-hover && CanvasState.resize-mode == 0) {
-                    Tip.text = "Drag to adjust U-notch depth (snap 5 cm)";
+                    Tip.text = msg;
                     Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
                     Tip.h = self.height;
                     Tip.shown = true;
-                } else if (Tip.text == "Drag to adjust U-notch depth (snap 5 cm)") {
+                } else if (Tip.text == msg) {
                     Tip.shown = false;
                 }
             }
@@ -218,15 +222,17 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
             mouse-cursor: RoomView.plan-panning ? grabbing : u-width-handle.fb ? ew-resize : ns-resize;
 
             changed has-hover => {
+                let snap = Planner.imperial ? "2 in" : "5 cm";
+                let msg = "Drag to adjust U-notch width (snap " + snap + ")";
                 if (self.has-hover && CanvasState.resize-mode == 0) {
-                    Tip.text = "Drag to adjust U-notch width (snap 5 cm)";
+                    Tip.text = msg;
                     Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
                     Tip.h = self.height;
                     Tip.shown = true;
-                } else if (Tip.text == "Drag to adjust U-notch width (snap 5 cm)") {
+                } else if (Tip.text == msg) {
                     Tip.shown = false;
                 }
             }
@@ -302,15 +308,17 @@ export component PlannerCanvasCutoutHandles inherits Rectangle {
             mouse-cursor: RoomView.plan-panning ? grabbing : u-offset-handle.fb ? ew-resize : ns-resize;
 
             changed has-hover => {
+                let snap = Planner.imperial ? "2 in" : "5 cm";
+                let msg = "Drag to slide notch along the wall (snap " + snap + ")";
                 if (self.has-hover && CanvasState.resize-mode == 0) {
-                    Tip.text = "Drag to slide notch along the wall (snap 5 cm)";
+                    Tip.text = msg;
                     Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
                     Tip.h = self.height;
                     Tip.shown = true;
-                } else if (Tip.text == "Drag to slide notch along the wall (snap 5 cm)") {
+                } else if (Tip.text == msg) {
                     Tip.shown = false;
                 }
             }

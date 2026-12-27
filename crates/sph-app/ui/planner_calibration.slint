@@ -33,7 +33,7 @@ export component PlannerCalibrationCard inherits Rectangle {
                 }
                 Text {
                     text: "Measure to apply real RT60 & bass curve.";
-                    font-size: 10px;
+                    font-size: Theme.fs-xs;
                     color: Theme.muted;
                     wrap: word-wrap;
                 }
@@ -49,7 +49,7 @@ export component PlannerCalibrationCard inherits Rectangle {
                     border-color: go-ta.has-hover ? Theme.accent : Theme.line-strong;
                     go-txt := Text {
                         text: "Measure…";
-                        font-size: 10px;
+                        font-size: Theme.fs-xs;
                         font-weight: 650;
                         color: Theme.accent;
                         horizontal-alignment: center;
@@ -151,14 +151,14 @@ export component PlannerCalibrationCard inherits Rectangle {
 
             if Planner.cal-room-mismatch: Text {
                 text: "Room shape/size changed since calibration — re-measure & apply in Measure to update.";
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 color: Theme.amber;
                 wrap: word-wrap;
             }
 
             if Planner.cal-rt60-clamped && Planner.cal-rt60-on: Text {
                 text: "Drawn treatment exceeds measured damping; background RT60 clamped.";
-                font-size: 10px;
+                font-size: Theme.fs-xs;
                 color: Theme.amber;
                 wrap: word-wrap;
             }

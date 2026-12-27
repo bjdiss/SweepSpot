@@ -148,8 +148,9 @@ pub fn build_eq_main_plot(res: &EqResult, opts: EqMainPlotOpts) -> PlotData {
             if opts.dark { Color::from_argb_u8(210, 192, 132, 252) } else { Color::from_argb_u8(215, 124, 58, 237) };
         let mid_ref = top - 20.0;
         let shifted: Vec<f64> = res.filter_transfer_db.iter().map(|&d| mid_ref + d).collect();
-        let samp = axes.sample(&res.grid_hz, &res.filter_transfer_db);
-        curves.push(data_line(
+        let samp = axes.sample(&res.grid_hz, &shifted);
+        let delta_s = axes.sample(&res.grid_hz, &res.filter_transfer_db);
+        curves.push(data_line_with_delta(
             axes.path(&res.grid_hz, &shifted),
             eq_col,
             1.5,
@@ -157,6 +158,8 @@ pub fn build_eq_main_plot(res: &EqResult, opts: EqMainPlotOpts) -> PlotData {
             "EQ Δ (re 0)",
             ROLE_SECONDARY,
             samp,
+            delta_s,
+            "",
         ));
         leg.push(legend_tip(
             "EQ curve",
@@ -204,7 +207,7 @@ pub fn build_eq_main_plot(res: &EqResult, opts: EqMainPlotOpts) -> PlotData {
             ROLE_PRIMARY,
             after_s,
             delta_s,
-            "vs Before",
+            "Before",
         ));
         leg.push(legend_tip(
             "After EQ",
@@ -291,7 +294,7 @@ pub fn build_eq_decay_plot(res: &EqResult, bypass: bool, dark: bool) -> PlotData
             ROLE_PRIMARY,
             aft_s,
             delta_s,
-            "vs Before",
+            "Before",
         ));
         leg.push(legend_tip("After T20", "Post-EQ / MIMO ART modal ringing decay time (ms)", aft_col, 0));
     }

@@ -149,10 +149,10 @@ export component PlannerBassChart inherits Rectangle {
             } else if (ev.modifiers.control && ev.text == Key.DownArrow) {
                 root.zoom-y(false);
                 return accept;
-            } else if (ev.text == Key.UpArrow) {
+            } else if ((ev.modifiers.shift || ev.modifiers.alt || root.y-modified) && ev.text == Key.UpArrow) {
                 root.pan-y(ev.modifiers.shift ? -1.0 : -5.0);
                 return accept;
-            } else if (ev.text == Key.DownArrow) {
+            } else if ((ev.modifiers.shift || ev.modifiers.alt || root.y-modified) && ev.text == Key.DownArrow) {
                 root.pan-y(ev.modifiers.shift ? 1.0 : 5.0);
                 return accept;
             } else if (ev.text == "+" || ev.text == "=") {
@@ -161,7 +161,7 @@ export component PlannerBassChart inherits Rectangle {
             } else if (ev.text == "-" || ev.text == "_") {
                 root.zoom-y(false);
                 return accept;
-            } else if (ev.text == "0" || ev.text == "r" || ev.text == "R") {
+            } else if (root.y-modified && (ev.text == "0" || ev.text == "r" || ev.text == "R")) {
                 root.reset-y();
                 return accept;
             }
@@ -181,6 +181,9 @@ export component PlannerBassChart inherits Rectangle {
                 } else if (root.y-modified) {
                     root.reset-y();
                     return accept;
+                } else {
+                    plot-focus.clear-focus();
+                    return reject;
                 }
             }
             return reject;
@@ -381,7 +384,7 @@ export component PlannerBassChart inherits Rectangle {
             viewbox-height: 1000;
             fit: fill;
             commands: Planner.rating-limit-commands;
-            stroke: #f59e0b.with-alpha(0.67);
+            stroke: Theme.amber.with-alpha(0.67);
             stroke-width: 1.3px;
         }
 
@@ -431,7 +434,8 @@ export component PlannerBassChart inherits Rectangle {
                     text: Planner.tip-spotlight-freq-label;
                     font-size: Theme.fs-xs;
                     font-weight: 750;
-                    color: white;
+                    // Tip spotlight fills are fixed bright RGB colors in both light and dark themes.
+                    color: #0a0a0a;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }

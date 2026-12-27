@@ -10,11 +10,12 @@ import { Learning, LearningKeyItem } from "soundlab_api.slint";
 component KeySwatch inherits Rectangle {
     in property <LearningKeyItem> item;
 
-    height: 18px;
-    HorizontalLayout {
+    height: Math.max(18px, row.preferred-height);
+    row := HorizontalLayout {
         spacing: 7px;
         VerticalLayout {
-            alignment: center;
+            alignment: start;
+            padding-top: 4px;
             width: 14px;
             // 0 = solid dot
             if root.item.kind == 0: Rectangle {
@@ -52,7 +53,7 @@ component KeySwatch inherits Rectangle {
             text: root.item.label;
             font-size: 11px;
             color: Theme.text.with-alpha(0.88);
-            vertical-alignment: center;
+            vertical-alignment: top;
             wrap: word-wrap;
         }
     }
@@ -61,6 +62,11 @@ component KeySwatch inherits Rectangle {
 export component LearningGuidePanel inherits Card {
     in property <bool> show-close: false;
     callback close-clicked();
+    private property <int> active-lab: Learning.selected-lab;
+
+    changed active-lab => {
+        sv.content-y = 0px;
+    }
 
     background: Theme.card;
     clip: true;
@@ -97,6 +103,19 @@ export component LearningGuidePanel inherits Card {
                         height: 22px;
                         border-radius: 5px;
                         background: ct.has-hover ? Theme.card-hover : transparent;
+                        border-width: close-focus.has-focus ? 1.5px : 0px;
+                        border-color: Theme.accent;
+                        close-focus := FocusScope {
+                            width: 0px;
+                            height: 0px;
+                            key-pressed(ev) => {
+                                if (ev.text == Key.Return || ev.text == " ") {
+                                    root.close-clicked();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
                         Path {
                             width: 12px;
                             height: 12px;
@@ -122,7 +141,7 @@ export component LearningGuidePanel inherits Card {
             sketch := Rectangle {
                 height: 96px;
                 border-radius: 8px;
-                background: Theme.dark ? #161616 : #f4f7fc;
+                background: Theme.lab-surface-alt;
                 border-width: 1px;
                 border-color: Theme.line;
                 clip: true;

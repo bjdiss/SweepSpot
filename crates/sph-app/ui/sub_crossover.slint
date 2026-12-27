@@ -96,9 +96,12 @@ export component SubStepBtn inherits Rectangle {
 
     touch := TipArea {
         tip: root.tip;
-        enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.clicked(); }
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
     }
 }
 
@@ -308,9 +311,12 @@ export component SubCrossoverControl inherits VerticalLayout {
                     tip: root.in-chain
                         ? "Hardware crossover is active (In chain)"
                         : "Set crossover to " + f + " Hz" + (root.auto-enabled ? " (switches to Manual)" : "");
-                    enabled: !root.disabled && !root.in-chain;
                     mouse-cursor: (root.disabled || root.in-chain) ? default : pointer;
-                    clicked => { root.set-freq-hz(f); }
+                    clicked => {
+                        if (!root.disabled && !root.in-chain) {
+                            root.set-freq-hz(f);
+                        }
+                    }
                 }
             }
         }

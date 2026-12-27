@@ -35,6 +35,8 @@ export struct PositionItem {
     tied: bool,
     // Pinned as the comparison baseline (B) in A vs B comparison.
     is-compared: bool,
+    // Included in a Shift/Ctrl multi-selection range for batch stash/delete.
+    multi-selected: bool,
     // "±1.2 · 64% best · 3 takes".
     meta: string,
     meta-warn: bool,

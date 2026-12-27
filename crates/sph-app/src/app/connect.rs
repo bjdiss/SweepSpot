@@ -83,7 +83,7 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
     });
 
     on_win_shared!(ui, shared, on_app_mode_changed, |ui, shared, mode: i32| {
-        let mode = mode.clamp(0, 4);
+        let mode = mode.clamp(0, 5);
         let (prev_mode, synced) = {
             let mut st = shared.lock().unwrap();
             let prev = st.settings.app_mode;
@@ -105,6 +105,7 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
         };
         crate::planner_view::on_app_mode_changed(&ui, mode == 0);
         crate::soundlab::on_app_mode_changed(&ui, mode == 4, Some(prev_mode));
+        crate::mcp_view::on_app_mode_changed(&ui, mode == 5, Some(prev_mode));
         if mode != 3 {
             crate::eq_view::stop_audition(&ui);
         }
@@ -229,33 +230,7 @@ fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
         if idx >= st.inputs.len() {
             return;
         }
-        st.input = idx;
-        st.pending_mains = None;
-        st.mains_baseline = None;
-        let is_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
-        let out_demo = st.is_demo();
-        if is_demo != out_demo {
-            // Keep demo devices paired; if no real output exists, keep both on demo.
-            if is_demo {
-                st.output = st.outputs.iter().position(|d| d.is_demo()).unwrap_or(0);
-            } else if let Some(real_out) = st
-                .outputs
-                .iter()
-                .position(|d| d.is_default && !d.is_demo())
-                .or_else(|| st.outputs.iter().position(|d| !d.is_demo()))
-            {
-                st.output = real_out;
-            } else {
-                st.input = st.inputs.iter().position(|d| d.is_demo()).unwrap_or(st.input);
-                ui.set_input_index(st.input as i32);
-            }
-            ui.set_output_index(st.output as i32);
-            output_changed(&ui, st);
-        }
-        save_devices(st);
-        reset_meter(st);
-        restart_monitor(st);
-        push_setup_warnings(&ui, st);
+        apply_input_change(&ui, st, idx);
     });
 
     on_measure!(ui, shared, on_output_selected, |ui, st, index: i32| {
@@ -267,30 +242,7 @@ fn connect_devices_and_calibration(ui: &AppWindow, shared: &Shared) {
         if idx >= st.outputs.len() {
             return;
         }
-        st.output = idx;
-        let is_demo = st.is_demo();
-        let in_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
-        if is_demo != in_demo {
-            if is_demo {
-                st.input = st.inputs.iter().position(|d| d.is_demo()).unwrap_or(0);
-            } else {
-                let real: Vec<DeviceInfo> = st.inputs.iter().filter(|d| !d.is_demo()).cloned().collect();
-                if let Some(real_in) =
-                    sph_audio::suggest_microphone(&real).and_then(|i| st.inputs.iter().position(|d| d.id == real[i].id))
-                {
-                    st.input = real_in;
-                } else {
-                    st.output = st.outputs.iter().position(|d| d.is_demo()).unwrap_or(st.output);
-                    ui.set_output_index(st.output as i32);
-                }
-            }
-            ui.set_input_index(st.input as i32);
-            reset_meter(st);
-            restart_monitor(st);
-        }
-        output_changed(&ui, st);
-        save_devices(st);
-        push_setup_warnings(&ui, st);
+        apply_output_change(&ui, st, idx);
     });
 
     {
@@ -569,7 +521,9 @@ fn connect_level_and_view(ui: &AppWindow, shared: &Shared) {
             let mut st = shared.lock().unwrap();
             let shelf_now = ui.get_bass_shelf_index().clamp(0, 10);
             let shelf_changed = st.settings.bass_shelf_db != shelf_now;
-            let rescore = st.settings.smoothing_index != ui.get_smoothing_index() || shelf_changed;
+            // Scores use their own fixed smoothing; changing the graph octave smoothing only
+            // resmooths the visible position's display curves lazily on demand.
+            let rescore = shelf_changed;
             st.settings.smoothing_index = ui.get_smoothing_index();
             st.settings.view_index = ui.get_view_index();
             st.settings.compare_mode = ui.get_compare_mode().clamp(0, 2);
@@ -579,7 +533,7 @@ fn connect_level_and_view(ui: &AppWindow, shared: &Shared) {
             st.settings.tf_normalize = ui.get_tf_normalize();
             st.settings.tf_gd_line = ui.get_tf_gd_line();
             st.settings.save();
-            if !rescore {
+            if !rescore && !st.reanalysing {
                 view::push_positions(&ui, &st);
                 view::push_results(&ui, &st);
                 drop(st);
@@ -620,17 +574,9 @@ fn connect_level_and_view(ui: &AppWindow, shared: &Shared) {
         }
     });
 
-    on_measure_shared!(ui, shared, on_temperature_edited, |ui, shared, text: SharedString| {
-        let changed = {
-            let mut st = shared.lock().unwrap();
-            let before = st.settings.temperature_c();
-            st.settings.temperature = text.to_string();
-            st.settings.save();
-            before != st.settings.temperature_c()
-        };
-        if changed {
-            options_changed(&ui, shared);
-        }
+    on_measure_shared!(ui, shared, on_temperature_edited, |_ui, _shared, _text: SharedString| {
+        // Defer parsing, saving, and re-analysis until accept/blur so typing multi-digit values
+        // never disables the input or triggers a mid-entry sweep re-analysis.
     });
 
     on_measure_shared!(ui, shared, on_temperature_accepted, |ui, shared, text: SharedString| {

@@ -168,7 +168,14 @@ pub fn time_frequency_map(
         (0..n_times).map(|i| t_start_ms + (t_end_ms - t_start_ms) * i as f64 / (n_times - 1) as f64).collect();
     let nf = freqs.len();
     let mut values = vec![-200.0; nf * n_times];
-    if ir.len() < 16 || nf == 0 {
+    if ir.len() < 16
+        || nf == 0
+        || !fs.is_finite()
+        || fs <= 0.0
+        || !peak_in_ir.is_finite()
+        || !q.is_finite()
+        || q <= 0.0
+    {
         return TimeFrequencyMap { freqs: freqs.to_vec(), times_ms, values_db: values };
     }
     let n = fft_len(ir);

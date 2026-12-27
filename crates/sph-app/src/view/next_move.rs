@@ -155,10 +155,12 @@ pub fn compute_next_move(st: &State, sel: usize, graph_tab: i32) -> NextMove {
         let d_wall = sph_core::units::short(c / (4.0 * dip.freq_hz));
         let (action_label, action) =
             if !room_entered { ("Plan in Room Planner".to_string(), 6) } else { (String::new(), 0) };
+        let move_lo = sph_core::units::short(0.20);
+        let move_hi = sph_core::units::short(0.30);
         return NextMove {
             title: format!("Move speakers to smooth the {:.0} dB dip at {:.0} Hz", dip.level_db, dip.freq_hz),
             detail: format!(
-                "Quarter-wave boundary bounce (~{d_wall} from a wall or floor). Pull both speakers 20–30 cm closer to or farther from the front wall and measure again."
+                "Quarter-wave boundary bounce (~{d_wall} from a wall or floor). Pull both speakers {move_lo}–{move_hi} closer to or farther from the front wall and measure again."
             ),
             kind: 0,
             action_label,

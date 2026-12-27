@@ -23,6 +23,21 @@ pub(super) fn push_filtered_lab_list(ui: &AppWindow, query: &str, p: &Pal) {
     ui.global::<Learning>().set_filtered_labs(ModelRc::new(VecModel::from(build_filtered_labs(query, p))));
 }
 
+/// Compute the pixel y-offset of `target_id` inside `items`, matching `soundlab_view.slint` row metrics.
+pub(super) fn row_y_in_filtered(items: &[LearningLabItem], target_id: i32) -> Option<i32> {
+    let mut y = 0;
+    for (idx, item) in items.iter().enumerate() {
+        if !item.group.is_empty() {
+            y += if idx == 0 { 20 } else { 28 };
+        }
+        if item.id == target_id {
+            return Some(y);
+        }
+        y += 53;
+    }
+    None
+}
+
 pub(super) fn build_filtered_labs(query: &str, p: &Pal) -> Vec<LearningLabItem> {
     let q = query.trim().to_lowercase();
     let terms: Vec<&str> = q.split_whitespace().collect();

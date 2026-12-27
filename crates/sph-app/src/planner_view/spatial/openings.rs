@@ -82,6 +82,9 @@ pub(super) fn wall_door_cutouts(
             out.push((lo_t, hi_t, hi[2] as f32, plain));
         }
     }
+    if !seg.bay {
+        out.extend(super::openings_angled::angled_wall_door_cutouts(room, seg, objects));
+    }
     out.sort_by(|x, y| x.0.total_cmp(&y.0));
     out
 }

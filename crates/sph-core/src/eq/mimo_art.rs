@@ -417,16 +417,17 @@ fn solve_complex_linear(mut a: Vec<Vec<Complex64>>, mut b: Vec<Complex64>) -> Ve
             a.swap(col, piv);
             b.swap(col, piv);
         }
-        let diag = a[col][col];
-        for row in (col + 1)..n {
-            let factor = a[row][col] / diag;
-            a[row][col] = Complex64::new(0.0, 0.0);
-            for j in (col + 1)..n {
-                let sub = factor * a[col][j];
-                a[row][j] -= sub;
+        let b_col = b[col];
+        let (top, bot) = a.split_at_mut(col + 1);
+        let pivot_row = &top[col];
+        let diag = pivot_row[col];
+        for (a_row, b_row) in bot.iter_mut().zip(&mut b[(col + 1)..]) {
+            let factor = a_row[col] / diag;
+            a_row[col] = Complex64::new(0.0, 0.0);
+            for (cell, &piv_val) in a_row.iter_mut().zip(pivot_row).skip(col + 1) {
+                *cell -= factor * piv_val;
             }
-            let sub_b = factor * b[col];
-            b[row] -= sub_b;
+            *b_row -= factor * b_col;
         }
     }
     let mut x = vec![Complex64::new(0.0, 0.0); n];

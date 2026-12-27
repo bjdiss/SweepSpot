@@ -1,0 +1,21 @@
+[package]
+name = "sph-mcp"
+description = "Headless cross-platform Model Context Protocol (MCP) server for SweepSpot room acoustics, measurement, EQ, and DSP deployment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sweepspot-mcp"
+path = "src/main.rs"
+
+[dependencies]
+sph-core.workspace = true
+sph-audio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+directories.workspace = true

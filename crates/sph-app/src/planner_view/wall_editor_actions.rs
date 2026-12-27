@@ -6,7 +6,7 @@ use super::wall_editor_paths::editable_polygon;
 use super::{commit_edit, commit_room, object_index, parse_len, Controller};
 use crate::Planner;
 use sph_core::planner::{normalize_angle_deg, RoomObject};
-use sph_core::room::{CutoutCorner, Footprint, RoomPolygon, MIN_POLY_EDGE_M};
+use sph_core::room::{CutoutCorner, Footprint, RoomDims, RoomPolygon, MIN_POLY_EDGE_M};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -138,6 +138,24 @@ fn connect_dimension_actions(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
     });
 }
 
+/// Compute a 45° chamfer polygon on outer corner `corner` without discarding the origin shift.
+pub(super) fn quick_corner_cut_poly(room: RoomDims, corner: CutoutCorner, leg_m: f64) -> Option<RoomPolygon> {
+    let base = room.to_polygon();
+    let Footprint::Polygon(poly) = base.footprint else { return None };
+    let target = match corner {
+        CutoutCorner::FrontLeft => [0.0, 0.0],
+        CutoutCorner::FrontRight => [base.width, 0.0],
+        CutoutCorner::BackLeft => [0.0, base.length],
+        CutoutCorner::BackRight => [base.width, base.length],
+    };
+    let (vi, _) = poly.as_slice().iter().enumerate().min_by(|(_, a), (_, b)| {
+        let da = (a[0] - target[0]).powi(2) + (a[1] - target[1]).powi(2);
+        let db = (b[0] - target[0]).powi(2) + (b[1] - target[1]).powi(2);
+        da.total_cmp(&db)
+    })?;
+    poly.cut_corner(vi, leg_m)
+}
+
 fn connect_preset_actions(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
     let weak = Rc::downgrade(ctrl);
     p.on_wall_quick_corner_cut(move |corner_idx, leg_text| {
@@ -147,16 +165,16 @@ fn connect_preset_actions(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>) {
             let c = ctrl.borrow();
             let leg = parse_len(leg_text.as_str(), c.wall_edit.cut_leg_m, MIN_POLY_EDGE_M, 6.0)
                 .unwrap_or(c.wall_edit.cut_leg_m);
-            (leg, c.layout.room.with_cut_corner(corner, leg))
+            (leg, quick_corner_cut_poly(c.layout.room, corner, leg))
         };
-        if let Some(room) = next {
+        if let Some(poly) = next {
             {
                 let mut c = ctrl.borrow_mut();
                 c.wall_edit.cut_leg_m = leg;
                 c.wall_edit.selected_vert = None;
                 c.wall_edit.selected_edge = None;
             }
-            commit_room(&ctrl, Some(room));
+            commit_polygon_edit(&ctrl, poly);
         }
     });
 

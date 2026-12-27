@@ -207,33 +207,34 @@ export component SetupAudioSection inherits VerticalLayout {
                             }
                             Rectangle { horizontal-stretch: 1; }
                         }
-                        HorizontalLayout {
+                        VerticalLayout {
                             spacing: 6px;
-                            spl-ref := LineEdit {
-                                width: 74px;
-                                placeholder-text: "e.g. 42.5";
-                                accepted(t) => {
-                                    MeasureUi.calibrate-spl(t);
-                                    MeasureUi.spl-editing = false;
-                                    root.request-focus();
+                            HorizontalLayout {
+                                spacing: 6px;
+                                spl-ref := LineEdit {
+                                    horizontal-stretch: 1;
+                                    min-width: 64px;
+                                    placeholder-text: "e.g. 42.5";
+                                    accepted(t) => {
+                                        MeasureUi.calibrate-spl(t);
+                                        MeasureUi.spl-editing = false;
+                                        root.request-focus();
+                                    }
+                                }
+                                Text {
+                                    text: "dB SPL";
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
                                 }
                             }
-                            Text {
-                                text: "dB SPL";
-                                font-size: 12px;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            VerticalLayout {
-                                alignment: center;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: end;
                                 GhostButton {
                                     text: "Cancel";
                                     clicked => { MeasureUi.spl-editing = false; }
                                 }
-                            }
-                            VerticalLayout {
-                                alignment: center;
                                 GhostButton {
                                     text: "Set";
                                     tint: Theme.accent;
@@ -306,7 +307,7 @@ export component SetupAudioSection inherits VerticalLayout {
             if !MeasureUi.simple-stereo || MeasureUi.show-channel-details: VerticalLayout {
                 spacing: 8px;
                 for sp[i] in MeasureUi.speakers: HorizontalLayout {
-                    spacing: 6px;
+                    spacing: root.compact ? 4px : 6px;
                     SpeakerToggle {
                         horizontal-stretch: 1;
                         min-width: 0px;
@@ -318,7 +319,7 @@ export component SetupAudioSection inherits VerticalLayout {
                         toggled => { MeasureUi.speaker-toggled(i, !sp.checked); }
                     }
                     ComboBox {
-                        width: root.compact ? 100px : 108px;
+                        width: root.compact ? 88px : 108px;
                         model: MeasureUi.role-names;
                         current-index: sp.role-index;
                         enabled: !MeasureUi.busy;
@@ -328,7 +329,7 @@ export component SetupAudioSection inherits VerticalLayout {
                         }
                     }
                     Rectangle {
-                        width: 44px;
+                        width: root.compact ? 38px : 44px;
                         if !sp.is-ref && sp.role-index != 3: GhostButton {
                             text: "REF";
                             tip: "Make " + sp.name + " the timing reference speaker";
@@ -341,7 +342,7 @@ export component SetupAudioSection inherits VerticalLayout {
                     label: "Shared sub (2.1)";
                     tip: "Use this when a subwoofer is fed automatically from the stereo Left/Right output (e.g. a sub with stereo line-in or speaker-level inputs and its own crossover, a 2.1 integrated amp, or an AVR fed 2.0 stereo) with no separate subwoofer output channel.\n\n• Combined (1 pass): fast single sweep — scores the true summed 2.1 bass, fixes per-speaker bass hints and lets you mark the sub as moved.\n• Separate (2 passes): Step 1 measures mains with the sub off/down, Step 2 with the sub on; SweepSpot subtracts them to isolate the subwoofer curve, optimise its phase/polarity/level and enable the Room bass map (sub-only moves later reuse Step 1 automatically).";
                     ComboBox {
-                        width: root.compact ? 132px : 142px;
+                        width: root.compact ? 124px : 142px;
                         model: ["None", "Combined (1 pass)", "Separate (2 passes)"];
                         current-index <=> MeasureUi.stereo-sub-index;
                         enabled: !MeasureUi.busy;
@@ -352,12 +353,15 @@ export component SetupAudioSection inherits VerticalLayout {
                     }
                 }
                 HorizontalLayout {
-                    spacing: 6px;
+                    min-width: 0px;
+                    spacing: 5px;
                     Text {
+                        min-width: 0px;
                         text: "REF speaker distance";
                         font-size: 12px;
                         color: Theme.text;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                     VerticalLayout {
                         alignment: center;
@@ -367,7 +371,7 @@ export component SetupAudioSection inherits VerticalLayout {
                     }
                     Rectangle { horizontal-stretch: 1; }
                     LineEdit {
-                        width: 82px;
+                        width: root.compact ? 64px : 80px;
                         text <=> MeasureUi.ref-distance;
                         placeholder-text: Planner.imperial ? "e.g. 8' 0\"" : "e.g. 245";
                         enabled: !MeasureUi.busy;

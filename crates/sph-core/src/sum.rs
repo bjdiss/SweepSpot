@@ -105,15 +105,20 @@ impl Prepared {
             return None;
         }
         let caps: Vec<&SpeakerCapture> = channels.iter().map(|&c| m.capture(c)).collect::<Option<_>>()?;
-        if caps.is_empty() || caps.iter().any(|c| !c.start_s.is_finite()) {
+        if caps.is_empty() || caps.iter().any(|c| !c.start_s.is_finite() || c.start_s.abs() > 1e6) {
             return None;
         }
         let fs = m.fs;
         let margin = DELAY_MARGIN_S;
         let t0 = caps.iter().map(|c| c.start_s).fold(f64::INFINITY, f64::min) - margin;
         let t1 = caps.iter().map(|c| c.start_s + c.ir.len() as f64 / fs).fold(f64::NEG_INFINITY, f64::max) + margin;
+        const MAX_FFT_LEN: usize = 1 << 20;
         let span = (t1 - t0).max(0.0);
-        let n = ((span * fs).ceil() as usize + 16).next_power_of_two().max(4096);
+        let raw_samples = (span * fs).ceil();
+        if !raw_samples.is_finite() || raw_samples > (MAX_FFT_LEN - 16) as f64 {
+            return None;
+        }
+        let n = (raw_samples as usize + 16).next_power_of_two().max(4096);
         let spectra = caps
             .iter()
             .map(|c| {

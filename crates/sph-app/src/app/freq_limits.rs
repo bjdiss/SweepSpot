@@ -124,6 +124,24 @@ pub(crate) fn reset_rating_only(settings: &mut Settings) -> bool {
     changed
 }
 
+fn show_rating_error_toast(ui: &AppWindow, msg: String) {
+    if ui.get_app_mode() == 0 {
+        crate::planner_view::show_warning_toast(msg);
+        return;
+    }
+    let text: SharedString = msg.into();
+    ui.set_toast_text(text.clone());
+    ui.set_toast_action_label("".into());
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_secs(5), move || {
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_toast_text() == text {
+                ui.set_toast_text("".into());
+            }
+        }
+    });
+}
+
 pub(super) fn connect(ui: &AppWindow, shared: &Shared) {
     let m = ui.global::<MeasureUi>();
 
@@ -168,13 +186,13 @@ pub(super) fn connect(ui: &AppWindow, shared: &Shared) {
                     Err(msg) => {
                         sync_ui(&ui, &st);
                         set_status(&ui, ERROR, msg.clone());
-                        let toast = (is_rating && ui.get_app_mode() == 0).then_some(msg);
+                        let toast = (is_rating && ui.get_app_mode() != 1).then_some(msg);
                         (false, None, toast)
                     }
                 }
             };
             if let Some(msg) = err_toast {
-                crate::planner_view::show_warning_toast(msg);
+                show_rating_error_toast(&ui, msg);
             }
             if let Some(rating) = next_rating {
                 crate::planner_view::set_rating_limits(&ui, rating);

@@ -8,6 +8,9 @@
 use super::{EqFilter, EqResult, FilterKind};
 use std::fmt::Write;
 
+pub use super::export_pipewire::{
+    export_pipewire_filter_chain, PipeWireCombineTarget, PipeWireExportOptions, PipeWireExportOutput,
+};
 pub use super::export_text::{
     encode_wav_f32, export_equalizer_apo, export_minidsp_biquads, export_rew_peq, write_wav_f32,
 };
@@ -41,8 +44,11 @@ pub(super) fn normalized_channel_delays(channels: &[super::ChannelEq]) -> Vec<f6
 /// True when a filter is enabled and has finite, physically valid parameters for export.
 pub(super) fn is_valid_export_filter(flt: &EqFilter, fs: f64) -> bool {
     if !flt.enabled
+        || !fs.is_finite()
+        || fs <= 0.0
         || !flt.freq_hz.is_finite()
         || flt.freq_hz <= 0.0
+        || flt.freq_hz >= 0.495 * fs
         || !flt.q.is_finite()
         || flt.q <= 0.0
         || !flt.gain_db.is_finite()

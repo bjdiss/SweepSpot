@@ -41,15 +41,17 @@ export component PlannerCanvasWallHandles inherits Rectangle {
             mouse-cursor: RoomView.plan-panning ? grabbing : ew-resize;
 
             changed has-hover => {
+                let snap = Planner.imperial ? "2 in" : "5 cm";
+                let msg = "Drag to resize room width (snap " + snap + ")";
                 if (self.has-hover && CanvasState.resize-mode == 0) {
-                    Tip.text = "Drag to resize room width (snap 5 cm)";
+                    Tip.text = msg;
                     Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
                     Tip.h = self.height;
                     Tip.shown = true;
-                } else if (Tip.text == "Drag to resize room width (snap 5 cm)") {
+                } else if (Tip.text == msg) {
                     Tip.shown = false;
                 }
             }
@@ -124,15 +126,17 @@ export component PlannerCanvasWallHandles inherits Rectangle {
             mouse-cursor: RoomView.plan-panning ? grabbing : ns-resize;
 
             changed has-hover => {
+                let snap = Planner.imperial ? "2 in" : "5 cm";
+                let msg = "Drag to resize room length (snap " + snap + ")";
                 if (self.has-hover && CanvasState.resize-mode == 0) {
-                    Tip.text = "Drag to resize room length (snap 5 cm)";
+                    Tip.text = msg;
                     Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
                     Tip.h = self.height;
                     Tip.shown = true;
-                } else if (Tip.text == "Drag to resize room length (snap 5 cm)") {
+                } else if (Tip.text == msg) {
                     Tip.shown = false;
                 }
             }

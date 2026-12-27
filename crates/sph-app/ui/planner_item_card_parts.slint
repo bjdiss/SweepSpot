@@ -39,6 +39,9 @@ export component PropField inherits VerticalLayout {
     callback tab-prev();
 
     public function focus-field() {
+        if (!root.enabled) {
+            return;
+        }
         edit.focus();
         edit.select-all();
     }
@@ -50,7 +53,7 @@ export component PropField inherits VerticalLayout {
     }
 
     function step-by(delta: int, coarse: bool) {
-        if (!root.scrubbable) {
+        if (!root.scrubbable || !root.enabled) {
             return;
         }
         let next = Planner.step-field(edit.text, root.unit, delta, coarse);
@@ -118,12 +121,12 @@ export component PropField inherits VerticalLayout {
             animate color { duration: 110ms; }
         }
         scrub-ta := TipArea {
-            tip: root.scrubbable
+            tip: root.scrubbable && root.enabled
                 ? ((root.tip != "" ? root.tip + "\n" : "") + "Drag label left/right to scrub (Shift = 10×).")
                 : root.tip;
-            mouse-cursor: root.scrubbable ? ew-resize : default;
+            mouse-cursor: root.scrubbable && root.enabled ? ew-resize : default;
             pointer-event(ev) => {
-                if (!root.scrubbable) {
+                if (!root.scrubbable || !root.enabled) {
                     return;
                 }
                 if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {

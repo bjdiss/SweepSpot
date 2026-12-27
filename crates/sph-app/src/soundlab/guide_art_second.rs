@@ -35,9 +35,9 @@ fn art_rugs(p: &Pal) -> (Vec<LearningLayer>, Vec<LearningCaption>) {
         fill_layer(trap.finish(), p.green, 0.65),
     ];
     let caps = vec![
-        cap(70.0, 14.0, "Tiny treble stops", p.blue, true),
-        cap(128.0, 86.0, "Thin rug", p.amber, false),
-        cap(76.0, 83.0, "Bass goes through", p.red, false),
+        cap(66.0, 12.0, "Tiny treble stops", p.blue, true),
+        cap(156.0, 12.0, "Thin rug", p.amber, false),
+        cap(80.0, 84.0, "Bass goes through", p.red, false),
         cap(225.0, 34.0, "Trap", p.green, true),
     ];
     (layers, caps)

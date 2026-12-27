@@ -10,8 +10,9 @@ import { ResultsSystemSection } from "measure_results_system.slint";
 export component ResultsColumn inherits Rectangle {
     in property <bool> compact: false;
     callback request-focus();
+    clip: true;
     property <length> graph-inner-w: root.width - 48px;
-    property <int> graph-rows: root.graph-inner-w >= (MeasureUi.compare-active ? 980px : 900px) ? 1 : root.graph-inner-w >= 560px ? 2 : 3;
+    property <int> graph-rows: root.graph-inner-w >= (MeasureUi.compare-active ? 980px : 900px) ? 1 : root.graph-inner-w >= 610px ? 2 : 3;
 
     // ===================== 3. Results =====================
     if MeasureUi.positions.length == 0 && MeasureUi.stashed-positions.length > 0: Rectangle {
@@ -265,15 +266,15 @@ export component ResultsColumn inherits Rectangle {
           : (root.graph-rows >= 3 ? 300px : 265px);
       property <length> top-h: Math.max(150px, Math.min(self.height - self.graph-min, self.height * MeasureUi.results-split));
       results := ScrollView {
-        property <bool> wide: root.width >= 660px;
+        property <bool> wide: self.visible-width >= 760px;
         x: 0px;
         y: 0px;
         width: parent.width;
         height: results-area.top-h;
-        content-width: Math.max(self.visible-width, res-col.min-width);
+        content-width: self.visible-width;
         content-height: res-col.preferred-height;
         res-col := VerticalLayout {
-            width: Math.max(results.visible-width, self.min-width);
+            width: results.visible-width;
             padding: 12px;
             padding-top: 10px;
             padding-right: 14px;
@@ -282,6 +283,7 @@ export component ResultsColumn inherits Rectangle {
 
             // ---- Clean Results sub-tabs (Overview | Speakers & AVR) ----
             HorizontalLayout {
+                min-width: 0px;
                 spacing: 8px;
                 Segmented {
                     small: true;
@@ -434,6 +436,7 @@ export component ResultsColumn inherits Rectangle {
             room-move-detail: MeasureUi.room-move-detail;
             room-text: MeasureUi.room-text;
             room-busy: MeasureUi.room-busy;
+            busy: MeasureUi.busy;
             room-legend: MeasureUi.room-legend;
             import-planner-room => { MeasureUi.import-planner-room(); root.request-focus(); }
             open-room-planner => { MeasureUi.open-room-planner(); }

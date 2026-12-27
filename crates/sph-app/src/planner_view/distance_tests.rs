@@ -343,3 +343,29 @@ fn free_drag_under_sloped_ceiling_clamps_seat_speaker_and_woofer_height() {
         assert!(sp.woofer_z <= sp.pos.z + 1e-6 && sp.woofer_z >= WALL_MARGIN_M - 1e-6);
     }
 }
+
+#[test]
+fn set_lr_distance_does_not_collapse_speakers_when_midpoint_is_in_notch() {
+    let u_room = RoomDims::new(5.0, 6.0, 2.6).with_footprint(Footprint::UShape {
+        side: SlopeWall::Front,
+        notch_width: 1.5,
+        notch_depth: 1.6,
+        notch_offset: 0.0,
+    });
+    let mut lay = Layout::preset(u_room, LayoutPreset::Stereo);
+    let (li, ri) = lr_indices(&lay).unwrap();
+    lay.speakers[li].pos = Point3::new(0.9, 1.0, 1.0);
+    lay.speakers[ri].pos = Point3::new(4.1, 1.0, 1.0);
+    let mid = (0.5 * (lay.speakers[li].pos.x + lay.speakers[ri].pos.x), 1.0);
+    assert!(!u_room.contains_xy(mid.0, mid.1), "midpoint must lie inside front-wall notch");
+
+    // Expanding pushes outward from each speaker's valid position.
+    let res_wide = set_lr_distance(&mut lay, 3.8, false);
+    assert!(res_wide.changed);
+    assert!(lay.speakers[li].pos.dist(&lay.speakers[ri].pos) > 3.5);
+
+    // Shrinking into the notch keeps L and R separated on opposite sides instead of collapsing to 0 cm.
+    let _res_narrow = set_lr_distance(&mut lay, 1.2, false);
+    let sep = lay.speakers[li].pos.dist(&lay.speakers[ri].pos);
+    assert!(sep > 1.4, "speakers must not collapse onto notch edge, sep={sep}");
+}

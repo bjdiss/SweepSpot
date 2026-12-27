@@ -33,7 +33,7 @@ component QuickWallChip inherits Rectangle {
         font-weight: 700;
         color: root.danger
             ? Theme.red
-            : (root.active ? white : (ta.has-hover ? Theme.accent : Theme.text));
+            : (root.active ? Theme.on-accent : (ta.has-hover ? Theme.accent : Theme.text));
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;

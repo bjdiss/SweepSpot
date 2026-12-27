@@ -6,17 +6,22 @@
 
 use crate::session::{PositionData, TakeData, TakeKind};
 use sph_core::analysis::Measurement;
-use sph_core::assess::{assess, within_run_scale, AssessOptions, Assessment, TakeInput};
+use sph_core::assess::{
+    assess, resmooth_system_view, within_run_scale, AssessOptions, Assessment, SystemView, TakeInput,
+};
 use sph_core::calibration::Calibration;
 use sph_core::channels::Role;
 use sph_core::crossover::{recommend_crossover, CrossoverRecommendation, DEFAULT_CANDIDATES_HZ};
 use sph_core::groupdelay::{group_delay, time_frequency_map, GroupDelay, TimeFrequencyMap};
-use sph_core::insights::{build_report, build_report_reference_last, MeasurementReport, ReportOptions, SpeakerReport};
+use sph_core::insights::{
+    build_report, build_report_reference_last, resmooth_report, MeasurementReport, ReportOptions, SpeakerReport,
+};
 use sph_core::linking::{link, link_with_min_hz, propagate_distances, Link};
 use sph_core::ranking::{common_points, from_pair, from_repeats, pooled_sigma, rank, Candidate, NoiseSample, Ranked};
 use sph_core::response::log_grid;
 use sph_core::stereo_sub::StereoSubKind;
-use sph_core::sub_config::SubTune;
+use sph_core::sub_config::{CrossoverFilterMode, SubTune};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -73,6 +78,8 @@ impl Options {
 pub struct Take {
     pub data: TakeData,
     pub report: MeasurementReport,
+    /// Display smoothing (1/N octave) baked into `report.speakers[*].curve_db`.
+    pub display_smoothing: f64,
     /// The same run with the reference speaker's last sweep (within-run noise).
     pub alt: Option<(Measurement, MeasurementReport)>,
     /// Comparison with the previous placement (new placements) or the first take at the same
@@ -88,7 +95,15 @@ impl Take {
     pub fn new(data: TakeData, cal: Option<&Calibration>, opts: &Options) -> Self {
         let ro = opts.report_for(&data);
         let report = build_report(&data.measurement, cal, &ro);
-        let mut t = Self { report, data, alt: None, link: None, distances: BTreeMap::new(), single: None };
+        let mut t = Self {
+            report,
+            display_smoothing: ro.smoothing,
+            data,
+            alt: None,
+            link: None,
+            distances: BTreeMap::new(),
+            single: None,
+        };
         t.derive(cal, opts, &ro);
         t
     }
@@ -97,6 +112,7 @@ impl Take {
     pub fn rebuild(&mut self, cal: Option<&Calibration>, opts: &Options) {
         let ro = opts.report_for(&self.data);
         self.report = build_report(&self.data.measurement, cal, &ro);
+        self.display_smoothing = ro.smoothing;
         self.derive(cal, opts, &ro);
     }
 
@@ -151,6 +167,8 @@ pub struct Eval {
     pub verdict: sph_core::ranking::Verdict,
     /// This position also has points that not every position has (not used for ranking).
     pub extra_points: bool,
+    /// Display smoothing (1/N octave) baked into `assessment.system` curves.
+    pub display_smoothing: f64,
 }
 
 pub struct Position {
@@ -164,6 +182,8 @@ pub struct Position {
     pub eval: Option<Eval>,
     /// (mic points used, options version, take count) the eval was made with.
     eval_key: Option<(Vec<usize>, u64, usize)>,
+    report_cache: RefCell<Option<(u64, MeasurementReport)>>,
+    system_cache: RefCell<Option<(u64, SystemView)>>,
     gd_cache: RefCell<Option<(u64, Vec<GroupDelay>)>>,
     tf_cache: RefCell<Option<((usize, i32), TimeFrequencyMap)>>,
 }
@@ -180,6 +200,8 @@ impl Position {
             takes: vec![first],
             eval: None,
             eval_key: None,
+            report_cache: RefCell::new(None),
+            system_cache: RefCell::new(None),
             gd_cache: RefCell::new(None),
             tf_cache: RefCell::new(None),
         }
@@ -338,8 +360,55 @@ impl Position {
     }
 
     pub fn invalidate_caches(&self) {
+        *self.report_cache.borrow_mut() = None;
+        *self.system_cache.borrow_mut() = None;
         *self.gd_cache.borrow_mut() = None;
         *self.tf_cache.borrow_mut() = None;
+    }
+
+    /// Main take's report with speaker curves smoothed at `smoothing` (1/N octave), computed lazily
+    /// and cached on demand so changing graph octave smoothing never rebuilds the session.
+    pub fn report_at_smoothing<'a>(&'a self, smoothing: f64, cal: Option<&Calibration>) -> Cow<'a, MeasurementReport> {
+        let t = self.main();
+        if (t.display_smoothing - smoothing).abs() < 1e-6 {
+            return Cow::Borrowed(&t.report);
+        }
+        let key = smoothing.to_bits();
+        if let Some((k, rep)) = &*self.report_cache.borrow() {
+            if *k == key {
+                return Cow::Owned(rep.clone());
+            }
+        }
+        let rep = resmooth_report(&t.data.measurement, &t.report, cal, smoothing);
+        *self.report_cache.borrow_mut() = Some((key, rep.clone()));
+        Cow::Owned(rep)
+    }
+
+    /// Evaluated bass [`SystemView`] with display curves smoothed at `smoothing` (1/N octave),
+    /// computed lazily and cached on demand without re-running alignment or scoring.
+    pub fn system_view_at_smoothing<'a>(
+        &'a self,
+        smoothing: f64,
+        cal: Option<&Calibration>,
+        crossover_mode: CrossoverFilterMode,
+    ) -> Option<Cow<'a, SystemView>> {
+        let ev = self.eval.as_ref()?;
+        let sv = ev.assessment.system.as_ref()?;
+        if (ev.display_smoothing - smoothing).abs() < 1e-6 {
+            return Some(Cow::Borrowed(sv));
+        }
+        let key = smoothing.to_bits();
+        if let Some((k, cached)) = &*self.system_cache.borrow() {
+            if *k == key {
+                return Some(Cow::Owned(cached.clone()));
+            }
+        }
+        let use_points = &ev.assessment.points;
+        let takes: Vec<TakeInput> =
+            self.takes.iter().filter(|t| use_points.contains(&t.data.point)).map(|t| t.input(cal)).collect();
+        let resmoothed = resmooth_system_view(&takes, sv, crossover_mode, smoothing);
+        *self.system_cache.borrow_mut() = Some((key, resmoothed.clone()));
+        Some(Cow::Owned(resmoothed))
     }
 
     /// Group delay of every speaker of the main take on its report grid at `smoothing`.
@@ -472,8 +541,10 @@ pub fn evaluate(positions: &mut [Position], cal: Option<&Calibration>, opts: &Op
                 p_best: 0.0,
                 verdict: sph_core::ranking::Verdict::Only,
                 extra_points,
+                display_smoothing: ao.display_smoothing,
             });
             p.eval_key = Some(key);
+            *p.system_cache.borrow_mut() = None;
         }
         if !p.hidden {
             // Noise evidence on the Assessment::score scale:

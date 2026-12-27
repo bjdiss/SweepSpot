@@ -195,9 +195,9 @@ fn it_absorbs_with_its_underside_and_edges_and_covers_ceiling() {
         let p = ceiling_panel(gap);
         let mat = material_gap(&p, &[], gap.unwrap_or(0.0)).unwrap();
         let got = object_absorption_on(room, &p, &[], FloorCovering::Hard).unwrap();
-        for b in 0..6 {
+        for (b, &g) in got.iter().enumerate() {
             let want = (face + edges) * mat.alpha[b] - face * CEILING.alpha[b];
-            assert!(near(got[b], want), "band {b}: {} vs {want}", got[b]);
+            assert!(near(g, want), "band {b}: {g} vs {want}");
         }
     }
 
@@ -230,13 +230,13 @@ fn it_absorbs_with_its_underside_and_edges_and_covers_ceiling() {
     let against = (0.6 + 1.2) * 0.10;
     let cornered = Scene::new(&layout_with(vec![corner])).absorption();
     let got = object_absorption_on(room, &corner, &[], FloorCovering::Hard).unwrap();
-    for b in 0..6 {
+    for (b, &g) in got.iter().enumerate() {
         assert!(near(row(&bare, WALLS.name)[b] - row(&cornered, WALLS.name)[b], against * WALLS.alpha[b]));
         assert!(near(row(&cornered, CEILING.name)[b], row(&with, CEILING.name)[b]));
         assert!(near(row(&cornered, PANEL_10_MAT.name)[b], (face + edges - against) * PANEL_10_MAT.alpha[b]));
         let want =
             (face + edges - against) * PANEL_10_MAT.alpha[b] - face * CEILING.alpha[b] - against * WALLS.alpha[b];
-        assert!(near(got[b], want), "band {b}: {} vs {want}", got[b]);
+        assert!(near(g, want), "band {b}: {g} vs {want}");
     }
 }
 

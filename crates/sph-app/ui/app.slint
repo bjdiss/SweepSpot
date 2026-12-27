@@ -14,6 +14,8 @@ import { TuneWorkspace } from "tune_workspace.slint";
 import { TargetScoringOverlay } from "target_scoring_popover.slint";
 import { LearningView } from "soundlab_view.slint";
 import { Learning, LearningLabItem, LearningLayer, LearningNode, LearningPill, LearningHandle, LearningTick, LearningLegend, LearningKeyItem, LearningCaption, LearningPreset, LearningSlider, LearningToggle } from "soundlab_api.slint";
+import { McpGuide, McpClientItem } from "mcp_api.slint";
+import { McpView } from "mcp_view.slint";
 import { CrossoverOption, MeasureSubRow } from "measure_sub_ui.slint";
 import { ShortcutsOverlay } from "shortcuts_overlay.slint";
 import { AboutOverlay } from "about_overlay.slint";
@@ -27,7 +29,7 @@ import { SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, Roo
 import { MeasureUi } from "measure_api.slint";
 import { MeasureWorkspace } from "measure_workspace.slint";
 
-export { PlotProbe, Curve, AxisTick, LegendItem, PlotMarker, Tip, RoomView, SceneTag, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, TipSpotlightItem, TipSpotlightSegment, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, PlannerSnapshot, PlannerCompareGhost, BayPoly, BayRect, BayLine, BassStudio, BassComponentItem, EqStudio, EqFilterRow, EqChannelSummary, Learning, LearningLabItem, LearningLayer, LearningNode, LearningPill, LearningHandle, LearningTick, LearningLegend, LearningKeyItem, LearningCaption, LearningPreset, LearningSlider, LearningToggle, CrossoverOption, MeasureSubRow, SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick, MeasureUi, CommandItem, SetupSheetUi, SheetMoveItem, SheetPlacementItem, SheetTreatmentItem, SheetSubItem, SheetReceiverItem, SheetEqItem }
+export { PlotProbe, Curve, AxisTick, LegendItem, PlotMarker, Tip, RoomView, SceneTag, Planner, PlannerItem, PlannerGuide, PlannerMarker, PlannerScore, PlannerTip, TipSpotlightItem, TipSpotlightSegment, PlannerMode, PlannerBand, PlannerReflection, PlannerCeilingContour, PlannerSubItem, PlannerSelectedCard, PlannerSnapshot, PlannerCompareGhost, BayPoly, BayRect, BayLine, BassStudio, BassComponentItem, EqStudio, EqFilterRow, EqChannelSummary, Learning, LearningLabItem, LearningLayer, LearningNode, LearningPill, LearningHandle, LearningTick, LearningLegend, LearningKeyItem, LearningCaption, LearningPreset, LearningSlider, LearningToggle, McpGuide, McpClientItem, CrossoverOption, MeasureSubRow, SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick, MeasureUi, CommandItem, SetupSheetUi, SheetMoveItem, SheetPlacementItem, SheetTreatmentItem, SheetSubItem, SheetReceiverItem, SheetEqItem }
 
 export component AppWindow inherits Window {
     title: "SweepSpot";
@@ -51,7 +53,7 @@ export component AppWindow inherits Window {
     in-out property <int> theme-mode; // 0 follow system, 1 light, 2 dark
     callback theme-changed(int);
     callback units-changed(bool);
-    function apply-theme() {
+    public function apply-theme() {
         Palette.color-scheme = root.theme-mode == 2 ? ColorScheme.dark : root.theme-mode == 1 ? ColorScheme.light : ColorScheme.unknown;
     }
     init => { root.apply-theme(); }
@@ -301,19 +303,25 @@ export component AppWindow inherits Window {
     private property <int> ws-focus-req: 0;
     private property <bool> setup-sheet-open: SetupSheetUi.open;
     private property <bool> target-scoring-open: MeasureUi.target-scoring-open;
-    private property <bool> any-modal-open: root.show-about-flag || SetupSheetUi.open || MeasureUi.target-scoring-open || root.show-shortcuts-flag || root.show-command-palette;
+    private property <bool> any-modal-open: root.show-about-flag || SetupSheetUi.open || MeasureUi.target-scoring-open || root.show-shortcuts-flag || root.show-command-palette || Planner.confirm-title != "";
+
+    function close-target-scoring() {
+        if (MeasureUi.target-scoring-open) {
+            target-scoring-overlay.commit-and-close();
+        }
+    }
 
     // The keyboard goes back to the active workspace under a menu or modal that closes.
     function focus-back() {
         if (root.any-modal-open || root.show-prefs-menu) {
-            return;
-        }
-        // Never pull focus away from an active confirmation dialog or planner sub-modal.
-        if (Planner.confirm-title != "") {
+            if (Planner.confirm-title != "" && !root.show-about-flag && !SetupSheetUi.open && !MeasureUi.target-scoring-open && !root.show-shortcuts-flag && !root.show-command-palette && !root.show-prefs-menu) {
+                app-focus.focus();
+            }
             return;
         }
         if (root.app-mode == 0) {
             if (Planner.show-intro || Planner.panel-editor-open || Planner.grid-popup-open || Planner.snapshots-open) {
+                app-focus.focus();
                 return;
             }
             if (Planner.auto-rules-open) {
@@ -340,6 +348,9 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         key-pressed(ev) => {
+            if ((ev.text == Key.Tab || ev.text == Key.Backtab) && (root.any-modal-open || root.show-prefs-menu)) {
+                return accept;
+            }
             if (ev.text == Key.Escape && root.show-about-flag) {
                 Tip.dismiss();
                 root.show-about-flag = false;
@@ -353,9 +364,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (ev.text == Key.Escape && MeasureUi.target-scoring-open) {
-                Tip.dismiss();
-                MeasureUi.target-scoring-open = false;
-                root.focus-back();
+                root.close-target-scoring();
                 return accept;
             }
             if (ev.text == Key.Escape && root.show-shortcuts-flag) {
@@ -376,13 +385,19 @@ export component AppWindow inherits Window {
                 root.focus-back();
                 return accept;
             }
+            if (ev.text == Key.Escape && Planner.confirm-title != "") {
+                Tip.dismiss();
+                Planner.confirm-chosen(false);
+                root.focus-back();
+                return accept;
+            }
             if (ev.text == "?" && !ev.modifiers.control && !ev.modifiers.alt) {
                 Tip.dismiss();
                 root.show-prefs-menu = false;
                 root.show-command-palette = false;
                 root.show-about-flag = false;
                 SetupSheetUi.open = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 root.show-shortcuts-flag = !root.show-shortcuts-flag;
                 return accept;
             }
@@ -392,7 +407,7 @@ export component AppWindow inherits Window {
                 root.show-command-palette = false;
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 if (SetupSheetUi.open) {
                     SetupSheetUi.open = false;
                     root.focus-back();
@@ -407,7 +422,7 @@ export component AppWindow inherits Window {
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
                 SetupSheetUi.open = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 if (root.show-command-palette) {
                     root.show-command-palette = false;
                 } else {
@@ -422,7 +437,7 @@ export component AppWindow inherits Window {
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
                 SetupSheetUi.open = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 root.export-debug-snapshot();
                 return accept;
             }
@@ -456,6 +471,12 @@ export component AppWindow inherits Window {
                     root.show-prefs-menu = false;
                     root.app-mode = 4;
                     root.app-mode-changed(4);
+                    return accept;
+                } else if (ev.text == "6") {
+                    Tip.dismiss();
+                    root.show-prefs-menu = false;
+                    root.app-mode = 5;
+                    root.app-mode-changed(5);
                     return accept;
                 } else if (root.app-mode == 1 && !MeasureUi.busy && !MeasureUi.measuring && MeasureUi.countdown-remaining == 0) {
                     if (ev.text == "o" || ev.text == "O") {
@@ -494,7 +515,7 @@ export component AppWindow inherits Window {
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
                 SetupSheetUi.open = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 root.app-mode-changed(m);
             }
             open-tune => {
@@ -503,7 +524,7 @@ export component AppWindow inherits Window {
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
                 SetupSheetUi.open = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 root.app-mode = root.last-tune-mode;
                 root.app-mode-changed(root.last-tune-mode);
             }
@@ -513,7 +534,7 @@ export component AppWindow inherits Window {
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
                 SetupSheetUi.open = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 if (root.show-command-palette) {
                     root.show-command-palette = false;
                 } else {
@@ -526,7 +547,7 @@ export component AppWindow inherits Window {
                 root.show-command-palette = false;
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 if (SetupSheetUi.open) {
                     SetupSheetUi.open = false;
                     root.focus-back();
@@ -541,12 +562,27 @@ export component AppWindow inherits Window {
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
                 SetupSheetUi.open = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 if (root.app-mode == 4) {
                     Learning.go-back();
                 } else {
                     root.app-mode = 4;
                     root.app-mode-changed(4);
+                }
+            }
+            toggle-mcp => {
+                Tip.dismiss();
+                root.show-prefs-menu = false;
+                root.show-command-palette = false;
+                root.show-about-flag = false;
+                root.show-shortcuts-flag = false;
+                SetupSheetUi.open = false;
+                root.close-target-scoring();
+                if (root.app-mode == 5) {
+                    McpGuide.go-back();
+                } else {
+                    root.app-mode = 5;
+                    root.app-mode-changed(5);
                 }
             }
             toggle-prefs-menu => {
@@ -555,7 +591,7 @@ export component AppWindow inherits Window {
                 root.show-about-flag = false;
                 root.show-shortcuts-flag = false;
                 SetupSheetUi.open = false;
-                MeasureUi.target-scoring-open = false;
+                root.close-target-scoring();
                 root.show-prefs-menu = !root.show-prefs-menu;
             }
             imperial: root.imperial;
@@ -601,22 +637,51 @@ export component AppWindow inherits Window {
                 height: parent.height;
                 focus-request: root.ws-focus-req;
             }
-            // A planner message raised while another mode is open (such as the note at start-up
-            // that the saved room could not be read); inside the planner it shows over the planner.
-            if root.app-mode != 0 && Planner.confirm-title != "": ConfirmPopup {
+            // AI & MCP Server setup and universal hardware guide.
+            if root.app-mode == 5: McpView {
                 width: parent.width;
                 height: parent.height;
-                title: Planner.confirm-title;
-                text: Planner.confirm-text;
-                confirm-label: Planner.confirm-label;
-                danger: Planner.confirm-danger;
-                can-cancel: Planner.confirm-can-cancel;
-                alt-label: Planner.confirm-alt-label;
-                alt-danger: Planner.confirm-alt-danger;
-                chosen(confirmed) => { Planner.confirm-chosen(confirmed); }
-                alt-chosen => { Planner.confirm-alt-chosen(); }
+                focus-request: root.ws-focus-req;
             }
         }
+    }
+
+    if root.show-global-toast || root.show-planner-toast: ToastOverlay {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - (root.app-mode == 0 ? 58px : 20px);
+        width-limit: parent.width - 32px;
+        message: root.show-global-toast ? root.toast-text : Planner.toast-text;
+        kind: root.show-global-toast ? 0 : Planner.toast-kind;
+        action-label: root.show-global-toast ? root.toast-action-label : Planner.toast-action-label;
+        action-clicked => {
+            if (root.show-global-toast) {
+                root.toast-action();
+            } else {
+                Planner.toast-action-clicked();
+            }
+        }
+        dismiss => {
+            if (root.show-global-toast) {
+                root.toast-dismiss();
+            } else {
+                Planner.dismiss-toast();
+            }
+        }
+    }
+
+    // Window-level confirmation dialog for non-Planner modes (covers TitleBar).
+    if root.app-mode != 0 && Planner.confirm-title != "": ConfirmPopup {
+        width: parent.width;
+        height: parent.height;
+        title: Planner.confirm-title;
+        text: Planner.confirm-text;
+        confirm-label: Planner.confirm-label;
+        danger: Planner.confirm-danger;
+        can-cancel: Planner.confirm-can-cancel;
+        alt-label: Planner.confirm-alt-label;
+        alt-danger: Planner.confirm-alt-danger;
+        chosen(confirmed) => { Planner.confirm-chosen(confirmed); }
+        alt-chosen => { Planner.confirm-alt-chosen(); }
     }
 
     if root.show-prefs-menu: TitleBarPreferencesMenu {
@@ -648,6 +713,7 @@ export component AppWindow inherits Window {
             Tip.dismiss();
             if (root.theme-mode != idx) {
                 root.theme-mode = idx;
+                root.apply-theme();
                 root.theme-changed(idx);
             }
         }
@@ -705,7 +771,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if MeasureUi.target-scoring-open: TargetScoringOverlay {
+    target-scoring-overlay := TargetScoringOverlay {
+        open: MeasureUi.target-scoring-open;
         width: parent.width;
         height: parent.height;
         app-mode: root.app-mode;
@@ -745,29 +812,6 @@ export component AppWindow inherits Window {
 
     property <bool> show-global-toast: root.toast-text != "";
     property <bool> show-planner-toast: !self.show-global-toast && root.app-mode == 0 && Planner.toast-text != "";
-
-    if root.show-global-toast || root.show-planner-toast: ToastOverlay {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - (root.app-mode == 0 ? 58px : 20px);
-        width-limit: parent.width - 32px;
-        message: root.show-global-toast ? root.toast-text : Planner.toast-text;
-        kind: root.show-global-toast ? 0 : Planner.toast-kind;
-        action-label: root.show-global-toast ? root.toast-action-label : Planner.toast-action-label;
-        action-clicked => {
-            if (root.show-global-toast) {
-                root.toast-action();
-            } else {
-                Planner.toast-action-clicked();
-            }
-        }
-        dismiss => {
-            if (root.show-global-toast) {
-                root.toast-dismiss();
-            } else {
-                Planner.dismiss-toast();
-            }
-        }
-    }
 
     // Thin outline so the frameless window stands out from whatever is behind it.
     if !root.maximized: Rectangle {

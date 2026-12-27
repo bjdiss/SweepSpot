@@ -74,7 +74,7 @@ component RoomMenuRow inherits Rectangle {
 
         if root.shortcut != "": Text {
             text: root.shortcut;
-            font-size: 10px;
+            font-size: Theme.fs-xs;
             font-weight: 650;
             color: Theme.faint;
             vertical-alignment: center;
@@ -315,11 +315,6 @@ export component RoomPlanner inherits Rectangle {
                     canvas.close-context-menu();
                     return accept;
                 }
-                if (Planner.show-intro) {
-                    Planner.show-intro = false;
-                    Planner.intro-dismissed();
-                    return accept;
-                }
                 if (canvas.drag-axis-override != 0) {
                     canvas.drag-axis-override = 0;
                     return accept;
@@ -551,6 +546,7 @@ export component RoomPlanner inherits Rectangle {
 
             RoomQuickStart {
                 width-limit: parent.width - 32px;
+                height-limit: parent.height - 24px;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 dismissed => { planner-focus.focus(); }

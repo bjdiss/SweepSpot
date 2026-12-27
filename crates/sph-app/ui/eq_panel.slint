@@ -93,7 +93,7 @@ export component EqPage inherits Rectangle {
                     eq-ws.export-menu-open = false;
                     return accept;
                 } else if (ev.text == Key.Escape && EqStudio.highlighted-filter-id >= 0) {
-                    EqStudio.highlighted-filter-id = -1;
+                    EqStudio.highlight-filter(-1);
                     return accept;
                 }
             }
@@ -391,6 +391,7 @@ export component EqPage inherits Rectangle {
                                                 color: ch.art-active ? Theme.text : Theme.faint;
                                                 vertical-alignment: center;
                                                 horizontal-stretch: 1;
+                                                min-width: 0px;
                                                 overflow: elide;
                                             }
                                             Text {

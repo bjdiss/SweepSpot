@@ -216,7 +216,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
                                 border-color: Planner.properties-show-all ? Theme.accent.with-alpha(0.6) : Theme.line;
                                 all-lbl := Text {
                                     text: "All";
-                                    font-size: 10px;
+                                    font-size: Theme.fs-xs;
                                     font-weight: Planner.properties-show-all ? 700 : 600;
                                     color: Planner.properties-show-all ? Theme.accent : Theme.muted;
                                     horizontal-alignment: center;
@@ -262,8 +262,7 @@ export component PlannerPropertiesPanel inherits Rectangle {
                                     tip: Planner.all-cards-collapsed ? "Expand all cards" : "Collapse all cards";
                                     mouse-cursor: pointer;
                                     clicked => {
-                                        Planner.all-cards-collapsed = !Planner.all-cards-collapsed;
-                                        Planner.cards-collapse-all(Planner.all-cards-collapsed);
+                                        Planner.cards-collapse-all(!Planner.all-cards-collapsed);
                                     }
                                 }
                             }

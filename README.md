@@ -400,13 +400,18 @@ crates/
                simulator (sim).
   sph-audio/   cpal play+record engine, device discovery, demo devices (stereo / 5.1),
                media-player pause/resume (media), `measure` example.
+  sph-ui/      Isolated Slint UI build.
   sph-app/     Slint UI (ui/*.slint); controller (app.rs), runtime model (model.rs),
                views (view.rs), room planner (planner_view.rs), sessions (session.rs),
                plots (plot.rs), data folder (storage.rs).
+  sph-mcp/     Hardware-agnostic headless MCP server (`sweepspot-mcp`) over JSON-RPC 2.0
+               stdio exposing hardware profiles, measurement, 3D room planner, crossover/sub
+               alignment, Room EQ / MSO / Mixed-Phase FIR / MIMO ART, and DSP export.
 docs/
   MEASUREMENT.md   how the measurement, timing and judgement work, with references.
   PLANNER.md       the room planner's models (modes, boundary loading, reflections), their
                    assumptions and limits, with references.
+  MCP.md           headless Model Context Protocol (MCP) server tools, safety, and setup.
 ```
 
 </details>
@@ -415,6 +420,7 @@ docs/
 
 - **[How measuring works](docs/MEASUREMENT.md)**: the sweep, timing, drift correction and how placements are judged, with references.
 - **[How the room planner works](docs/PLANNER.md)**: room modes, boundary loading, reflections and their limits, with references.
+- **[MCP Server (`sweepspot-mcp`)](docs/MCP.md)**: hardware-agnostic Model Context Protocol server for AI-assisted room measurement, 3D planning, Room EQ / FIR / MIMO ART, and multi-platform DSP export (also accessible inside the app via **MCP** / `Ctrl+6`).
 
 ## Roadmap
 

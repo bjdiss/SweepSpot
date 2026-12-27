@@ -448,3 +448,15 @@ fn edge_cases_marquee_resize_thickness_duplicate_rotate_guides_and_setup_sheet()
     apply_item_move_with_locks(&mut lay_d, p_idx, far_fp.0, far_fp.1, false, DistanceLocks::default());
     assert!(!is_wall_mounted(room, &lay_d.objects[0]), "pulling past gap + WALL_FLUSH_M must detach cleanly");
 }
+
+#[test]
+fn quick_corner_cut_poly_preserves_origin_shift_on_splayed_room() {
+    let splayed = RoomPolygon::splayed_rect(5.0, 6.0, 0.6).unwrap();
+    let room = RoomDims::new(5.0, 6.0, 2.6).with_footprint(Footprint::Polygon(splayed)).normalized();
+    let cut = super::wall_editor_actions::quick_corner_cut_poly(room, sph_core::room::CutoutCorner::FrontLeft, 0.9)
+        .expect("cut corner polygon");
+    let (next_room, dx, dy) = room.with_polygon_shifted(cut).expect("shifted room");
+    assert!(next_room.is_polygon());
+    assert!(next_room.floor_polygon().len() > splayed.len());
+    assert!(dx.is_finite() && dy.is_finite());
+}

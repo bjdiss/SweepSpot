@@ -15,7 +15,7 @@ component SnapshotRow inherits Rectangle {
         ? Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10)
         : root.snap.active
             ? Theme.accent-soft
-            : row-hover.has-hover ? Theme.card-hover : Theme.sunken;
+            : Theme.sunken;
     border-width: 1px;
     border-color: root.snap.comparing
         ? Theme.amber.with-alpha(0.65)
@@ -23,10 +23,6 @@ component SnapshotRow inherits Rectangle {
             ? Theme.accent.with-alpha(0.55)
             : Theme.line;
     animate background, border-color { duration: 100ms; }
-
-    row-hover := TouchArea {
-        enabled: false;
-    }
 
     VerticalLayout {
         padding-left: 10px;
@@ -59,7 +55,7 @@ component SnapshotRow inherits Rectangle {
                         background: Theme.amber.with-alpha(Theme.dark ? 0.25 : 0.18);
                         cmp-tag := Text {
                             text: "REF A";
-                            font-size: 9px;
+                            font-size: Theme.fs-xs;
                             font-weight: 800;
                             color: Theme.amber;
                             horizontal-alignment: center;
@@ -75,7 +71,7 @@ component SnapshotRow inherits Rectangle {
                             : Theme.accent.with-alpha(0.20);
                         act-tag := Text {
                             text: Planner.snapshot-active-dirty ? "MODIFIED" : "LOADED";
-                            font-size: 9px;
+                            font-size: Theme.fs-xs;
                             font-weight: 800;
                             color: Planner.snapshot-active-dirty ? Theme.amber : Theme.accent;
                             horizontal-alignment: center;
@@ -421,6 +417,7 @@ export component SnapshotsPopup inherits Rectangle {
                         color: Theme.text;
                         overflow: elide;
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         vertical-alignment: center;
                     }
 
@@ -509,12 +506,12 @@ export component SnapshotsPopup inherits Rectangle {
                     alignment: start;
 
                     if Planner.snapshots.length == 0: Rectangle {
-                        height: 110px;
+                        height: Math.max(110px, empty-col.preferred-height);
                         border-radius: 9px;
                         background: Theme.sunken;
                         border-width: 1px;
                         border-color: Theme.line;
-                        VerticalLayout {
+                        empty-col := VerticalLayout {
                             alignment: center;
                             spacing: 4px;
                             padding: 16px;

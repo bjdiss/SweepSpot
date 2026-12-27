@@ -89,6 +89,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         last_drag_map_duration: Duration::ZERO,
         acoustics: None,
         acoustics_for: None,
+        ac_gen: 0,
         ac_running: false,
         ac_cancel: Arc::new(AtomicBool::new(false)),
         ac_pending: None,
@@ -381,6 +382,7 @@ pub fn refresh_units(ui: &AppWindow) {
             let mut c = ctrl.borrow_mut();
             c.run_analyze(); // tips carry lengths
             c.acoustics_for = None; // so do the acoustics tips
+            c.ac_gen = c.ac_gen.wrapping_add(1);
             (c.ui.upgrade(), prepare_full_patch(&mut c, true))
         };
         if let Some(ui) = ui {

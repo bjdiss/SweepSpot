@@ -253,7 +253,9 @@ export component PlannerTipRow inherits Rectangle {
                             text: root.item.action-label;
                             font-size: 10.5px;
                             font-weight: 700;
-                            color: act-touch.pressed ? white : (Theme.dark ? Theme.text : root.tint.darker(0.18));
+                            color: act-touch.pressed
+                                ? (root.item.kind == 1 ? Theme.on-green : root.item.kind == 2 ? Theme.on-amber : Theme.on-accent)
+                                : (Theme.dark ? Theme.text : root.tint.darker(0.18));
                             vertical-alignment: center;
                         }
                     }

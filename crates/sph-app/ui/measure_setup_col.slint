@@ -397,6 +397,9 @@ export component SetupColumn inherits Rectangle {
                         if MeasureUi.has-sub: HorizontalLayout {
                             spacing: 6px;
                             CheckToggle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                wrap-text: true;
                                 text: "Optimise sub delay, polarity & level";
                                 checked <=> MeasureUi.align-subs;
                                 enabled: !MeasureUi.busy && !MeasureUi.measuring && MeasureUi.countdown-remaining == 0;
@@ -408,7 +411,6 @@ export component SetupColumn inherits Rectangle {
                                     text: "A subwoofer's best spot depends on its settings: the same place can cancel at the crossover with one delay and add up with another. With this on, every position is judged with the delay (±15 ms), polarity and level that make the subwoofer and the mains add up most smoothly across the listening area, and the results tell you those settings. Turn it off to judge the settings as they are.";
                                 }
                             }
-                            Rectangle { horizontal-stretch: 1; }
                         }
 
                         HorizontalLayout {
@@ -484,6 +486,9 @@ export component SetupColumn inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 6px;
                                 CheckToggle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    wrap-text: true;
                                     text: "Score stereo image (L/R symmetry)";
                                     checked <=> MeasureUi.include-image;
                                     enabled: !MeasureUi.busy && !MeasureUi.measuring && MeasureUi.countdown-remaining == 0;
@@ -495,7 +500,6 @@ export component SetupColumn inherits Rectangle {
                                         text: "Include left/right symmetry (arrival distance, level, tonal match and stereo angle) in the placement score. Keep this on for final stereo placements. In simple stereo, switching Move to Left or Right automatically focuses on that speaker without needing to uncheck this.";
                                     }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
                             }
                             OptionRow {
                                 label: "Default area";
@@ -541,6 +545,11 @@ export component SetupColumn inherits Rectangle {
                                         MeasureUi.temperature-accepted(t);
                                         root.request-focus();
                                     }
+                                    changed has-focus => {
+                                        if (!self.has-focus) {
+                                            MeasureUi.temperature-accepted(self.text);
+                                        }
+                                    }
                                 }
                                 Text {
                                     text: MeasureUi.imperial ? "°F" : "°C";
@@ -552,6 +561,9 @@ export component SetupColumn inherits Rectangle {
                             if MeasureUi.media-supported: HorizontalLayout {
                                 spacing: 6px;
                                 CheckToggle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    wrap-text: true;
                                     text: "Pause music while measuring";
                                     checked <=> MeasureUi.pause-media;
                                     enabled: !MeasureUi.busy && !MeasureUi.measuring && MeasureUi.countdown-remaining == 0;

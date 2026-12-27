@@ -141,7 +141,7 @@ pub(super) struct RoomJob {
 }
 
 pub(super) fn room_job(st: &State) -> Result<RoomJob, String> {
-    let p = st.selected.and_then(|s| st.positions.get(s)).ok_or("Select a position.")?;
+    let p = st.selected.and_then(|s| st.positions.get(s)).filter(|p| !p.hidden).ok_or("Select a position.")?;
     if p.main().data.stereo_sub == StereoSubKind::Combined {
         return Err("In Combined stereo 2.1 mode, the subwoofer's bass is mixed into Left and Right, so the \
              room model cannot tell which bass came from the sub. Switch Setup → Shared sub (2.1) to \
@@ -512,11 +512,18 @@ pub fn push_room(ui: &AppWindow, st: &State) {
 pub fn export_csv(ui: &AppWindow, shared: &Shared) {
     let (name, csv) = {
         let st = shared.lock().unwrap();
-        let Some(pos) = st.selected.and_then(|s| st.positions.get(s)) else { return };
-        let r = pos.report();
-        let target = st.options().report.target;
+        if st.reanalysing {
+            return;
+        }
+        let Some(pos) = st.selected.and_then(|s| st.positions.get(s)).filter(|p| !p.hidden) else { return };
+        let opts = st.options();
+        let smoothing = crate::app::SMOOTHING[ui.get_smoothing_index().clamp(0, 3) as usize];
+        let r_cow = pos.report_at_smoothing(smoothing, st.calibration.as_ref());
+        let r = r_cow.as_ref();
+        let target = opts.report.target;
         let off = plot::target_offset(r, &target);
-        let system = pos.eval.as_ref().and_then(|e| e.assessment.system.as_ref());
+        let sys_cow = pos.system_view_at_smoothing(smoothing, st.calibration.as_ref(), opts.assess.crossover_mode);
+        let system = sys_cow.as_deref();
         let clean_hdr = |s: &str| s.replace([',', '"', '\r', '\n'], " ");
         let mut csv = String::from("frequency_hz");
         for s in &r.speakers {

@@ -5,9 +5,148 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Card, Overline, Badge, GhostButton, ProSlider, Tip, TipArea } from "widgets.slint";
-import { Learning } from "soundlab_api.slint";
+import { Learning, LearningPreset, LearningSlider, LearningToggle } from "soundlab_api.slint";
 import { BlueprintNode, StagePillChip, DragHandle, LabRow } from "soundlab_widgets.slint";
 import { LearningGuidePanel } from "soundlab_guide.slint";
+
+component ElideBadge inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.accent;
+    in property <length> max-w: 220px;
+
+    height: lbl.preferred-height + 4px;
+    width: Math.min(root.max-w, lbl.preferred-width + 12px);
+    border-radius: 5px;
+    background: root.tint.with-alpha(Theme.dark ? 0.18 : 0.13);
+    clip: true;
+
+    lbl := Text {
+        x: 6px;
+        y: 2px;
+        width: Math.max(0px, parent.width - 12px);
+        text: root.text;
+        font-size: Theme.fs-xs;
+        font-weight: 750;
+        letter-spacing: 0.4px;
+        color: root.tint;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component PresetChip inherits Rectangle {
+    in property <LearningPreset> preset;
+    callback clicked();
+
+    border-radius: 5px;
+    background: root.preset.active ? Theme.card : (pt.has-hover ? Theme.line : transparent);
+    border-width: pf.has-focus ? 1.5px : 0px;
+    border-color: Theme.accent;
+    drop-shadow-blur: root.preset.active ? 3px : 0px;
+    drop-shadow-color: #0000001f;
+    width: pl.preferred-width + 18px;
+
+    pf := FocusScope {
+        width: 0px;
+        height: 0px;
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    pl := Text {
+        text: root.preset.label;
+        font-size: 11.5px;
+        font-weight: root.preset.active ? 700 : 500;
+        color: root.preset.active ? Theme.text : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    pt := TipArea {
+        tip: root.preset.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ToggleChip inherits Rectangle {
+    in property <LearningToggle> toggle;
+    callback clicked();
+
+    height: 30px;
+    width: tgl.preferred-width + 20px;
+    border-radius: 7px;
+    background: root.toggle.active ? root.toggle.tint.with-alpha(Theme.dark ? 0.22 : 0.12) : Theme.sunken;
+    border-width: tf.has-focus ? 1.5px : 1px;
+    border-color: tf.has-focus ? Theme.accent : (root.toggle.active ? root.toggle.tint.with-alpha(0.65) : Theme.line-strong);
+
+    tf := FocusScope {
+        width: 0px;
+        height: 0px;
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    tgl := Text {
+        text: root.toggle.label;
+        font-size: 11.5px;
+        font-weight: root.toggle.active ? 700 : 500;
+        color: root.toggle.active ? root.toggle.tint : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TipArea {
+        tip: root.toggle.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component LabSliderRow inherits HorizontalLayout {
+    in property <LearningSlider> slider;
+    callback changed(float);
+
+    spacing: 6px;
+    min-width: 196px;
+    Text {
+        text: root.slider.label;
+        font-size: 11.5px;
+        color: Theme.muted;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        ProSlider {
+            controlled: true;
+            minimum: root.slider.min-val;
+            maximum: root.slider.max-val;
+            step: root.slider.step;
+            value: root.slider.value;
+            bipolar: root.slider.bipolar;
+            has-reset: true;
+            reset-value: root.slider.reset-val;
+            tip: root.slider.tip;
+            changed(v) => { root.changed(v); }
+        }
+    }
+    Text {
+        text: root.slider.value-text;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: Theme.text;
+        vertical-alignment: center;
+        min-width: 48px;
+        horizontal-alignment: right;
+    }
+}
 
 export component LearningView inherits Rectangle {
     background: Theme.window;
@@ -16,26 +155,18 @@ export component LearningView inherits Rectangle {
     property <int> guide-pref: 0;
     property <bool> guide-wide: root.width >= 1200px;
     property <bool> guide-open: root.guide-pref == 1 || (root.guide-pref == 0 && root.guide-wide);
+    property <length> workspace-w: Math.max(0px, root.width - 312px);
+    property <length> header-left-w: Math.max(0px, root.workspace-w - (Learning.return-label != "" ? 340px : 240px));
+    property <length> analytics-card-w: Math.max(0px, (root.workspace-w - 12px) / 2);
     property <int> last-scroll-req: 0;
 
-    // Scrolls the left picker rail to bring a deep-linked lab into view after layout.
+    // Scrolls the left picker rail to bring the active lab into view after layout.
     scroll-timer := Timer {
         interval: 16ms;
         running: root.last-scroll-req != Learning.scroll-request;
         triggered => {
             root.last-scroll-req = Learning.scroll-request;
-            if (Learning.filter-query != "") {
-                return;
-            }
-            let idx = Learning.selected-lab;
-            let groups-before = (idx >= 8 ? 28px : 0px)
-                + (idx >= 13 ? 28px : 0px)
-                + (idx >= 17 ? 28px : 0px)
-                + (idx >= 22 ? 28px : 0px)
-                + (idx >= 26 ? 28px : 0px)
-                + (idx >= 30 ? 28px : 0px)
-                + (idx >= 34 ? 28px : 0px);
-            let row-y = 20px + idx * 53px + groups-before;
+            let row-y = Learning.scroll-row-y * 1px;
             let max-scroll = Math.max(0px, picker-list.preferred-height - picker-sv.visible-height);
             let target = row-y - picker-sv.visible-height / 2 + 25px;
             picker-sv.content-y = -Math.max(0px, Math.min(max-scroll, target));
@@ -43,6 +174,9 @@ export component LearningView inherits Rectangle {
     }
 
     init => {
+        if (Learning.selected-lab > 0 || Learning.scroll-row-y > 0) {
+            root.last-scroll-req = Learning.scroll-request - 1;
+        }
         focus-scope.focus();
     }
     changed focus-request => {
@@ -319,8 +453,9 @@ export component LearningView inherits Rectangle {
                 HorizontalLayout {
                     spacing: 12px;
 
-                    VerticalLayout {
+                    header-left := VerticalLayout {
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         spacing: 2px;
                         HorizontalLayout {
                             spacing: 10px;
@@ -330,15 +465,27 @@ export component LearningView inherits Rectangle {
                                 font-weight: 750;
                                 color: Theme.text;
                                 vertical-alignment: center;
+                                horizontal-stretch: (Learning.verdict-text != "" && root.width >= 1260px) ? 0 : 1;
+                                min-width: 0px;
+                                overflow: elide;
                             }
-                            if Learning.verdict-text != "": VerticalLayout {
+                            if Learning.verdict-text != "" && root.width >= 1260px: VerticalLayout {
                                 alignment: center;
-                                Badge {
+                                ElideBadge {
                                     text: Learning.verdict-text;
                                     tint: Learning.verdict-color;
+                                    max-w: Math.max(120px, root.header-left-w - 210px);
                                 }
                             }
-                            Rectangle { horizontal-stretch: 1; }
+                            if Learning.verdict-text != "" && root.width >= 1260px: Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                        }
+                        if Learning.verdict-text != "" && root.width < 1260px: HorizontalLayout {
+                            ElideBadge {
+                                text: Learning.verdict-text;
+                                tint: Learning.verdict-color;
+                                max-w: Math.max(80px, root.header-left-w);
+                            }
+                            Rectangle { horizontal-stretch: 1; min-width: 0px; }
                         }
                         Text {
                             text: Learning.lab-subtitle;
@@ -393,7 +540,7 @@ export component LearningView inherits Rectangle {
                     stage-card := Card {
                         horizontal-stretch: 1;
                         min-height: 220px;
-                        background: Theme.dark ? #161616 : #f6f8fc;
+                        background: Theme.lab-surface;
                         clip: true;
 
                     property <float> asp: 760.0 / 440.0;
@@ -443,15 +590,16 @@ export component LearningView inherits Rectangle {
 
                         // Crisp architectural edge labels
                         if Learning.stage-top-label != "": Text {
-                            x: stage.width - 180px;
+                            width: Math.min(stage.width - 24px, self.preferred-width);
+                            x: stage.width - self.width - 12px;
                             y: Learning.stage-badge != "" ? 36px : 8px;
-                            width: 168px;
                             text: Learning.stage-top-label;
                             font-size: 10.5px;
                             font-weight: 700;
                             letter-spacing: 0.6px;
                             color: Theme.faint;
                             horizontal-alignment: right;
+                            overflow: elide;
                         }
                         if Learning.stage-corner-note != "": Text {
                             x: 10px;
@@ -551,9 +699,12 @@ export component LearningView inherits Rectangle {
                     spacing: 12px;
 
                     // Left: Reusable `Real + Other = Sum` wave ribbon
-                    Card {
+                    sum-card := Card {
                         horizontal-stretch: 1;
-                        background: Theme.dark ? #161616 : #f6f8fc;
+                        min-width: 0px;
+                        background: Theme.lab-surface;
+                        clip: true;
+                        property <bool> compact: root.analytics-card-w < 430px;
                         VerticalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
@@ -563,6 +714,7 @@ export component LearningView inherits Rectangle {
 
                             HorizontalLayout {
                                 spacing: 10px;
+                                min-width: 0px;
                                 for lg in Learning.sum-legend: HorizontalLayout {
                                     spacing: 5px;
                                     VerticalLayout {
@@ -582,17 +734,40 @@ export component LearningView inherits Rectangle {
                                         vertical-alignment: center;
                                     }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
-                                if Learning.sum-badge != "": Badge {
+                                Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                                if !sum-card.compact && Learning.sum-badge != "": ElideBadge {
                                     text: Learning.sum-badge;
                                     tint: Learning.sum-badge-color;
+                                    max-w: 180px;
                                 }
-                                if Learning.sum-readout != "": Text {
+                                if !sum-card.compact && Learning.sum-readout != "": Text {
                                     text: Learning.sum-readout;
                                     font-size: 11.5px;
                                     font-weight: 750;
                                     color: Learning.sum-readout-color;
                                     vertical-alignment: center;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                }
+                            }
+                            if sum-card.compact && (Learning.sum-badge != "" || Learning.sum-readout != ""): HorizontalLayout {
+                                spacing: 8px;
+                                min-width: 0px;
+                                if Learning.sum-badge != "": ElideBadge {
+                                    text: Learning.sum-badge;
+                                    tint: Learning.sum-badge-color;
+                                    max-w: Math.max(80px, root.analytics-card-w - 130px);
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: Learning.sum-readout;
+                                    font-size: 11.5px;
+                                    font-weight: 750;
+                                    color: Learning.sum-readout-color;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    overflow: elide;
                                 }
                             }
 
@@ -619,9 +794,11 @@ export component LearningView inherits Rectangle {
                     }
 
                     // Right: Lab-specific response / decay chart
-                    Card {
+                    chart-card := Card {
                         horizontal-stretch: 1;
-                        background: Theme.dark ? #161616 : #f6f8fc;
+                        min-width: 0px;
+                        background: Theme.lab-surface;
+                        clip: true;
                         VerticalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
@@ -631,22 +808,26 @@ export component LearningView inherits Rectangle {
 
                             HorizontalLayout {
                                 spacing: 8px;
+                                min-width: 0px;
                                 Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
                                     text: Learning.chart-title;
                                     font-size: 11.5px;
                                     font-weight: 700;
                                     color: Theme.muted;
                                     vertical-alignment: center;
+                                    overflow: elide;
                                 }
-                                Rectangle { horizontal-stretch: 1; }
                                 if Learning.chart-track-shown: GhostButton {
                                     text: "Track dip";
                                     tint: Theme.accent;
                                     clicked => { Learning.chart-track-clicked(); }
                                 }
-                                if Learning.chart-badge != "": Badge {
+                                if Learning.chart-badge != "": ElideBadge {
                                     text: Learning.chart-badge;
                                     tint: Learning.chart-badge-color;
+                                    max-w: Math.max(80px, root.analytics-card-w * 0.42);
                                 }
                             }
 
@@ -716,116 +897,81 @@ export component LearningView inherits Rectangle {
                 }
 
                 // Bottom Contextual Controls Bar
-                Card {
+                controls-card := Card {
                     background: Theme.card;
-                    HorizontalLayout {
+                    clip: true;
+                    property <bool> wrap-controls: root.workspace-w < 1060px;
+
+                    VerticalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
                         padding-top: 8px;
                         padding-bottom: 8px;
-                        spacing: 12px;
-                        alignment: start;
+                        spacing: 8px;
 
-                        // Presets pill group
-                        if Learning.presets.length > 0: Rectangle {
-                            height: 30px;
-                            border-radius: 7px;
-                            background: Theme.sunken;
-                            border-width: 1px;
-                            border-color: Theme.line;
-                            HorizontalLayout {
-                                padding: 2px;
-                                spacing: 2px;
-                                for pr[idx] in Learning.presets: Rectangle {
-                                    border-radius: 5px;
-                                    background: pr.active ? Theme.card : (pt.has-hover ? Theme.line : transparent);
-                                    drop-shadow-blur: pr.active ? 3px : 0px;
-                                    drop-shadow-color: #0000001f;
-                                    width: pl.preferred-width + 18px;
-                                    pl := Text {
-                                        text: pr.label;
-                                        font-size: 11.5px;
-                                        font-weight: pr.active ? 700 : 500;
-                                        color: pr.active ? Theme.text : Theme.muted;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                    pt := TipArea {
-                                        tip: pr.tip;
-                                        mouse-cursor: pointer;
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            // Presets pill group
+                            if Learning.presets.length > 0: Rectangle {
+                                height: 30px;
+                                border-radius: 7px;
+                                background: Theme.sunken;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                HorizontalLayout {
+                                    padding: 2px;
+                                    spacing: 2px;
+                                    for pr[idx] in Learning.presets: PresetChip {
+                                        preset: pr;
                                         clicked => { Learning.preset-clicked(idx); }
                                     }
                                 }
                             }
-                        }
 
-                        // Contextual sliders
-                        for sl in Learning.sliders: HorizontalLayout {
-                            spacing: 6px;
-                            width: 162px;
-                            Text {
-                                text: sl.label;
-                                font-size: 11.5px;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                ProSlider {
-                                    minimum: sl.min-val;
-                                    maximum: sl.max-val;
-                                    step: sl.step;
-                                    value: sl.value;
-                                    bipolar: sl.bipolar;
-                                    has-reset: true;
-                                    reset-value: sl.reset-val;
-                                    tip: sl.tip;
+                            // Contextual sliders (single row on wide viewports)
+                            if !controls-card.wrap-controls && Learning.sliders.length > 0: HorizontalLayout {
+                                spacing: 12px;
+                                for sl in Learning.sliders: LabSliderRow {
+                                    slider: sl;
                                     changed(v) => { Learning.slider-changed(sl.id, v); }
                                 }
                             }
-                            Text {
-                                text: sl.value-text;
-                                font-size: 11.5px;
-                                font-weight: 700;
-                                color: Theme.text;
-                                vertical-alignment: center;
-                                min-width: 48px;
-                                horizontal-alignment: right;
-                            }
-                        }
 
-                        // Contextual toggle buttons
-                        for tg in Learning.toggles: Rectangle {
-                            height: 30px;
-                            width: tgl.preferred-width + 20px;
-                            border-radius: 7px;
-                            background: tg.active ? tg.tint.with-alpha(Theme.dark ? 0.22 : 0.12) : Theme.sunken;
-                            border-width: 1px;
-                            border-color: tg.active ? tg.tint.with-alpha(0.65) : Theme.line-strong;
-                            tgl := Text {
-                                text: tg.label;
-                                font-size: 11.5px;
-                                font-weight: tg.active ? 700 : 500;
-                                color: tg.active ? tg.tint : Theme.text;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            TipArea {
-                                tip: tg.tip;
-                                mouse-cursor: pointer;
+                            // Contextual toggle buttons
+                            for tg in Learning.toggles: ToggleChip {
+                                toggle: tg;
                                 clicked => { Learning.toggle-clicked(tg.id); }
                             }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: (!controls-card.wrap-controls || Learning.sliders.length == 0) ? Learning.footer-readout : "";
+                                font-size: 11.5px;
+                                color: Theme.muted;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                         }
 
-                        Rectangle { horizontal-stretch: 1; }
-
-                        if Learning.footer-readout != "": Text {
-                            text: Learning.footer-readout;
-                            font-size: 11.5px;
-                            color: Theme.muted;
-                            vertical-alignment: center;
-                            overflow: elide;
+                        if controls-card.wrap-controls && Learning.sliders.length > 0: HorizontalLayout {
+                            spacing: 12px;
+                            for sl in Learning.sliders: LabSliderRow {
+                                slider: sl;
+                                changed(v) => { Learning.slider-changed(sl.id, v); }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: Learning.footer-readout;
+                                font-size: 11.5px;
+                                color: Theme.muted;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                         }
                     }
                 }

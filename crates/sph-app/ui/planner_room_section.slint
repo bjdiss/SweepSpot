@@ -29,6 +29,15 @@ export component PlannerRoomSection inherits VerticalLayout {
     private property <int> req-attic-ang: 0;
     private property <int> req-attic-run: 0;
 
+    lo-h-timer := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.req-lo-h += 1;
+        }
+    }
+
     property <string> shape-tag: Planner.shape-kind == 1
         ? " · L"
         : Planner.shape-kind == 2
@@ -120,8 +129,10 @@ export component PlannerRoomSection inherits VerticalLayout {
                 tab-next => {
                     if (Planner.ceiling-kind == 0) {
                         root.req-h += 1;
-                    } else {
+                    } else if (!Planner.room-shape-open) {
                         Planner.room-shape-open = true;
+                        lo-h-timer.running = true;
+                    } else {
                         root.req-lo-h += 1;
                     }
                 }
@@ -141,7 +152,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                 focus-request: root.req-h;
                 has-tab-prev: true;
                 tab-prev => { root.req-l += 1; }
-                commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
+                commit => { Planner.room-dims-entered(root.l-ext ? Planner.room-w-text : w-field.text, l-field.text, self.text); }
             }
         }
 
@@ -673,7 +684,7 @@ export component PlannerRoomSection inherits VerticalLayout {
                         has-tab-next: true;
                         tab-prev => { root.req-l += 1; }
                         tab-next => { root.req-hi-h += 1; }
-                        commit => { Planner.room-dims-entered(w-field.text, l-field.text, self.text); }
+                        commit => { Planner.room-dims-entered(root.l-ext ? Planner.room-w-text : w-field.text, l-field.text, self.text); }
                     }
                     hi-h-field := DimField {
                         horizontal-stretch: 1;

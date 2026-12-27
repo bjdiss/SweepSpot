@@ -315,20 +315,9 @@ fn build_planner_sub_rows(layout: &Layout, analysis: &Analysis) -> Vec<SubSettin
         .iter()
         .enumerate()
         .filter(|(_, sp)| sp.is_active_sub())
-        .map(|(i, sp)| {
-            let tune = analysis
-                .sub_alignments
-                .iter()
-                .find(|a| a.speaker_index == i)
-                .map(|a| a.tune())
-                .unwrap_or_else(|| sp.sub_tune.clamped());
-            let hw = SubHardwareReadout::compute(
-                tune.delay_ms,
-                fc,
-                sph_core::SPEED_OF_SOUND,
-                Some(sp.pos.dist(&layout.seat)),
-            );
-            let combined = tune.effective_phase_deg().rem_euclid(360.0);
+        .map(|(i, _)| {
+            let al = crate::planner_view::sub_controls::align_for_speaker(layout, analysis, i);
+            let combined = al.tune_phase_deg.rem_euclid(360.0);
             let ph = if combined >= 359.5 || combined < 0.5 { 0.0 } else { combined.round() };
             let phase_text = if ph < 0.5 {
                 "0° (Normal)".into()
@@ -337,13 +326,24 @@ fn build_planner_sub_rows(layout: &Layout, analysis: &Analysis) -> Vec<SubSettin
             } else {
                 format!("{ph:.0}°")
             };
+            let avr_text = if !layout.sub_use_delay {
+                "Delay disabled".into()
+            } else {
+                let avr = format!("AVR {}", units::len(al.avr_distance_m));
+                let aph = if al.phase_deg.abs() < 0.5 { "0°".to_string() } else { format!("{:+.0}°", al.phase_deg) };
+                if (al.total_delay_ms - al.delay_ms).abs() >= 0.05 {
+                    format!("{avr} · DSP {:+.2} ms · {aph} @ {fc:.0} Hz", al.total_delay_ms)
+                } else {
+                    format!("{avr} · {aph} @ {fc:.0} Hz")
+                }
+            };
             SubSettingRow {
                 label: layout.speaker_display_name(i),
                 color: speaker_hex(&layout.speakers, i),
-                delay_text: format!("{:+.2} ms", tune.delay_ms),
+                delay_text: format!("{:+.2} ms", al.delay_ms),
                 phase_text,
-                gain_text: format!("{:+.1} dB", tune.gain_db),
-                avr_text: hw.format_compact(),
+                gain_text: format!("{:+.1} dB", al.gain_db),
+                avr_text,
             }
         })
         .collect()

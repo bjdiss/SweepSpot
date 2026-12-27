@@ -122,6 +122,12 @@ export component EqWorkspace inherits Rectangle {
     clip: true;
 
     in-out property <bool> export-menu-open: false;
+    property <bool> can-export: EqStudio.has-data && !EqStudio.busy;
+    changed can-export => {
+        if (!self.can-export) {
+            root.export-menu-open = false;
+        }
+    }
     property <string> active-export-label:
         EqStudio.export-format-index == 1 ? "EqualizerAPO"
         : EqStudio.export-format-index == 2 ? "miniDSP"
@@ -130,6 +136,10 @@ export component EqWorkspace inherits Rectangle {
         : "CamillaDSP";
 
     function run-export(fmt: int) {
+        if (!root.can-export) {
+            root.export-menu-open = false;
+            return;
+        }
         EqStudio.export-format-index = fmt;
         root.export-menu-open = false;
         if (fmt == 1) {
@@ -388,6 +398,7 @@ export component EqWorkspace inherits Rectangle {
                         width: exp-row.preferred-width;
                         border-radius: 7px;
                         background: Theme.accent-fill;
+                        opacity: root.can-export ? 1.0 : 0.45;
                         clip: true;
 
                         exp-row := HorizontalLayout {
@@ -396,9 +407,9 @@ export component EqWorkspace inherits Rectangle {
                             Rectangle {
                                 width: exp-main.preferred-width;
                                 height: parent.height;
-                                background: exp-main-ta.pressed
+                                background: root.can-export && exp-main-ta.pressed
                                     ? Theme.accent-fill.darker(0.14)
-                                    : exp-main-ta.has-hover ? Theme.accent-fill.brighter(0.08) : transparent;
+                                    : root.can-export && exp-main-ta.has-hover ? Theme.accent-fill.brighter(0.08) : transparent;
                                 exp-main := HorizontalLayout {
                                     padding-left: 11px;
                                     padding-right: 9px;
@@ -413,7 +424,8 @@ export component EqWorkspace inherits Rectangle {
                                 }
                                 exp-main-ta := TipArea {
                                     tip: "Export DSP configuration for " + root.active-export-label + " (click arrow to switch format)";
-                                    mouse-cursor: pointer;
+                                    enabled: root.can-export;
+                                    mouse-cursor: root.can-export ? pointer : default;
                                     clicked => { root.run-export(EqStudio.export-format-index); }
                                 }
                             }
@@ -427,7 +439,7 @@ export component EqWorkspace inherits Rectangle {
                             Rectangle {
                                 width: 24px;
                                 height: parent.height;
-                                background: root.export-menu-open || exp-chev-ta.has-hover
+                                background: root.can-export && (root.export-menu-open || exp-chev-ta.has-hover)
                                     ? Theme.accent-fill.darker(0.12)
                                     : transparent;
                                 Path {
@@ -443,7 +455,8 @@ export component EqWorkspace inherits Rectangle {
                                 }
                                 exp-chev-ta := TipArea {
                                     tip: "Choose DSP export format (CamillaDSP, EqualizerAPO, miniDSP, REW, WAV)";
-                                    mouse-cursor: pointer;
+                                    enabled: root.can-export;
+                                    mouse-cursor: root.can-export ? pointer : default;
                                     clicked => { root.export-menu-open = !root.export-menu-open; }
                                 }
                             }
@@ -457,7 +470,7 @@ export component EqWorkspace inherits Rectangle {
                         text: "Copy PEQ";
                         subtle: true;
                         btn-height: 26px;
-                        enabled: EqStudio.enabled-filter-count > 0;
+                        enabled: EqStudio.enabled-filter-count > 0 && !EqStudio.busy;
                         tip: "Copy Freq / Gain / Q filter list to clipboard (great for typing into an AVR or subwoofer app).";
                         clicked => { EqStudio.copy-peq-summary(); }
                     }

@@ -25,7 +25,7 @@ use crate::app::{hide_tip, model, State};
 use crate::model::Position;
 use crate::plot::{channel_color, View};
 use crate::{AppWindow, ChipItem, PositionItem, StashedItem};
-use slint::SharedString;
+use slint::{ComponentHandle, SharedString};
 use sph_core::channels::Role;
 use sph_core::groupdelay::{Ringing, BASS_TF};
 use sph_core::insights::SpeakerReport;
@@ -214,6 +214,7 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
         (None, Some(r)) if active_n >= 2 && r.tied.len() > 1 => r.tied.clone(),
         _ => Vec::new(),
     };
+    let visible_multi_count = crate::app::visible_multi_select_count(st);
     let items: Vec<PositionItem> = st
         .positions
         .iter()
@@ -305,6 +306,7 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
                 best: best == Some(i),
                 tied: tied.contains(&i) && best != Some(i),
                 is_compared: eff_cmp == Some(i),
+                multi_selected: visible_multi_count > 1 && st.multi_selected.contains(&i),
                 meta: meta.join(" · ").into(),
                 meta_warn: warn,
                 chips: model(chips),
@@ -332,6 +334,11 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
     ui.set_positions(model(items));
     ui.set_stashed_positions(model(stashed));
     ui.set_selected_position(st.selected.and_then(|s| visible_index(st, s)).map_or(-1, |v| v as i32));
+    ui.global::<crate::MeasureUi>().set_multi_selected_count(if visible_multi_count > 1 {
+        visible_multi_count as i32
+    } else {
+        0
+    });
     ui.set_best_index(best.and_then(|b| visible_index(st, b)).map_or(-1, |v| v as i32));
     let mut focus: Vec<SharedString> = vec!["All speakers".into()];
     focus.extend(all_channels(st).into_iter().map(|(_, l)| SharedString::from(l)));

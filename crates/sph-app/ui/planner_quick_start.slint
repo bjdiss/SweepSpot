@@ -2,6 +2,7 @@
 // Shown once on first launch (replacing passive text) and reopenable anytime from the left rail
 // or Command Palette (Ctrl+K).
 
+import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, AppMark, Segmented, GhostButton, PrimaryButton, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 
@@ -225,6 +226,7 @@ component RoomTemplateTile inherits Rectangle {
 
 export component RoomQuickStart inherits Rectangle {
     in property <length> width-limit: 488px;
+    in property <length> height-limit: 640px;
     callback dismissed();
     private property <int> req-w: 0;
     private property <int> req-l: 0;
@@ -248,7 +250,10 @@ export component RoomQuickStart inherits Rectangle {
     }
 
     width: Math.min(488px, root.width-limit);
-    height: col.preferred-height;
+    height: Math.min(
+        header-row.preferred-height + steps-col.preferred-height + footer-row.preferred-height + 36px + 14px * 4 + 2px,
+        root.height-limit
+    );
     border-radius: 14px;
     background: Theme.card;
     border-width: 1px;
@@ -287,7 +292,7 @@ export component RoomQuickStart inherits Rectangle {
         spacing: 14px;
 
         // ---- Header: title + inline units switch + close ----
-        HorizontalLayout {
+        header-row := HorizontalLayout {
             spacing: 10px;
 
             VerticalLayout {
@@ -354,6 +359,15 @@ export component RoomQuickStart inherits Rectangle {
 
         Rectangle { height: 1px; background: Theme.line; }
 
+        steps-sv := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: steps-col.preferred-height;
+
+            steps-col := VerticalLayout {
+                width: steps-sv.visible-width;
+                spacing: 14px;
+
         // ---- Step 1: Room dimensions + quick size presets ----
         VerticalLayout {
             spacing: 7px;
@@ -417,22 +431,30 @@ export component RoomQuickStart inherits Rectangle {
                 spacing: 6px;
                 SizeChip {
                     label: Planner.imperial ? "Small · 10′×12′" : "Small · 3.2×3.8 m";
-                    tip: "Small office or bedroom (3.2 × 3.8 × 2.5 m)";
+                    tip: Planner.imperial
+                        ? "Small office or bedroom (10′6″ × 12′6″ × 8′2″)"
+                        : "Small office or bedroom (3.2 × 3.8 × 2.5 m)";
                     clicked => { Planner.qs-size-preset(0); }
                 }
                 SizeChip {
                     label: Planner.imperial ? "Medium · 13′×16′" : "Medium · 4.0×5.0 m";
-                    tip: "Medium listening room (4.0 × 5.0 × 2.5 m)";
+                    tip: Planner.imperial
+                        ? "Medium listening room (13′1″ × 16′5″ × 8′2″)"
+                        : "Medium listening room (4.0 × 5.0 × 2.5 m)";
                     clicked => { Planner.qs-size-preset(1); }
                 }
                 SizeChip {
                     label: Planner.imperial ? "Living · 15′×20′" : "Living · 4.5×6.0 m";
-                    tip: "Typical living room (4.5 × 6.0 × 2.6 m)";
+                    tip: Planner.imperial
+                        ? "Typical living room (14′9″ × 19′8″ × 8′6″)"
+                        : "Typical living room (4.5 × 6.0 × 2.6 m)";
                     clicked => { Planner.qs-size-preset(2); }
                 }
                 SizeChip {
                     label: Planner.imperial ? "Large · 18′×25′" : "Large · 5.5×7.5 m";
-                    tip: "Large open room (5.5 × 7.5 × 2.8 m)";
+                    tip: Planner.imperial
+                        ? "Large open room (18′1″ × 24′7″ × 9′2″)"
+                        : "Large open room (5.5 × 7.5 × 2.8 m)";
                     clicked => { Planner.qs-size-preset(3); }
                 }
             }
@@ -514,11 +536,13 @@ export component RoomQuickStart inherits Rectangle {
                 }
             }
         }
+            }
+        }
 
         Rectangle { height: 1px; background: Theme.line; }
 
         // ---- Footer CTAs ----
-        HorizontalLayout {
+        footer-row := HorizontalLayout {
             spacing: 8px;
 
             VerticalLayout {

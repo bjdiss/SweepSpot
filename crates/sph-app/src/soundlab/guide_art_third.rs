@@ -227,18 +227,18 @@ fn art_xo_slopes(p: &Pal) -> (Vec<LearningLayer>, Vec<LearningCaption>) {
 
 fn art_db_power(p: &Pal) -> (Vec<LearningLayer>, Vec<LearningCaption>) {
     let (mut w1, mut w2, mut l2) = (SvgBuf::new(), SvgBuf::new(), SvgBuf::new());
-    w1.rect(34.0, 22.0, 20.0, 14.0);
-    w2.rect(34.0, 48.0, 196.0, 14.0);
-    l2.rect(34.0, 72.0, 72.0, 10.0);
+    w1.rect(34.0, 14.0, 20.0, 10.0);
+    w2.rect(34.0, 50.0, 196.0, 12.0);
+    l2.rect(34.0, 74.0, 72.0, 12.0);
     let layers = vec![
         fill_layer(w1.finish(), p.blue, 0.85),
         fill_layer(w2.finish(), p.red, 0.85),
         fill_layer(l2.finish(), p.green, 0.9),
     ];
     let caps = vec![
-        cap(118.0, 29.0, "10 W = 1× loud", p.blue, false),
-        cap(132.0, 55.0, "100 W (10× watts!)", p.red, true),
-        cap(160.0, 77.0, "Only 2× loud", p.green, true),
+        cap(118.0, 19.0, "10 W = 1× loud", p.blue, false),
+        cap(132.0, 39.0, "100 W (10× watts!)", p.red, true),
+        cap(160.0, 80.0, "Only 2× loud", p.green, true),
     ];
     (layers, caps)
 }

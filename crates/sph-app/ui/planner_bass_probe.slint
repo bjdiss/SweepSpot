@@ -183,14 +183,14 @@ export component BassAxisPill inherits Rectangle {
                 : Math.round(root.probe-f) + " Hz";
             font-size: Theme.fs-xs;
             font-weight: 700;
-            color: (root.locked || root.range-active) ? #ffffff : Theme.text;
+            color: (root.locked || root.range-active) ? Theme.on-accent : Theme.text;
             vertical-alignment: center;
         }
         if root.locked: Text {
             text: "×";
             font-size: Theme.fs-xs;
             font-weight: 700;
-            color: #ffffff.with-alpha(0.85);
+            color: Theme.on-accent.with-alpha(0.85);
             vertical-alignment: center;
         }
     }

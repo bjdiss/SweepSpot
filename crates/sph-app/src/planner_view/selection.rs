@@ -23,6 +23,7 @@ pub(super) enum CardsUpdate {
 pub(super) struct CardsHead {
     sel_count: i32,
     has_ceiling_panels: bool,
+    pub(super) all_cards_collapsed: bool,
     group: GroupCard,
     flags: SelectionFlags,
 }
@@ -31,9 +32,11 @@ pub(super) fn prepare_cards_update(c: &mut Controller) -> (CardsHead, CardsUpdat
     let mut group = build_group_card(&c.layout, &c.selection);
     let rows = visible_cards(c, &mut group.group);
     let flags = selection_flags(&c.layout, &c.selection, &c.axis_locks);
+    let all_cards_collapsed = !rows.is_empty() && rows.iter().all(|r| r.collapsed);
     let sel_count = CardsHead {
         sel_count: c.selection.len() as i32,
         has_ceiling_panels: has_ceiling_panels(&c.layout),
+        all_cards_collapsed,
         group,
         flags,
     };
@@ -75,6 +78,7 @@ pub(super) fn apply_cards_update(p: &Planner, head: CardsHead, upd: CardsUpdate)
     p.set_selected_all_disabled(head.flags.all_disabled);
     p.set_selected_any_removable(head.flags.any_removable);
     p.set_has_ceiling_panels(head.has_ceiling_panels);
+    p.set_all_cards_collapsed(head.all_cards_collapsed);
     apply_group_card(p, head.group);
     match upd {
         CardsUpdate::InPlace { model, rows } => {

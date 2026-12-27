@@ -12,6 +12,7 @@
 
 pub mod eval;
 pub mod export;
+mod export_pipewire;
 mod export_text;
 pub mod mimo_art;
 pub mod mixed_phase;

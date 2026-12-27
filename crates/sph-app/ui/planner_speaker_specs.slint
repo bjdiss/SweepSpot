@@ -79,7 +79,9 @@ export component SpeakerSpecsSection inherits VerticalLayout {
 
     if root.card.kind-editable && root.card.kind-index == 1: PropField {
         label: "WOOFER OFFSET (FROM BOTTOM)";
-        tip: "Tower woofer acoustic centre measured above the bottom of the cabinet (\"auto\" = default 40 cm)";
+        tip: Planner.imperial
+            ? "Tower woofer acoustic centre measured above the bottom of the cabinet (\"auto\" = default 16″)"
+            : "Tower woofer acoustic centre measured above the bottom of the cabinet (\"auto\" = default 40 cm)";
         value: root.card.woofer-offset-text;
         dimmed: root.card.disabled;
         commit => {

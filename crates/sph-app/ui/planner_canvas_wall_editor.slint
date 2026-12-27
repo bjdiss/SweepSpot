@@ -360,7 +360,7 @@ export component PlannerCanvasWallEditor inherits Rectangle {
             width: parent.width;
             height: parent.height;
             text: edge.len-label;
-            font-size: 10px;
+            font-size: Theme.fs-xs;
             font-weight: 700;
             color: edge-pill.hot ? Theme.on-accent : (edge.angled ? Theme.amber : Theme.text);
             horizontal-alignment: center;
@@ -377,15 +377,17 @@ export component PlannerCanvasWallEditor inherits Rectangle {
                 } else if (root.hover-edge == i) {
                     root.hover-edge = -1;
                 }
+                let snap = Planner.imperial ? "2 in" : "5 cm";
+                let msg = "Drag to slide wall (snap " + snap + ") · Click to edit exact length & angle";
                 if (self.has-hover && root.drag-kind == 0) {
-                    Tip.text = "Drag to slide wall (snap 5 cm) · Click to edit exact length & angle";
+                    Tip.text = msg;
                     Tip.hint = "";
                     Tip.x = self.absolute-position.x;
                     Tip.y = self.absolute-position.y;
                     Tip.w = self.width;
                     Tip.h = self.height;
                     Tip.shown = true;
-                } else if (Tip.text == "Drag to slide wall (snap 5 cm) · Click to edit exact length & angle") {
+                } else if (Tip.text == msg) {
                     Tip.shown = false;
                 }
             }

@@ -177,6 +177,7 @@ export component ReflectionRow inherits Rectangle {
                     color: Theme.text;
                     overflow: elide;
                     horizontal-stretch: 1;
+                    min-width: 0px;
                 }
                 Text {
                     text: root.item.level;
@@ -193,6 +194,7 @@ export component ReflectionRow inherits Rectangle {
                     font-size: Theme.fs-xs;
                     color: Theme.faint;
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     overflow: elide;
                 }
                 VerticalLayout {
@@ -271,6 +273,7 @@ export component ModeRow inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
+            min-width: 0px;
         }
 
         Text {

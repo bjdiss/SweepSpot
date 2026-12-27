@@ -1,6 +1,5 @@
 // Interactive plot probe helpers, shared data structs, and floating readout card.
 
-import { Palette } from "std-widgets.slint";
 import { Theme, TipArea, ElideText } from "widgets.slint";
 
 export struct Curve {
@@ -54,12 +53,16 @@ export global PlotSync {
     in-out property <bool> hovering: false;
     in-out property <int> hover-owner: -1;
     in-out property <float> hover-u: 0.5;
+    in-out property <float> hover-log-f: 2.0;
     in-out property <bool> pinned: false;
     in-out property <float> pinned-u: 0.5;
+    in-out property <float> pinned-log-f: 2.0;
     in-out property <bool> range-active: false;
     in-out property <bool> range-pinned: false;
     in-out property <float> range-u0: 0.0;
     in-out property <float> range-u1: 0.0;
+    in-out property <float> range-log-f0: 1.30103;
+    in-out property <float> range-log-f1: 1.30103;
 
     public function clear() {
         root.hovering = false;
@@ -142,9 +145,13 @@ export global PlotProbe {
     }
 
     public pure function fmt-delta(d: float) -> string {
+        return root.fmt-delta-unit(d, "dB");
+    }
+
+    public pure function fmt-delta-unit(d: float, unit: string) -> string {
         return (d >= 0.05 ? "+" : d <= -0.05 ? "−" : "±")
             + root.fmt1(Math.abs(d))
-            + " dB";
+            + (unit == "°" ? "°" : unit == "Δ dB" ? " dB" : " " + unit);
     }
 }
 
@@ -171,9 +178,9 @@ export component ProbeCard inherits Rectangle {
     width: Math.min(Math.max(80px, root.area-width - 8px), card-col.preferred-width);
     height: card-col.preferred-height;
     border-radius: 6px;
-    background: Palette.background.with-alpha(0.95);
+    background: Theme.card.with-alpha(0.95);
     border-width: 1px;
-    border-color: root.is-locked ? Theme.accent.with-alpha(0.65) : Palette.border;
+    border-color: root.is-locked ? Theme.accent.with-alpha(0.65) : Theme.line-strong;
     drop-shadow-blur: 8px;
     drop-shadow-offset-y: 2px;
     drop-shadow-color: #00000028;
@@ -195,7 +202,7 @@ export component ProbeCard inherits Rectangle {
                     : PlotProbe.fmt-freq(root.probe-f);
                 font-size: 11.5px;
                 font-weight: 700;
-                color: Palette.foreground;
+                color: Theme.text;
                 vertical-alignment: center;
             }
 
@@ -220,7 +227,7 @@ export component ProbeCard inherits Rectangle {
             if !root.range-active && root.show-heatmap && root.in-plot-y: Text {
                 text: PlotProbe.fmt-val(root.cursor-y, root.y-unit);
                 font-size: 11px;
-                color: Palette.foreground.with-alpha(0.75);
+                color: Theme.text.with-alpha(0.75);
                 vertical-alignment: center;
             }
 
@@ -267,24 +274,32 @@ export component ProbeCard inherits Rectangle {
             if !root.is-locked && !root.range-active && root.area-width >= 300px: Text {
                 text: "click / drag";
                 font-size: Theme.fs-xs;
-                color: Palette.foreground.with-alpha(0.45);
+                color: Theme.text.with-alpha(0.45);
                 vertical-alignment: center;
             }
         }
 
-        // Primary & reference curve values (point or range mean) + delta badges.
+        // Primary, reference, and offset-display secondary curve values (point or range mean) + delta badges.
         for c in root.curves: Rectangle {
-            property <float> val: (c.role == 1 || c.role == 2)
+            property <bool> is-offset-sec: c.role == 3 && c.delta-samples.length >= 2;
+            property <float> val: self.is-offset-sec
                 ? (root.range-active
-                    ? PlotProbe.range-mean(c.samples, root.range-u0, root.range-u1, root.y-unit == "°")
-                    : PlotProbe.sample-unit(c.samples, root.probe-u, root.y-unit == "°"))
-                : -10000.0;
+                    ? PlotProbe.range-mean(c.delta-samples, root.range-u0, root.range-u1, false)
+                    : PlotProbe.sample(c.delta-samples, root.probe-u))
+                : (c.role == 1 || c.role == 2)
+                    ? (root.range-active
+                        ? PlotProbe.range-mean(c.samples, root.range-u0, root.range-u1, root.y-unit == "°")
+                        : PlotProbe.sample-unit(c.samples, root.probe-u, root.y-unit == "°"))
+                    : -10000.0;
             property <float> dval: c.role == 1
                 ? (root.range-active
                     ? PlotProbe.range-mean(c.delta-samples, root.range-u0, root.range-u1, false)
                     : PlotProbe.sample(c.delta-samples, root.probe-u))
                 : -10000.0;
-            property <bool> show-row: (c.role == 1 || c.role == 2) && val > -9999.0;
+            property <color> delta-color: root.y-unit == "ms"
+                ? (self.dval <= 0.5 ? Theme.green : self.dval <= 15.0 ? Theme.amber : Theme.red)
+                : (Math.abs(self.dval) <= 3.0 ? Theme.green : Math.abs(self.dval) <= 6.0 ? Theme.amber : Theme.red);
+            property <bool> show-row: (c.role == 1 || c.role == 2 || self.is-offset-sec) && val > -9999.0;
             visible: self.show-row;
             height: self.show-row ? row-hl.preferred-height : 0px;
             clip: true;
@@ -310,17 +325,19 @@ export component ProbeCard inherits Rectangle {
                     text: c.label;
                     font-size: 11px;
                     font-weight: c.role == 1 ? 650 : 500;
-                    color: c.role == 1 ? Palette.foreground : Palette.foreground.with-alpha(0.72);
+                    color: c.role == 1 ? Theme.text : Theme.text.with-alpha(0.72);
                     vertical-alignment: center;
                 }
 
                 Rectangle { horizontal-stretch: 1; min-width: 6px; }
 
                 Text {
-                    text: PlotProbe.fmt-val(val, root.y-unit);
+                    text: is-offset-sec
+                        ? PlotProbe.fmt-delta-unit(val, root.y-unit)
+                        : PlotProbe.fmt-val(val, root.y-unit);
                     font-size: 11px;
                     font-weight: c.role == 1 ? 700 : 550;
-                    color: c.role == 1 ? Palette.foreground : Palette.foreground.with-alpha(0.75);
+                    color: c.role == 1 ? Theme.text : Theme.text.with-alpha(0.75);
                     vertical-alignment: center;
                 }
 
@@ -330,21 +347,13 @@ export component ProbeCard inherits Rectangle {
                         height: Math.max(16px, d-txt.preferred-height + 2px);
                         width: d-txt.preferred-width + 8px;
                         border-radius: 4px;
-                        background: Math.abs(dval) <= 3.0
-                            ? Theme.green.with-alpha(Theme.dark ? 0.22 : 0.14)
-                            : Math.abs(dval) <= 6.0
-                                ? Theme.amber.with-alpha(Theme.dark ? 0.22 : 0.15)
-                                : Theme.red.with-alpha(Theme.dark ? 0.22 : 0.14);
+                        background: delta-color.with-alpha(Theme.dark ? 0.22 : 0.14);
 
                         d-txt := Text {
-                            text: "Δ " + PlotProbe.fmt-delta(dval) + (c.delta-ref != "" ? " vs " + c.delta-ref : "");
+                            text: "Δ " + PlotProbe.fmt-delta-unit(dval, root.y-unit) + (c.delta-ref != "" ? " vs " + c.delta-ref : "");
                             font-size: Theme.fs-xs;
                             font-weight: 700;
-                            color: Math.abs(dval) <= 3.0
-                                ? Theme.green
-                                : Math.abs(dval) <= 6.0
-                                    ? Theme.amber
-                                    : Theme.red;
+                            color: delta-color;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
@@ -392,7 +401,7 @@ export component PlotViewReset inherits Rectangle {
                 viewbox-width: 16;
                 viewbox-height: 16;
                 commands: "M 2.5 8 A 5.5 5.5 0 1 0 4.1 4.1 L 2.8 5.5 M 2.8 2.6 L 2.8 5.5 L 5.7 5.5";
-                stroke: root.modified ? Theme.accent : Palette.foreground.with-alpha(ta.has-hover ? 0.9 : 0.6);
+                stroke: root.modified ? Theme.accent : Theme.text.with-alpha(ta.has-hover ? 0.9 : 0.6);
                 stroke-width: 1.5px;
                 stroke-line-cap: round;
                 stroke-line-join: round;
@@ -467,7 +476,7 @@ component LegendChip inherits Rectangle {
             text: root.item.label;
             vertical-alignment: center;
             font-size: 11.5px;
-            color: Palette.foreground;
+            color: Theme.text;
             overflow: elide;
         }
     }

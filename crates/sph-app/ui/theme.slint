@@ -28,6 +28,9 @@ export global Theme {
     out property <color> on-gold: root.dark ? #1c1403 : #ffffff;
     out property <color> on-accent: root.dark ? #081529 : #ffffff;
     out property <color> on-red: root.dark ? #260707 : #ffffff;
+    out property <color> on-violet: root.dark ? #160c2e : #ffffff;
+    out property <color> lab-surface: root.dark ? #161616 : #f6f8fc;
+    out property <color> lab-surface-alt: root.dark ? #161616 : #f4f7fc;
 
     // Semantic type scale tokens (enforces readable >= 10.5px floor on desktop DPI).
     out property <length> fs-xs: 10.5px;
@@ -83,6 +86,8 @@ export component TipArea inherits TouchArea {
     in property <string> tip-hint;
     // Extra room under this area that the bubble must keep clear (the rest of an open list).
     in property <length> tip-clear: 0px;
+    out property <bool> shift-held: false;
+    out property <bool> ctrl-held: false;
     changed has-hover => {
         if (self.has-hover && (root.tip != "" || root.tip-hint != "")) {
             Tip.text = root.tip;
@@ -119,6 +124,10 @@ export component TipArea inherits TouchArea {
         }
     }
     pointer-event(ev) => {
+        if (ev.kind == PointerEventKind.down || ev.kind == PointerEventKind.up) {
+            root.shift-held = ev.modifiers.shift;
+            root.ctrl-held = ev.modifiers.control || ev.modifiers.meta;
+        }
         if (ev.kind == PointerEventKind.down) {
             Tip.shown = false;
             Tip.ready = false;
@@ -257,7 +266,7 @@ export component TipBubble inherits Rectangle {
         }
     }
 
-    visible: Tip.ready && (Tip.text != "" || Tip.hint != "");
+    visible: Tip.shown && Tip.ready && (Tip.text != "" || Tip.hint != "");
     width: self.bw;
     height: self.bh;
     x: Math.max(8px, Math.min(Tip.x + Tip.w / 2 - self.bw / 2, root.win-width - self.bw - 8px));

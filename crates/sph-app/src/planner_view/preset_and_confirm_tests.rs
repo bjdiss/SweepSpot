@@ -230,3 +230,48 @@ fn the_unreadable_room_message_says_when_the_file_could_not_be_kept() {
     assert!(text.contains("could not be copied aside"));
     assert!(!text.contains("Import"));
 }
+
+#[test]
+fn load_from_handles_sphroom_bare_layout_and_startup_rejects_empty_object() {
+    let dir = fresh_temp_folder("rp03");
+    let backup = dir.join("planner.backup.json");
+    let good = SavedPlanner { layout: sample_layout(), ..SavedPlanner::default() };
+    good.save_to(&backup).unwrap();
+
+    // Empty JSON object must be quarantined on startup instead of overwriting backup.
+    let empty_path = dir.join("planner.json");
+    std::fs::write(&empty_path, "{}").unwrap();
+    let (_, note) = SavedPlanner::load_at_startup_from(&empty_path);
+    assert!(note.is_some(), "empty JSON object must be treated as unreadable");
+    assert_eq!(std::fs::read(&backup).unwrap(), std::fs::read(dir.join("planner.earlier.json")).unwrap());
+
+    // `.sphroom` LayoutFile preserves layout.area and layout.eq rather than resetting to defaults.
+    let mut custom = sample_layout();
+    custom.room = RoomDims::new(5.3, 6.8, 2.75);
+    custom.area = 2;
+    custom.eq = EqPlan::Full;
+    let sphroom_path = dir.join("custom.sphroom");
+    LayoutFile::new(custom.clone()).save(&sphroom_path).unwrap();
+    let loaded = SavedPlanner::load_from(&sphroom_path).unwrap();
+    assert!((loaded.layout.room.width - 5.3).abs() < 1e-9);
+    assert_eq!(loaded.layout.area, 2);
+    assert_eq!(loaded.layout.eq, EqPlan::Full);
+
+    // Bare Layout JSON keeps the room dimensions instead of silently returning the default room.
+    let bare_path = dir.join("bare.json");
+    std::fs::write(&bare_path, serde_json::to_string(&custom).unwrap()).unwrap();
+    let bare = SavedPlanner::load_from(&bare_path).unwrap();
+    assert!((bare.layout.room.width - 5.3).abs() < 1e-9);
+    assert_eq!(bare.layout.area, 2);
+    assert_eq!(bare.layout.eq, EqPlan::Full);
+
+    // SavedPlanner JSON without explicit area_index/eq_index keeps layout.area/eq intact.
+    let partial_path = dir.join("partial.json");
+    let partial = serde_json::json!({ "layout": custom });
+    std::fs::write(&partial_path, serde_json::to_string(&partial).unwrap()).unwrap();
+    let from_partial = SavedPlanner::load_from(&partial_path).unwrap();
+    assert_eq!(from_partial.layout.area, 2);
+    assert_eq!(from_partial.layout.eq, EqPlan::Full);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

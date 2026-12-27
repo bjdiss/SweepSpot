@@ -6,6 +6,7 @@ import { Learning } from "soundlab_api.slint";
 
 component SeatPctBox inherits VerticalLayout {
     in property <PlannerSeatWeight> seat;
+    in property <bool> compact: false;
     private property <bool> dirty;
     callback commit(string);
 
@@ -52,13 +53,13 @@ component SeatPctBox inherits VerticalLayout {
         animate background, border-color { duration: 110ms; }
 
         HorizontalLayout {
-            padding-left: 4px;
-            padding-right: 4px;
+            padding-left: root.compact ? 2px : 4px;
+            padding-right: root.compact ? 2px : 4px;
             spacing: 1px;
 
             FocusScope {
                 horizontal-stretch: 1;
-                min-width: 16px;
+                min-width: root.compact ? 14px : 16px;
                 forward-focus: edit;
                 key-pressed(ev) => {
                     if (ev.text == Key.Escape && edit.has-focus) {
@@ -99,7 +100,7 @@ component SeatPctBox inherits VerticalLayout {
                 }
             }
 
-            Text {
+            if !root.compact: Text {
                 text: "%";
                 font-size: Theme.fs-xs;
                 color: Theme.faint;
@@ -143,7 +144,7 @@ export component SeatWeightsCard inherits Rectangle {
         HorizontalLayout {
             spacing: 5px;
             Text {
-                text: "SEAT WEIGHTS";
+                text: Planner.seat-weights.length >= 5 ? "SEAT WEIGHTS (%)" : "SEAT WEIGHTS";
                 font-size: Theme.fs-xs;
                 font-weight: 800;
                 letter-spacing: 0.5px;
@@ -192,6 +193,7 @@ export component SeatWeightsCard inherits Rectangle {
             spacing: 4px;
             for sw in Planner.seat-weights: SeatPctBox {
                 seat: sw;
+                compact: Planner.seat-weights.length >= 5;
                 commit(text) => { Planner.seat-weight-entered(sw.seat-index, text); }
             }
         }

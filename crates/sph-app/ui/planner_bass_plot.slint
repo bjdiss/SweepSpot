@@ -250,6 +250,7 @@ export component PlannerBassCard inherits Card {
                     font-weight: 600;
                     color: Theme.faint;
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     overflow: elide;
                     vertical-alignment: center;
                 }
@@ -264,15 +265,15 @@ export component PlannerBassCard inherits Card {
                             alignment: center;
                             HorizontalLayout {
                                 spacing: 2px;
-                                Rectangle { width: 4px; height: 1.5px; background: #f59e0b.with-alpha(0.8); }
-                                Rectangle { width: 4px; height: 1.5px; background: #f59e0b.with-alpha(0.8); }
+                                Rectangle { width: 4px; height: 1.5px; background: Theme.amber.with-alpha(0.8); }
+                                Rectangle { width: 4px; height: 1.5px; background: Theme.amber.with-alpha(0.8); }
                             }
                         }
                         Text {
                             text: "rating " + Planner.rating-limit-label;
                             font-size: Theme.fs-xs;
                             font-weight: 600;
-                            color: #f59e0b;
+                            color: Theme.amber;
                             vertical-alignment: center;
                         }
                     }

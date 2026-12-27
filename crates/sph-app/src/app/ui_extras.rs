@@ -15,10 +15,10 @@ use crate::{AppWindow, MeasureUi};
 
 const TOAST_TTL: Duration = Duration::from_secs(8);
 
-/// Snapshot of a permanently deleted measurement position for one-step undo.
+/// Snapshot of one or more permanently deleted measurement positions for one-step undo.
 pub struct DeletedPositionUndo {
-    pub index: usize,
-    pub position: Position,
+    /// Original `(index, position)` pairs sorted by ascending original index.
+    pub entries: Vec<(usize, Position)>,
     pub prev_selected: Option<usize>,
     pub prev_compare: Option<usize>,
 }
@@ -120,7 +120,18 @@ pub(super) fn connect(ui: &AppWindow, shared: &Shared) {
         let sh = shared.clone();
         ui.on_toast_action(move || {
             let Some(ui) = weak.upgrade() else { return };
-            let target = TOAST.with(|cell| cell.borrow_mut().target.take());
+            let target = TOAST.with(|cell| cell.borrow().target);
+            if target == Some(UndoTarget::MeasureDelete) {
+                let blocked = {
+                    let st = sh.lock().unwrap();
+                    st.busy || st.reanalysing
+                };
+                if blocked {
+                    set_status(&ui, INFO, "Wait for the current task to finish before undoing.");
+                    return;
+                }
+            }
+            TOAST.with(|cell| cell.borrow_mut().target = None);
             dismiss_toast(&ui);
             match target {
                 Some(UndoTarget::MeasureDelete) => undo_delete_position(&ui, &sh),
@@ -188,30 +199,39 @@ fn undo_delete_position(ui: &AppWindow, sh: &Shared) {
             return;
         }
         let Some(undo) = st.deleted_undo.take() else { return };
-        let insert_at = undo.index.min(st.positions.len());
-        let name = undo.position.name.clone();
-        st.positions.insert(insert_at, undo.position);
+        let count = undo.entries.len();
+        if count == 0 {
+            return;
+        }
+        let first_idx = undo.entries[0].0;
+        let single_name = (count == 1).then(|| undo.entries[0].1.name.clone());
+        for (orig_idx, pos) in undo.entries {
+            let insert_at = orig_idx.min(st.positions.len());
+            st.positions.insert(insert_at, pos);
+            if let Some(seq) = &mut st.sequence {
+                if seq.position >= insert_at {
+                    seq.position += 1;
+                }
+            }
+            if let Some(pm) = &mut st.pending_mains {
+                match &mut pm.kind {
+                    super::Kind::Repeat { position, .. } | super::Kind::Point { position, .. } => {
+                        if *position >= insert_at {
+                            *position += 1;
+                        }
+                    }
+                    super::Kind::NewPosition => {}
+                }
+            }
+        }
         // `prev_compare` was captured before deletion (pre-delete coordinates), so do not shift it again.
         st.compare = undo.prev_compare.filter(|&c| c < st.positions.len() && !st.positions[c].hidden);
-        if let Some(seq) = &mut st.sequence {
-            if seq.position >= insert_at {
-                seq.position += 1;
-            }
-        }
-        if let Some(pm) = &mut st.pending_mains {
-            match &mut pm.kind {
-                super::Kind::Repeat { position, .. } | super::Kind::Point { position, .. } => {
-                    if *position >= insert_at {
-                        *position += 1;
-                    }
-                }
-                super::Kind::NewPosition => {}
-            }
-        }
+        st.clear_multi_select();
         st.selected = undo
             .prev_selected
             .filter(|&s| s < st.positions.len() && !st.positions[s].hidden)
-            .or_else(|| (!st.positions[insert_at].hidden).then_some(insert_at));
+            .or_else(|| (first_idx < st.positions.len() && !st.positions[first_idx].hidden).then_some(first_idx));
+        st.selection_anchor = st.selected;
         st.room.invalidate();
         st.version = st.version.wrapping_add(1);
         let opts = st.options();
@@ -221,7 +241,12 @@ fn undo_delete_position(ui: &AppWindow, sh: &Shared) {
         st.touch();
         view::push_all(ui, &st);
         push_speakers(ui, &st);
-        set_status(ui, OK, format!("Restored {name}."));
+        crate::eq_view::refresh_with_state(ui, &st);
+        let msg = match single_name {
+            Some(name) => format!("Restored {name}."),
+            None => format!("Restored {count} positions."),
+        };
+        set_status(ui, OK, msg);
         true
     };
     if restored {

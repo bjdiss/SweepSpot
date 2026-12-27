@@ -10,7 +10,6 @@ use super::{
 use crate::fft::rfft;
 use crate::response::log_grid;
 use rustfft::num_complex::Complex64;
-use std::f64::consts::PI;
 
 struct MsoCtx<'a> {
     h_mat: Vec<Vec<Vec<Complex64>>>,
@@ -375,43 +374,26 @@ fn fit_shared_target_eq(
 fn mso_cost(ctx: &MsoCtx<'_>, ch_eqs: &[ChannelEq]) -> f64 {
     let n_seats = ctx.h_mat.len();
     let nf = ctx.grid.len();
-    let n_ch = ch_eqs.len();
     if n_seats == 0 || nf == 0 {
         return 0.0;
     }
 
-    let ch_resp: Vec<Vec<Complex64>> = (0..n_ch)
-        .map(|ci| {
-            let eq = &ch_eqs[ci];
-            ctx.grid
-                .iter()
-                .map(|&f| {
-                    let mut h = Complex64::from_polar(
-                        crate::db_to_lin(eq.gain_db) * if eq.invert { -1.0 } else { 1.0 },
-                        -2.0 * PI * f * (eq.delay_ms * 1e-3),
-                    );
-                    for flt in &eq.filters {
-                        h *= flt.response(f, ctx.fs);
-                    }
-                    h
-                })
-                .collect()
-        })
-        .collect();
+    let ch_resp: Vec<Vec<Complex64>> =
+        ch_eqs.iter().map(|eq| ctx.grid.iter().map(|&f| eq.response(f, ctx.fs)).collect()).collect();
 
     let mut seat_db = vec![vec![0.0; nf]; n_seats];
     let mut coh_loss = 0.0;
-    for s in 0..n_seats {
-        for fi in 0..nf {
+    for (s, seat_row) in seat_db.iter_mut().enumerate() {
+        for (fi, db_slot) in seat_row.iter_mut().enumerate() {
             let mut csum = Complex64::new(0.0, 0.0);
             let mut psum = 0.0;
-            for ci in 0..n_ch {
-                let v = ctx.h_mat[s][ci][fi] * ch_resp[ci][fi];
+            for (ci, resp) in ch_resp.iter().enumerate() {
+                let v = ctx.h_mat[s][ci][fi] * resp[fi];
                 csum += v;
                 psum += v.norm_sqr();
             }
             let cpow = csum.norm_sqr().max(1e-30);
-            seat_db[s][fi] = 10.0 * cpow.log10();
+            *db_slot = 10.0 * cpow.log10();
             if psum > 1e-24 {
                 let eff_db = 10.0 * (cpow / psum).log10();
                 if eff_db < -1.5 {

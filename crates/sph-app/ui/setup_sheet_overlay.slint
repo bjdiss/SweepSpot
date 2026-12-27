@@ -69,6 +69,7 @@ component PlacementCardRow inherits Rectangle {
                 color: Theme.muted;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+                min-width: 0px;
                 overflow: elide;
             }
             Text {
@@ -171,6 +172,7 @@ component TreatmentCardRow inherits Rectangle {
                 color: Theme.muted;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+                min-width: 0px;
                 overflow: elide;
             }
         }
@@ -534,7 +536,7 @@ export component SetupSheetOverlay inherits Rectangle {
                                 }
                                 for r in SetupSheetUi.receivers: HorizontalLayout {
                                     spacing: 8px;
-                                    Text { text: r.label; horizontal-stretch: 1; font-size: 12px; font-weight: 650; color: Theme.text; overflow: elide; }
+                                    Text { text: r.label; horizontal-stretch: 1; min-width: 0px; font-size: 12px; font-weight: 650; color: Theme.text; overflow: elide; }
                                     if SetupSheetUi.receiver-has-distances: Text { text: r.distance; width: 84px; font-size: 12px; color: Theme.text; horizontal-alignment: right; }
                                     Text { text: r.delay; width: 76px; font-size: 12px; color: Theme.text; horizontal-alignment: right; }
                                     Text { text: r.trim; width: 68px; font-size: 12px; color: Theme.text; horizontal-alignment: right; }
@@ -561,7 +563,7 @@ export component SetupSheetOverlay inherits Rectangle {
                                 for b in SetupSheetUi.eq-bands: HorizontalLayout {
                                     spacing: 8px;
                                     Text { text: b.band; width: 32px; font-size: 11.5px; font-weight: 700; color: Theme.muted; }
-                                    Text { text: b.scope; horizontal-stretch: 1; font-size: 11.5px; color: Theme.text; overflow: elide; }
+                                    Text { text: b.scope; horizontal-stretch: 1; min-width: 0px; font-size: 11.5px; color: Theme.text; overflow: elide; }
                                     Text { text: b.kind-code; width: 36px; font-size: 11.5px; font-weight: 700; color: Theme.accent; horizontal-alignment: center; }
                                     Text { text: b.freq-text; width: 76px; font-size: 11.5px; font-weight: 700; color: Theme.text; horizontal-alignment: right; }
                                     Text { text: b.gain-text; width: 68px; font-size: 11.5px; font-weight: 700; color: Theme.text; horizontal-alignment: right; }

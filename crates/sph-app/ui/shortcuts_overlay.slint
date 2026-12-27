@@ -55,6 +55,7 @@ component ShortcutGroup inherits VerticalLayout {
             font-size: 12px;
             color: Theme.text;
             horizontal-stretch: 1;
+            min-width: 0px;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -80,6 +81,9 @@ export component ShortcutsOverlay inherits Rectangle {
             if (ev.text == Key.Escape || (ev.text == "?" && !ev.modifiers.control && !ev.modifiers.alt)) {
                 Tip.dismiss();
                 root.close();
+                return accept;
+            }
+            if (ev.text == Key.Tab || ev.text == Key.Backtab) {
                 return accept;
             }
             return reject;
@@ -153,7 +157,7 @@ export component ShortcutsOverlay inherits Rectangle {
                                 items: [
                                     { keys: "Ctrl + P", desc: "Open Room Setup Sheet & printable blueprint" },
                                     { keys: "Ctrl + K", desc: "Quick command & Sound lab jump palette" },
-                                    { keys: "Ctrl + 1–5", desc: "Switch Plan / Measure / Tune (Bass · EQ) / Sound lab" },
+                                    { keys: "Ctrl + 1–6", desc: "Switch Plan / Measure / Tune (Bass · EQ) / Sound lab / MCP" },
                                     { keys: "Ctrl + Shift + D", desc: "Export anonymized debug snapshot (JSON)" },
                                     { keys: "?", desc: "Toggle this shortcuts guide" },
                                     { keys: "Esc", desc: "Close overlay / clear selection" },

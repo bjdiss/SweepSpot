@@ -18,6 +18,7 @@ mod group_actions;
 mod group_tools;
 mod item_edits;
 mod item_ops;
+mod live_reload;
 mod mount_controls;
 mod panel_types;
 mod plan_pan;
@@ -80,6 +81,7 @@ mod wall_editor_tests;
 pub(crate) use bass_panel::lab_id_for_topic;
 pub use calibration::apply_room_calibration;
 pub(crate) use guides::wall_reach;
+pub use live_reload::{is_dragging as is_live_reload_blocked, reload_layout_from_path};
 pub use setup::{
     current_layout, has_user_layout, on_app_mode_changed, refresh_theme, refresh_units, set_bass_shelf_db,
     set_rating_limits, setup, show_info_toast, show_warning_toast,
@@ -122,7 +124,6 @@ use render::{
     clarity_db, color_rgb, empty_image, render_heatmap, render_wave_frame, sample_heatmap_at_m, RampInfo,
     RenderedHeatmap, WaveField, FREQ_HI, FREQ_LO, QUALITY_HI, QUALITY_LO, QUALITY_MID,
 };
-use serde::{Deserialize, Serialize};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 use sph_core::acoustics::{self, Acoustics, SimOptions, Surface, BAND_LABELS, NB};
 use sph_core::channels::Role;
@@ -215,48 +216,9 @@ pub(super) const MAP_OFF: i32 = 4;
 pub(super) const MAP_CLARITY: i32 = 3;
 
 /// Extension of exported room layouts.
-pub(super) const LAYOUT_FILE_EXT: &str = "sphroom";
+pub(super) const LAYOUT_FILE_EXT: &str = sph_core::layout_file::EXTENSION;
 
-/// An exported room layout: room size, seat and speakers (with pins and cabinet sizes),
-/// listening area and EQ plan.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct LayoutFile {
-    pub(super) format: String,
-    pub(super) version: u32,
-    pub(super) layout: Layout,
-}
-
-impl LayoutFile {
-    // Keeps the app's old name (Speaker Position Helper) so files saved before the rename open.
-    const FORMAT: &'static str = "speaker-position-helper/room-layout";
-
-    pub(super) fn new(layout: Layout) -> Self {
-        Self { format: Self::FORMAT.to_string(), version: 1, layout }
-    }
-
-    pub(super) fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, json)
-    }
-
-    /// Read an exported layout (or the app's own planner.json), made safe to use.
-    pub(super) fn load(path: &std::path::Path) -> Result<Layout, String> {
-        let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        Self::parse(&raw)
-    }
-
-    pub(super) fn parse(raw: &str) -> Result<Layout, String> {
-        let value: serde_json::Value =
-            serde_json::from_str(raw.trim_start_matches('\u{FEFF}')).map_err(|e| format!("not a layout file ({e})"))?;
-        let layout_value = value.get("layout").cloned().ok_or("no room layout in it")?;
-        let layout: Layout = serde_json::from_value(layout_value).map_err(|e| format!("damaged layout ({e})"))?;
-        let mut saved = SavedPlanner { layout, ..SavedPlanner::default() };
-        saved.area_index = saved.layout.area as i32;
-        saved.eq_index = saved.layout.eq.index();
-        saved.sanitize();
-        Ok(saved.layout)
-    }
-}
+pub(super) use sph_core::layout_file::LayoutFile;
 
 /// Position of the room's liveliness in the "Room sound" control (0 bare, 1 furnished, 2 treated).
 pub(super) fn liveliness_index(rt60_s: f64) -> i32 {
@@ -535,6 +497,7 @@ pub(super) struct Controller {
     // being simulated, and the next one to simulate.
     pub(super) acoustics: Option<Acoustics>,
     pub(super) acoustics_for: Option<Layout>,
+    pub(super) ac_gen: u64,
     pub(super) ac_running: bool,
     pub(super) ac_cancel: Arc<AtomicBool>,
     pub(super) ac_pending: Option<Layout>,
@@ -704,6 +667,13 @@ impl Controller {
         self.analysis = analyze_drag(&self.layout, xo_hint);
         self.bass_view_mode = bass_panel::clamp_bass_view_mode(self.bass_view_mode, &self.analysis);
         self.current_curve = bass_panel::active_curve_path(&self.analysis, self.bass_view_mode);
+    }
+
+    pub(super) fn set_layout_preserving_prefs(&mut self, next: Layout) {
+        let (rating_limits, bass_shelf_db) = (self.layout.rating_limits, self.layout.bass_shelf_db);
+        self.layout = next;
+        self.layout.rating_limits = rating_limits;
+        self.layout.bass_shelf_db = bass_shelf_db;
     }
 
     pub(super) fn push_undo_step(&mut self, previous: Layout) {

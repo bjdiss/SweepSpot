@@ -139,6 +139,15 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
             accent: blue,
         },
         PaletteEntry {
+            id: "nav:5",
+            dyn_id: None,
+            category: "NAVIGATE",
+            title: "MCP · AI Server Setup".into(),
+            detail: "Connect Claude, Cursor, Codex, or any MCP client (hardware-agnostic)".into(),
+            shortcut: "Ctrl+6",
+            accent: violet,
+        },
+        PaletteEntry {
             id: "action:quickstart",
             dyn_id: None,
             category: "ACTION",
@@ -244,19 +253,35 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
     ];
 
     out.extend(setup_sheet_entries(ui, green, blue));
+    append_soundlab_entries(ui, &mut out);
+    out
+}
+
+fn format_lab_detail(group: &str, subtitle: &str) -> String {
+    if group.is_empty() {
+        subtitle.to_string()
+    } else {
+        format!("{group} · {subtitle}")
+    }
+}
+
+fn append_soundlab_entries(ui: &AppWindow, out: &mut Vec<PaletteEntry>) {
     let labs = ui.global::<Learning>().get_labs();
+    let mut current_group = String::new();
     for lab in labs.iter() {
+        if !lab.group.is_empty() {
+            current_group = lab.group.to_string();
+        }
         out.push(PaletteEntry {
             id: "lab",
             dyn_id: Some(format!("lab:{}", lab.id)),
             category: "SOUND LAB",
             title: lab.title.to_string(),
-            detail: format!("{} · {}", lab.group, lab.subtitle),
+            detail: format_lab_detail(&current_group, &lab.subtitle),
             shortcut: "",
             accent: lab.accent,
         });
     }
-    out
 }
 
 fn push_filtered(ui: &AppWindow, query: &str) {
@@ -286,6 +311,7 @@ fn run_command(ui: &AppWindow, shared: &Shared, id: &str) {
     if let Some(theme_str) = id.strip_prefix("action:theme:") {
         if let Ok(mode) = theme_str.parse::<i32>() {
             ui.set_theme_mode(mode);
+            ui.invoke_apply_theme();
             ui.invoke_theme_changed(mode);
         }
         return;
@@ -374,5 +400,16 @@ pub(super) fn connect(ui: &AppWindow, shared: &Shared) {
                 run_command(&ui, &sh, &id);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_lab_detail;
+
+    #[test]
+    fn lab_detail_uses_carried_group_without_leading_separator() {
+        assert_eq!(format_lab_detail("Boundaries", "Wall bounce"), "Boundaries · Wall bounce");
+        assert_eq!(format_lab_detail("", "Wall bounce"), "Wall bounce");
     }
 }

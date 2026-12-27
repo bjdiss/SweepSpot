@@ -273,7 +273,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
                 text: "Centre";
                 font-size: Theme.fs-xs;
                 font-weight: 750;
-                color: white;
+                color: Theme.on-violet;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -298,7 +298,7 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
                 text: "Centre";
                 font-size: Theme.fs-xs;
                 font-weight: 750;
-                color: white;
+                color: Theme.on-violet;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -530,7 +530,9 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
                     height: 12px;
                     viewbox-width: 16;
                     viewbox-height: 16;
-                    fill: best-touch.has-hover ? white : mcol;
+                    fill: best-touch.has-hover
+                        ? (mcol == Theme.green ? Theme.on-green : mcol == Theme.amber ? Theme.on-amber : mcol == Theme.accent ? Theme.on-accent : mcol == Theme.violet ? Theme.on-violet : Theme.on-gold)
+                        : mcol;
                     commands: "M 8 1 L 9.8 6.2 L 15 8 L 9.8 9.8 L 8 15 L 6.2 9.8 L 1 8 L 6.2 6.2 Z";
                 }
             }

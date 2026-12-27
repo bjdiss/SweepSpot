@@ -3,8 +3,59 @@
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::State;
+use crate::model::Position;
 use crate::view;
 use crate::{AppWindow, EqStudio};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+/// Stable content fingerprint derived from a position's first take so locked selections survive
+/// deletion, insertion, reordering, renaming, and repeat/point takes without raw index drift.
+pub(crate) fn position_fingerprint(pos: &Position) -> u64 {
+    let mut h = DefaultHasher::new();
+    if let Some(t0) = pos.takes.first() {
+        let m = &t0.data.measurement;
+        t0.data.provenance.unix_time.hash(&mut h);
+        m.fs.to_bits().hash(&mut h);
+        m.latency_s.to_bits().hash(&mut h);
+        m.input_peak_dbfs.to_bits().hash(&mut h);
+        m.clock_drift_ppm.to_bits().hash(&mut h);
+        m.reference_channel.hash(&mut h);
+        m.speakers.len().hash(&mut h);
+        if let Some(sp) = m.speakers.first() {
+            sp.channel.hash(&mut h);
+            sp.delay_s.to_bits().hash(&mut h);
+            sp.peak_amplitude.to_bits().hash(&mut h);
+            sp.ir.len().hash(&mut h);
+            let step = (sp.ir.len() / 8).max(1);
+            for i in (0..sp.ir.len()).step_by(step).take(8) {
+                sp.ir[i].to_bits().hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+/// Remap a stored `(index, fingerprint)` pair after positions are added, removed, or reordered.
+/// Returns `None` if the locked position itself is no longer active.
+pub(crate) fn remap_pos_id_by_fp(
+    st: &State,
+    active_ids: &[usize],
+    stored_id: Option<usize>,
+    stored_fp: Option<u64>,
+) -> Option<usize> {
+    if let Some(fp) = stored_fp {
+        if let Some(id) = stored_id.filter(|id| active_ids.contains(id)) {
+            if st.positions.get(id).is_some_and(|p| position_fingerprint(p) == fp) {
+                return Some(id);
+            }
+        }
+        return active_ids.iter().copied().find(|&id| {
+            st.positions.get(id).is_some_and(|p| position_fingerprint(p) == fp)
+        });
+    }
+    stored_id.filter(|id| active_ids.contains(id))
+}
 
 /// Strategy used in Measured EQ mode to choose which measured position to equalise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

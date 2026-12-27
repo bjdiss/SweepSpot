@@ -221,7 +221,7 @@ pub(super) fn compute_handles_extra(lab: usize, st: &LabState) -> Vec<UiHandle> 
         26 => vec![handle(0, sd_sub_x(st.sd_dist_m) / STAGE_W, 146.0 / STAGE_H, 0.08, "Drag sub distance")],
         27 => {
             let mut hs = vec![handle(0, st.as_spk_l_x / STAGE_W, 108.0 / STAGE_H, 0.07, "Drag L speaker")];
-            if !st.as_mirror {
+            if !st.as_mirror && !st.as_open_right {
                 hs.push(handle(1, st.as_wall_r_x / STAGE_W, 0.5, 0.07, "Drag right wall"));
             }
             hs

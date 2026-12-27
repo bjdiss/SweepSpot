@@ -176,6 +176,8 @@ export component TuneHeaderBar inherits Rectangle {
                 BassTogglePill {
                     text: EqStudio.audition-playing ? "Stop audio" : "Audition";
                     active-color: EqStudio.audition-playing ? Theme.red : Theme.accent;
+                    controlled: true;
+                    enabled: EqStudio.audition-playing || !EqStudio.busy;
                     checked: EqStudio.audition-playing;
                     tip: EqStudio.audition-playing
                         ? ("Stop live EQ audition (" + EqStudio.audition-label + ") · Hotkey: A or Esc")
@@ -189,9 +191,11 @@ export component TuneHeaderBar inherits Rectangle {
                 BassTogglePill {
                     text: EqStudio.bypass ? "Bypassed (Before)" : "EQ Active (After)";
                     active-color: EqStudio.bypass ? Theme.amber : Theme.green;
+                    controlled: true;
+                    enabled: !EqStudio.busy;
                     checked: !EqStudio.bypass;
                     tip: "Instant A/B toggle between uncorrected room response and active EQ (Hotkey: Space).";
-                    toggled(active) => { EqStudio.toggle-bypass(!active); }
+                    toggled(_) => { EqStudio.toggle-bypass(!EqStudio.bypass); }
                 }
             }
         }
@@ -219,6 +223,7 @@ export component TuneHeaderBar inherits Rectangle {
                 }
                 Text {
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     text: root.tune-submode == 1
                         ? ("Previewing simulated Room Plan — switch to your " + EqStudio.measured-count + " real measurement(s) before exporting DSP filters.")
                         : ("Previewing simulated Room Plan — " + EqStudio.measured-count + " real microphone measurement(s) are ready.");

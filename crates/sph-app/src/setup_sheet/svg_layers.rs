@@ -79,10 +79,10 @@ pub(super) fn draw_grid_and_rulers(svg: &mut String, xf: &Xform, pal: &Palette, 
             pal.grid
         );
     }
-    draw_rulers(svg, xf, pal, room, [mx0, my0, mx1, my1], fw);
+    draw_rulers(svg, xf, pal, [mx0, my0, mx1, my1], fw);
 }
 
-fn draw_rulers(svg: &mut String, xf: &Xform, pal: &Palette, room: RoomDims, main_box: [f64; 4], fw: f64) {
+fn draw_rulers(svg: &mut String, xf: &Xform, pal: &Palette, main_box: [f64; 4], fw: f64) {
     let [mx0, my0, mx1, my1] = main_box;
     let major_m = if units::imperial() { 0.3048 } else { 1.0 };
     let _ = writeln!(
@@ -149,7 +149,7 @@ fn draw_rulers(svg: &mut String, xf: &Xform, pal: &Palette, room: RoomDims, main
         xf.x(mx1),
         xf.oy - 22.0,
         pal.text,
-        escape_xml(&units::len(room.width))
+        escape_xml(&units::len(mx1 - mx0))
     );
     let _ = writeln!(
         svg,
@@ -157,7 +157,7 @@ fn draw_rulers(svg: &mut String, xf: &Xform, pal: &Palette, room: RoomDims, main
         xf.ox - 10.0,
         xf.y(my1) + 14.0,
         pal.text,
-        escape_xml(&units::len(room.length))
+        escape_xml(&units::len(my1 - my0))
     );
 }
 

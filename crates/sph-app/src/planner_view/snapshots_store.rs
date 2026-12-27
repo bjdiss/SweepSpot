@@ -177,6 +177,7 @@ impl SnapshotStore {
         };
         let path = self.item_path(id).ok_or_else(|| "invalid snapshot id".to_string())?;
         saved.save_to(&path).map_err(|e| format!("could not update snapshot: {e}"))?;
+        let prev_active = idx.active_id.replace(id.to_string());
         let prev = idx.snapshots[pos].clone();
         let meta = &mut idx.snapshots[pos];
         meta.updated_unix = now_unix();
@@ -185,6 +186,7 @@ impl SnapshotStore {
         let out = meta.clone();
         if let Err(e) = self.save_index(idx) {
             idx.snapshots[pos] = prev;
+            idx.active_id = prev_active;
             return Err(format!("could not update snapshot index: {e}"));
         }
         Ok(out)
@@ -364,5 +366,41 @@ mod tests {
         assert!(!is_safe_id("../planner"));
         assert!(!is_safe_id("a/b"));
         assert!(!is_safe_id(""));
+    }
+
+    #[test]
+    fn update_item_updates_active_id_and_rolls_back_on_index_failure() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/snapshot-test")
+            .join(format!("update-active-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SnapshotStore::in_dir(&dir);
+
+        let mut idx = SnapshotIndex::default();
+        let s_a = SavedPlanner::default();
+        let mut s_b = s_a.clone();
+        s_b.layout.room = RoomDims::new(5.0, 6.2, 2.7);
+        let meta_a = store.save_new(&mut idx, "Snap A", &s_a, Some(70.0)).unwrap();
+        let meta_b = store.save_backup(&mut idx, "Snap B", &s_b, Some(65.0)).unwrap();
+        assert_eq!(idx.active_id.as_deref(), Some(meta_a.id.as_str()));
+
+        let mut s_b2 = s_b.clone();
+        s_b2.layout.room = RoomDims::new(5.4, 6.5, 2.8);
+        store.update_item(&mut idx, &meta_b.id, &s_b2, Some(78.0)).unwrap();
+        assert_eq!(idx.active_id.as_deref(), Some(meta_b.id.as_str()));
+
+        let (reloaded, bad) = store.load_index();
+        assert!(!bad);
+        assert_eq!(reloaded.active_id.as_deref(), Some(meta_b.id.as_str()));
+
+        // Force index save failure to confirm active_id and metadata roll back cleanly.
+        std::fs::create_dir_all(dir.join("snapshots.json.tmp")).unwrap();
+        let prev_a_score = idx.snapshots.iter().find(|m| m.id == meta_a.id).unwrap().overall_score;
+        let err = store.update_item(&mut idx, &meta_a.id, &s_a, Some(91.0));
+        assert!(err.is_err());
+        assert_eq!(idx.active_id.as_deref(), Some(meta_b.id.as_str()));
+        assert_eq!(idx.snapshots.iter().find(|m| m.id == meta_a.id).unwrap().overall_score, prev_a_score);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

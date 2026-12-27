@@ -834,7 +834,9 @@ export component PlannerItemCard inherits Rectangle {
                     PropField {
                         width: (parent.width - parent.spacing) / 2;
                         label: "ABOVE FLOOR";
-                        tip: "Mounting height of the soffit trap's bottom edge above the floor (0 = floor; e.g. 120 cm to mount in upper half of corner)";
+                        tip: Planner.imperial
+                            ? "Mounting height of the soffit trap's bottom edge above the floor (0 = floor; e.g. 48″ to mount in upper half of corner)"
+                            : "Mounting height of the soffit trap's bottom edge above the floor (0 = floor; e.g. 120 cm to mount in upper half of corner)";
                         value: root.card.panel-bottom-text;
                         dimmed: root.card.disabled;
                         focus-request: root.req-panel-bottom;
@@ -863,11 +865,17 @@ export component PlannerItemCard inherits Rectangle {
                         : root.card.is-tv
                             ? "Height of the top of the TV screen above the floor (Enter to apply; supports math like 150cm or 60in)"
                             : root.card.is-ceiling-soffit
-                                ? "Vertical drop of the ceiling–wall soffit trap down from the ceiling (Enter to apply; default 42 cm)"
+                                ? (Planner.imperial
+                                    ? "Vertical drop of the ceiling–wall soffit trap down from the ceiling (Enter to apply; default 16.5″)"
+                                    : "Vertical drop of the ceiling–wall soffit trap down from the ceiling (Enter to apply; default 42 cm)")
                                 : root.card.is-opening
-                                    ? "Height of the wall opening above the floor (up to full ceiling height; default 2.0 m)"
+                                    ? (Planner.imperial
+                                        ? "Height of the wall opening above the floor (up to full ceiling height; default 6′7″)"
+                                        : "Height of the wall opening above the floor (up to full ceiling height; default 2.0 m)")
                                     : root.card.openable
-                                        ? "Height of the doorway and door leaf above the floor (Enter to apply; default 2.0 m)"
+                                        ? (Planner.imperial
+                                            ? "Height of the doorway and door leaf above the floor (Enter to apply; default 6′7″)"
+                                            : "Height of the doorway and door leaf above the floor (Enter to apply; default 2.0 m)")
                                         : "Height of its top above the floor (Enter to apply; supports math like 90cm or 36in)";
                     value: root.card.height-text;
                     dimmed: root.card.disabled;

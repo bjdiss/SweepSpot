@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sph-core", "crates/sph-audio", "crates/sph-ui", "crates/sph-app"]
+members = ["crates/sph-core", "crates/sph-audio", "crates/sph-ui", "crates/sph-app", "crates/sph-mcp"]
 default-members = ["crates/sph-app"]
 
 [workspace.package]
@@ -15,6 +15,7 @@ publish = false
 sph-core = { path = "crates/sph-core" }
 sph-audio = { path = "crates/sph-audio" }
 sph-ui = { path = "crates/sph-ui" }
+sph-mcp = { path = "crates/sph-mcp" }
 realfft = "3.5"
 rustfft = "6.4"
 cpal = "0.18"

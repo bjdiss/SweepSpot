@@ -10,14 +10,14 @@ use sph_core::openings::{
 use sph_core::planner::{Drapes, ObjectKind, RoomObject};
 use sph_core::room::{RoomDims, WallSegment};
 
-/// Parametric through-wall cutout spans `(t0, t1, height_m, plain_opening)` along a solid custom
-/// angled wall segment (`!seg.is_axis() && !seg.bay`) for active open doors and wall openings.
+/// Parametric through-wall cutout spans `(t0, t1, height_m, plain_opening)` along a solid
+/// non-bay wall segment (including rotated doors/openings mounted on axis-aligned walls).
 pub(super) fn angled_wall_door_cutouts(
     room: RoomDims,
     seg: WallSegment,
     objects: &[RoomObject],
 ) -> Vec<(f32, f32, f32, bool)> {
-    if seg.is_axis() || seg.bay {
+    if seg.bay {
         return Vec::new();
     }
     let seg_len = seg.len();

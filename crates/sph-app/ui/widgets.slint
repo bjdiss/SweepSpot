@@ -351,6 +351,64 @@ export component GhostButton inherits Rectangle {
     }
 }
 
+// Layout-friendly GhostButton that hugs its label when wide and elides cleanly when constrained.
+export component FlexGhostButton inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.muted;
+    callback clicked();
+    property <color> fg: touch.has-hover && root.enabled ? Theme.text : root.tint;
+    property <bool> cropped: lbl.preferred-width > lbl.width + 0.5px;
+
+    height: 26px;
+    min-width: 44px;
+    preferred-width: row.preferred-width;
+    max-width: row.preferred-width;
+    border-radius: 6px;
+    background: touch.has-hover && root.enabled ? Theme.line : transparent;
+    border-width: fs.has-focus ? 1.5px : 0px;
+    border-color: Theme.accent;
+    opacity: root.enabled ? 1 : 0.45;
+    clip: true;
+    animate background { duration: 100ms; }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        lbl := Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.fg;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TipArea {
+        tip: root.tip != "" ? root.tip : (root.cropped ? root.text : "");
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // Square icon button with a tooltip (stroked icon, 16 × 16 view box).
 export component IconButton inherits Rectangle {
     in property <string> icon;
@@ -412,9 +470,9 @@ export component BigButton inherits Rectangle {
     height: 48px;
     border-radius: 10px;
     clip: true;
-    background: !root.enabled ? Theme.line : root.running ? root.tint.with-alpha(0.25) : touch.pressed ? root.tint.darker(0.15) : touch.has-hover ? root.tint.brighter(0.08) : root.tint;
-    border-width: fs.has-focus ? 2px : 0px;
-    border-color: white;
+    background: !root.enabled ? Theme.line : root.running ? root.tint.with-alpha(Theme.dark ? 0.24 : 0.12) : touch.pressed ? root.tint.darker(0.15) : touch.has-hover ? root.tint.brighter(0.08) : root.tint;
+    border-width: fs.has-focus ? 2px : (root.running && !Theme.dark ? 1px : 0px);
+    border-color: fs.has-focus ? white : root.tint.with-alpha(0.35);
     drop-shadow-blur: root.enabled && !root.running ? 12px : 0px;
     drop-shadow-offset-y: 3px;
     drop-shadow-color: root.tint.with-alpha(0.35);
@@ -435,6 +493,8 @@ export component BigButton inherits Rectangle {
 
     if root.running: Rectangle {
         x: 0;
+        y: parent.height - 4px;
+        height: 4px;
         width: parent.width * Math.max(0, Math.min(1, root.progress));
         background: root.tint;
         animate width { duration: 120ms; }
@@ -469,28 +529,39 @@ export component PaneSplitter inherits Rectangle {
     callback dragged(length);
     callback drag-ended();
 
+    private property <bool> dragging: false;
+    private property <length> last-abs-x: 0px;
+
     width: root.active ? 5px : 1px;
     background: transparent;
     horizontal-stretch: 0;
 
     Rectangle {
         x: parent.width / 2 - 0.5px;
-        width: (ta.has-hover || ta.pressed) && root.active ? 2px : 1px;
-        background: (ta.has-hover || ta.pressed) && root.active ? Theme.accent : Theme.line;
+        width: (ta.has-hover || root.dragging) && root.active ? 2px : 1px;
+        background: (ta.has-hover || root.dragging) && root.active ? Theme.accent : Theme.line;
         animate background { duration: 100ms; }
     }
 
     ta := TouchArea {
         enabled: root.active;
         mouse-cursor: root.active ? col-resize : default;
-        moved => {
-            if (self.pressed) {
-                root.dragged(self.mouse-x - self.pressed-x);
-            }
-        }
         pointer-event(ev) => {
-            if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
-                root.drag-ended();
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                root.dragging = true;
+                root.last-abs-x = root.absolute-position.x + self.mouse-x;
+            } else if (ev.kind == PointerEventKind.move && root.dragging) {
+                let cur-abs-x = root.absolute-position.x + self.mouse-x;
+                let dx = cur-abs-x - root.last-abs-x;
+                root.last-abs-x = cur-abs-x;
+                if (dx != 0px) {
+                    root.dragged(dx);
+                }
+            } else if (ev.kind == PointerEventKind.cancel || (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left)) {
+                if (root.dragging) {
+                    root.dragging = false;
+                    root.drag-ended();
+                }
             }
         }
     }

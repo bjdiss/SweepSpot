@@ -106,7 +106,7 @@ pub fn set_status(ui: &AppWindow, kind: i32, text: impl Into<SharedString>) {
 }
 
 pub fn hide_tip(ui: &AppWindow) {
-    ui.global::<Tip>().set_shown(false);
+    ui.global::<Tip>().invoke_dismiss();
 }
 
 /// Create the state, load settings, discover devices and connect every callback.
@@ -130,6 +130,8 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         positions: Vec::new(),
         ranking: Ranking::default(),
         selected: None,
+        multi_selected: BTreeSet::new(),
+        selection_anchor: None,
         compare: None,
         pending_note: String::new(),
         next_position: 1,
@@ -173,11 +175,12 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         ui.set_results_split(if split.is_finite() { split.clamp(0.15, 0.85) } else { 0.5 });
         ui.set_compare_mode(s.compare_mode.clamp(0, 2));
         ui.set_theme_mode(s.theme_mode.clamp(0, 2));
+        ui.invoke_apply_theme();
         // Before the planner is set up, so it starts in the right units.
         sph_core::units::set_imperial(s.imperial);
         ui.set_imperial(s.imperial);
         ui.global::<crate::Planner>().set_imperial(s.imperial);
-        ui.set_app_mode(s.app_mode.clamp(0, 4));
+        ui.set_app_mode(s.app_mode.clamp(0, 5));
         ui.set_graph_tab(s.graph_tab.clamp(0, 3));
         ui.set_target_mode(s.target_mode.clamp(0, 2));
         let shelf = s.bass_shelf_db.clamp(0, 10);
@@ -252,6 +255,11 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         restart_monitor(&mut st);
         st.autorun = runs;
         drop(st);
+        if ui.get_app_mode() != 1 {
+            ui.set_app_mode(1);
+            ui.invoke_focus_measure_shortcuts();
+            sync_meter_timer(ui, &shared);
+        }
         if runs > 0 {
             schedule_measure(ui, &shared);
         }

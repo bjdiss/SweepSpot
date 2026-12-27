@@ -11,8 +11,10 @@ mod connect;
 mod connect_positions;
 mod devices;
 mod freq_limits;
+mod live_sync;
 mod measure;
 mod measure_run;
+mod multi_select;
 mod session_io;
 mod setup;
 mod speakers;
@@ -22,6 +24,10 @@ mod ui_extras;
 mod tests;
 
 pub use devices::default_geometry;
+pub(crate) use devices::geometry_from_planner;
+pub(crate) use live_sync::{live_reload_settings, live_reload_take_delta, live_select_position};
+pub(crate) use multi_select::visible_multi_select_count;
+pub(crate) use session_io::{install_session_with_callback, live_reload_calibration, SessionInstallKind};
 pub use setup::{hide_tip, model, set_status, setup};
 pub(crate) use speakers::options_changed;
 pub use speakers::{push_speakers, reevaluate};
@@ -33,7 +39,10 @@ use connect_positions::connect_positions;
 use devices::*;
 use measure::*;
 use measure_run::run_measure_worker;
-use session_io::{autosave, new_session, open_session, restore_autosave, save_session_as};
+use session_io::{
+    autosave, install_session_selecting, new_session, open_session, restore_autosave, save_session_as,
+    scroll_to_selected, SessionSelectTarget,
+};
 use setup::schedule_measure;
 use speakers::*;
 
@@ -346,6 +355,10 @@ pub struct State {
     pub positions: Vec<Position>,
     pub ranking: Ranking,
     pub selected: Option<usize>,
+    /// Positions currently highlighted via Shift+click range or Ctrl+click toggle.
+    pub multi_selected: BTreeSet<usize>,
+    /// Anchor position index for extending a Shift+click / Shift+arrow selection range.
+    pub selection_anchor: Option<usize>,
     /// Explicitly chosen comparison baseline position (B) in A vs B comparison.
     pub compare: Option<usize>,
     /// Quick note typed before starting the next measurement (applied automatically on finish).
@@ -551,7 +564,11 @@ impl State {
     pub fn has_sub(&self) -> bool {
         self.has_discrete_sub()
             || self.stereo_sub_mode() == StereoSubKind::Separated
-            || self.selected.and_then(|s| self.positions.get(s)).is_some_and(|p| !p.main().subs().is_empty())
+            || self
+                .selected
+                .and_then(|s| self.positions.get(s))
+                .filter(|p| !p.hidden)
+                .is_some_and(|p| !p.main().subs().is_empty())
     }
 
     /// True when moving only the subwoofer in separated 2.1 mode can reuse the cached mains-only
@@ -599,6 +616,10 @@ impl State {
     /// Mark the session as changed: autosave soon.
     pub fn touch(&mut self) {
         self.autosave_due = Some(Instant::now() + AUTOSAVE_DELAY);
+    }
+
+    pub fn clear_multi_select(&mut self) {
+        self.multi_selected.clear();
     }
 
     pub fn session_file(&self) -> SessionFile {

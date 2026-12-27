@@ -4566,6 +4566,7 @@ dependencies = [
  "slint",
  "sph-audio",
  "sph-core",
+ "sph-mcp",
  "sph-ui",
 ]
 
@@ -4589,6 +4590,18 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sph-mcp"
+version = "0.4.0"
+dependencies = [
+ "directories",
+ "serde",
+ "serde_json",
+ "sph-audio",
+ "sph-core",
  "thiserror 2.0.21",
 ]
 

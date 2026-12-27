@@ -295,3 +295,84 @@ impl Default for LabState {
         }
     }
 }
+
+/// Restore only the state fields belonging to `lab`, preserving `phase` and all other labs.
+pub(super) fn reset_lab_state(lab: usize, st: &mut LabState) {
+    let d = LabState::default();
+    match lab {
+        0 => {
+            (st.g_x, st.g_y, st.g_z) = (d.g_x, d.g_y, d.g_z);
+            (st.g_tx, st.g_ty, st.g_tz) = (d.g_tx, d.g_ty, d.g_tz);
+            (st.g_eq_on, st.g_eq_blend) = (d.g_eq_on, d.g_eq_blend);
+            (st.g_auto_track, st.g_probe_hz, st.g_dragging) = (d.g_auto_track, d.g_probe_hz, d.g_dragging);
+        }
+        1 => (st.m_order, st.m_length_m, st.m_seat_u) = (d.m_order, d.m_length_m, d.m_seat_u),
+        2 => (st.s_count, st.s_mode, st.s_seat_u, st.s_seat_v) = (d.s_count, d.s_mode, d.s_seat_u, d.s_seat_v),
+        3 => st.bw_dist_m = d.bw_dist_m,
+        4 => (st.rr_w_m, st.rr_l_m, st.rr_h_m) = (d.rr_w_m, d.rr_l_m, d.rr_h_m),
+        5 => (st.pw_gap_m, st.pw_rear_port) = (d.pw_gap_m, d.pw_rear_port),
+        6 => (st.cl_x_m, st.cl_y_m, st.cl_on_floor) = (d.cl_x_m, d.cl_y_m, d.cl_on_floor),
+        7 => (st.scw_a_u, st.scw_a_v, st.scw_b_u, st.scw_b_v, st.scw_swapped) =
+            (d.scw_a_u, d.scw_a_v, d.scw_b_u, d.scw_b_v, d.scw_swapped),
+        8 => (st.fb_spk_h_m, st.fb_dist_m, st.fb_rug_on) = (d.fb_spk_h_m, d.fb_dist_m, d.fb_rug_on),
+        9 => (st.sc_room, st.sc_freq_hz) = (d.sc_room, d.sc_freq_hz),
+        10 => st.vl_ear_h_m = d.vl_ear_h_m,
+        11 => (st.ab_rug, st.ab_sofa, st.ab_traps) = (d.ab_rug, d.ab_sofa, d.ab_traps),
+        12 => st.ex_freq_hz = d.ex_freq_hz,
+        13 => (st.p_xover_hz, st.p_delay_ms, st.p_invert) = (d.p_xover_hz, d.p_delay_ms, d.p_invert),
+        14 => (st.st_seat_x, st.st_seat_y) = (d.st_seat_x, d.st_seat_y),
+        15 => st.eqt_seat_y = d.eqt_seat_y,
+        16 => st.ti_deg = d.ti_deg,
+        17 => (st.r_spk_x, st.r_seat_x, st.r_panel_on) = (d.r_spk_x, d.r_seat_x, d.r_panel_on),
+        18 => st.clr_delay_ms = d.clr_delay_ms,
+        19 => (st.d_freq_hz, st.d_obstacle, st.d_obs_nx, st.d_obs_ny) =
+            (d.d_freq_hz, d.d_obstacle, d.d_obs_nx, d.d_obs_ny),
+        20 => st.ce_mode = d.ce_mode,
+        21 => (st.eq_is_peak, st.eq_gain_db) = (d.eq_is_peak, d.eq_gain_db),
+        22 => (st.ag_gap_cm, st.ag_thick_cm, st.ag_freq_hz) = (d.ag_gap_cm, d.ag_thick_cm, d.ag_freq_hz),
+        23 => (st.dk_riser_m, st.dk_mat_on, st.dk_depth_idx) = (d.dk_riser_m, d.dk_mat_on, d.dk_depth_idx),
+        24 => (st.ls_lift_m, st.ls_ceil_m, st.ls_mode) = (d.ls_lift_m, d.ls_ceil_m, d.ls_mode),
+        25 => (st.op_kind, st.op_drapes) = (d.op_kind, d.op_drapes),
+        26 => (st.sd_dist_m, st.sd_lag_ms, st.sd_matched) = (d.sd_dist_m, d.sd_lag_ms, d.sd_matched),
+        27 => (st.as_wall_r_x, st.as_spk_l_x, st.as_open_right, st.as_mirror) =
+            (d.as_wall_r_x, d.as_spk_l_x, d.as_open_right, d.as_mirror),
+        28 => (st.hc_spl_db, st.hc_tilt_on) = (d.hc_spl_db, d.hc_tilt_on),
+        29 => (st.xo_slope, st.xo_freq_hz, st.xo_invert) = (d.xo_slope, d.xo_freq_hz, d.xo_invert),
+        30 => (st.db_watts, st.db_spk_mode) = (d.db_watts, d.db_spk_mode),
+        31 => (st.cd_dist_m, st.cd_rt60_s, st.cd_quiet) = (d.cd_dist_m, d.cd_rt60_s, d.cd_quiet),
+        32 => (st.gl_material, st.gl_gap_pct) = (d.gl_material, d.gl_gap_pct),
+        33 => (st.mc_mode, st.mc_head_cm) = (d.mc_mode, d.mc_head_cm),
+        34 => (st.bs_width_cm, st.bs_on_wall, st.bs_internal_eq) = (d.bs_width_cm, d.bs_on_wall, d.bs_internal_eq),
+        35 => (st.df_mode, st.df_depth_cm) = (d.df_mode, d.df_depth_cm),
+        36 => (st.sn_sens_db, st.sn_watts, st.sn_dist_m, st.sn_cinema_peaks) =
+            (d.sn_sens_db, d.sn_watts, d.sn_dist_m, d.sn_cinema_peaks),
+        37 => (st.cg_length_m, st.cg_sealed) = (d.cg_length_m, d.cg_sealed),
+        38 => (st.sm_mode, st.sm_chase_eq) = (d.sm_mode, d.sm_chase_eq),
+        39 => (st.ns_kind, st.ns_log_view) = (d.ns_kind, d.ns_log_view),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_lab_state_preserves_other_labs_and_phase() {
+        let mut st = LabState {
+            phase: 1.25,
+            bw_dist_m: 0.99,
+            df_mode: 0,
+            df_depth_cm: 19.0,
+            ns_kind: 2,
+            ..LabState::default()
+        };
+        reset_lab_state(35, &mut st);
+        let d = LabState::default();
+        assert_eq!(st.df_mode, d.df_mode);
+        assert_eq!(st.df_depth_cm, d.df_depth_cm);
+        assert_eq!(st.bw_dist_m, 0.99);
+        assert_eq!(st.ns_kind, 2);
+        assert_eq!(st.phase, 1.25);
+    }
+}

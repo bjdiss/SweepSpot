@@ -101,6 +101,7 @@ export component CrossoverTile inherits Rectangle {
 export component MeasureSubCard inherits Rectangle {
     in property <string> title: "Subwoofer settings for this placement";
     in property <bool> is-auto: true;
+    in property <bool> enabled: true;
     in property <[string]> summary-lines: [];
     in property <[MeasureSubRow]> rows: [];
 
@@ -145,6 +146,7 @@ export component MeasureSubCard inherits Rectangle {
                     text: "Re-auto-align";
                     tip: "Re-run automatic subwoofer delay, polarity, and gain optimization";
                     tint: Theme.green;
+                    enabled: root.enabled;
                     clicked => { root.auto-clicked(); }
                 }
             }
@@ -157,25 +159,31 @@ export component MeasureSubCard inherits Rectangle {
             wrap: word-wrap;
         }
 
-        for row in root.rows: SubTunePanel {
-            label: row.label;
-            dot-color: row.color;
-            is-auto: root.is-auto;
-            show-mode-badge: false;
-            show-auto-btn: false;
-            has-live-callbacks: true;
-            delay-ms: row.delay-ms;
-            gain-db: row.gain-db;
-            invert: row.invert;
-            hardware-readout: row.hardware-readout;
-            extra-note: row.extra-note;
-            delay-live(v) => { root.delay-live(row.channel, v); }
-            delay-changed(v) => { root.delay-changed(row.channel, v); }
-            gain-live(v) => { root.gain-live(row.channel, v); }
-            gain-changed(v) => { root.gain-changed(row.channel, v); }
-            invert-toggled(v) => { root.invert-toggled(row.channel, v); }
-            auto-clicked => { root.auto-clicked(); }
-            reset-clicked => { root.reset-clicked(row.channel); }
+        for row in root.rows: Rectangle {
+            opacity: root.enabled ? 1.0 : 0.55;
+            height: tune-panel.height;
+            tune-panel := SubTunePanel {
+                width: parent.width;
+                label: row.label;
+                dot-color: row.color;
+                is-auto: root.is-auto;
+                show-mode-badge: false;
+                show-auto-btn: false;
+                has-live-callbacks: true;
+                delay-ms: row.delay-ms;
+                gain-db: row.gain-db;
+                invert: row.invert;
+                hardware-readout: row.hardware-readout;
+                extra-note: row.extra-note;
+                delay-live(v) => { if (root.enabled) { root.delay-live(row.channel, v); } }
+                delay-changed(v) => { if (root.enabled) { root.delay-changed(row.channel, v); } }
+                gain-live(v) => { if (root.enabled) { root.gain-live(row.channel, v); } }
+                gain-changed(v) => { if (root.enabled) { root.gain-changed(row.channel, v); } }
+                invert-toggled(v) => { if (root.enabled) { root.invert-toggled(row.channel, v); } }
+                auto-clicked => { if (root.enabled) { root.auto-clicked(); } }
+                reset-clicked => { if (root.enabled) { root.reset-clicked(row.channel); } }
+            }
+            if !root.enabled: TouchArea {}
         }
     }
 }

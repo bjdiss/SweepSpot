@@ -41,7 +41,7 @@ component MicDot inherits Rectangle {
 
     if root.state != 2: Text {
         text: root.code;
-        font-size: root.state == 1 ? 10px : 9px;
+        font-size: Theme.fs-xs;
         font-weight: 800;
         color: root.state == 1 ? Theme.on-accent : Theme.muted;
         horizontal-alignment: center;
@@ -86,7 +86,7 @@ export component MicPointGuide inherits Rectangle {
                     y: 3px;
                     width: parent.width;
                     text: "▲ SPEAKERS";
-                    font-size: 8.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 800;
                     letter-spacing: 0.6px;
                     color: Theme.faint;

@@ -85,14 +85,17 @@ pub(super) fn add_take(
     }
     let before_best = st.ranking.ranked.as_ref().map(|r| r.leader);
     reevaluate(st);
+    st.deleted_undo = None;
+    super::ui_extras::dismiss_measure_toast(ui);
+    st.clear_multi_select();
     st.selected = Some(idx);
+    st.selection_anchor = Some(idx);
     st.room.invalidate();
     st.touch();
     view::push_all(ui, st);
     push_speakers(ui, st);
-    if let Some(vis) = view::visible_index(st, idx) {
-        ui.invoke_scroll_positions_to(vis as i32);
-    }
+    crate::eq_view::refresh_with_state(ui, st);
+    super::scroll_to_selected(ui, st);
     ui.invoke_focus_measure_shortcuts();
     set_status(ui, OK, view::measurement_summary(st, idx, kind_label(kind), before_best));
 }

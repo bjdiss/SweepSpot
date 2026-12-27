@@ -40,6 +40,7 @@ struct BassController {
     /// 0 = Room planner, 1 = Measured.
     source_mode: i32,
     measured_pos_id: Option<usize>,
+    measured_pos_fp: Option<u64>,
     /// 0 = 20..250 Hz, 1 = 20..500 Hz (Measured only).
     range_index: i32,
     show_target: bool,
@@ -61,6 +62,7 @@ impl BassController {
             shared,
             source_mode: 0,
             measured_pos_id: None,
+            measured_pos_fp: None,
             range_index: 0,
             show_target: true,
             show_power_sum: true,
@@ -74,6 +76,17 @@ impl BassController {
             planner_cache: None,
             measured_cache: None,
         }
+    }
+
+    fn set_measured_pos(&mut self, st: &State, pos_id: Option<usize>) {
+        let fp = pos_id.and_then(|id| st.positions.get(id)).map(crate::eq_view::position_fingerprint);
+        if fp != self.measured_pos_fp {
+            self.overrides_measured.clear();
+            self.focused_measured = None;
+            self.measured_cache = None;
+        }
+        self.measured_pos_id = pos_id;
+        self.measured_pos_fp = fp;
     }
 
     fn overrides_mut(&mut self) -> &mut Vec<ComponentOverride> {
@@ -127,18 +140,23 @@ impl BassController {
             studio.set_measured_positions(model(active_pos_names));
 
             if has_measured {
-                let valid = self.measured_pos_id.is_some_and(|id| active_pos_ids.contains(&id));
-                if !valid {
-                    self.measured_pos_id = st
-                        .selected
+                let remapped = crate::eq_view::remap_pos_id_by_fp(
+                    st,
+                    &active_pos_ids,
+                    self.measured_pos_id,
+                    self.measured_pos_fp,
+                );
+                let next_id = remapped.or_else(|| {
+                    st.selected
                         .filter(|id| active_pos_ids.contains(id))
-                        .or_else(|| active_pos_ids.first().copied());
-                }
+                        .or_else(|| active_pos_ids.first().copied())
+                });
+                self.set_measured_pos(st, next_id);
                 let drop_idx =
                     self.measured_pos_id.and_then(|id| active_pos_ids.iter().position(|&x| x == id)).unwrap_or(0);
                 studio.set_measured_position_index(drop_idx as i32);
             } else {
-                self.measured_pos_id = None;
+                self.set_measured_pos(st, None);
                 studio.set_measured_position_index(0);
             }
         }
@@ -302,10 +320,11 @@ pub fn setup(ui: &AppWindow, shared: Shared) -> BassHandle {
     });
 
     on_bass!(on_measured_position_changed, |ui, c, index: i32| {
-        let ids = view::active_indices(&c.shared.lock().unwrap());
+        let shared = c.shared.clone();
+        let st = shared.lock().unwrap();
+        let ids = view::active_indices(&st);
         if let Some(&id) = ids.get(index.max(0) as usize) {
-            c.measured_pos_id = Some(id);
-            c.measured_cache = None;
+            c.set_measured_pos(&st, Some(id));
         }
     });
 
@@ -559,7 +578,10 @@ pub fn sync_source(ui: &AppWindow, source_mode: i32, measured_pos_id: Option<usi
     with_active(|ctrl| {
         if let Ok(mut c) = ctrl.try_borrow_mut() {
             c.source_mode = source_mode.clamp(0, 1);
-            c.measured_pos_id = measured_pos_id;
+            let shared = c.shared.clone();
+            let st = shared.lock().unwrap();
+            c.set_measured_pos(&st, measured_pos_id);
+            drop(st);
             c.measured_cache = None;
             c.planner_cache = None;
             if ui.get_app_mode() == 2 {
@@ -574,7 +596,7 @@ pub fn sync_source_with_state(ui: &AppWindow, st: &State, source_mode: i32, meas
     with_active(|ctrl| {
         if let Ok(mut c) = ctrl.try_borrow_mut() {
             c.source_mode = source_mode.clamp(0, 1);
-            c.measured_pos_id = measured_pos_id;
+            c.set_measured_pos(st, measured_pos_id);
             c.measured_cache = None;
             c.planner_cache = None;
             if ui.get_app_mode() == 2 {

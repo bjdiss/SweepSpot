@@ -217,3 +217,52 @@ fn svg_namespaces_defs_strips_control_chars_uses_seat_name_and_html_has_copy_fal
     let html = render_html(&sheet, &svg_light, &svg_dark, true);
     assert!(html.contains("execCommand('copy')"), "HTML copyChecklist should include file:// fallback");
 }
+
+#[test]
+fn planner_sub_rows_use_planned_alignment_and_respect_sub_use_delay() {
+    let _g = test_units::metric();
+    let mut cur = sample_layout_with_treatment();
+    cur.speakers.push(PlannedSpeaker::new(Role::Sub, Point3::new(3.55, 2.60, 0.25)));
+    cur.speakers[2].sub_tune.delay_ms = 2.0;
+    cur.sub_use_delay = true;
+    let src = source_for(cur.clone(), None);
+    let expected = crate::planner_view::sub_controls::align_for_speaker(&src.layout, &src.analysis, 2);
+    let sheet = build_setup_sheet(&src, None, None);
+    assert_eq!(sheet.sub_rows.len(), 2);
+    let exp_avr = sph_core::units::len(expected.avr_distance_m);
+    assert!(
+        sheet.sub_rows[0].avr_text.contains(&exp_avr),
+        "expected AVR distance {exp_avr} in {}",
+        sheet.sub_rows[0].avr_text
+    );
+
+    // When sub_use_delay is false, AVR distance/phase must be suppressed and delay zeroed in fallback.
+    let mut no_delay = cur;
+    no_delay.sub_use_delay = false;
+    let mut src_nd = source_for(no_delay, None);
+    src_nd.analysis.sub_alignments.clear();
+    let sheet_nd = build_setup_sheet(&src_nd, None, None);
+    assert_eq!(sheet_nd.sub_rows[0].avr_text, "Delay disabled");
+    assert_eq!(sheet_nd.sub_rows[0].delay_text, "+0.00 ms");
+}
+
+#[test]
+fn bay_room_dims_and_rulers_use_main_box_span_instead_of_total_bbox() {
+    let _g = test_units::metric();
+    let mut cur = sample_layout_with_treatment();
+    cur.room = RoomDims::new(5.3, 6.0, 2.6).with_bay(Some(sph_core::room::Bay {
+        wall: sph_core::room::SlopeWall::Left,
+        opening: 2.4,
+        depth: 0.8,
+        front: 1.6,
+        offset: 0.0,
+        head_gap: 0.0,
+        glass: sph_core::planner::WindowSpec::default(),
+    }));
+    let src = source_for(cur, None);
+    let sheet = build_setup_sheet(&src, None, None);
+    assert!(sheet.room_dims.starts_with("450 cm × 600 cm"), "got {}", sheet.room_dims);
+    let svg = render_blueprint_svg(&src.layout, &src.analysis, None, &sheet, false);
+    assert!(svg.contains(">450 cm</text>"), "X ruler endpoint must show main width 450 cm");
+    assert!(!svg.contains(">530 cm</text>"), "X ruler must not print bbox width 530 cm at main_box end");
+}

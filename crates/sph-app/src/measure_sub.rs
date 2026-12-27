@@ -266,7 +266,7 @@ pub fn set_measure_xover_filter_mode(ui: &AppWindow, shared: &Shared, mode: Cros
 pub fn set_measure_pos_auto_align(ui: &AppWindow, shared: &Shared, pos_id: usize, auto: bool) {
     let changed = {
         let mut st = shared.lock().unwrap();
-        if st.busy {
+        if st.busy || st.reanalysing {
             return;
         }
         let Some(pos) = st.positions.get_mut(pos_id) else { return };
@@ -322,7 +322,7 @@ fn edit_measure_pos_sub_inner(
 ) {
     let changed = {
         let mut st = shared.lock().unwrap();
-        if st.busy {
+        if st.busy || st.reanalysing {
             return;
         }
         let Some(pos) = st.positions.get_mut(pos_id) else { return };

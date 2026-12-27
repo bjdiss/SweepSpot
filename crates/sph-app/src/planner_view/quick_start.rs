@@ -322,6 +322,9 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 c.snapshot_index.active_id = None;
                 true
             });
+            if let Some(store) = super::snapshots_store::SnapshotStore::default_store() {
+                let _ = store.save_index(&ctrl.borrow().snapshot_index);
+            }
             if let Some(ref ui) = ui {
                 super::snapshots::push_list_and_compare(&ctrl, ui);
             }

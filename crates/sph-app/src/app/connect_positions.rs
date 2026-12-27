@@ -35,6 +35,7 @@ macro_rules! on_m_shared {
 
 pub(super) fn connect_positions(ui: &AppWindow, shared: &Shared) {
     connect_selection_and_compare(ui, shared);
+    super::multi_select::connect(ui, shared);
     connect_notes_and_stash(ui, shared);
     connect_delete_position(ui, shared);
     connect_actions_and_room(ui, shared);
@@ -42,6 +43,9 @@ pub(super) fn connect_positions(ui: &AppWindow, shared: &Shared) {
 
 fn connect_selection_and_compare(ui: &AppWindow, shared: &Shared) {
     on_m!(ui, shared, on_focus_changed, |ui, st, index: i32| {
+        if st.reanalysing {
+            return;
+        }
         st.focus = if index <= 0 { None } else { view::all_channels(st).get(index as usize - 1).map(|(ch, _)| *ch) };
         view::push_positions(&ui, st);
         view::push_results(&ui, st);
@@ -57,7 +61,9 @@ fn connect_selection_and_compare(ui: &AppWindow, shared: &Shared) {
                 return;
             }
             let id = index as usize;
+            st.clear_multi_select();
             st.selected = Some(id);
+            st.selection_anchor = Some(id);
             view::push_positions(&ui, &st);
             view::push_results(&ui, &st);
             push_speakers(&ui, &st);
@@ -80,10 +86,13 @@ fn connect_selection_and_compare(ui: &AppWindow, shared: &Shared) {
                 None => 0,
             };
             let next_id = active[next_vis];
-            if st.selected == Some(next_id) {
+            let had_multi = !st.multi_selected.is_empty();
+            if st.selected == Some(next_id) && !had_multi {
                 return;
             }
+            st.clear_multi_select();
             st.selected = Some(next_id);
+            st.selection_anchor = Some(next_id);
             view::push_positions(&ui, &st);
             view::push_results(&ui, &st);
             push_speakers(&ui, &st);
@@ -93,7 +102,7 @@ fn connect_selection_and_compare(ui: &AppWindow, shared: &Shared) {
     });
 
     on_m!(ui, shared, on_toggle_compare, |ui, st, index: i32| {
-        if index < 0 || index as usize >= st.positions.len() || st.positions[index as usize].hidden {
+        if st.reanalysing || index < 0 || index as usize >= st.positions.len() || st.positions[index as usize].hidden {
             return;
         }
         let id = index as usize;
@@ -117,6 +126,9 @@ fn connect_selection_and_compare(ui: &AppWindow, shared: &Shared) {
     });
 
     on_m!(ui, shared, on_compare_selected, |ui, st, index: i32| {
+        if st.reanalysing {
+            return;
+        }
         let targets = view::compare_dropdown_targets(st);
         match index {
             i if i <= 0 => {
@@ -141,11 +153,16 @@ fn connect_selection_and_compare(ui: &AppWindow, shared: &Shared) {
     on_m_shared!(ui, shared, on_swap_compare, |ui, shared| {
         {
             let mut st = shared.lock().unwrap();
+            if st.reanalysing {
+                return;
+            }
             let (Some(sel), Some(cmp)) = (st.selected, view::effective_compare(&st)) else { return };
             if sel == cmp {
                 return;
             }
+            st.clear_multi_select();
             st.selected = Some(cmp);
+            st.selection_anchor = Some(cmp);
             st.compare = Some(sel);
             view::push_positions(&ui, &st);
             view::push_results(&ui, &st);
@@ -161,8 +178,10 @@ fn connect_selection_and_compare(ui: &AppWindow, shared: &Shared) {
         st.compare = None;
         st.settings.compare_best = false;
         st.settings.save();
-        view::push_positions(&ui, st);
-        view::push_results(&ui, st);
+        if !st.reanalysing {
+            view::push_positions(&ui, st);
+            view::push_results(&ui, st);
+        }
     });
 }
 
@@ -198,7 +217,7 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
         let i = index.max(0) as usize;
         let changed = {
             let mut st = sh.lock().unwrap();
-            if i < st.positions.len() && !st.busy && !st.reanalysing && !st.positions[i].hidden {
+            if i < st.positions.len() && can_mutate_positions(&st) && !st.positions[i].hidden {
                 let name = st.positions[i].name.clone();
                 st.positions[i].hidden = true;
                 if st.compare == Some(i) {
@@ -208,15 +227,23 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
                     let active = view::active_indices(&st);
                     st.selected = active.iter().copied().rfind(|&id| id < i).or_else(|| active.first().copied());
                 }
+                st.clear_multi_select();
+                st.selection_anchor = st.selected;
+                st.deleted_undo = None;
+                super::ui_extras::dismiss_measure_toast(&ui);
+                let mut cleared = false;
                 if st.sequence.as_ref().is_some_and(|seq| seq.position == i) {
                     st.sequence = None;
+                    cleared = true;
                 }
                 if st.pending_mains.as_ref().is_some_and(|pm| match pm.kind {
                     Kind::Repeat { position, .. } | Kind::Point { position, .. } => position == i,
                     Kind::NewPosition => false,
                 }) {
                     st.pending_mains = None;
+                    cleared = true;
                 }
+                cleanup_aborted_capture(&mut st, cleared);
                 if view::active_count(&st) == 0 {
                     ui.set_stash_expanded(true);
                 }
@@ -244,10 +271,14 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
         let i = index.max(0) as usize;
         let changed = {
             let mut st = sh.lock().unwrap();
-            if i < st.positions.len() && !st.busy && !st.reanalysing && st.positions[i].hidden {
+            if i < st.positions.len() && can_mutate_positions(&st) && st.positions[i].hidden {
                 let name = st.positions[i].name.clone();
                 st.positions[i].hidden = false;
+                st.clear_multi_select();
                 st.selected = Some(i);
+                st.selection_anchor = Some(i);
+                st.deleted_undo = None;
+                super::ui_extras::dismiss_measure_toast(&ui);
                 st.room.invalidate();
                 st.version = st.version.wrapping_add(1);
                 let opts = st.options();
@@ -274,7 +305,7 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
     on_m_shared!(ui, shared, on_unstash_all, |ui, sh| {
         let changed = {
             let mut st = sh.lock().unwrap();
-            if st.busy || st.reanalysing {
+            if !can_mutate_positions(&st) {
                 return;
             }
             let mut count = 0usize;
@@ -288,6 +319,10 @@ fn connect_notes_and_stash(ui: &AppWindow, shared: &Shared) {
                 if st.selected.is_none() {
                     st.selected = st.positions.len().checked_sub(1);
                 }
+                st.clear_multi_select();
+                st.selection_anchor = st.selected;
+                st.deleted_undo = None;
+                super::ui_extras::dismiss_measure_toast(&ui);
                 st.room.invalidate();
                 st.version = st.version.wrapping_add(1);
                 let opts = st.options();
@@ -318,17 +353,17 @@ fn connect_delete_position(ui: &AppWindow, shared: &Shared) {
         let i = index.max(0) as usize;
         let changed = {
             let mut st = sh.lock().unwrap();
-            if i < st.positions.len() && !st.busy && !st.reanalysing {
+            if i < st.positions.len() && can_mutate_positions(&st) {
                 let prev_selected = st.selected;
                 let prev_compare = st.compare;
                 let removed = st.positions.remove(i);
                 let name = removed.name.clone();
                 st.deleted_undo = Some(super::ui_extras::DeletedPositionUndo {
-                    index: i,
-                    position: removed,
+                    entries: vec![(i, removed)],
                     prev_selected,
                     prev_compare,
                 });
+                st.clear_multi_select();
                 st.compare = match st.compare {
                     Some(c) if c == i => None,
                     Some(c) if c > i => Some(c - 1),
@@ -342,9 +377,12 @@ fn connect_delete_position(ui: &AppWindow, shared: &Shared) {
                     Some(s) if s > i => Some(s - 1),
                     other => other.filter(|&s| s < st.positions.len() && !st.positions[s].hidden),
                 };
+                st.selection_anchor = st.selected;
+                let mut cleared = false;
                 if let Some(seq) = &mut st.sequence {
                     if seq.position == i {
                         st.sequence = None;
+                        cleared = true;
                     } else if seq.position > i {
                         seq.position -= 1;
                     }
@@ -354,6 +392,7 @@ fn connect_delete_position(ui: &AppWindow, shared: &Shared) {
                         Kind::Repeat { position, .. } | Kind::Point { position, .. } => {
                             if *position == i {
                                 st.pending_mains = None;
+                                cleared = true;
                             } else if *position > i {
                                 *position -= 1;
                             }
@@ -361,6 +400,7 @@ fn connect_delete_position(ui: &AppWindow, shared: &Shared) {
                         Kind::NewPosition => {}
                     }
                 }
+                cleanup_aborted_capture(&mut st, cleared);
                 st.room.invalidate();
                 st.version = st.version.wrapping_add(1);
                 let opts = st.options();
@@ -497,6 +537,9 @@ fn connect_actions_and_room(ui: &AppWindow, shared: &Shared) {
         let layout = crate::planner_view::current_layout();
         {
             let mut st = shared.lock().unwrap();
+            if st.busy || st.reanalysing {
+                return;
+            }
             let geom = geometry_from_planner(&st, &layout);
             let summary = crate::planner_view::room_summary(geom.room);
             edit_geometry(&mut st, |g| *g = geom.clone());
@@ -541,6 +584,9 @@ fn connect_actions_and_room(ui: &AppWindow, shared: &Shared) {
     on_m_shared!(ui, shared, on_room_clicked, |ui, shared, fx: f32, fy: f32| {
         {
             let mut st = shared.lock().unwrap();
+            if st.busy || st.reanalysing {
+                return;
+            }
             let place = st.room.place_index;
             if place < 0 {
                 return;

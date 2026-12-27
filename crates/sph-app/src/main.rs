@@ -9,6 +9,9 @@ mod build_info;
 mod debug_snapshot;
 mod eq_view;
 mod file_dialog;
+mod live_reload;
+mod mcp_install;
+mod mcp_view;
 mod measure_sub;
 mod model;
 mod planner_view;
@@ -21,6 +24,9 @@ mod storage;
 mod view;
 
 fn main() -> Result<(), slint::PlatformError> {
+    if let Some(code) = maybe_run_mcp_cli() {
+        std::process::exit(code);
+    }
     if let Some(code) = debug_snapshot::maybe_run_cli() {
         std::process::exit(code);
     }
@@ -43,12 +49,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let _bass = bass_view::setup(&ui, _app.shared());
     let _eq = eq_view::setup(&ui, _app.shared());
     let _soundlab = soundlab::setup(&ui);
+    mcp_view::setup(&ui);
     setup_sheet::setup(&ui, _app.shared());
+    let _live_reload = live_reload::setup(&ui, _app.shared());
     let start_mode = ui.get_app_mode();
     if start_mode == 2 || start_mode == 3 {
         eq_view::on_tune_mode_entered(&ui, start_mode, 0);
     } else if start_mode == 4 {
         soundlab::on_app_mode_changed(&ui, true, None);
+    } else if start_mode == 5 {
+        mcp_view::on_app_mode_changed(&ui, true, None);
     }
     build_info::setup(&ui);
     {
@@ -65,6 +75,17 @@ fn main() -> Result<(), slint::PlatformError> {
     let res = ui.run();
     settings::flush_saves();
     res
+}
+
+/// Dispatch `sweepspot --mcp [...]` or `sweepspot mcp [...]` headlessly before GUI init.
+fn maybe_run_mcp_cli() -> Option<i32> {
+    let mut args = std::env::args().skip(1);
+    let first = args.next()?;
+    if !matches!(first.as_str(), "--mcp" | "mcp") {
+        return None;
+    }
+    let exit = sph_mcp::run_cli("sweepspot --mcp", args);
+    Some(if exit == std::process::ExitCode::SUCCESS { 0 } else { 1 })
 }
 
 /// Prefer WGPU (needed for 3D and Side views), falling back cleanly to OpenGL or software

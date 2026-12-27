@@ -13,7 +13,7 @@ use sph_core::room::{Geometry, Point3, RoomDims};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-pub(super) fn geometry_from_planner(st: &State, layout: &sph_core::planner::Layout) -> Geometry {
+pub(crate) fn geometry_from_planner(st: &State, layout: &sph_core::planner::Layout) -> Geometry {
     let mut speakers = BTreeMap::new();
     let targets = view::place_targets(st);
     let sel_pos = st.selected.and_then(|s| st.positions.get(s));
@@ -42,7 +42,7 @@ pub(super) fn edit_geometry(st: &mut State, f: impl Fn(&mut Geometry)) {
     let base = view::current_geometry(st).unwrap_or_else(|| default_geometry(st));
     let mut g = base;
     f(&mut g);
-    if let Some(p) = st.selected.and_then(|s| st.positions.get_mut(s)) {
+    if let Some(p) = st.selected.and_then(|s| st.positions.get_mut(s)).filter(|p| !p.hidden) {
         for t in &mut p.takes {
             t.data.geometry = Some(g.clone());
         }
@@ -82,6 +82,108 @@ pub fn default_geometry(st: &State) -> Geometry {
 // ------------------------------------------------------------------------------------------
 // Devices
 // ------------------------------------------------------------------------------------------
+
+pub(super) fn reset_level_check(ui: &AppWindow, st: &mut State) {
+    st.level_ok = false;
+    ui.set_level_ok(false);
+    ui.set_level_verdict("".into());
+}
+
+pub(super) fn can_mutate_positions(st: &State) -> bool {
+    !st.busy && !st.reanalysing && st.countdown.is_none()
+}
+
+pub(super) fn cleanup_aborted_capture(st: &mut State, cleared_capture: bool) {
+    if cleared_capture && st.sequence.is_none() && st.pending_mains.is_none() {
+        if st.is_demo_stereo_sub() {
+            sph_audio::demo::set_shared_sub_muted(false);
+        }
+        resume_media(st);
+        reset_demo_mic(st);
+    }
+}
+
+pub(super) fn pair_devices_for_input(st: &mut State) -> bool {
+    let is_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
+    let out_demo = st.is_demo();
+    if is_demo == out_demo {
+        return false;
+    }
+    if is_demo {
+        st.output = st.outputs.iter().position(|d| d.is_demo()).unwrap_or(0);
+    } else if let Some(real_out) = st
+        .outputs
+        .iter()
+        .position(|d| d.is_default && !d.is_demo())
+        .or_else(|| st.outputs.iter().position(|d| !d.is_demo()))
+    {
+        st.output = real_out;
+    } else {
+        st.input = st.inputs.iter().position(|d| d.is_demo()).unwrap_or(st.input);
+    }
+    true
+}
+
+pub(super) fn pair_devices_for_output(st: &mut State) -> bool {
+    let is_demo = st.is_demo();
+    let in_demo = st.inputs.get(st.input).is_some_and(|d| d.is_demo());
+    if is_demo == in_demo {
+        return false;
+    }
+    if is_demo {
+        st.input = st.inputs.iter().position(|d| d.is_demo()).unwrap_or(0);
+    } else {
+        let real: Vec<DeviceInfo> = st.inputs.iter().filter(|d| !d.is_demo()).cloned().collect();
+        if let Some(real_in) =
+            sph_audio::suggest_microphone(&real).and_then(|i| st.inputs.iter().position(|d| d.id == real[i].id))
+        {
+            st.input = real_in;
+        } else {
+            st.output = st.outputs.iter().position(|d| d.is_demo()).unwrap_or(st.output);
+        }
+    }
+    true
+}
+
+pub(super) fn apply_input_change(ui: &AppWindow, st: &mut State, idx: usize) {
+    let had_pending = st.pending_mains.take().is_some();
+    st.mains_baseline = None;
+    st.input = idx;
+    let paired = pair_devices_for_input(st);
+    ui.set_input_index(st.input as i32);
+    if paired {
+        ui.set_output_index(st.output as i32);
+        output_changed(ui, st);
+    } else {
+        push_speakers(ui, st);
+    }
+    if had_pending {
+        cleanup_aborted_capture(st, true);
+    }
+    reset_level_check(ui, st);
+    save_devices(st);
+    reset_meter(st);
+    restart_monitor(st);
+    push_setup_warnings(ui, st);
+}
+
+pub(super) fn apply_output_change(ui: &AppWindow, st: &mut State, idx: usize) {
+    let had_pending = st.pending_mains.is_some();
+    st.output = idx;
+    if pair_devices_for_output(st) {
+        ui.set_input_index(st.input as i32);
+        reset_meter(st);
+        restart_monitor(st);
+    }
+    ui.set_output_index(st.output as i32);
+    output_changed(ui, st);
+    if had_pending {
+        cleanup_aborted_capture(st, true);
+    }
+    reset_level_check(ui, st);
+    save_devices(st);
+    push_setup_warnings(ui, st);
+}
 
 pub(super) fn select_demo_devices(ui: &AppWindow, st: &mut State) {
     if let Some(i) = st.inputs.iter().position(|d| d.is_demo()) {
@@ -254,7 +356,10 @@ pub(super) fn start_verify_area(ui: &AppWindow, shared: &Shared) {
 /// their shared listening-area points.
 pub(super) fn rank_finalists(ui: &AppWindow, shared: &Shared) {
     let mut st = shared.lock().unwrap();
-    if st.busy || st.reanalysing {
+    if !can_mutate_positions(&st) {
+        if st.countdown.is_some() {
+            set_status(ui, WARN, "Cancel the countdown first (Space/Esc).");
+        }
         return;
     }
     let multi: Vec<usize> =
@@ -283,8 +388,14 @@ pub(super) fn rank_finalists(ui: &AppWindow, shared: &Shared) {
     if st.selected.is_none_or(|s| st.positions.get(s).is_none_or(|p| p.hidden)) {
         st.selected = multi.last().copied();
     }
+    st.clear_multi_select();
+    st.selection_anchor = st.selected;
+    st.deleted_undo = None;
+    super::ui_extras::dismiss_measure_toast(ui);
+    let mut cleared_capture = false;
     if st.sequence.as_ref().is_some_and(|seq| st.positions.get(seq.position).is_none_or(|p| p.hidden)) {
         st.sequence = None;
+        cleared_capture = true;
     }
     if st.pending_mains.as_ref().is_some_and(|pm| match pm.kind {
         Kind::Repeat { position, .. } | Kind::Point { position, .. } => {
@@ -293,7 +404,9 @@ pub(super) fn rank_finalists(ui: &AppWindow, shared: &Shared) {
         Kind::NewPosition => false,
     }) {
         st.pending_mains = None;
+        cleared_capture = true;
     }
+    cleanup_aborted_capture(&mut st, cleared_capture);
     st.room.invalidate();
     let opts = st.options();
     let cal = st.calibration.clone();

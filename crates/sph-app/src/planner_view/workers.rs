@@ -166,7 +166,12 @@ pub(super) fn request_heatmap(ctrl: &Rc<RefCell<Controller>>, is_coarse: bool, f
                         c.heatmap_gen = c.heatmap_gen.wrapping_add(1);
                     }
                     c.heatmap_pending = None;
-                    (c.ui.clone(), dark, None, None, false)
+                    let mut patch = UiPatch::empty();
+                    patch.legend = Some(prepare_legend_patch(&c, c.cached_ramp));
+                    let (guides, markers) = prepare_guides_and_markers(&mut c);
+                    patch.guides = Some(guides);
+                    patch.markers = Some(markers);
+                    (c.ui.clone(), dark, None, Some(patch), false)
                 } else if c.heatmap_running {
                     if force_cancel {
                         c.heatmap_cancel.store(true, Ordering::Relaxed);
@@ -254,8 +259,10 @@ pub(super) fn on_heatmap_finished(
         let mut patch = UiPatch::empty();
         let mut start_wave = false;
 
-        // Publish only if this job's generation is still current (never show stale maps).
-        if generation == c.heatmap_gen {
+        // Publish only if this job's generation, map kind, and (when idle) layout are still current.
+        let matches = c.current_map_kind() == Some(req.kind)
+            && (c.dragging.is_some() || req.layout.same_map_as(&c.layout, req.kind));
+        if generation == c.heatmap_gen && matches {
             if let Some((hm, rendered)) = result {
                 let rendered = if dark != job_dark || cvd != job_cvd { render_heatmap(&hm, dark) } else { rendered };
                 let is_freq = matches!(hm.kind, MapKind::Frequency { .. });
@@ -339,28 +346,37 @@ pub(super) fn request_acoustics(ctrl: &Rc<RefCell<Controller>>) {
         if c.acoustics_for.as_ref() == Some(&c.layout) {
             if c.ac_running {
                 c.ac_cancel.store(true, Ordering::Relaxed);
+                c.ac_gen = c.ac_gen.wrapping_add(1);
             }
             c.ac_pending = None;
             (c.ui.clone(), None, false)
         } else if c.ac_running {
             c.ac_cancel.store(true, Ordering::Relaxed);
+            c.ac_gen = c.ac_gen.wrapping_add(1);
             c.ac_pending = Some(c.layout.clone());
             (c.ui.clone(), None, true)
         } else {
+            c.ac_gen = c.ac_gen.wrapping_add(1);
+            let generation = c.ac_gen;
             let cancel = Arc::new(AtomicBool::new(false));
             c.ac_cancel = cancel.clone();
             c.ac_running = true;
             c.ac_pending = None;
-            (c.ui.clone(), Some((c.layout.clone(), cancel)), true)
+            (c.ui.clone(), Some((c.layout.clone(), generation, cancel)), true)
         }
     };
     busy_ui::set_acoustics_busy(ctrl, busy);
-    if let Some((layout, cancel)) = launch {
-        spawn_acoustics_thread(ui_weak, layout, cancel);
+    if let Some((layout, generation, cancel)) = launch {
+        spawn_acoustics_thread(ui_weak, layout, generation, cancel);
     }
 }
 
-pub(super) fn spawn_acoustics_thread(ui_weak: Weak<AppWindow>, layout: Layout, cancel: Arc<AtomicBool>) {
+pub(super) fn spawn_acoustics_thread(
+    ui_weak: Weak<AppWindow>,
+    layout: Layout,
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+) {
     std::thread::spawn(move || {
         sph_core::threads::lower_current_thread_priority();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -369,7 +385,7 @@ pub(super) fn spawn_acoustics_thread(ui_weak: Weak<AppWindow>, layout: Layout, c
         .ok()
         .flatten();
         let _ = ui_weak.upgrade_in_event_loop(move |ui| {
-            with_active(|ctrl| on_acoustics_finished(&ui, &ctrl, layout, result));
+            with_active(|ctrl| on_acoustics_finished(&ui, &ctrl, generation, layout, result));
         });
     });
 }
@@ -377,6 +393,7 @@ pub(super) fn spawn_acoustics_thread(ui_weak: Weak<AppWindow>, layout: Layout, c
 pub(super) fn on_acoustics_finished(
     ui: &AppWindow,
     ctrl: &Rc<RefCell<Controller>>,
+    generation: u64,
     layout: Layout,
     result: Option<Acoustics>,
 ) {
@@ -384,21 +401,21 @@ pub(super) fn on_acoustics_finished(
         let mut c = ctrl.borrow_mut();
         c.ac_running = false;
         let mut patch = UiPatch::empty();
-        if let Some(a) = result.filter(|_| layout == c.layout) {
+        if let Some(a) = result.filter(|_| generation == c.ac_gen && layout == c.layout) {
             patch.acoustics = Some(build_acoustics_patch(&layout, &a));
             c.acoustics = Some(a);
             c.acoustics_for = Some(layout);
             let (guides, markers) = prepare_guides_and_markers(&mut c);
             patch.guides = Some(guides);
             patch.markers = Some(markers);
-            // The bass caption quotes the simulation's transition frequency.
             patch.analysis = Some(prepare_analysis_patch(&c));
         }
         let next = c.ac_pending.take().filter(|l| c.acoustics_for.as_ref() != Some(l)).map(|l| {
+            c.ac_gen = c.ac_gen.wrapping_add(1);
             let cancel = Arc::new(AtomicBool::new(false));
             c.ac_cancel = cancel.clone();
             c.ac_running = true;
-            (l, cancel)
+            (l, c.ac_gen, cancel)
         });
         (patch, next)
     };
@@ -407,9 +424,9 @@ pub(super) fn on_acoustics_finished(
         ui.window().request_redraw();
     }
     let busy = next.is_some() && ui.get_app_mode() == 0;
-    if let Some((layout, cancel)) = next {
+    if let Some((layout, generation, cancel)) = next {
         if ui.get_app_mode() == 0 {
-            spawn_acoustics_thread(ui.as_weak(), layout, cancel);
+            spawn_acoustics_thread(ui.as_weak(), layout, generation, cancel);
         } else {
             let mut c = ctrl.borrow_mut();
             c.ac_running = false;
@@ -705,9 +722,7 @@ pub(super) fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) 
         c.axis_locks.clear();
         c.sub_drag_start_layout = None;
         c.orient_drag_start_layout = None;
-        let rating_limits = c.layout.rating_limits;
-        c.layout = next;
-        c.layout.rating_limits = rating_limits;
+        c.set_layout_preserving_prefs(next);
         snapshots_guard::sync_active_on_history(&mut c);
         c.sync_active_walls();
         let n = item_count(&c.layout);

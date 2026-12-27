@@ -4,7 +4,6 @@
 // 1000 × 1000 view box; Slint stretches it to the plot area (fit: fill) and strokes it at a
 // constant pixel width. An optional heatmap image is stretched underneath.
 
-import { Palette } from "std-widgets.slint";
 import { Theme } from "widgets.slint";
 import { PlotProbe, PlotSync, Curve, AxisTick, LegendItem, PlotMarker, ProbeCard, PlotHeader } from "plot_probe.slint";
 import { PlotMarkerStems, PlotMarkerBadges } from "plot_markers.slint";
@@ -55,23 +54,38 @@ export component ResponsePlot inherits Rectangle {
     property <float> range-u0: 0.0;
     property <float> range-u1: 0.0;
 
-    property <bool> sync-match: root.sync-group
-        && PlotSync.active-channel == root.sync-channel
-        && Math.abs(PlotSync.domain-min - root.log-f-min) < 0.01
-        && Math.abs(PlotSync.domain-max - root.log-f-max) < 0.01;
-    property <bool> eff-pinned: self.sync-match ? PlotSync.pinned : self.pinned;
-    property <float> eff-pinned-u: self.sync-match ? PlotSync.pinned-u : self.pinned-u;
-    property <bool> eff-range-pinned: self.sync-match ? PlotSync.range-pinned : self.range-pinned;
+    pure function u-to-log-f(u: float) -> float {
+        return root.log-f-min + u * (root.log-f-max - root.log-f-min);
+    }
+    pure function log-f-to-u(lf: float) -> float {
+        return (lf - root.log-f-min) / Math.max(0.0001, root.log-f-max - root.log-f-min);
+    }
+    pure function clamp01(u: float) -> float {
+        return Math.max(0.0, Math.min(1.0, u));
+    }
+
+    property <bool> sync-match: root.sync-group && PlotSync.active-channel == root.sync-channel;
+    property <float> synced-hover-raw-u: root.log-f-to-u(PlotSync.hover-log-f);
+    property <float> synced-pin-raw-u: root.log-f-to-u(PlotSync.pinned-log-f);
+    property <float> synced-range-raw-u0: root.log-f-to-u(PlotSync.range-log-f0);
+    property <float> synced-range-raw-u1: root.log-f-to-u(PlotSync.range-log-f1);
+    property <bool> sync-hover-in-range: self.synced-hover-raw-u >= 0.0 && self.synced-hover-raw-u <= 1.0;
+    property <bool> sync-pin-in-range: self.synced-pin-raw-u >= 0.0 && self.synced-pin-raw-u <= 1.0;
+    property <bool> sync-range-in-range: Math.max(self.synced-range-raw-u0, self.synced-range-raw-u1) >= 0.0
+        && Math.min(self.synced-range-raw-u0, self.synced-range-raw-u1) <= 1.0;
+    property <bool> eff-pinned: self.sync-match ? (PlotSync.pinned && self.sync-pin-in-range) : self.pinned;
+    property <float> eff-pinned-u: self.sync-match ? root.clamp01(self.synced-pin-raw-u) : self.pinned-u;
+    property <bool> eff-range-pinned: self.sync-match ? (PlotSync.range-pinned && self.sync-range-in-range) : self.range-pinned;
     property <bool> range-active: self.sync-match
-        ? (PlotSync.range-active || PlotSync.range-pinned)
+        ? ((PlotSync.range-active || PlotSync.range-pinned) && self.sync-range-in-range)
         : ((self.dragging && self.drag-moved) || self.range-pinned);
     property <float> sel-u0: self.sync-match
-        ? Math.min(PlotSync.range-u0, PlotSync.range-u1)
+        ? root.clamp01(Math.min(self.synced-range-raw-u0, self.synced-range-raw-u1))
         : (self.dragging && self.drag-moved
             ? Math.min(self.drag-start-u, self.drag-cur-u)
             : Math.min(self.range-u0, self.range-u1));
     property <float> sel-u1: self.sync-match
-        ? Math.max(PlotSync.range-u0, PlotSync.range-u1)
+        ? root.clamp01(Math.max(self.synced-range-raw-u0, self.synced-range-raw-u1))
         : (self.dragging && self.drag-moved
             ? Math.max(self.drag-start-u, self.drag-cur-u)
             : Math.max(self.range-u0, self.range-u1));
@@ -145,12 +159,16 @@ export component ResponsePlot inherits Rectangle {
         PlotSync.domain-max = root.log-f-max;
     }
 
-    property <bool> probe-active: self.range-active || self.eff-pinned || hover-touch.has-hover || (self.sync-match && PlotSync.hovering);
+    changed y-unit => { root.reset-y(); }
+    changed log-f-min => { root.clear-probe(); }
+    changed log-f-max => { root.clear-probe(); }
+
+    property <bool> probe-active: self.range-active || self.eff-pinned || hover-touch.has-hover || (self.sync-match && PlotSync.hovering && self.sync-hover-in-range);
     property <float> probe-u: self.eff-pinned
         ? self.eff-pinned-u
         : (hover-touch.has-hover
-            ? Math.max(0.0, Math.min(1.0, hover-touch.mouse-x / Math.max(1px, area.width)))
-            : (self.sync-match ? PlotSync.hover-u : 0.5));
+            ? root.clamp01(hover-touch.mouse-x / Math.max(1px, area.width))
+            : (self.sync-match ? root.clamp01(self.synced-hover-raw-u) : 0.5));
     property <length> probe-x: self.probe-u * area.width;
     property <float> probe-f: Math.pow(10, root.log-f-min + self.probe-u * (root.log-f-max - root.log-f-min));
     property <bool> in-plot-y: hover-touch.has-hover && hover-touch.mouse-y >= 0px && hover-touch.mouse-y <= area.height;
@@ -176,16 +194,20 @@ export component ResponsePlot inherits Rectangle {
             if (root.y-zoomable) {
                 if (ev.modifiers.control && ev.text == Key.UpArrow) { root.zoom-y(true); return accept; }
                 else if (ev.modifiers.control && ev.text == Key.DownArrow) { root.zoom-y(false); return accept; }
-                else if (ev.text == Key.UpArrow) { root.pan-y(ev.modifiers.shift ? -1.0 : -5.0); return accept; }
-                else if (ev.text == Key.DownArrow) { root.pan-y(ev.modifiers.shift ? 1.0 : 5.0); return accept; }
+                else if (ev.modifiers.shift && ev.text == Key.UpArrow) { root.pan-y(-5.0); return accept; }
+                else if (ev.modifiers.shift && ev.text == Key.DownArrow) { root.pan-y(5.0); return accept; }
                 else if (ev.text == "+" || ev.text == "=") { root.zoom-y(true); return accept; }
                 else if (ev.text == "-" || ev.text == "_") { root.zoom-y(false); return accept; }
-                else if (ev.text == "0") { root.reset-y(); return accept; }
+                else if (ev.modifiers.control && ev.text == "0") { root.reset-y(); return accept; }
             }
             if (root.eff-pinned && (ev.text == Key.LeftArrow || ev.text == Key.RightArrow)) {
                 let next-u = Math.max(0.0, Math.min(1.0, root.eff-pinned-u + (ev.text == Key.LeftArrow ? -1.0 : 1.0) * (ev.modifiers.shift ? 0.002 : 0.01)));
                 root.pinned-u = next-u;
-                if (root.sync-group) { root.claim-sync(); PlotSync.pinned-u = next-u; }
+                if (root.sync-group) {
+                    root.claim-sync();
+                    PlotSync.pinned-u = next-u;
+                    PlotSync.pinned-log-f = root.u-to-log-f(next-u);
+                }
                 return accept;
             }
             if (ev.text == Key.Escape) {
@@ -332,7 +354,7 @@ export component ResponsePlot inherits Rectangle {
                 width: 3px;
                 height: Math.max(2px, Math.abs(self.y-cur - self.y-ref));
                 border-radius: 1.5px;
-                background: Math.abs(self.dval) <= 3.0 ? Theme.green.with-alpha(0.62) : c.color.with-alpha(0.55);
+                background: (root.y-unit == "ms" ? self.dval <= 0.5 : Math.abs(self.dval) <= 3.0) ? Theme.green.with-alpha(0.62) : c.color.with-alpha(0.55);
             }
         }
 
@@ -344,7 +366,7 @@ export component ResponsePlot inherits Rectangle {
             height: parent.height;
             background: root.eff-pinned
                 ? Theme.accent
-                : (root.show-heatmap ? #ffffff : Palette.foreground);
+                : (root.show-heatmap ? #ffffff : Theme.text);
             opacity: root.eff-pinned ? 0.85 : 0.45;
         }
 
@@ -371,9 +393,9 @@ export component ResponsePlot inherits Rectangle {
                 width: self.sz;
                 height: self.sz;
                 border-radius: self.sz / 2;
-                background: c.role == 2 ? Palette.background : c.color;
+                background: c.role == 2 ? Theme.card : c.color;
                 border-width: c.role == 1 ? 1.5px : c.role == 2 ? 2px : 0px;
-                border-color: c.role == 2 ? c.color : Palette.background;
+                border-color: c.role == 2 ? c.color : Theme.card;
                 opacity: c.role == 3 ? 0.72 : 1.0;
             }
         }
@@ -384,7 +406,7 @@ export component ResponsePlot inherits Rectangle {
         y: root.height - root.pad-bottom + 5px;
         text: t.label;
         font-size: 11px;
-        color: Palette.foreground;
+        color: Theme.text;
         opacity: 0.7;
     }
 
@@ -398,11 +420,13 @@ export component ResponsePlot inherits Rectangle {
         changed has-hover => {
             if (root.sync-group) {
                 if (self.has-hover) {
-                    if (!root.sync-match) { PlotSync.clear(); }
+                    if (PlotSync.active-channel != root.sync-channel) { PlotSync.clear(); }
                     root.claim-sync();
+                    let u = root.clamp01(self.mouse-x / Math.max(1px, area.width));
                     PlotSync.hovering = true;
                     PlotSync.hover-owner = root.sync-id;
-                    PlotSync.hover-u = Math.max(0.0, Math.min(1.0, self.mouse-x / Math.max(1px, area.width)));
+                    PlotSync.hover-u = u;
+                    PlotSync.hover-log-f = root.u-to-log-f(u);
                 } else if (PlotSync.hover-owner == root.sync-id && PlotSync.active-channel == root.sync-channel) {
                     PlotSync.hovering = false;
                     PlotSync.hover-owner = -1;
@@ -411,11 +435,13 @@ export component ResponsePlot inherits Rectangle {
         }
         moved => {
             if (root.sync-group && self.has-hover) {
-                if (!root.sync-match) { PlotSync.clear(); }
+                if (PlotSync.active-channel != root.sync-channel) { PlotSync.clear(); }
                 root.claim-sync();
+                let u = root.clamp01(self.mouse-x / Math.max(1px, area.width));
                 PlotSync.hovering = true;
                 PlotSync.hover-owner = root.sync-id;
-                PlotSync.hover-u = Math.max(0.0, Math.min(1.0, self.mouse-x / Math.max(1px, area.width)));
+                PlotSync.hover-u = u;
+                PlotSync.hover-log-f = root.u-to-log-f(u);
             }
         }
         scroll-event(ev) => {
@@ -451,6 +477,8 @@ export component ResponsePlot inherits Rectangle {
                         PlotSync.range-active = true;
                         PlotSync.range-u0 = Math.min(root.drag-start-u, root.drag-cur-u);
                         PlotSync.range-u1 = Math.max(root.drag-start-u, root.drag-cur-u);
+                        PlotSync.range-log-f0 = root.u-to-log-f(PlotSync.range-u0);
+                        PlotSync.range-log-f1 = root.u-to-log-f(PlotSync.range-u1);
                     }
                 }
             } else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left && root.dragging) {
@@ -465,6 +493,8 @@ export component ResponsePlot inherits Rectangle {
                         root.claim-sync();
                         PlotSync.range-u0 = root.range-u0;
                         PlotSync.range-u1 = root.range-u1;
+                        PlotSync.range-log-f0 = root.u-to-log-f(root.range-u0);
+                        PlotSync.range-log-f1 = root.u-to-log-f(root.range-u1);
                         PlotSync.range-active = false;
                         PlotSync.range-pinned = true;
                         PlotSync.pinned = false;
@@ -480,6 +510,7 @@ export component ResponsePlot inherits Rectangle {
                     if (root.sync-group) {
                         root.claim-sync();
                         PlotSync.pinned-u = u;
+                        PlotSync.pinned-log-f = root.u-to-log-f(u);
                         PlotSync.pinned = true;
                         PlotSync.range-pinned = false;
                         PlotSync.range-active = false;
@@ -547,9 +578,9 @@ export component ResponsePlot inherits Rectangle {
         width: f-pill.preferred-width + (self.locked ? 18px : 10px);
         height: 19px;
         border-radius: 4px;
-        background: (self.locked || root.range-active) ? Theme.accent : Palette.background;
+        background: (self.locked || root.range-active) ? Theme.accent : Theme.card;
         border-width: 1px;
-        border-color: (self.locked || root.range-active) ? Theme.accent : Palette.border;
+        border-color: (self.locked || root.range-active) ? Theme.accent : Theme.line-strong;
 
         HorizontalLayout {
             padding-left: 5px;
@@ -562,14 +593,14 @@ export component ResponsePlot inherits Rectangle {
                     : PlotProbe.fmt-freq(root.probe-f);
                 font-size: 10.5px;
                 font-weight: 700;
-                color: (axis-pill.locked || root.range-active) ? #ffffff : Palette.foreground;
+                color: (axis-pill.locked || root.range-active) ? Theme.on-accent : Theme.text;
                 vertical-alignment: center;
             }
             if axis-pill.locked: Text {
                 text: "×";
                 font-size: 11px;
                 font-weight: 700;
-                color: #ffffff.with-alpha(0.85);
+                color: Theme.on-accent.with-alpha(0.85);
                 vertical-alignment: center;
             }
         }
@@ -647,7 +678,7 @@ export component ResponsePlot inherits Rectangle {
         horizontal-alignment: right;
         text: t.label;
         font-size: 11px;
-        color: root.y-modified ? Theme.accent : Palette.foreground;
+        color: root.y-modified ? Theme.accent : Theme.text;
         opacity: root.y-modified ? 0.9 : 0.7;
     }
 }

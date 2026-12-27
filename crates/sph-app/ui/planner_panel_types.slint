@@ -337,75 +337,81 @@ export component PanelTypeEditor inherits Rectangle {
                 }
 
                 // ---- The type shown: its name and its values ----
-                VerticalLayout {
+                edit-sv := ScrollView {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    spacing: 10px;
-                    alignment: start;
+                    content-width: self.visible-width;
+                    content-height: edit-col.preferred-height;
 
-                    if !root.has-type: Text {
-                        text: "Add a panel type to type in the absorption coefficients from a panel's test report. Then choose it under Panel type in the Properties card of a wall panel, ceiling panel or soffit.";
-                        font-size: 11.5px;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
+                    edit-col := VerticalLayout {
+                        width: edit-sv.visible-width;
+                        spacing: 10px;
+                        alignment: start;
 
-                    if root.has-type: PropField {
-                        label: "NAME";
-                        unit: "";
-                        scrubbable: false;
-                        tip: "Rename this panel type (Enter to apply; two types cannot have the same name)";
-                        value: Planner.panel-type-edit-name;
-                        tag: Planner.panel-type-edit-id;
-                        commit => { Planner.panel-type-renamed(self.edit-tag, self.text); }
-                        done => { keys.focus(); }
-                    }
+                        if !root.has-type: Text {
+                            text: "Add a panel type to type in the absorption coefficients from a panel's test report. Then choose it under Panel type in the Properties card of a wall panel, ceiling panel or soffit.";
+                            font-size: 11.5px;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                        }
 
-                    if root.has-type: Text {
-                        text: "ABSORPTION COEFFICIENT PER THIRD-OCTAVE BAND  ·  * REQUIRED";
-                        font-size: Theme.fs-xs;
-                        font-weight: 700;
-                        letter-spacing: 0.3px;
-                        color: Theme.faint;
-                    }
-
-                    if root.has-type: grid := Rectangle {
-                        property <int> cols: 7;
-                        property <length> gap: 6px;
-                        property <length> row-h: 38px;
-                        property <length> col-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
-                        height: 3 * self.row-h + 2 * self.gap;
-
-                        for pt[i] in Planner.panel-type-points: PropField {
-                            x: Math.mod(i, grid.cols) * (grid.col-w + grid.gap);
-                            y: Math.floor(i / grid.cols) * (grid.row-h + grid.gap);
-                            width: grid.col-w;
-                            height: grid.row-h;
-                            label: pt.required ? pt.label + " *" : pt.label;
+                        if root.has-type: PropField {
+                            label: "NAME";
                             unit: "";
                             scrubbable: false;
-                            tip: pt.required
-                                ? "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (required; Enter to apply)"
-                                : "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (Enter to apply; leave blank if the report has no value)";
-                            value: pt.value;
+                            tip: "Rename this panel type (Enter to apply; two types cannot have the same name)";
+                            value: Planner.panel-type-edit-name;
                             tag: Planner.panel-type-edit-id;
-                            commit => { Planner.panel-type-point-entered(self.edit-tag, i, self.text); }
+                            commit => { Planner.panel-type-renamed(self.edit-tag, self.text); }
                             done => { keys.focus(); }
                         }
-                    }
 
-                    if root.has-type: Text {
-                        text: Planner.panel-type-summary;
-                        font-size: 10.5px;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
+                        if root.has-type: Text {
+                            text: "ABSORPTION COEFFICIENT PER THIRD-OCTAVE BAND  ·  * REQUIRED";
+                            font-size: Theme.fs-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.3px;
+                            color: Theme.faint;
+                        }
 
-                    if root.has-type: Text {
-                        text: "Values are kept as typed (a test report can give more than 1); a calculation counts at most 0.99. An octave band takes the mean of its three third-octave values. For the bass, values between the typed frequencies are interpolated, and below the lowest one the absorption falls off with the square of the frequency.";
-                        font-size: 10.5px;
-                        color: Theme.faint;
-                        wrap: word-wrap;
+                        if root.has-type: grid := Rectangle {
+                            property <int> cols: 7;
+                            property <length> gap: 6px;
+                            property <length> row-h: 44px;
+                            property <length> col-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+                            height: 3 * self.row-h + 2 * self.gap;
+
+                            for pt[i] in Planner.panel-type-points: PropField {
+                                x: Math.mod(i, grid.cols) * (grid.col-w + grid.gap);
+                                y: Math.floor(i / grid.cols) * (grid.row-h + grid.gap);
+                                width: grid.col-w;
+                                height: grid.row-h;
+                                label: pt.required ? pt.label + " *" : pt.label;
+                                unit: "";
+                                scrubbable: false;
+                                tip: pt.required
+                                    ? "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (required; Enter to apply)"
+                                    : "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (Enter to apply; leave blank if the report has no value)";
+                                value: pt.value;
+                                tag: Planner.panel-type-edit-id;
+                                commit => { Planner.panel-type-point-entered(self.edit-tag, i, self.text); }
+                                done => { keys.focus(); }
+                            }
+                        }
+
+                        if root.has-type: Text {
+                            text: Planner.panel-type-summary;
+                            font-size: 10.5px;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                        }
+
+                        if root.has-type: Text {
+                            text: "Values are kept as typed (a test report can give more than 1); a calculation counts at most 0.99. An octave band takes the mean of its three third-octave values. For the bass, values between the typed frequencies are interpolated, and below the lowest one the absorption falls off with the square of the frequency.";
+                            font-size: 10.5px;
+                            color: Theme.faint;
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }

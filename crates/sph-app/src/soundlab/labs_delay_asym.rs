@@ -266,11 +266,13 @@ pub fn render_asymmetric(st: &LabState, pal: &Pal) -> FrameOut {
     dir_r.line(spk_r_x, spk_y, seat_x, seat_y);
     ref_l.dashed_line(spk_l_x, spk_y, wall_l, hit_ly, 4.0, 4.0);
     ref_l.dashed_line(wall_l, hit_ly, seat_x, seat_y, 4.0, 4.0);
-    ref_r.dashed_line(spk_r_x, spk_y, wall_r, hit_ry, 4.0, 4.0);
-    ref_r.dashed_line(wall_r, hit_ry, seat_x, seat_y, 4.0, 4.0);
     stage_layers.push(stroke_layer(dir_r.finish(), pal.grid_strong, 1.4, 0.8));
     stage_layers.push(stroke_layer(ref_l.finish(), pal.blue, 1.9, 0.85));
-    stage_layers.push(stroke_layer(ref_r.finish(), pal.red, 1.7, if open_r { 0.25 } else { 0.85 }));
+    if !open_r {
+        ref_r.dashed_line(spk_r_x, spk_y, wall_r, hit_ry, 4.0, 4.0);
+        ref_r.dashed_line(wall_r, hit_ry, seat_x, seat_y, 4.0, 4.0);
+        stage_layers.push(stroke_layer(ref_r.finish(), pal.red, 1.7, 0.85));
+    }
 
     let pull = ((bass_l_db - bass_r_db) / 8.0).clamp(-0.6, 0.6);
     let nodes = vec![
@@ -283,7 +285,7 @@ pub fn render_asymmetric(st: &LabState, pal: &Pal) -> FrameOut {
         stage_pill(wall_l + 68.0, hit_ly, format!("L wall {d_wl:.2} m"), pal.blue),
         stage_pill(
             wall_r - 78.0,
-            hit_ry,
+            if open_r { 220.0 } else { hit_ry },
             if open_r { "Open side!".into() } else { format!("R wall {d_wr:.2} m") },
             pal.red,
         ),

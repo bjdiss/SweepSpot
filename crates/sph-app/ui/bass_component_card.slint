@@ -7,6 +7,8 @@ export component BassTogglePill inherits Rectangle {
     in property <string> text;
     in property <string> tip;
     in-out property <bool> checked;
+    in property <bool> controlled: false;
+    in property <bool> enabled: true;
     in property <color> active-color: Theme.accent;
     callback toggled(bool);
 
@@ -15,9 +17,10 @@ export component BassTogglePill inherits Rectangle {
     preferred-width: row.preferred-width;
     horizontal-stretch: 0;
     border-radius: 7px;
+    opacity: root.enabled ? 1.0 : 0.45;
     background: root.checked
         ? root.active-color.with-alpha(Theme.dark ? 0.22 : 0.13)
-        : (touch.has-hover ? Theme.card-hover : Theme.sunken);
+        : (touch.has-hover && root.enabled ? Theme.card-hover : Theme.sunken);
     border-width: 1px;
     border-color: root.checked ? root.active-color.with-alpha(0.65) : Theme.line;
     animate background, border-color { duration: 110ms; }
@@ -48,10 +51,15 @@ export component BassTogglePill inherits Rectangle {
 
     touch := TipArea {
         tip: root.tip;
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
+            if (root.controlled) {
+                root.toggled(!root.checked);
+            } else {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+            }
         }
     }
 }

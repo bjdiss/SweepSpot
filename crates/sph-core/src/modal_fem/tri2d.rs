@@ -101,10 +101,8 @@ pub(super) fn solve_polygon_modes(
                 }
             }
         }
-        for a in 0..6 {
-            let ni = el.nodes[a];
-            for b in 0..6 {
-                let nj = el.nodes[b];
+        for (a, &ni) in el.nodes.iter().enumerate() {
+            for (b, &nj) in el.nodes.iter().enumerate() {
                 if ni < nj {
                     continue;
                 }

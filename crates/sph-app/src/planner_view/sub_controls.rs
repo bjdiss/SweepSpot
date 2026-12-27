@@ -33,7 +33,7 @@ pub(super) struct SubPanelPatch {
     pub selected_hw: String,
 }
 
-pub(super) fn align_for_speaker(layout: &Layout, analysis: &Analysis, sp_idx: usize) -> PlannedSubAlignment {
+pub(crate) fn align_for_speaker(layout: &Layout, analysis: &Analysis, sp_idx: usize) -> PlannedSubAlignment {
     let eff_fc = clamp_crossover_hz(analysis.effective_crossover_hz);
     analysis.sub_alignments.iter().find(|a| a.speaker_index == sp_idx).copied().unwrap_or_else(|| {
         let mut t = layout.speakers[sp_idx].sub_tune.clamped();

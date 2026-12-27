@@ -1,0 +1,71 @@
+// Public Rust <-> Slint state and callbacks for the AI & MCP Server installer & setup tab (app-mode == 5).
+
+export struct McpClientItem {
+    id: string,
+    name: string,
+    config-path: string,
+    badge-text: string,
+    // 0 = muted (not found), 1 = green (installed), 2 = amber (update ready), 3 = accent (detected), 4 = red (error)
+    badge-kind: int,
+    detail: string,
+    installed: bool,
+    needs-update: bool,
+    has-error: bool,
+    action-label: string,
+}
+
+export global McpGuide {
+    in-out property <string> return-label: "Back to Room planner";
+    in-out property <string> server-mode-label: "Built-in MCP server";
+    in-out property <string> server-command-display: "sweepspot --mcp --stdio";
+    in-out property <bool> in-temp-dir: false;
+
+    // 0 = idle, 1 = testing, 2 = verified live, 3 = failed
+    in-out property <int> verify-state: 0;
+    in-out property <string> verify-text: "Click Test Server to run a live JSON-RPC handshake.";
+
+    in-out property <[McpClientItem]> clients;
+    in-out property <int> installable-detected-count: 0;
+    in-out property <int> installed-count: 0;
+
+    in-out property <bool> demo-only: false;
+    in-out property <bool> hardware-profile-exists: false;
+    in-out property <string> hardware-profile-path: "";
+    in-out property <bool> attach-hardware-profile: false;
+
+    in-out property <bool> show-manual: false;
+    // 0: Claude Desktop, 1: Claude Code, 2: Cursor, 3: Codex CLI, 4: VS Code, 5: Generic JSON, 6: CLI Flags
+    in-out property <int> selected-client: 0;
+    in-out property <string> client-where: "";
+    in-out property <string> config-snippet: "";
+
+    // 0: Full Calibration, 1: Room Placement, 2: EQ / FIR / ART, 3: Demo Practice
+    in-out property <int> selected-prompt: 0;
+    in-out property <string> prompt-title: "";
+    in-out property <string> prompt-snippet: "";
+
+    in-out property <string> hardware-template: "";
+
+    // Inline feedback banner (0 = info, 1 = ok, 2 = warn, 3 = error).
+    in-out property <string> feedback-text: "";
+    in-out property <int> feedback-kind: 0;
+
+    callback install-client(string);
+    callback uninstall-client(string);
+    callback install-all-detected();
+    callback test-server();
+    callback refresh-status();
+    callback demo-only-toggled(bool);
+    callback attach-hardware-toggled(bool);
+    callback create-or-open-hardware-profile();
+    callback toggle-manual();
+    callback client-changed(int);
+    callback prompt-changed(int);
+    callback copy-config();
+    callback copy-command();
+    callback copy-prompt();
+    callback copy-hardware-template();
+    callback open-mcp-docs();
+    callback dismiss-feedback();
+    callback go-back();
+}

@@ -23,6 +23,9 @@ export component AboutOverlay inherits Rectangle {
                 root.close();
                 return accept;
             }
+            if (ev.text == Key.Tab || ev.text == Key.Backtab) {
+                return accept;
+            }
             return reject;
         }
 

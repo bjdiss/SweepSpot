@@ -30,16 +30,20 @@ component StashRow inherits Rectangle {
         spacing: 6px;
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 0px;
             alignment: center;
             spacing: 1px;
             HorizontalLayout {
+                min-width: 0px;
                 spacing: 5px;
                 Text {
+                    min-width: 0px;
                     text: root.item.title;
                     font-size: 11.5px;
                     font-weight: 650;
                     color: Theme.text;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
                 if root.item.has-score: Text {
                     text: Math.round(root.item.score) + " pts";
@@ -130,14 +134,29 @@ export component PositionsColumn inherits Rectangle {
     property <bool> best-below: root.can-pin && MeasureUi.best-index >= 0 && MeasureUi.positions.length > 1 && !root.best-above && MeasureUi.best-index * root.pitch + root.row-h + plist.content-y > plist.visible-height + 4px;
 
     public function scroll-positions-to(i: int) {
-        if (i * root.pitch + plist.content-y < 0) {
-            plist.content-y = -i * root.pitch;
-        } else if (i * root.pitch + root.row-h + plist.content-y > plist.visible-height) {
-            plist.content-y = Math.min(0px, plist.visible-height - i * root.pitch - root.row-h - 6px);
+        if (i < 0 || plist.visible-height <= 0px) {
+            return;
+        }
+        let top-margin = (root.best-above && i != MeasureUi.best-index) ? (root.row-h + 12px) : 0px;
+        let bot-margin = (root.best-below && i != MeasureUi.best-index) ? (root.row-h + 12px) : 0px;
+        let row-top = i * root.pitch;
+        let row-bot = row-top + root.row-h;
+        let min-y = Math.min(0px, plist.visible-height - MeasureUi.positions.length * root.pitch);
+        if (row-top + plist.content-y < top-margin) {
+            plist.content-y = Math.max(min-y, Math.min(0px, top-margin - row-top));
+        } else if (row-bot + plist.content-y > plist.visible-height - bot-margin) {
+            plist.content-y = Math.max(min-y, Math.min(0px, plist.visible-height - bot-margin - row-bot - 6px));
         }
     }
 
+    private property <bool> confirm-batch-delete: false;
+    property <int> batch-reset-watch: MeasureUi.stash-confirm-reset + MeasureUi.multi-selected-count;
+    changed batch-reset-watch => {
+        root.confirm-batch-delete = false;
+    }
+
     background: Theme.panel;
+    clip: true;
 
     VerticalLayout {
         padding-left: 11px;
@@ -157,7 +176,7 @@ export component PositionsColumn inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 InfoTip {
-                    text: "Every measurement is a position, newest at the bottom, saved automatically. Ring: placement score (0–100) with its uncertainty (±) and the probability it is the best; TIE: too close to call. Chips: each speaker's own score and its change since it was last measured (▲ better, ▼ worse). The crown marks the best position; it stays pinned in view. Click a position for its details.";
+                    text: "Every measurement is a position, newest at the bottom, saved automatically. Ring: placement score (0–100) with its uncertainty (±) and the probability it is the best; TIE: too close to call. Chips: each speaker's own score and its change since it was last measured (▲ better, ▼ worse). The crown marks the best position; it stays pinned in view. Click a position for its details, Shift+click (or Shift+↑/↓) to select a range, and Ctrl+click to toggle positions for batch Stash or Delete.";
                 }
             }
             Rectangle { horizontal-stretch: 1; }
@@ -165,21 +184,21 @@ export component PositionsColumn inherits Rectangle {
                 // Folder.
                 icon: "M 1.5 12.5 L 1.5 3.5 L 6 3.5 L 7.5 5 L 14.5 5 L 14.5 12.5 Z";
                 tip: "Open a session (.sphs)";
-                enabled: !MeasureUi.busy;
+                enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
                 clicked => { MeasureUi.open-session(); }
             }
             if MeasureUi.positions.length > 0 || MeasureUi.stashed-positions.length > 0: IconButton {
                 // Floppy disk.
                 icon: "M 2.5 2.5 L 11.5 2.5 L 13.5 4.5 L 13.5 13.5 L 2.5 13.5 Z M 5 2.5 L 5 6 L 10.5 6 L 10.5 2.5 M 5 13.5 L 5 9.5 L 11 9.5 L 11 13.5";
                 tip: "Save the session as a file (.sphs)";
-                enabled: !MeasureUi.busy;
+                enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
                 clicked => { MeasureUi.save-session(); }
             }
             if MeasureUi.positions.length > 0 || MeasureUi.stashed-positions.length > 0: IconButton {
                 // New document.
                 icon: "M 3.5 1.5 L 9.5 1.5 L 12.5 4.5 L 12.5 14.5 L 3.5 14.5 Z M 9.5 1.5 L 9.5 4.5 L 12.5 4.5 M 8 7.5 L 8 12 M 5.75 9.75 L 10.25 9.75";
                 tip: "Start a new session";
-                enabled: !MeasureUi.busy;
+                enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
                 clicked => { MeasureUi.new-session(); }
             }
         }
@@ -198,22 +217,25 @@ export component PositionsColumn inherits Rectangle {
             }
             GhostButton {
                 text: "Export CSV…";
+                enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0 && MeasureUi.positions.length > 0;
                 clicked => { MeasureUi.export-csv(); }
             }
         }
 
         if MeasureUi.focus-options.length > 2: HorizontalLayout {
             vertical-stretch: 0;
+            min-width: 0px;
             spacing: 5px;
-            if MeasureUi.focus-options.length <= 4: Segmented {
+            if MeasureUi.focus-options.length <= 3 && root.width >= 290px: Segmented {
                 horizontal-stretch: 1;
                 small: true;
                 items: MeasureUi.focus-options;
                 current <=> MeasureUi.focus-index;
                 changed(i) => { MeasureUi.focus-changed(i); }
             }
-            if MeasureUi.focus-options.length > 4: ComboBox {
+            if MeasureUi.focus-options.length > 3 || root.width < 290px: ComboBox {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 model: MeasureUi.focus-options;
                 current-index <=> MeasureUi.focus-index;
                 selected => { MeasureUi.focus-changed(self.current-index); }
@@ -222,6 +244,133 @@ export component PositionsColumn inherits Rectangle {
                 alignment: center;
                 InfoTip {
                     text: "Rank by the whole position (all speakers + left/right symmetry) or by one speaker. Speakers are measured one at a time, so the best place for Left can come from a different position than the best place for Right.";
+                }
+            }
+        }
+
+        // ---- Batch action bar when multiple positions are selected (Shift+click / Ctrl+click) ----
+        if MeasureUi.multi-selected-count > 1: Rectangle {
+            vertical-stretch: 0;
+            height: 32px;
+            border-radius: 8px;
+            background: Theme.accent-soft;
+            border-width: 1px;
+            border-color: Theme.accent.with-alpha(0.55);
+            clip: true;
+            HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 5px;
+                spacing: 4px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: MeasureUi.multi-selected-count + " selected";
+                    font-size: 11.5px;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 22px;
+                        width: bstash-lbl.preferred-width + 14px;
+                        border-radius: 6px;
+                        background: bstash-touch.has-hover && !MeasureUi.busy ? Theme.amber.with-alpha(0.24) : Theme.card;
+                        border-width: 1px;
+                        border-color: Theme.line-strong;
+                        opacity: (MeasureUi.busy || MeasureUi.countdown-remaining > 0) ? 0.5 : 1.0;
+                        bstash-lbl := Text {
+                            text: "Stash";
+                            font-size: 11px;
+                            font-weight: 650;
+                            color: bstash-touch.has-hover && !MeasureUi.busy && MeasureUi.countdown-remaining == 0 ? Theme.amber : Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        bstash-touch := TipArea {
+                            enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
+                            tip: "Hide all " + MeasureUi.multi-selected-count + " selected positions to stash (hotkey H)";
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.confirm-batch-delete = false;
+                                MeasureUi.stash-selected-positions();
+                                root.request-focus();
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 22px;
+                        width: bdel-lbl.preferred-width + 14px;
+                        border-radius: 6px;
+                        background: root.confirm-batch-delete
+                            ? Theme.red
+                            : (bdel-touch.has-hover && !MeasureUi.busy && MeasureUi.countdown-remaining == 0 ? Theme.red.with-alpha(0.22) : Theme.card);
+                        border-width: 1px;
+                        border-color: root.confirm-batch-delete ? Theme.red : Theme.line-strong;
+                        opacity: (MeasureUi.busy || MeasureUi.countdown-remaining > 0) ? 0.5 : 1.0;
+                        animate width, background { duration: 110ms; }
+                        bdel-lbl := Text {
+                            text: root.confirm-batch-delete ? ("Delete " + MeasureUi.multi-selected-count + "?") : "Delete";
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: root.confirm-batch-delete ? white : (bdel-touch.has-hover && !MeasureUi.busy && MeasureUi.countdown-remaining == 0 ? Theme.red : Theme.text);
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        bdel-touch := TipArea {
+                            enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
+                            tip: root.confirm-batch-delete
+                                ? "Click again to permanently delete " + MeasureUi.multi-selected-count + " positions (Undo toast available)"
+                                : "Delete all " + MeasureUi.multi-selected-count + " selected positions";
+                            mouse-cursor: pointer;
+                            changed has-hover => {
+                                if (!self.has-hover && root.confirm-batch-delete) {
+                                    root.confirm-batch-delete = false;
+                                }
+                            }
+                            clicked => {
+                                if (root.confirm-batch-delete) {
+                                    root.confirm-batch-delete = false;
+                                    MeasureUi.delete-selected-positions();
+                                } else {
+                                    root.confirm-batch-delete = true;
+                                }
+                                root.request-focus();
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 6px;
+                        background: bclr-touch.has-hover ? Theme.line : transparent;
+                        Path {
+                            width: 9px;
+                            height: 9px;
+                            viewbox-width: 8;
+                            viewbox-height: 8;
+                            stroke: bclr-touch.has-hover ? Theme.text : Theme.muted;
+                            stroke-width: 1.5px;
+                            commands: "M 1 1 L 7 7 M 7 1 L 1 7";
+                        }
+                        bclr-touch := TipArea {
+                            tip: "Clear selection (Esc)";
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.confirm-batch-delete = false;
+                                MeasureUi.clear-multi-select();
+                                root.request-focus();
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -245,8 +394,9 @@ export component PositionsColumn inherits Rectangle {
                     chip-cols: root.chip-cols;
                     item: p;
                     selected: i == MeasureUi.selected-position;
-                    can-delete: !MeasureUi.busy;
-                    clicked => { MeasureUi.select-position(p.id); root.request-focus(); }
+                    multi-mode: MeasureUi.multi-selected-count > 1;
+                    can-delete: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
+                    clicked(shift, ctrl) => { MeasureUi.select-position-ex(p.id, shift, ctrl); root.request-focus(); }
                     toggle-compare => { MeasureUi.toggle-compare(p.id); root.request-focus(); }
                     stash => { MeasureUi.stash-position(p.id); root.request-focus(); }
                     delete => { MeasureUi.delete-position(p.id); root.request-focus(); }
@@ -297,10 +447,13 @@ export component PositionsColumn inherits Rectangle {
                     chip-cols: root.chip-cols;
                     item: MeasureUi.positions[MeasureUi.best-index];
                     selected: MeasureUi.best-index == MeasureUi.selected-position;
+                    multi-mode: MeasureUi.multi-selected-count > 1;
                     pinned: true;
-                    clicked => {
-                        MeasureUi.select-position(MeasureUi.positions[MeasureUi.best-index].id);
-                        root.scroll-positions-to(MeasureUi.best-index);
+                    clicked(shift, ctrl) => {
+                        MeasureUi.select-position-ex(MeasureUi.positions[MeasureUi.best-index].id, shift, ctrl);
+                        if (!shift && !ctrl) {
+                            root.scroll-positions-to(MeasureUi.best-index);
+                        }
                         root.request-focus();
                     }
                 }
@@ -318,10 +471,13 @@ export component PositionsColumn inherits Rectangle {
                     chip-cols: root.chip-cols;
                     item: MeasureUi.positions[MeasureUi.best-index];
                     selected: MeasureUi.best-index == MeasureUi.selected-position;
+                    multi-mode: MeasureUi.multi-selected-count > 1;
                     pinned: true;
-                    clicked => {
-                        MeasureUi.select-position(MeasureUi.positions[MeasureUi.best-index].id);
-                        root.scroll-positions-to(MeasureUi.best-index);
+                    clicked(shift, ctrl) => {
+                        MeasureUi.select-position-ex(MeasureUi.positions[MeasureUi.best-index].id, shift, ctrl);
+                        if (!shift && !ctrl) {
+                            root.scroll-positions-to(MeasureUi.best-index);
+                        }
                         root.request-focus();
                     }
                 }
@@ -381,7 +537,7 @@ export component PositionsColumn inherits Rectangle {
                         GhostButton {
                             text: "Restore all";
                             tint: Theme.accent;
-                            enabled: !MeasureUi.busy;
+                            enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
                             clicked => { MeasureUi.unstash-all(); root.request-focus(); }
                         }
                     }
@@ -395,7 +551,7 @@ export component PositionsColumn inherits Rectangle {
                         spacing: 4px;
                         for s in MeasureUi.stashed-positions: StashRow {
                             item: s;
-                            enabled: !MeasureUi.busy;
+                            enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
                             restore => { MeasureUi.unstash-position(s.id); root.request-focus(); }
                             delete => { MeasureUi.delete-position(s.id); root.request-focus(); }
                         }

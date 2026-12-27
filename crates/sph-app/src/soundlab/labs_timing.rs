@@ -60,7 +60,7 @@ pub fn render_sub_phase(st: &LabState, pal: &Pal) -> FrameOut {
 
     let nodes = vec![
         stage_node(0, mx, my, 40.0, 40.0, "Main", pal.blue, pulse, 1.0),
-        stage_node(5, sbx, sby, 44.0, 44.0, if inv { "Sub flip" } else { "Sub" }, pal.violet, sub_pulse, 1.0),
+        stage_node(5, sbx, sby, 44.0, 44.0, if inv { "180°" } else { "Sub" }, pal.violet, sub_pulse, 1.0),
         stage_node(2, seat_x, seat_y, 32.0, 32.0, "Seat", col, (sum_amp - 0.5) * pulse, 1.0),
     ];
     let pills = vec![

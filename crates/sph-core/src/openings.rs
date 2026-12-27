@@ -408,9 +408,9 @@ pub fn opening_material_for_area(o: &RoomObject, open_area_m2: f64) -> Option<Ma
     let mut mat = *opening_material(o)?;
     let is_open_aperture = o.kind == ObjectKind::Opening || (o.kind == ObjectKind::Door && o.open);
     if is_open_aperture && !o.coupled.is_free_space() {
-        for b in 0..NB {
-            let loss = o.coupled.transmission_loss_factor(open_area_m2, BANDS_HZ[b]);
-            mat.alpha[b] = (mat.alpha[b] * loss).clamp(0.0, 1.0);
+        for (alpha, &freq) in mat.alpha.iter_mut().zip(&BANDS_HZ) {
+            let loss = o.coupled.transmission_loss_factor(open_area_m2, freq);
+            *alpha = (*alpha * loss).clamp(0.0, 1.0);
         }
         mat.scattering = 0.50;
     }

@@ -12,6 +12,7 @@
 
 mod analyze;
 mod bass_eval;
+pub(crate) use bass_eval::layout_points;
 mod bass_fixed;
 mod boundary;
 pub mod calibration;

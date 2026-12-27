@@ -7,7 +7,7 @@ use super::{
 use crate::assess::{bass_members, AssessOptions, TakeInput};
 use crate::fft::irfft;
 use crate::groupdelay::{bass_ringing_decays, group_delay, GroupDelay};
-use crate::planner::{Layout, SEAT_PITCH_M};
+use crate::planner::Layout;
 use crate::response::log_grid;
 use crate::room::{ModalModel, Point3};
 use crate::score::{bass_target_roughness, fazenda_decay_ratio, EqPlan};
@@ -96,7 +96,11 @@ pub fn input_from_measured(
         };
         let f_high_hz = if is_sub { 200.0 } else { 18_000.0 };
 
-        let manual = opts.manual_subs.get(&ch).copied().unwrap_or_default();
+        let manual = if opts.align_subs {
+            Default::default()
+        } else {
+            opts.manual_subs.get(&ch).copied().unwrap_or_default().clamped()
+        };
         let mut seat_irs = Vec::with_capacity(n_seats);
         let mut seat_peaks = Vec::with_capacity(n_seats);
         for (si, &(_, t)) in seat_takes.iter().enumerate() {
@@ -276,35 +280,9 @@ pub fn input_from_planner_layout(layout: &Layout, fs: f64) -> Option<EqInput> {
 }
 
 fn planner_seats(layout: &Layout) -> (Vec<Point3>, Vec<String>) {
-    let n = match layout.area {
-        0 => 1,
-        1 => 3,
-        _ => 5,
-    };
-    let clamp_x = |x: f64| x.clamp(0.15, (layout.room.width - 0.15).max(0.2));
-    let clamp_y = |y: f64| y.clamp(0.15, (layout.room.length - 0.15).max(0.2));
-    let s = layout.seat;
-    match n {
-        1 => (vec![s], vec!["Center".into()]),
-        3 => (
-            vec![
-                s,
-                Point3::new(clamp_x(s.x - SEAT_PITCH_M), s.y, s.z),
-                Point3::new(clamp_x(s.x + SEAT_PITCH_M), s.y, s.z),
-            ],
-            vec!["Center".into(), "Left seat".into(), "Right seat".into()],
-        ),
-        _ => (
-            vec![
-                s,
-                Point3::new(clamp_x(s.x - SEAT_PITCH_M), s.y, s.z),
-                Point3::new(clamp_x(s.x + SEAT_PITCH_M), s.y, s.z),
-                Point3::new(s.x, clamp_y(s.y - SEAT_PITCH_M * 0.7), s.z),
-                Point3::new(s.x, clamp_y(s.y + SEAT_PITCH_M * 0.7), s.z),
-            ],
-            vec!["Center".into(), "Left seat".into(), "Right seat".into(), "Front seat".into(), "Back seat".into()],
-        ),
-    }
+    const LABELS: [&str; 5] = ["Center", "Left seat", "Right seat", "Far left", "Far right"];
+    let (pts, n) = crate::planner::layout_points(layout.room, layout);
+    (pts[..n].to_vec(), LABELS[..n].iter().map(|&s| s.into()).collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -596,5 +574,28 @@ fn compute_metrics(
         eval_band_hz: (f_lo, f_hi),
         support_contributions,
         notes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::planner::LayoutPreset;
+    use crate::room::{CutoutCorner, Footprint, RoomDims};
+
+    #[test]
+    fn planner_seats_matches_layout_points_and_room_cutout() {
+        let mut room = RoomDims::new(5.0, 6.0, 2.6);
+        room.footprint = Footprint::LShape { corner: CutoutCorner::BackRight, cut_width: 2.0, cut_length: 2.0 };
+        let mut layout = Layout::preset(room, LayoutPreset::Stereo);
+        layout.area = 2;
+        layout.seat = Point3::new(3.8, 3.2, 1.0);
+        layout.speakers[0].pos = Point3::new(0.5, 2.0, 1.0);
+        layout.speakers[1].pos = Point3::new(0.5, 3.5, 1.0);
+        let (pts, labels) = planner_seats(&layout);
+        let (want, n) = crate::planner::layout_points(layout.room, &layout);
+        assert_eq!(pts, want[..n].to_vec());
+        assert_eq!(labels, vec!["Center", "Left seat", "Right seat", "Far left", "Far right"]);
+        assert!(pts.iter().all(|p| layout.room.signed_wall_distance_xy(p.x, p.y) >= 0.04));
     }
 }

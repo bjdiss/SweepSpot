@@ -101,7 +101,7 @@ fn refresh_after_move(
 }
 
 pub(super) fn finish(ctrl: &Rc<RefCell<Controller>>, index: i32, x: f32, y: f32) {
-    let (ui, patch, refresh) = {
+    let (ui, patch, refresh, changed) = {
         let mut c = ctrl.borrow_mut();
         c.drag_analyze_timer.stop();
         let dragged = c.dragging.take();
@@ -116,20 +116,29 @@ pub(super) fn finish(ctrl: &Rc<RefCell<Controller>>, index: i32, x: f32, y: f32)
             }
         }
         let mut refresh = Refresh::None;
+        let mut changed = false;
         if let Some(before) = c.drag_start_layout.take() {
             refresh = refresh_after_move(&before, &c.layout, item, c.current_map_kind(), c.cached_is_coarse);
             if refresh != Refresh::None {
+                changed = true;
                 c.push_undo_step(before);
                 c.run_analyze();
+            } else if dragged.is_some() {
+                c.run_analyze();
+                if c.current_map_kind().is_some()
+                    && (c.cached_is_coarse || c.heatmap_running || c.heatmap_pending.is_some() || !c.map_is_current())
+                {
+                    refresh = Refresh::Heatmap;
+                }
             }
         }
         let patch = prepare_full_patch(&mut c, false);
-        (c.ui.upgrade(), patch, refresh)
+        (c.ui.upgrade(), patch, refresh, changed)
     };
     if let Some(ui) = ui {
         patch.apply(&ui);
     }
-    if refresh != Refresh::None {
+    if changed {
         schedule_save(ctrl);
     }
     match refresh {

@@ -1,0 +1,785 @@
+// AI & MCP Server one-click installer, live self-test, universal hardware profile, and prompt guide.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, Segmented, StepHeader, PrimaryButton, GhostButton, Tip, TipArea } from "widgets.slint";
+import { McpGuide, McpClientItem } from "mcp_api.slint";
+
+component CodeBox inherits Rectangle {
+    in property <string> code;
+    in property <length> max-h: 210px;
+
+    border-radius: 7px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    height: Math.min(root.max-h, code-txt.preferred-height + 20px);
+    clip: true;
+
+    sv := ScrollView {
+        width: 100%;
+        height: 100%;
+        content-width: self.visible-width;
+        content-height: code-txt.preferred-height + 20px;
+
+        Rectangle {
+            width: sv.visible-width;
+            height: code-txt.preferred-height + 20px;
+
+            code-txt := Text {
+                x: 10px;
+                y: 10px;
+                width: parent.width - 20px;
+                text: root.code;
+                font-family: "monospace";
+                font-size: 11px;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component OptionPill inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.accent;
+    callback toggled();
+
+    height: 26px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    opacity: root.enabled ? 1.0 : 0.45;
+    background: root.checked
+        ? root.tint.with-alpha(Theme.dark ? 0.22 : 0.13)
+        : ta.has-hover && root.enabled ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.checked ? root.tint.with-alpha(0.72) : Theme.line-strong;
+
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 3px;
+                background: root.checked ? root.tint : transparent;
+                border-width: 1.5px;
+                border-color: root.checked ? root.tint : Theme.faint;
+                if root.checked: Path {
+                    width: 9px;
+                    height: 9px;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: white;
+                    stroke-width: 1.8px;
+                    commands: "M 2 5.2 L 4.2 7.3 L 8 2.8";
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            font-family: "monospace";
+            font-size: 11px;
+            font-weight: root.checked ? 700 : 500;
+            color: root.checked ? root.tint : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    ta := TipArea {
+        enabled: root.enabled;
+        tip: root.tip;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.toggled();
+            }
+        }
+    }
+}
+
+component ClientInstallRow inherits Rectangle {
+    in property <McpClientItem> item;
+    callback install();
+    callback uninstall();
+
+    property <color> badge-color:
+        root.item.badge-kind == 1 ? Theme.green
+        : root.item.badge-kind == 2 ? Theme.amber
+        : root.item.badge-kind == 3 ? Theme.accent
+        : root.item.badge-kind == 4 ? Theme.red
+        : Theme.muted;
+
+    border-radius: 8px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: root.item.badge-kind == 1
+        ? Theme.green.with-alpha(0.45)
+        : root.item.badge-kind == 2 ? Theme.amber.with-alpha(0.5)
+        : root.item.badge-kind == 4 ? Theme.red.with-alpha(0.55) : Theme.line;
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 10px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 10px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: 7px;
+                Text {
+                    text: root.item.name;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Badge { text: root.item.badge-text; tint: root.badge-color; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            Rectangle {
+                height: 15px;
+                Text {
+                    width: parent.width;
+                    text: root.item.detail != "" ? root.item.detail : root.item.config-path;
+                    font-family: root.item.detail != "" ? "" : "monospace";
+                    font-size: 10.5px;
+                    color: root.item.has-error ? Theme.red : Theme.muted;
+                    overflow: elide;
+                }
+                TipArea {
+                    tip: root.item.config-path;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.item.installed && !root.item.needs-update: GhostButton {
+                    text: "Reinstall";
+                    tip: "Re-write the SweepSpot MCP entry cleanly (creates a .sweepspot.bak backup first)";
+                    clicked => { root.install(); }
+                }
+                if !root.item.installed || root.item.needs-update: PrimaryButton {
+                    text: root.item.action-label;
+                    subtle: root.item.badge-kind == 0;
+                    enabled: !root.item.has-error;
+                    tip: root.item.has-error
+                        ? "Fix the JSON syntax error in the client config file before installing."
+                        : "Automatically add SweepSpot MCP to " + root.item.name + " (atomic write + backup)";
+                    clicked => { root.install(); }
+                }
+                if root.item.installed: GhostButton {
+                    text: "Uninstall";
+                    tint: Theme.red;
+                    tip: "Remove only the SweepSpot entry from " + root.item.name + " (keeps all other servers intact)";
+                    clicked => { root.uninstall(); }
+                }
+            }
+        }
+    }
+}
+
+component CapabilityRow inherits Rectangle {
+    in property <string> title;
+    in property <string> tag;
+    in property <color> tint;
+    in property <string> summary;
+
+    border-radius: 7px;
+    background: Theme.sunken;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.title;
+                font-size: 12px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Badge { text: root.tag; tint: root.tint; }
+            }
+        }
+
+        Text {
+            text: root.summary;
+            font-size: 11px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component SafetyRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> detail;
+    spacing: 8px;
+
+    VerticalLayout {
+        alignment: start;
+        padding-top: 3px;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: Theme.green;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 1px;
+        Text {
+            text: root.title;
+            font-size: 11.5px;
+            font-weight: 700;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.detail;
+            font-size: 11px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component McpView inherits Rectangle {
+    in property <int> focus-request: 0;
+
+    background: Theme.window;
+    changed focus-request => { ws-focus.focus(); }
+    init => { ws-focus.focus(); }
+
+    ws-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                Tip.dismiss();
+                McpGuide.go-back();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+
+            // ---- Top workspace header ----
+            Rectangle {
+                height: 54px;
+                background: Theme.panel;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+
+                    if McpGuide.return-label != "": VerticalLayout {
+                        alignment: center;
+                        GhostButton {
+                            text: McpGuide.return-label;
+                            leading-icon: Icons.chevron-left;
+                            tip: "Return to previous tab (Esc)";
+                            clicked => { McpGuide.go-back(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "AI & MCP Server";
+                                font-size: 15px;
+                                font-weight: 750;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Badge {
+                                    text: McpGuide.verify-state == 2 ? "VERIFIED LIVE"
+                                        : McpGuide.verify-state == 1 ? "TESTING…"
+                                        : McpGuide.verify-state == 3 ? "SELF-TEST FAILED"
+                                        : "BUILT-IN READY";
+                                    tint: McpGuide.verify-state == 2 ? Theme.green
+                                        : McpGuide.verify-state == 3 ? Theme.red : Theme.accent;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Badge {
+                                    text: "UNIVERSAL · ANY HARDWARE";
+                                    tint: Theme.violet;
+                                }
+                            }
+                        }
+                        Text {
+                            text: "One-click automatic MCP installation for Claude, Cursor, Codex, VS Code & Windsurf — built right into SweepSpot.";
+                            font-size: 11px;
+                            color: Theme.muted;
+                            overflow: elide;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            GhostButton {
+                                text: McpGuide.verify-state == 1 ? "Testing…" : "Test Server";
+                                enabled: McpGuide.verify-state != 1;
+                                tint: Theme.green;
+                                tip: "Spawn the MCP server in safe demo mode and run a real JSON-RPC initialize + tools/list self-test";
+                                clicked => { McpGuide.test-server(); }
+                            }
+                            GhostButton {
+                                text: "Refresh";
+                                tip: "Re-scan installed AI clients and config files on disk";
+                                clicked => { McpGuide.refresh-status(); }
+                            }
+                            GhostButton {
+                                text: "Full Guide ↗";
+                                tint: Theme.accent;
+                                tip: "Open docs/MCP.md with full tool schemas and troubleshooting";
+                                clicked => { McpGuide.open-mcp-docs(); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.line;
+                }
+            }
+
+            // ---- Optional inline feedback bar ----
+            if McpGuide.feedback-text != "": Rectangle {
+                height: 34px;
+                background: McpGuide.feedback-kind == 1
+                    ? Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11)
+                    : McpGuide.feedback-kind == 2
+                        ? Theme.amber.with-alpha(Theme.dark ? 0.16 : 0.11)
+                        : McpGuide.feedback-kind == 3
+                            ? Theme.red.with-alpha(Theme.dark ? 0.18 : 0.12)
+                            : Theme.accent-soft;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 8px;
+                    Text {
+                        text: McpGuide.feedback-text;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        color: McpGuide.feedback-kind == 1 ? Theme.green
+                            : McpGuide.feedback-kind == 2 ? Theme.amber
+                            : McpGuide.feedback-kind == 3 ? Theme.red : Theme.accent;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.line;
+                }
+            }
+
+            // ---- Main scrollable 2-column content ----
+            main-sv := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: body.preferred-height;
+
+                body := VerticalLayout {
+                    width: main-sv.visible-width;
+                    padding: 18px;
+                    spacing: 14px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        spacing: 16px;
+                        alignment: stretch;
+
+                        // ==== LEFT COLUMN: One-Click Installer + Hardware Profile + Prompts ====
+                        VerticalLayout {
+                            horizontal-stretch: 1.4;
+                            spacing: 14px;
+
+                            // ---- Step 1: One-Click Automatic Install ----
+                            Card {
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 11px;
+
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        StepHeader {
+                                            number: 1;
+                                            title: "Install SweepSpot MCP into your AI client";
+                                            done: McpGuide.installed-count > 0;
+                                            tip: "SweepSpot edits each client's config atomically with an automatic .sweepspot.bak backup and verifies the result immediately.";
+                                        }
+                                        if McpGuide.installable-detected-count > 0: VerticalLayout {
+                                            alignment: center;
+                                            PrimaryButton {
+                                                text: "Install to all detected (" + McpGuide.installable-detected-count + ")";
+                                                tip: "One-click atomic install/update for every AI client found on this computer";
+                                                clicked => { McpGuide.install-all-detected(); }
+                                            }
+                                        }
+                                    }
+
+                                    // Server command + live verification health bar
+                                    Rectangle {
+                                        border-radius: 7px;
+                                        background: Theme.sunken;
+                                        border-width: 1px;
+                                        border-color: McpGuide.verify-state == 2
+                                            ? Theme.green.with-alpha(0.45)
+                                            : McpGuide.verify-state == 3 ? Theme.red.with-alpha(0.55) : Theme.line-strong;
+
+                                        HorizontalLayout {
+                                            padding: 9px;
+                                            spacing: 10px;
+
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                HorizontalLayout {
+                                                    spacing: 8px;
+                                                    Text {
+                                                        text: McpGuide.server-mode-label;
+                                                        font-size: 11px;
+                                                        font-weight: 700;
+                                                        color: McpGuide.verify-state == 2 ? Theme.green
+                                                            : McpGuide.verify-state == 3 ? Theme.red : Theme.accent;
+                                                    }
+                                                    Text {
+                                                        text: "·  " + McpGuide.verify-text;
+                                                        font-size: 11px;
+                                                        color: McpGuide.verify-state == 3 ? Theme.red : Theme.muted;
+                                                        overflow: elide;
+                                                        horizontal-stretch: 1;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: McpGuide.server-command-display;
+                                                    font-family: "monospace";
+                                                    font-size: 10.5px;
+                                                    color: Theme.text;
+                                                    overflow: elide;
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                GhostButton {
+                                                    text: "Copy cmd";
+                                                    tint: Theme.accent;
+                                                    clicked => { McpGuide.copy-command(); }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Warning if launched directly from a temporary folder
+                                    if McpGuide.in-temp-dir: Rectangle {
+                                        border-radius: 7px;
+                                        background: Theme.amber.with-alpha(Theme.dark ? 0.16 : 0.12);
+                                        border-width: 1px;
+                                        border-color: Theme.amber.with-alpha(0.55);
+                                        HorizontalLayout {
+                                            padding: 9px;
+                                            Text {
+                                                text: "Note: SweepSpot is running from a temporary folder (e.g. opened inside a zip). Move SweepSpot to a permanent folder first so installed MCP paths stay valid after reboot.";
+                                                font-size: 11px;
+                                                color: Theme.amber;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+
+                                    // Install options strip
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        OptionPill {
+                                            text: "--demo-only";
+                                            tint: Theme.amber;
+                                            checked: McpGuide.demo-only;
+                                            tip: "Safe sandbox: blocks physical audio hardware and allows only built-in simulated demo rooms.";
+                                            toggled => { McpGuide.demo-only-toggled(!McpGuide.demo-only); }
+                                        }
+                                        OptionPill {
+                                            text: "--hardware rig.json";
+                                            tint: Theme.violet;
+                                            checked: McpGuide.attach-hardware-profile;
+                                            enabled: McpGuide.hardware-profile-exists;
+                                            tip: McpGuide.hardware-profile-exists
+                                                ? ("Auto-load your hardware profile on every MCP launch: " + McpGuide.hardware-profile-path)
+                                                : "Create hardware-profile.json in Step 2 first to attach it automatically.";
+                                            toggled => { McpGuide.attach-hardware-toggled(!McpGuide.attach-hardware-profile); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        GhostButton {
+                                            text: McpGuide.show-manual ? "Hide manual config" : "Manual / Other clients";
+                                            trailing-icon: McpGuide.show-manual ? Icons.chevron-up : Icons.chevron-down;
+                                            tip: "Show copy-paste JSON/TOML/CLI snippets for T3 Code, Zed, Cline, or custom MCP hosts";
+                                            clicked => { McpGuide.toggle-manual(); }
+                                        }
+                                    }
+
+                                    // Auto-detected AI clients list
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        for c in McpGuide.clients: ClientInstallRow {
+                                            item: c;
+                                            install => { McpGuide.install-client(c.id); }
+                                            uninstall => { McpGuide.uninstall-client(c.id); }
+                                        }
+                                    }
+
+                                    // Collapsible manual config snippet drawer for other hosts
+                                    if McpGuide.show-manual: VerticalLayout {
+                                        spacing: 8px;
+                                        padding-top: 4px;
+                                        Rectangle { height: 1px; background: Theme.line; }
+                                        Segmented {
+                                            small: true;
+                                            items: ["Claude Desktop", "Claude Code", "Cursor", "Codex", "VS Code", "Generic JSON", "CLI"];
+                                            current <=> McpGuide.selected-client;
+                                            changed(idx) => { McpGuide.client-changed(idx); }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: McpGuide.client-where;
+                                                font-size: 11px;
+                                                color: Theme.muted;
+                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
+                                                wrap: word-wrap;
+                                            }
+                                            PrimaryButton {
+                                                text: "Copy config";
+                                                clicked => { McpGuide.copy-config(); }
+                                            }
+                                        }
+                                        CodeBox {
+                                            code: McpGuide.config-snippet;
+                                            max-h: 170px;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---- Step 2: Universal Hardware Profile ----
+                            Card {
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+
+                                    StepHeader {
+                                        number: 2;
+                                        title: "Describe your hardware (optional · works with any rig)";
+                                        done: McpGuide.hardware-profile-exists;
+                                        tip: "SweepSpot MCP makes zero assumptions about your speakers, subs, DAC, AVR, or DSP.";
+                                    }
+
+                                    Text {
+                                        text: "SweepSpot MCP is 100% hardware-agnostic. Tell your AI about your speakers, subs, and DSP in plain English — or create a reusable hardware-profile.json right in SweepSpot's data folder and attach it with --hardware above.";
+                                        font-size: 11.5px;
+                                        color: Theme.muted;
+                                        wrap: word-wrap;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        PrimaryButton {
+                                            text: McpGuide.hardware-profile-exists ? "Open hardware-profile.json" : "Create hardware-profile.json";
+                                            subtle: McpGuide.hardware-profile-exists;
+                                            tip: McpGuide.hardware-profile-exists
+                                                ? ("Open " + McpGuide.hardware-profile-path + " in your editor")
+                                                : "Write a clean universal starter profile to SweepSpot's data folder and open it";
+                                            clicked => { McpGuide.create-or-open-hardware-profile(); }
+                                        }
+                                        GhostButton {
+                                            text: "Copy JSON template";
+                                            tint: Theme.accent;
+                                            clicked => { McpGuide.copy-hardware-template(); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+
+                                    CodeBox {
+                                        code: McpGuide.hardware-template;
+                                        max-h: 170px;
+                                    }
+                                }
+                            }
+
+                            // ---- Step 3: Starter Prompts ----
+                            Card {
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+
+                                    StepHeader {
+                                        number: 3;
+                                        title: "Paste a starter prompt in your AI client";
+                                        done: false;
+                                        tip: "Pick a goal below, copy the prompt, and paste it into your AI chat.";
+                                    }
+
+                                    Segmented {
+                                        small: true;
+                                        items: ["Use My Room Plan", "Speaker Walk", "Deploy & Verify EQ", "Demo Practice"];
+                                        current <=> McpGuide.selected-prompt;
+                                        changed(idx) => { McpGuide.prompt-changed(idx); }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: McpGuide.prompt-title;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            color: Theme.text;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                        PrimaryButton {
+                                            text: "Copy prompt";
+                                            clicked => { McpGuide.copy-prompt(); }
+                                        }
+                                    }
+
+                                    CodeBox {
+                                        code: McpGuide.prompt-snippet;
+                                        max-h: 130px;
+                                    }
+                                }
+                            }
+                        }
+
+                        // ==== RIGHT COLUMN: Capabilities & Safety ====
+                        VerticalLayout {
+                            horizontal-stretch: 0.85;
+                            spacing: 14px;
+
+                            Card {
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Overline { text: "WHAT YOUR AI CAN DO"; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Badge { text: "28 TOOLS · 7 RESOURCES"; tint: Theme.accent; }
+                                    }
+
+                                    CapabilityRow {
+                                        title: "Desktop GUI Sync & Hardware Profile";
+                                        tag: "SYNC & RIG";
+                                        tint: Theme.accent;
+                                        summary: "Pull your live Room Planner layout, Measure devices, calibration & session directly from SweepSpot (sync_desktop_app_state), declare any speaker/sub/DSP spec (hardware_profile_manage), check mic SPL & clipping, and audition EQ live.";
+                                    }
+                                    CapabilityRow {
+                                        title: "Synchronized Sweeps & .sphs Sessions";
+                                        tag: "MEASURE";
+                                        tint: Theme.green;
+                                        summary: "Run full, fast-tail, or single-anchored sweeps with USB clock-drift correction, extract shared stereo-sub responses, and save/open .sphs sessions directly compatible with this desktop app.";
+                                    }
+                                    CapabilityRow {
+                                        title: "Acoustic Analysis & Sub Alignment";
+                                        tag: "ANALYZE";
+                                        tint: Theme.amber;
+                                        summary: "Compute full position reports, rank speaker placements, recommend crossovers, optimize subwoofer delay/polarity/phase, inspect modal bass breakdown, and fit the 3D room model to real sweeps.";
+                                    }
+                                    CapabilityRow {
+                                        title: "Room EQ, MSO, FIR & MIMO ART";
+                                        tag: "EQ & EXPORT";
+                                        tint: Theme.violet;
+                                        summary: "Solve Auto PEQ (respecting hardware band caps), Multi-Sub MSO, Mixed-Phase FIR, or MIMO ART, tweak bands live, and export to PipeWire, CamillaDSP, EqualizerAPO, miniDSP, REW, FIR WAV, or PEQ table.";
+                                    }
+                                    CapabilityRow {
+                                        title: "3D Room Planner & Optimization";
+                                        tag: "PLANNER";
+                                        tint: Theme.accent;
+                                        summary: "Load or edit .sphroom layouts, compute 3D ray acoustics & SBIR reflections, render placement heatmaps, test practical furniture-safe spots, and run constrained auto-placement.";
+                                    }
+                                    CapabilityRow {
+                                        title: "Live DSP Deploy & Closed-Loop Verify";
+                                        tag: "DEPLOY & A/B";
+                                        tint: Theme.green;
+                                        summary: "Deploy solved EQ directly into EqualizerAPO (Windows), PipeWire filter-chain (Linux), or CamillaDSP with atomic backups (dsp_deploy), toggle bypass for A/B sweeps, and re-measure to confirm in-room flatness.";
+                                    }
+                                }
+                            }
+
+                            Card {
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+
+                                    Overline { text: "BUILT-IN RELIABILITY & SAFETY"; }
+
+                                    SafetyRow {
+                                        title: "Zero extra installs — server built in";
+                                        detail: "SweepSpot itself runs headlessly via `sweepspot --mcp --stdio` (or uses standalone `sweepspot-mcp` if installed), so every release works out of the box.";
+                                    }
+                                    SafetyRow {
+                                        title: "Atomic config writes + automatic backups";
+                                        detail: "Every client edit backs up to `*.sweepspot.bak`, writes via temp+fsync+rename, refuses to overwrite malformed JSON, and verifies the written file.";
+                                    }
+                                    SafetyRow {
+                                        title: "Conservative sweep caps & RAII media pause";
+                                        detail: "Defaults to -18 dBFS (soft cap -6 dBFS, hard ceiling -1 dBFS), pauses active media players during capture, and always resumes playback on finish or error.";
+                                    }
+                                    SafetyRow {
+                                        title: "Seamless GUI + AI file sharing";
+                                        detail: "Every .sphs session and .sphroom layout written by your AI opens directly inside SweepSpot's Room Planner, Measure, and Tune tabs.";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

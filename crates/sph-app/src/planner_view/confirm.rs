@@ -228,12 +228,22 @@ fn apply_import(ctrl: &Rc<RefCell<Controller>>, imported: Layout, tip: PlannerTi
         c.last_bays = [None; 4];
         c.sub_drag_start_layout = None;
         c.orient_drag_start_layout = None;
-        let rating_limits = c.layout.rating_limits;
-        c.layout = imported;
-        c.layout.rating_limits = rating_limits;
+        c.resize_start_layout = None;
+        c.wall_edit.active = false;
+        c.wall_edit.clear_drag();
+        c.wall_edit.selected_vert = None;
+        c.wall_edit.selected_edge = None;
+        c.snapshot_index.active_id = None;
+        c.set_layout_preserving_prefs(imported);
         c.sync_active_walls();
         true
     });
+    if let Some(store) = super::snapshots_store::SnapshotStore::default_store() {
+        let _ = store.save_index(&ctrl.borrow().snapshot_index);
+    }
+    if let Some(ui) = ctrl.borrow().ui.upgrade() {
+        super::snapshots::push_list_and_compare(ctrl, &ui);
+    }
 }
 
 /// Ask before deleting a saved snapshot.

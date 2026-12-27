@@ -19,6 +19,7 @@ export component ProSlider inherits Rectangle {
 
     private property <float> span: Math.max(0.0001, root.maximum - root.minimum);
     private property <bool> dragging: false;
+    private property <bool> drag-changed: false;
     private property <float> drag-val: 0;
     private property <float> eff-val: root.dragging ? root.drag-val : root.value;
     private property <float> clamped: Math.max(root.minimum, Math.min(root.maximum, self.eff-val));
@@ -48,6 +49,9 @@ export component ProSlider inherits Rectangle {
             root.value = q;
         }
         if (diff) {
+            if (root.dragging) {
+                root.drag-changed = true;
+            }
             root.changed(q);
         }
         if (commit) {
@@ -62,6 +66,7 @@ export component ProSlider inherits Rectangle {
     changed enabled => {
         if (!self.enabled) {
             root.dragging = false;
+            root.drag-changed = false;
             root.fine-mode = false;
         }
     }
@@ -164,6 +169,7 @@ export component ProSlider inherits Rectangle {
         double-clicked => {
             if (root.enabled && root.has-reset) {
                 root.dragging = false;
+                root.drag-changed = false;
                 root.apply-val(root.reset-value, true);
             }
         }
@@ -175,6 +181,7 @@ export component ProSlider inherits Rectangle {
             if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                 Tip.dismiss();
                 root.drag-val = root.value;
+                root.drag-changed = false;
                 root.dragging = true;
                 root.fine-mode = ev.modifiers.shift;
                 root.drag-anchor-x = self.mouse-x;
@@ -203,9 +210,13 @@ export component ProSlider inherits Rectangle {
             } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
                 if (root.dragging) {
                     let final-v = root.drag-val;
+                    let did-change = root.drag-changed;
                     root.dragging = false;
+                    root.drag-changed = false;
                     root.fine-mode = false;
-                    root.released(final-v);
+                    if (did-change) {
+                        root.released(final-v);
+                    }
                 }
             }
         }

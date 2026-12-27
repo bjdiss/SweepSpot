@@ -262,6 +262,24 @@ pub fn build_report_reference_last(
     Some((alt, report))
 }
 
+/// Re-smooth only the display `curve_db` of every speaker in `report` at `smoothing` (1/N octave),
+/// preserving all scores, reflections, ringing, delays, levels, and hints unchanged.
+pub fn resmooth_report(
+    m: &Measurement,
+    report: &MeasurementReport,
+    cal: Option<&Calibration>,
+    smoothing: f64,
+) -> MeasurementReport {
+    let mut out = report.clone();
+    for sp in &mut out.speakers {
+        if let Some(cap) = m.capture(sp.channel) {
+            let spec = Spectrum::from_ir(&cap.ir, m.fs, 32_768);
+            sp.curve_db = spec.smoothed_db(&out.grid, smoothing, cal);
+        }
+    }
+    out
+}
+
 fn finish_report(
     m: &Measurement,
     cal: Option<&Calibration>,
@@ -279,10 +297,12 @@ fn finish_report(
         }
         let Some(partner) = l.role.mirror() else { continue };
         if let Some(ri) = speakers.iter().position(|s| s.role == partner) {
-            let sixth_l = Spectrum::from_ir(&m.speakers[li].ir, m.fs, 32_768).smoothed_db(&grid, 6.0, cal);
-            let sixth_r = Spectrum::from_ir(&m.speakers[ri].ir, m.fs, 32_768).smoothed_db(&grid, 6.0, cal);
-            let pair_band = opts.freq_limits.resolve_pair_band(m.sweep_band_hz);
-            pairs.push(pair_report(&speakers, &sixth_l, &sixth_r, &grid, li, ri, c, pair_band));
+            if let (Some(cl), Some(cr)) = (m.capture(l.channel), m.capture(speakers[ri].channel)) {
+                let sixth_l = Spectrum::from_ir(&cl.ir, m.fs, 32_768).smoothed_db(&grid, 6.0, cal);
+                let sixth_r = Spectrum::from_ir(&cr.ir, m.fs, 32_768).smoothed_db(&grid, 6.0, cal);
+                let pair_band = opts.freq_limits.resolve_pair_band(m.sweep_band_hz);
+                pairs.push(pair_report(&speakers, &sixth_l, &sixth_r, &grid, li, ri, c, pair_band));
+            }
         }
     }
 
@@ -365,7 +385,11 @@ fn finish_report(
         }
     }
 
-    let min_snr_db = speakers.iter().map(|s| s.snr_db).fold(f64::INFINITY, f64::min);
+    let min_snr_db = if speakers.is_empty() {
+        0.0
+    } else {
+        speakers.iter().map(|s| s.snr_db).fold(f64::INFINITY, f64::min)
+    };
     let mut warnings = Vec::new();
     if m.input_peak_dbfs > -1.0 {
         warnings.push("The microphone signal clipped. Lower the volume and measure again.".to_string());
@@ -441,8 +465,12 @@ fn pair_report(
         .filter(|(f, _)| **f >= band.0 && **f <= band.1)
         .map(|(_, (a, b))| a - b)
         .collect();
-    let mean = diffs.iter().sum::<f64>() / diffs.len().max(1) as f64;
-    let response_diff_db = (diffs.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / diffs.len().max(1) as f64).sqrt();
+    let (response_diff_db, has_response_diff) = if diffs.is_empty() {
+        (0.0, false)
+    } else {
+        let mean = diffs.iter().sum::<f64>() / diffs.len() as f64;
+        ((diffs.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / diffs.len() as f64).sqrt(), true)
+    };
 
     let mut notes = Vec::new();
     if distance_diff_cm.abs() >= 2.0 {
@@ -468,7 +496,7 @@ fn pair_report(
             level_diff_db.abs()
         ));
     }
-    if response_diff_db >= 2.0 {
+    if has_response_diff && response_diff_db >= 2.0 {
         notes.push(format!(
             "{} and {} differ by {response_diff_db:.1} dB RMS ({}–{}): the surroundings of the \
              two speakers are not symmetric.",
@@ -478,7 +506,12 @@ fn pair_report(
             format_freq_hz(band.1),
         ));
     }
-    let symmetry = symmetry_quality(distance_diff_cm, level_diff_db, response_diff_db);
+    let symmetry = if has_response_diff {
+        symmetry_quality(distance_diff_cm, level_diff_db, response_diff_db)
+    } else {
+        0.5 * (crate::score::ramp(distance_diff_cm.abs(), 1.0, 15.0)
+            + crate::score::ramp(level_diff_db.abs(), 0.3, 3.0))
+    };
     let name = ls.role.pair_name().unwrap_or("Pair").to_string();
     PairReport { left: l, right: r, name, distance_diff_cm, level_diff_db, response_diff_db, symmetry, notes }
 }
@@ -540,5 +573,62 @@ mod tests {
         assert!(s0.level_db.abs() < 1e-9);
         assert!((s1.level_db - (s1.level_abs_db - s0.level_abs_db)).abs() < 1e-9);
         assert!((s1.level_db + 3.0).abs() < 0.1, "expected -3 dB relative to louder ref_last, got {}", s1.level_db);
+    }
+
+    #[test]
+    fn resmooth_report_matches_full_build_report() {
+        use crate::analysis::{Measurement, SpeakerCapture};
+        let fs = 48_000.0;
+        let mut ir0 = vec![0.0; 4096];
+        ir0[512] = 1.0;
+        ir0[640] = -0.35;
+        let mut ir1 = vec![0.0; 4096];
+        ir1[520] = 0.9;
+        ir1[700] = 0.25;
+        let m = Measurement {
+            fs,
+            input_rate: fs,
+            reference_channel: 0,
+            speakers: vec![
+                SpeakerCapture {
+                    channel: 0,
+                    ir: ir0,
+                    peak_in_ir: 512.0,
+                    delay_s: 0.0,
+                    start_s: 0.0,
+                    peak_amplitude: 1.0,
+                    snr_db: 70.0,
+                },
+                SpeakerCapture {
+                    channel: 1,
+                    ir: ir1,
+                    peak_in_ir: 520.0,
+                    delay_s: 0.0,
+                    start_s: 0.0,
+                    peak_amplitude: 0.9,
+                    snr_db: 70.0,
+                },
+            ],
+            reference_last: None,
+            probes: Vec::new(),
+            thd: Vec::new(),
+            clock_drift_ppm: 0.0,
+            latency_s: 0.0,
+            repeatability_db: None,
+            input_peak_dbfs: -15.0,
+            sweep_band_hz: None,
+        };
+        let opts12 = ReportOptions { smoothing: 12.0, ..Default::default() };
+        let opts3 = ReportOptions { smoothing: 3.0, ..Default::default() };
+        let r12 = build_report(&m, None, &opts12);
+        let r3_full = build_report(&m, None, &opts3);
+        let r3_fast = resmooth_report(&m, &r12, None, 3.0);
+        for (a, b) in r3_full.speakers.iter().zip(&r3_fast.speakers) {
+            assert_eq!(a.curve_db.len(), b.curve_db.len());
+            for (x, y) in a.curve_db.iter().zip(&b.curve_db) {
+                assert!((x - y).abs() < 1e-12, "curve mismatch: {x} vs {y}");
+            }
+            assert!((a.score.total - b.score.total).abs() < 1e-12);
+        }
     }
 }

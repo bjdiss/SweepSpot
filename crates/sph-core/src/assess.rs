@@ -20,6 +20,8 @@
 #[path = "assess_system.rs"]
 mod system;
 
+pub use system::resmooth_system_view;
+
 use crate::analysis::Measurement;
 use crate::calibration::Calibration;
 use crate::channels::Role;
@@ -238,16 +240,21 @@ pub fn extension_hz(grid: &[f64], db: &[f64]) -> f64 {
 /// [`extension_hz`] with the reference band `ref_lo..=ref_hi` (scanning down from `ref_hi`), e.g.
 /// 40–100 Hz for a subwoofer that is already rolled off above its crossover.
 pub fn extension_hz_from(grid: &[f64], db: &[f64], ref_lo: f64, ref_hi: f64) -> f64 {
-    let reference = mean(grid.iter().zip(db).filter(|(f, _)| (ref_lo..=ref_hi).contains(*f)).map(|(_, y)| *y));
-    let Some(reference) = reference else { return grid.first().copied().unwrap_or(20.0) };
+    let n = grid.len().min(db.len());
+    if n == 0 {
+        return grid.first().copied().unwrap_or(20.0);
+    }
+    let reference =
+        mean(grid[..n].iter().zip(&db[..n]).filter(|(f, _)| (ref_lo..=ref_hi).contains(*f)).map(|(_, y)| *y));
+    let Some(reference) = reference else { return grid[0] };
     let thr = reference - 6.0;
-    let mut running = Vec::with_capacity(db.len());
+    let mut running = Vec::with_capacity(n);
     let mut acc = 0.0;
-    for (i, y) in db.iter().enumerate() {
+    for (i, y) in db[..n].iter().enumerate() {
         acc += y;
         running.push(acc / (i + 1) as f64);
     }
-    for i in (0..grid.len()).rev() {
+    for i in (0..n).rev() {
         if grid[i] > ref_hi {
             continue;
         }
@@ -255,7 +262,7 @@ pub fn extension_hz_from(grid: &[f64], db: &[f64], ref_lo: f64, ref_hi: f64) -> 
             return grid[i];
         }
     }
-    grid.first().copied().unwrap_or(20.0)
+    grid[0]
 }
 
 /// Which channels play the bass together in this report: the front pair (or the one main
@@ -460,4 +467,17 @@ pub fn within_run_scale(report: &MeasurementReport) -> f64 {
     let n_total = report.speakers.len().max(1);
     let n_subs = report.speakers.iter().filter(|s| s.is_sub).count();
     ((n_total + n_subs) as f64).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_hz_from_handles_shorter_db_and_empty_inputs() {
+        let grid = [20.0, 40.0, 80.0, 120.0, 200.0];
+        let hz = extension_hz_from(&grid, &[-10.0, -2.0, 0.0], 40.0, 120.0);
+        assert_eq!(hz, 20.0);
+        assert_eq!(extension_hz_from(&[], &[0.0], 40.0, 120.0), 20.0);
+    }
 }

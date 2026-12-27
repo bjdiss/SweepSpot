@@ -4,6 +4,7 @@
 mod audition;
 mod callbacks;
 mod export_ui;
+mod ir_synth;
 mod position_select;
 mod push;
 
@@ -26,6 +27,7 @@ use crate::view;
 use crate::{AppWindow, EqStudio};
 
 pub(crate) use export_ui::{copy_text_to_clipboard, snapshot_data};
+pub(crate) use position_select::{position_fingerprint, remap_pos_id_by_fp};
 use position_select::{
     build_source_info, push_source_info, resolve_measured_pos_id, MeasureSnapshot, MeasuredSelectMode,
 };
@@ -50,11 +52,14 @@ pub(super) struct EqController {
     pub(super) source_mode: i32,
     pub(in crate::eq_view) measured_select_mode: MeasuredSelectMode,
     pub(super) measured_pos_id: Option<usize>,
+    pub(super) measured_pos_fp: Option<u64>,
     pub(super) cfg: EqConfig,
     /// Last app-wide preference-curve shelf (dB) synced from `State::settings`.
     last_synced_settings_shelf: i32,
+    last_planner_layout: Option<sph_core::planner::Layout>,
     pub(super) input: Option<Arc<EqInput>>,
     pub(super) result: Option<EqResult>,
+    pub(super) busy: bool,
     pub(super) range_index: i32,
     pub(super) bottom_tab: i32,
     pub(super) show_before: bool,
@@ -67,9 +72,10 @@ pub(super) struct EqController {
     pub(super) highlighted_filter_id: i32,
     /// Snapshot captured before clearing all filters/trims for Undo toast recovery.
     pub(super) undo_reset: Option<EqResetSnapshot>,
-    /// Fingerprint of the last measured position data optimized `(pos_id, state_version, takes, count)`.
-    last_measured_sig: Option<(usize, u64, usize, usize)>,
+    /// Fingerprint of the last measured position data optimized `(pos_fp, state_version, takes)`.
+    last_measured_sig: Option<(u64, u64, usize)>,
     pub(super) audition: Option<sph_audio::AuditionPlayer>,
+    pub(super) audition_timer: Option<slint::Timer>,
     pub(super) audition_signal: sph_audio::AuditionSignal,
     generation: u64,
 }
@@ -133,10 +139,13 @@ impl EqController {
             source_mode: 0,
             measured_select_mode: MeasuredSelectMode::Selected,
             measured_pos_id: None,
+            measured_pos_fp: None,
             cfg,
             last_synced_settings_shelf: shelf,
+            last_planner_layout: None,
             input: None,
             result: None,
+            busy: false,
             range_index: 0,
             bottom_tab: 0,
             show_before: true,
@@ -148,6 +157,7 @@ impl EqController {
             undo_reset: None,
             last_measured_sig: None,
             audition: None,
+            audition_timer: None,
             audition_signal: sph_audio::AuditionSignal::PinkBass,
             generation: 0,
         }
@@ -172,21 +182,36 @@ impl EqController {
         }
     }
 
+    pub(super) fn set_measured_pos(&mut self, st: &State, id: Option<usize>) {
+        self.measured_pos_id = id;
+        self.measured_pos_fp = id.and_then(|i| st.positions.get(i)).map(position_fingerprint);
+    }
+
     pub(super) fn sync_positions_and_input(&mut self, ui: &AppWindow, st: &State) {
         let studio = ui.global::<EqStudio>();
         let snap = MeasureSnapshot::from_state(st);
         let has_measured = !snap.active.is_empty();
-        let prev_source = (self.source_mode, self.measured_pos_id);
+        if st.reanalysing && !has_measured && self.source_mode == 1 {
+            return;
+        }
+        let prev_source = (self.source_mode, self.measured_pos_fp);
 
         if has_measured {
-            self.measured_pos_id = resolve_measured_pos_id(&snap, self.measured_select_mode, self.measured_pos_id);
-        } else if !st.reanalysing {
+            let active_ids: Vec<usize> = snap.active.iter().map(|p| p.id).collect();
+            let remapped = remap_pos_id_by_fp(st, &active_ids, self.measured_pos_id, self.measured_pos_fp);
+            let resolved = resolve_measured_pos_id(&snap, self.measured_select_mode, remapped);
+            self.set_measured_pos(st, resolved);
+        } else {
             self.measured_pos_id = None;
-            self.source_mode = 0;
+            self.measured_pos_fp = None;
+            if !st.reanalysing {
+                self.source_mode = 0;
+            }
         }
         studio.set_source_mode(self.source_mode);
-        if (self.source_mode, self.measured_pos_id) != prev_source {
+        if (self.source_mode, self.measured_pos_fp) != prev_source {
             self.undo_reset = None;
+            self.result = None;
         }
 
         let built = if self.source_mode == 1 && has_measured {
@@ -195,6 +220,9 @@ impl EqController {
             let layout = crate::planner_view::current_layout();
             input_from_planner_layout(&layout, 48_000.0)
         };
+        if built.is_none() {
+            self.result = None;
+        }
 
         let planner_name = (self.source_mode == 0).then(|| built.as_ref().map(|b| b.source_name.as_str())).flatten();
         let info =
@@ -220,8 +248,8 @@ impl EqController {
         self.input = built.map(Arc::new);
         self.last_measured_sig = (self.source_mode == 1)
             .then(|| {
-                self.measured_pos_id
-                    .and_then(|id| st.positions.get(id).map(|p| (id, st.version, p.takes.len(), st.positions.len())))
+                let fp = self.measured_pos_fp?;
+                self.measured_pos_id.and_then(|id| st.positions.get(id).map(|p| (fp, st.version, p.takes.len())))
             })
             .flatten();
     }
@@ -324,6 +352,7 @@ impl EqController {
             audition::stop(ui, self);
             self.generation = self.generation.wrapping_add(1);
             self.result = None;
+            self.busy = false;
             self.bypass = false;
             self.applied_filter_ids.clear();
             self.highlighted_filter_id = -1;
@@ -339,6 +368,10 @@ impl EqController {
         self.generation = self.generation.wrapping_add(1);
         let gen = self.generation;
         self.undo_reset = None;
+        self.busy = true;
+        if self.source_mode == 0 {
+            self.last_planner_layout = Some(crate::planner_view::current_layout());
+        }
         let cfg = self.cfg.clone();
         let studio = ui.global::<EqStudio>();
         studio.set_busy(true);
@@ -356,10 +389,13 @@ impl EqController {
                         return;
                     }
                     let studio = ui.global::<EqStudio>();
+                    ctrl.busy = false;
                     studio.set_busy(false);
                     let Ok(result) = worked else {
+                        ctrl.result = None;
                         studio.set_status_kind(2);
                         studio.set_status_text(SharedString::from("EQ solver failed unexpectedly."));
+                        push::push_empty(&ui);
                         return;
                     };
                     ctrl.bypass = false;
@@ -382,6 +418,7 @@ impl EqController {
         let (Some(input), Some(mut res)) = (self.input.clone(), self.result.clone()) else { return };
         // Invalidate any in-flight background solve so it cannot overwrite manual edits.
         self.generation = self.generation.wrapping_add(1);
+        self.busy = false;
         ui.global::<EqStudio>().set_busy(false);
         f(&input, &mut res);
         let notes = res.metrics.notes.clone();
@@ -455,6 +492,8 @@ pub fn on_tune_mode_entered(ui: &AppWindow, mode: i32, prev_mode: i32) {
         let mut ctrl = ctrl_rc.borrow_mut();
         let st_shared = ctrl.shared.clone();
         let st = st_shared.lock().unwrap();
+        let prev_source = (ctrl.source_mode, ctrl.measured_pos_fp);
+        let prev_sig = ctrl.last_measured_sig;
         let has_measured = !view::active_indices(&st).is_empty();
         if prev_mode == 1 && has_measured {
             ctrl.source_mode = 1;
@@ -463,13 +502,21 @@ pub fn on_tune_mode_entered(ui: &AppWindow, mode: i32, prev_mode: i32) {
             ctrl.source_mode = 0;
             ui.global::<EqStudio>().set_source_mode(0);
         }
-        ctrl.sync_preference_from_settings(ui, st.settings.bass_shelf_db);
+        let shelf_changed = ctrl.sync_preference_from_settings(ui, st.settings.bass_shelf_db);
         ctrl.sync_positions_and_input(ui, &st);
         synced = Some((ctrl.source_mode, ctrl.measured_pos_id));
+        let source_changed = (ctrl.source_mode, ctrl.measured_pos_fp) != prev_source;
+        let measured_changed = ctrl.source_mode == 1 && ctrl.last_measured_sig != prev_sig;
         drop(st);
         if mode == 3 {
             ctrl.sync_cfg_from_ui(ui);
-            ctrl.spawn_optimize(ui);
+            let planner_changed = ctrl.source_mode == 0
+                && ctrl.last_planner_layout.as_ref().is_none_or(|p| *p != crate::planner_view::current_layout());
+            if ctrl.result.is_none() || source_changed || measured_changed || planner_changed || shelf_changed {
+                ctrl.spawn_optimize(ui);
+            } else {
+                ctrl.redraw(ui);
+            }
         }
     });
     if let Some((src, pid)) = synced {
@@ -485,15 +532,18 @@ pub fn refresh_with_state(ui: &AppWindow, st: &State) {
     let mut bass_sync: Option<(i32, Option<usize>)> = None;
     with_active(|ctrl_rc| {
         let Ok(mut ctrl) = ctrl_rc.try_borrow_mut() else { return };
+        if st.reanalysing && view::active_indices(st).is_empty() && ctrl.source_mode == 1 {
+            return;
+        }
         let prev_sig = ctrl.last_measured_sig;
-        let prev_source = ctrl.source_mode;
+        let prev_source = (ctrl.source_mode, ctrl.measured_pos_fp);
         ctrl.sync_positions_and_input(ui, st);
         if mode == 2 {
             bass_sync = Some((ctrl.source_mode, ctrl.measured_pos_id));
             return;
         }
-        let data_changed =
-            ctrl.source_mode != prev_source || (ctrl.source_mode == 1 && ctrl.last_measured_sig != prev_sig);
+        let data_changed = (ctrl.source_mode, ctrl.measured_pos_fp) != prev_source
+            || (ctrl.source_mode == 1 && ctrl.last_measured_sig != prev_sig);
         if data_changed || ctrl.input.is_none() || ctrl.result.is_none() {
             ctrl.spawn_optimize(ui);
             return;
@@ -522,6 +572,20 @@ pub fn refresh_with_state(ui: &AppWindow, st: &State) {
     }
 }
 
+/// Refresh Tune views when the Room Planner layout is live-reloaded from disk/MCP.
+pub fn refresh_planner_source(ui: &AppWindow, st: &State) {
+    with_active(|ctrl_rc| {
+        if let Ok(mut ctrl) = ctrl_rc.try_borrow_mut() {
+            if ctrl.source_mode == 0 {
+                ctrl.input = None;
+                ctrl.result = None;
+            }
+        }
+    });
+    refresh_with_state(ui, st);
+    crate::bass_view::refresh_with_state(ui, st);
+}
+
 /// Restore the EQ filters and channel trims captured right before the last Clear action.
 pub(crate) fn undo_last_reset(ui: &AppWindow) -> bool {
     let mut restored = false;
@@ -536,6 +600,7 @@ pub(crate) fn undo_last_reset(ui: &AppWindow) -> bool {
             return;
         }
         ctrl.generation = ctrl.generation.wrapping_add(1);
+        ctrl.busy = false;
         ctrl.result = Some(snap.result);
         ctrl.applied_filter_ids = snap.applied_filter_ids;
         ctrl.bypass = snap.bypass;

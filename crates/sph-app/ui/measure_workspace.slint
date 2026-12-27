@@ -10,10 +10,13 @@ import { ResultsColumn } from "measure_results_col.slint";
 export component MeasureWorkspace inherits Rectangle {
     in property <int> app-mode: 1;
     property <bool> compact: root.width < 1360px;
+    property <bool> narrow: root.width < 1140px;
     property <length> user-setup-w: MeasureUi.setup-rail-width * 1px;
     property <length> user-positions-w: MeasureUi.positions-rail-width * 1px;
-    property <length> setup-w: Math.max(252px, Math.min(400px, root.compact ? Math.min(Math.max(252px, root.user-setup-w), 292px) : root.user-setup-w));
-    property <length> positions-w: Math.max(228px, Math.min(380px, root.compact ? Math.min(Math.max(228px, root.user-positions-w), 262px) : root.user-positions-w));
+    property <length> setup-cap: root.narrow ? 268px : 292px;
+    property <length> positions-cap: root.narrow ? 244px : 262px;
+    property <length> setup-w: Math.max(252px, Math.min(400px, root.compact ? Math.min(Math.max(252px, root.user-setup-w), root.setup-cap) : root.user-setup-w));
+    property <length> positions-w: Math.max(228px, Math.min(380px, root.compact ? Math.min(Math.max(228px, root.user-positions-w), root.positions-cap) : root.user-positions-w));
 
     public function scroll-positions-to(i: int) {
         pos-col.scroll-positions-to(i);
@@ -33,6 +36,10 @@ export component MeasureWorkspace inherits Rectangle {
         key-pressed(event) => {
             if (root.app-mode != 1) {
                 return reject;
+            }
+            if ((event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt && !event.modifiers.shift && (event.text == "a" || event.text == "A") && MeasureUi.positions.length > 1) {
+                MeasureUi.select-all-positions();
+                return accept;
             }
             if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
                 return reject;
@@ -57,6 +64,10 @@ export component MeasureWorkspace inherits Rectangle {
                 }
                 if (MeasureUi.place-index >= 0) {
                     MeasureUi.place-changed(-1);
+                    return accept;
+                }
+                if (MeasureUi.multi-selected-count > 0) {
+                    MeasureUi.clear-multi-select();
                     return accept;
                 }
                 if (MeasureUi.compare-active) {
@@ -120,16 +131,27 @@ export component MeasureWorkspace inherits Rectangle {
                 } else if ((event.text == "t" || event.text == "T") && !MeasureUi.reanalysing && MeasureUi.speakers.length > 0) {
                     MeasureUi.check-level();
                     return accept;
+                } else if ((event.text == "h" || event.text == "H") && MeasureUi.multi-selected-count > 1) {
+                    MeasureUi.stash-selected-positions();
+                    return accept;
                 } else if ((event.text == "h" || event.text == "H") && MeasureUi.selected-position >= 0 && MeasureUi.selected-position < MeasureUi.positions.length) {
                     MeasureUi.stash-position(MeasureUi.positions[MeasureUi.selected-position].id);
                     return accept;
                 }
             }
             if (event.text == Key.UpArrow || event.text == "k" || event.text == "K") {
-                MeasureUi.step-position(-1);
+                if (event.modifiers.shift) {
+                    MeasureUi.step-position-extend(-1);
+                } else {
+                    MeasureUi.step-position(-1);
+                }
                 return accept;
             } else if (event.text == Key.DownArrow || event.text == "j" || event.text == "J") {
-                MeasureUi.step-position(1);
+                if (event.modifiers.shift) {
+                    MeasureUi.step-position-extend(1);
+                } else {
+                    MeasureUi.step-position(1);
+                }
                 return accept;
             } else if ((event.text == "c" || event.text == "C") && MeasureUi.selected-position >= 0 && MeasureUi.selected-position < MeasureUi.positions.length) {
                 if (MeasureUi.compare-active) {
@@ -161,7 +183,8 @@ export component MeasureWorkspace inherits Rectangle {
             PaneSplitter {
                 active: MeasureUi.setup-rail-open;
                 dragged(dx) => {
-                    MeasureUi.setup-rail-width = Math.max(252, Math.min(400, MeasureUi.setup-rail-width + dx / 1px));
+                    let max-w = root.compact ? root.setup-cap / 1px : 400;
+                    MeasureUi.setup-rail-width = Math.max(252, Math.min(max-w, Math.min(MeasureUi.setup-rail-width, max-w) + dx / 1px));
                 }
                 drag-ended => {
                     MeasureUi.rail-layout-changed();
@@ -178,7 +201,8 @@ export component MeasureWorkspace inherits Rectangle {
             PaneSplitter {
                 active: true;
                 dragged(dx) => {
-                    MeasureUi.positions-rail-width = Math.max(228, Math.min(380, MeasureUi.positions-rail-width + dx / 1px));
+                    let max-w = root.compact ? root.positions-cap / 1px : 380;
+                    MeasureUi.positions-rail-width = Math.max(228, Math.min(max-w, Math.min(MeasureUi.positions-rail-width, max-w) + dx / 1px));
                 }
                 drag-ended => {
                     MeasureUi.rail-layout-changed();

@@ -187,16 +187,23 @@ pub fn export_wav(ui: &AppWindow, input: EqInput, res: EqResult) {
                     return;
                 }
                 let aligned = build_hardware_aligned_fir_wav(mat);
+                if aligned.is_empty() || aligned.iter().all(Vec::is_empty) {
+                    set_export_status(&ui, 3, "WAV export failed: no FIR taps available");
+                    return;
+                }
                 let taps: Vec<&[f64]> = aligned.iter().map(Vec::as_slice).collect();
                 export::write_wav_f32(&path, &taps, mat.fs.round() as u32)
             } else {
-                if !input.fs.is_finite() || input.fs < 1.0 {
-                    set_export_status(&ui, 3, "WAV export failed: invalid sample rate");
-                    return;
+                match super::ir_synth::synthesize_eq_irs(&input, &res) {
+                    Ok((irs, sr)) => {
+                        let taps: Vec<&[f64]> = irs.iter().map(Vec::as_slice).collect();
+                        export::write_wav_f32(&path, &taps, sr)
+                    }
+                    Err(e) => {
+                        set_export_status(&ui, 3, format!("WAV export failed: {e}"));
+                        return;
+                    }
                 }
-                let irs: Vec<&[f64]> =
-                    input.channels.iter().filter_map(|c| c.seat_irs.first().map(Vec::as_slice)).collect();
-                export::write_wav_f32(&path, &irs, input.fs.round() as u32)
             };
             match write_res {
                 Ok(()) => set_export_status(

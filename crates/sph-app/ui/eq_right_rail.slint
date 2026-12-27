@@ -93,6 +93,7 @@ component ParamCell inherits Rectangle {
 
             Text {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 text: root.value-text;
                 font-size: 13px;
                 font-weight: 800;
@@ -159,7 +160,9 @@ component FilterShapeGlyph inherits Rectangle {
                         ? (root.gain-db >= 0 ? "M 1 11 L 12 11 C 16 11 18 5 22 5 L 33 5" : "M 1 11 L 12 11 C 16 11 18 17 22 17 L 33 17")
                         : root.kind-index == 5 || root.kind-index == 6
                             ? "M 1 11 C 9 11 12 4 17 11 C 22 18 25 11 33 11"
-                            : (root.gain-db > 0.05
+                            : root.kind-index == 7
+                                ? "M 1 11 L 13 11 L 15 12 L 17 20 L 19 12 L 21 11 L 33 11"
+                                : (root.gain-db > 0.05
                                 ? (root.q < 1.8
                                     ? "M 1 11 C 7 11 11 3 17 3 C 23 3 27 11 33 11"
                                     : root.q < 4.5
@@ -315,12 +318,12 @@ component PeqPointCard inherits Rectangle {
                             : root.flt.applied
                                 ? Theme.on-green
                                 : !root.flt.uses-gain
-                                    ? (Theme.dark ? #160c2e : #ffffff)
+                                    ? Theme.on-violet
                                     : root.flt.gain-db < -0.05
                                         ? Theme.on-accent
                                         : root.flt.gain-db > 0.05
                                             ? Theme.on-amber
-                                            : (Theme.dark ? #111111 : #ffffff);
+                                            : (Theme.dark ? Theme.window : Theme.card);
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -660,6 +663,7 @@ export component EqRightRail inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 1;
+                        min-width: 0px;
                     }
                     if ch.invert: Badge { text: "INV"; tint: Theme.amber; }
                     Text {

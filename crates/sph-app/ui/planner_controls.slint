@@ -653,6 +653,9 @@ export component PlannerControls inherits Rectangle {
 
                 auto-btn := Rectangle {
                     property <bool> ready: Planner.optimizing || Planner.auto-place-why == "";
+                    property <color> fg: Planner.optimizing && (auto-touch.has-hover || auto-touch.pressed)
+                        ? Theme.on-amber
+                        : white;
                     height: 38px;
                     horizontal-stretch: 1;
                     border-radius: 9px;
@@ -677,7 +680,7 @@ export component PlannerControls inherits Rectangle {
                                 height: 15px;
                                 viewbox-width: 16;
                                 viewbox-height: 16;
-                                stroke: white;
+                                stroke: auto-btn.fg;
                                 stroke-width: 1.5px;
                                 stroke-line-cap: round;
                                 commands: "M 3 8 A 5 5 0 1 0 13 8 A 5 5 0 1 0 3 8 M 8 0.8 L 8 4 M 8 12 L 8 15.2 M 0.8 8 L 4 8 M 12 8 L 15.2 8";
@@ -686,7 +689,7 @@ export component PlannerControls inherits Rectangle {
 
                         if Planner.optimizing: VerticalLayout {
                             alignment: center;
-                            PlannerSpinner { size: 15px; tint: white; }
+                            PlannerSpinner { size: 15px; tint: auto-btn.fg; }
                         }
 
                         Text {
@@ -695,7 +698,7 @@ export component PlannerControls inherits Rectangle {
                                 : "Auto-place";
                             font-size: 13px;
                             font-weight: 700;
-                            color: white;
+                            color: auto-btn.fg;
                             vertical-alignment: center;
                         }
                     }

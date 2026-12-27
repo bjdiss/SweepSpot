@@ -28,7 +28,6 @@ pub fn push_results(ui: &AppWindow, st: &State) {
     let calibrated = if st.calibration.is_some() { "calibrated" } else { "uncalibrated" };
     let target = opts.report.target;
     let eval = pos.eval.as_ref();
-    let system = eval.and_then(|e| e.assessment.system.as_ref());
 
     ui.set_tf_speakers(model(r.speakers.iter().map(|s| SharedString::from(s.label.as_str())).collect()));
     let tf_index = (ui.get_tf_speaker().max(0) as usize).min(r.speakers.len().saturating_sub(1));
@@ -47,7 +46,6 @@ pub fn push_results(ui: &AppWindow, st: &State) {
         calibrated,
         target,
         eval,
-        system,
         tf_index,
         compare_idx,
         channel_filter,
@@ -150,7 +148,6 @@ fn push_result_graph(
     calibrated: &str,
     target: sph_core::preference::TargetCurve,
     eval: Option<&crate::model::Eval>,
-    system: Option<&sph_core::assess::SystemView>,
     tf_index: usize,
     compare_idx: Option<usize>,
     channel_filter: Option<usize>,
@@ -162,12 +159,15 @@ fn push_result_graph(
     let mut timing_notes: Vec<SharedString> = Vec::new();
     let mode = TargetMode::from_index(ui.get_target_mode());
     match ui.get_graph_tab() {
-        1 => match system {
+        1 => match pos.system_view_at_smoothing(smoothing, st.calibration.as_ref(), opts.assess.crossover_mode) {
             Some(sv) => {
-                let cmp = compare_idx.and_then(|b| {
+                let sv = sv.as_ref();
+                let cmp_owned = compare_idx.and_then(|b| {
                     let p = &st.positions[b];
-                    p.eval.as_ref()?.assessment.system.as_ref().map(|s| (s, p.name.as_str()))
+                    p.system_view_at_smoothing(smoothing, st.calibration.as_ref(), opts.assess.crossover_mode)
+                        .map(|s| (s, p.name.as_str()))
                 });
+                let cmp = cmp_owned.as_ref().map(|(s, name)| (s.as_ref(), *name));
                 let (mains, subs) = bass_members(r);
                 let active_fc = if main.data.stereo_sub == StereoSubKind::Separated {
                     main.data.stereo_sub_crossover_hz
@@ -229,12 +229,18 @@ fn push_result_graph(
             ui.set_show_heatmap(false);
         }
         _ => {
-            let compare = compare_idx.map(|b| (st.positions[b].report(), st.positions[b].name.as_str()));
-            let mut plot = plot::build_response(r, compare, view, Some((target, mode)), channel_filter);
+            let rep = pos.report_at_smoothing(smoothing, st.calibration.as_ref());
+            let cmp_owned = compare_idx.map(|b| {
+                let p = &st.positions[b];
+                (p.report_at_smoothing(smoothing, st.calibration.as_ref()), p.name.as_str())
+            });
+            let compare = cmp_owned.as_ref().map(|(cr, name)| (cr.as_ref(), *name));
+            let mut plot = plot::build_response(rep.as_ref(), compare, view, Some((target, mode)), channel_filter);
             plot::add_rating_limit_markers(&mut plot, view.range(), opts.assess.freq_limits);
             apply_plot(ui, plot, format!("dB (relative) · 1/{smoothing:.0} octave · {calibrated}"));
             if let Some((cmp_rep, cmp_name)) = compare {
-                let (dplot, dnotes) = plot::build_response_delta(r, &pos.name, cmp_rep, cmp_name, view, channel_filter);
+                let (dplot, dnotes) =
+                    plot::build_response_delta(rep.as_ref(), &pos.name, cmp_rep, cmp_name, view, channel_filter);
                 apply_delta_plot(ui, dplot, format!("Δ dB ({} − {})", pos.name, cmp_name));
                 if !dnotes.is_empty() {
                     timing_notes.push(format!("Δ ({} − {}): {}", pos.name, cmp_name, dnotes.join("  |  ")).into());

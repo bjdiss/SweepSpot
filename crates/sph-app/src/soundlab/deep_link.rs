@@ -7,22 +7,47 @@ use slint::{ComponentHandle, Model};
 
 use super::catalog::LAB_COUNT;
 use super::{controls_meta, LearningCtrl};
-use crate::{AppWindow, Learning};
+use crate::{AppWindow, Learning, MeasureUi, SetupSheetUi};
 
 /// Clamp an incoming lab index from Slint into `0..LAB_COUNT`.
 pub(super) fn clamp_lab_id(id: i32) -> usize {
     (id.max(0) as usize).min(LAB_COUNT.saturating_sub(1))
 }
 
-/// Human-readable back button label for a tab index (`0..=3`), or `""` if none.
+/// True when `mode` is a workspace Sound lab can navigate back to (`0..=3` or MCP `5`).
+fn is_returnable_mode(mode: i32) -> bool {
+    (0..=3).contains(&mode) || mode == 5
+}
+
+/// Human-readable back button label for a tab index (`0..=3`, `5`), or `""` if none.
 pub(super) fn mode_back_label(mode: i32) -> &'static str {
     match mode {
         0 => "Back to Room planner",
         1 => "Back to Measure",
         2 => "Back to Tune (Bass & Subs)",
         3 => "Back to Tune (EQ & DSP)",
+        5 => "Back to MCP",
         _ => "",
     }
+}
+
+/// Compute the pixel y-offset of `target_id` inside `Learning.filtered-labs` and request scroll.
+pub(super) fn request_scroll(ui: &AppWindow, lab: usize) {
+    let lg = ui.global::<Learning>();
+    let items: Vec<_> = lg.get_filtered_labs().iter().collect();
+    if let Some(y) = controls_meta::row_y_in_filtered(&items, lab as i32) {
+        lg.set_scroll_row_y(y);
+        lg.set_scroll_request(lg.get_scroll_request().wrapping_add(1));
+    }
+}
+
+/// Dismiss top-level overlays that sit outside `app-mode` before revealing Sound lab.
+fn dismiss_overlays(ui: &AppWindow) {
+    ui.set_show_command_palette(false);
+    ui.set_show_shortcuts_flag(false);
+    ui.set_show_about_flag(false);
+    ui.global::<SetupSheetUi>().set_open(false);
+    ui.global::<MeasureUi>().set_target_scoring_open(false);
 }
 
 /// Pick the next visible lab id when stepping by `delta` (`-1` or `+1`) through `visible_ids`.
@@ -52,31 +77,32 @@ pub(super) fn wire(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
             m.st.g_dragging = false;
             m.lab = next;
 
-            if (0..=3).contains(&prev_mode) {
+            if is_returnable_mode(prev_mode) {
                 m.return_mode = Some(prev_mode);
             }
-            let back_label = m.return_mode.map(mode_back_label).unwrap_or("");
+            let back_label = m.return_mode.map(mode_back_label).unwrap_or("Back to Room planner");
             let lg = ui.global::<Learning>();
             if !lg.get_filter_query().is_empty() {
                 lg.set_filter_query("".into());
                 controls_meta::push_filtered_lab_list(&ui, "", &m.pal());
             }
             lg.set_return_label(back_label.into());
-            lg.set_scroll_request(lg.get_scroll_request().wrapping_add(1));
+            request_scroll(&ui, m.lab);
 
             if prev_mode == 4 {
                 controls_meta::push_static_meta(&ui, m.lab, m.playing, &m.pal());
                 m.push_controls(&ui);
                 m.push_handles_fresh(&ui);
                 m.render_frame(&ui);
-                (None, false)
+                (Some(ui), false)
             } else {
                 (Some(ui), true)
             }
         };
-        // Invoke mode switch after dropping `RefCell` borrow to avoid re-entrancy panic.
-        if need_switch {
-            if let Some(ui) = ui_opt {
+        // Dismiss overlays & switch mode after dropping `RefCell` borrow to avoid re-entrancy panic.
+        if let Some(ui) = ui_opt {
+            dismiss_overlays(&ui);
+            if need_switch {
                 ui.set_app_mode(4);
                 ui.invoke_app_mode_changed(4);
             }
@@ -95,9 +121,7 @@ pub(super) fn wire(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
         if let Some((ui, id)) = target {
             let lg = ui.global::<Learning>();
             lg.invoke_select_lab(id);
-            if lg.get_filter_query().is_empty() {
-                lg.set_scroll_request(lg.get_scroll_request().wrapping_add(1));
-            }
+            request_scroll(&ui, clamp_lab_id(id));
         }
     });
 
@@ -131,7 +155,7 @@ pub(super) fn wire(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
 /// Record the workspace the user came from when entering Sound lab via TitleBar or Ctrl+5.
 pub(super) fn on_enter_soundlab(m: &mut LearningCtrl, ui: &AppWindow, prev_mode: Option<i32>) {
     if m.return_mode.is_none() {
-        if let Some(prev) = prev_mode.filter(|p| (0..=3).contains(p)) {
+        if let Some(prev) = prev_mode.filter(|&p| is_returnable_mode(p)) {
             m.return_mode = Some(prev);
         }
     }
@@ -171,6 +195,7 @@ mod tests {
         assert_eq!(mode_back_label(2), "Back to Tune (Bass & Subs)");
         assert_eq!(mode_back_label(3), "Back to Tune (EQ & DSP)");
         assert_eq!(mode_back_label(4), "");
+        assert_eq!(mode_back_label(5), "Back to MCP");
         assert_eq!(mode_back_label(-1), "");
     }
 
@@ -267,5 +292,21 @@ mod tests {
 
         let none = controls_meta::build_filtered_labs("zzzznotalab", &pal);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn row_y_in_filtered_tracks_filtered_and_unfiltered_indices() {
+        let pal = super::super::catalog::Pal::new(true);
+        let all = controls_meta::build_filtered_labs("", &pal);
+        let y0 = controls_meta::row_y_in_filtered(&all, 0).expect("lab 0 present");
+        let y10 = controls_meta::row_y_in_filtered(&all, 10).expect("lab 10 present");
+        assert!(y10 > y0);
+
+        let sub_hits = controls_meta::build_filtered_labs("sub", &pal);
+        let first_id = sub_hits[0].id;
+        let last_id = sub_hits.last().unwrap().id;
+        assert_eq!(controls_meta::row_y_in_filtered(&sub_hits, first_id), Some(20));
+        assert!(controls_meta::row_y_in_filtered(&sub_hits, last_id).unwrap() > 20);
+        assert_eq!(controls_meta::row_y_in_filtered(&sub_hits, -1), None);
     }
 }

@@ -151,7 +151,9 @@ pub(super) fn set_lr_distance(layout: &mut Layout, target_m: f64, head_locked: b
         layout.speakers[li].pos.y = ly_s;
         layout.speakers[ri].pos.x = rx_s;
         layout.speakers[ri].pos.y = ry_s;
-    } else {
+    } else if speaker_fits_at(room, seat, frame, &layout.speakers[li], m.0, m.1)
+        && speaker_fits_at(room, seat, frame, &layout.speakers[ri], m.0, m.1)
+    {
         let t_neg = max_speaker_reach_along(room, seat, frame, &layout.speakers[li], m, (-u.0, -u.1));
         let t_pos = max_speaker_reach_along(room, seat, frame, &layout.speakers[ri], m, u);
         let (off_l, off_r) = if target_h <= t_neg + t_pos {
@@ -169,6 +171,24 @@ pub(super) fn set_lr_distance(layout: &mut Layout, target_m: f64, head_locked: b
         layout.speakers[li].pos.y = m.1 + off_l * u.1;
         layout.speakers[ri].pos.x = m.0 + off_r * u.0;
         layout.speakers[ri].pos.y = m.1 + off_r * u.1;
+    } else {
+        // Non-convex cutout between L and R: search from each speaker's valid position instead of midpoint `m`.
+        let cur_h = (r.x - l.x) * u.0 + (r.y - l.y) * u.1;
+        let delta = target_h - cur_h;
+        let (dir_l, dir_r, need, cap) = if delta >= 0.0 {
+            ((-u.0, -u.1), u, delta, f64::INFINITY)
+        } else {
+            (u, (-u.0, -u.1), -delta, (0.5 * cur_h - 0.5 * MIN_HORIZ_M).max(0.0))
+        };
+        let reach_l = max_speaker_reach_along(room, seat, frame, &layout.speakers[li], (l.x, l.y), dir_l).min(cap);
+        let reach_r = max_speaker_reach_along(room, seat, frame, &layout.speakers[ri], (r.x, r.y), dir_r).min(cap);
+        let mut dl = (0.5 * need).min(reach_l);
+        let dr = (need - dl).min(reach_r);
+        dl = (need - dr).min(reach_l);
+        layout.speakers[li].pos.x = l.x + dl * dir_l.0;
+        layout.speakers[li].pos.y = l.y + dl * dir_l.1;
+        layout.speakers[ri].pos.x = r.x + dr * dir_r.0;
+        layout.speakers[ri].pos.y = r.y + dr * dir_r.1;
     }
     layout.clamp_speaker(li);
     layout.clamp_speaker(ri);

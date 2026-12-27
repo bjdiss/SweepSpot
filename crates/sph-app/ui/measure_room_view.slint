@@ -26,6 +26,7 @@ export component MeasurementRoomView inherits HorizontalLayout {
     in property <string> room-move-detail;
     in property <string> room-text;
     in property <bool> room-busy;
+    in property <bool> busy: false;
     in property <[LegendItem]> room-legend;
     callback import-planner-room();
     callback open-room-planner();
@@ -66,9 +67,10 @@ export component MeasurementRoomView inherits HorizontalLayout {
                 source: root.room-image;
                 image-fit: fill;
                 TouchArea {
-                    mouse-cursor: root.place-index >= 0 ? crosshair : default;
+                    enabled: !root.busy;
+                    mouse-cursor: root.place-index >= 0 && !root.busy ? crosshair : default;
                     clicked => {
-                        if (root.place-index >= 0) {
+                        if (root.place-index >= 0 && !root.busy) {
                             root.room-clicked(self.mouse-x / self.width, self.mouse-y / self.height);
                         }
                     }
@@ -233,6 +235,7 @@ export component MeasurementRoomView inherits HorizontalLayout {
                                 vertical-alignment: center;
                             }
                             imp-touch := TipArea {
+                                enabled: !root.busy;
                                 tip: "Copy room size, shape, ceiling, seat and speakers from the Room Planner tab";
                                 mouse-cursor: pointer;
                                 clicked => { root.import-planner-room(); }
@@ -272,6 +275,7 @@ export component MeasurementRoomView inherits HorizontalLayout {
                     }
                 }
                 ComboBox {
+                    enabled: !root.busy;
                     model: root.map-options;
                     current-index <=> root.map-index;
                     selected => { root.map-changed(self.current-index); }
@@ -337,7 +341,7 @@ export component MeasurementRoomView inherits HorizontalLayout {
                 }
                 if root.room-calibration-summary != "": Text {
                     text: root.room-calibration-summary;
-                    font-size: 10px;
+                    font-size: Theme.fs-xs;
                     color: Theme.faint;
                     wrap: word-wrap;
                 }
@@ -387,6 +391,7 @@ export component MeasurementRoomView inherits HorizontalLayout {
                             }
                         }
                         pt := TipArea {
+                            enabled: !root.busy;
                             tip: active
                                 ? "Click the room map to place " + pc.label + " (click again to cancel)"
                                 : "Click then pick where " + pc.label + " sits on the room map";

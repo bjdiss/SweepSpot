@@ -51,6 +51,9 @@ export component CommandPalette inherits Rectangle {
                 root.close();
                 return accept;
             }
+            if (ev.text == Key.Tab || ev.text == Key.Backtab) {
+                return accept;
+            }
             return reject;
         }
 
@@ -157,6 +160,9 @@ export component CommandPalette inherits Rectangle {
                             if (ev.text == Key.Return && root.selected-index >= 0 && root.selected-index < root.items.length) {
                                 Tip.dismiss();
                                 root.run-command(root.items[root.selected-index].id);
+                                return accept;
+                            }
+                            if (ev.text == Key.Tab || ev.text == Key.Backtab) {
                                 return accept;
                             }
                             return reject;

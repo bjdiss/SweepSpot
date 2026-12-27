@@ -88,6 +88,7 @@ pub(super) struct SideMap {
     cancel: Arc<AtomicBool>,
     pending: Option<Job>,
     requested_key: Option<Key>,
+    cached_key: Option<Key>,
     last_dark: bool,
     last_cvd: bool,
     last_drag_dur: Duration,
@@ -110,6 +111,7 @@ impl Default for SideMap {
             cancel: Arc::new(AtomicBool::new(false)),
             pending: None,
             requested_key: None,
+            cached_key: None,
             last_dark: false,
             last_cvd: false,
             last_drag_dur: Duration::ZERO,
@@ -132,6 +134,7 @@ impl SideMap {
         self.gen = self.gen.wrapping_add(1);
         self.pending = None;
         self.requested_key = None;
+        self.cached_key = None;
         self.wave_timer.stop();
         self.cached_axis = None;
         self.cached_hm = None;
@@ -202,11 +205,12 @@ impl SideMap {
         let key = Key::from_layout(&c.layout, kind, axis, slice_pos, coarse);
 
         if self.requested_key.as_ref() != Some(&key) {
-            let major_change = self.requested_key.as_ref().is_some_and(|prev| {
+            let major_change = self.cached_key.as_ref().or(self.requested_key.as_ref()).is_some_and(|prev| {
                 prev.axis != key.axis || !same_kind(prev.kind, key.kind) || prev.layout.room != key.layout.room
             });
             if major_change {
                 self.wave_timer.stop();
+                self.cached_key = None;
                 self.cached_axis = None;
                 self.cached_hm = None;
                 self.cached_ramp = None;
@@ -282,6 +286,7 @@ impl SideMap {
         self.cancel = cancel.clone();
         self.running = true;
         self.pending = None;
+        let job_key = job.key.clone();
         let was_coarse = job.key.coarse;
         let job_axis = job.key.axis;
         let dark = job.dark;
@@ -301,7 +306,17 @@ impl SideMap {
             let elapsed = t0.elapsed();
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 with_state(|state_rc| {
-                    on_finished(&ui, state_rc, generation, job_axis, was_coarse, (dark, cvd), elapsed, rendered);
+                    on_finished(
+                        &ui,
+                        state_rc,
+                        generation,
+                        job_key,
+                        job_axis,
+                        was_coarse,
+                        (dark, cvd),
+                        elapsed,
+                        rendered,
+                    );
                 });
             });
         });
@@ -356,6 +371,7 @@ fn on_finished(
     ui: &AppWindow,
     state_rc: &Rc<RefCell<State>>,
     generation: u64,
+    job_key: Key,
     job_axis: SideAxis,
     was_coarse: bool,
     (job_dark, job_cvd): (bool, bool),
@@ -387,6 +403,7 @@ fn on_finished(
             sm.last_dark = dark;
             sm.last_cvd = cvd;
             let is_freq = matches!(hm.kind, MapKind::Frequency { .. });
+            sm.cached_key = Some(job_key);
             sm.cached_axis = Some(job_axis);
             sm.cached_ramp = Some(rendered.ramp);
             sm.cached_wave = rendered.wave;

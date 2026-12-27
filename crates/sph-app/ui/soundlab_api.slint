@@ -136,6 +136,7 @@ export global Learning {
     // Deep-link state
     in property <string> return-label: "";
     in-out property <int> scroll-request: 0;
+    in property <int> scroll-row-y: 0;
 
     // Left picker list (`labs` holds the full catalog for Ctrl+K; `filtered-labs` drives the rail).
     in property <[LearningLabItem]> labs: [];

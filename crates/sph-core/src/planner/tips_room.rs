@@ -368,7 +368,13 @@ pub(super) fn tip_bass_curve_and_consistency(
     if let Some(c) = scores.consistency {
         if c < 50.0 {
             let n_subs = layout.speakers.iter().filter(|s| s.is_active_sub()).count();
-            let (advice, detail) = if n_subs < 2 {
+            let (advice, detail) = if n_subs == 0 {
+                (
+                    "Move the seat off the walls, or add a subwoofer.",
+                    "A dedicated subwoofer lets you place the bass independently of the main speakers, \
+                     and a second at the opposite wall midpoint evens out the seats further (Welti & Devantier, JAES 2006).",
+                )
+            } else if n_subs == 1 {
                 (
                     "Move the seat off the walls, or add a second subwoofer.",
                     "Two subwoofers at the midpoints of opposite walls even out the seats almost as well as four, \

@@ -1,6 +1,6 @@
 // Always-visible Measure action bar below the Setup scroll pane.
 
-import { Theme, Icons, Overline, Badge, Segmented, GhostButton, PrimaryButton, BigButton, InfoTip, TipArea } from "widgets.slint";
+import { Theme, Icons, Overline, Badge, Segmented, GhostButton, FlexGhostButton, PrimaryButton, BigButton, InfoTip, TipArea } from "widgets.slint";
 import { MeasureUi } from "measure_api.slint";
 import { NoteField, SecondaryButton, OptionRow } from "measure_widgets.slint";
 import { MicPointGuide } from "measure_mic_guide.slint";
@@ -291,6 +291,7 @@ export component MeasureActionBar inherits VerticalLayout {
             if !MeasureUi.measuring && MeasureUi.countdown-remaining == 0 && (MeasureUi.sequence-active || MeasureUi.stereo-sub-pending || MeasureUi.can-repeat || MeasureUi.can-verify-area || MeasureUi.can-rank-finalists): VerticalLayout {
                 spacing: 4px;
                 HorizontalLayout {
+                    min-width: 0px;
                     spacing: 6px;
                     if MeasureUi.stereo-sub-pending: GhostButton {
                         text: "Cancel 2-pass";
@@ -302,8 +303,9 @@ export component MeasureActionBar inherits VerticalLayout {
                         enabled: !MeasureUi.busy;
                         clicked => { MeasureUi.skip-points(); root.request-focus(); }
                     }
-                    if MeasureUi.can-repeat: GhostButton {
+                    if MeasureUi.can-repeat: FlexGhostButton {
                         text: MeasureUi.repeat-label;
+                        tip: MeasureUi.repeat-label + " (hotkey R)";
                         tint: Theme.accent;
                         enabled: !MeasureUi.busy && !MeasureUi.noise-playing;
                         clicked => { MeasureUi.repeat-position(); root.request-focus(); }
@@ -323,8 +325,9 @@ export component MeasureActionBar inherits VerticalLayout {
                     Rectangle { horizontal-stretch: 1; }
                 }
                 if MeasureUi.can-rank-finalists: HorizontalLayout {
+                    min-width: 0px;
                     spacing: 6px;
-                    GhostButton {
+                    FlexGhostButton {
                         text: MeasureUi.rank-finalists-label;
                         tint: Theme.green;
                         enabled: !MeasureUi.busy && !MeasureUi.noise-playing;
@@ -357,7 +360,7 @@ export component MeasureActionBar inherits VerticalLayout {
                 VerticalLayout {
                     alignment: center;
                     InfoTip {
-                        text: "Keyboard shortcuts (when not typing in a text box):\n• Space — Start measurement / Cancel running sweep / Stop test noise\n• Esc — Cancel sweep, test noise, or clear comparison\n• [ — Collapse / expand Setup column\n• 1–9 — Select moved speaker (e.g. 1 = L, 2 = R); Shift+1–9 toggles multiple\n• 0 — Select / clear All speakers moved\n• N — Type quick note for next position (Enter or Esc returns to shortcuts)\n• R — Repeat selected position\n• T — Play / stop test noise\n• ↑ / ↓ (or K / J) — Browse positions\n• C — Compare / swap A↔B · D — Cycle Overlay / Δ Diff / Split\n• H — Hide (stash) selected position";
+                        text: "Keyboard shortcuts (when not typing in a text box):\n• Space — Start measurement / Cancel running sweep / Stop test noise\n• Esc — Cancel sweep, test noise, clear multi-select, or clear comparison\n• [ — Collapse / expand Setup column\n• 1–9 — Select moved speaker (e.g. 1 = L, 2 = R); Shift+1–9 toggles multiple\n• 0 — Select / clear All speakers moved\n• N — Type quick note for next position (Enter or Esc returns to shortcuts)\n• R — Repeat selected position\n• T — Play / stop test noise\n• ↑ / ↓ (or K / J) — Browse positions\n• Shift+↑/↓ / Shift+click — Extend range selection\n• Ctrl+click — Toggle position in multi-select · Ctrl+A — Select all\n• C — Compare / swap A↔B · D — Cycle Overlay / Δ Diff / Split\n• H — Hide (stash) selected position(s)";
                     }
                 }
             }

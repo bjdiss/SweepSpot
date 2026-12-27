@@ -103,17 +103,21 @@ pub struct Ranked {
 
 /// Rank candidates given the noise of one take. `seed` makes P(best) deterministic.
 pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
-    if cands.is_empty() {
+    if cands.is_empty() || !cands.iter().any(|c| c.score.is_finite()) {
         return None;
     }
+    let sigma_take = if sigma_take.is_finite() { sigma_take.max(0.0) } else { 0.0 };
+    let score_of = |c: &Candidate| if c.score.is_finite() { c.score } else { f64::NEG_INFINITY };
     let sigma: Vec<f64> = cands
         .iter()
         .map(|c| {
-            let eff_takes = c.repeats.max(1.0) * c.points.max(1) as f64;
+            let repeats = if c.repeats.is_finite() { c.repeats.max(1.0) } else { 1.0 };
+            let eff_takes = repeats * c.points.max(1) as f64;
             sigma_take / eff_takes.sqrt()
         })
         .collect();
-    let leader = (0..cands.len()).max_by(|&a, &b| cands[a].score.total_cmp(&cands[b].score).then(b.cmp(&a)))?;
+    let leader =
+        (0..cands.len()).max_by(|&a, &b| score_of(&cands[a]).total_cmp(&score_of(&cands[b])).then(b.cmp(&a)))?;
     if cands.len() == 1 {
         return Some(Ranked {
             leader,
@@ -131,8 +135,11 @@ pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
     let mut rng = Rng::new(seed ^ 0x5eed);
     let mut wins = vec![0usize; cands.len()];
     for _ in 0..DRAWS {
-        let mut best = (0, f64::NEG_INFINITY);
+        let mut best = (leader, f64::NEG_INFINITY);
         for (i, c) in cands.iter().enumerate() {
+            if !c.score.is_finite() {
+                continue;
+            }
             let v = c.score + sigma[i] * rng.gaussian();
             if v > best.1 {
                 best = (i, v);
@@ -142,17 +149,19 @@ pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
     }
     let p_best: Vec<f64> = wins.iter().map(|w| *w as f64 / DRAWS as f64).collect();
 
+    let leader_score = cands[leader].score;
     let tied: Vec<usize> = (0..cands.len())
         .filter(|&i| {
-            i == leader || {
-                let d = cands[leader].score - cands[i].score;
-                d < Z_CLEAR * (sigma[leader].powi(2) + sigma[i].powi(2)).sqrt()
-            }
+            i == leader
+                || (cands[i].score.is_finite() && {
+                    let d = leader_score - cands[i].score;
+                    d < Z_CLEAR * (sigma[leader].powi(2) + sigma[i].powi(2)).sqrt()
+                })
         })
         .collect();
     let runner =
-        (0..cands.len()).filter(|&i| i != leader).max_by(|&a, &b| cands[a].score.total_cmp(&cands[b].score))?;
-    let lead = cands[leader].score - cands[runner].score;
+        (0..cands.len()).filter(|&i| i != leader).max_by(|&a, &b| score_of(&cands[a]).total_cmp(&score_of(&cands[b])))?;
+    let lead = leader_score - score_of(&cands[runner]);
     let lead_sigma = (sigma[leader].powi(2) + sigma[runner].powi(2)).sqrt();
     /// Minimum joint P(best) required to declare [`Verdict::ClearBest`] (prevents multiple-
     /// comparison contradictions where a leader clears every pairwise 1.645 σ test individually
@@ -160,10 +169,10 @@ pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
     const P_CLEAR_BEST: f64 = 0.95;
     let is_clear_best = tied.len() == 1 && p_best[leader] >= P_CLEAR_BEST;
     let mut tied = tied;
-    if !is_clear_best && tied.len() == 1 {
+    if !is_clear_best && tied.len() == 1 && cands[runner].score.is_finite() {
         let runner_score = cands[runner].score;
         for (i, c) in cands.iter().enumerate() {
-            if i != leader && (c.score - runner_score).abs() <= 1e-9 {
+            if i != leader && c.score.is_finite() && (c.score - runner_score).abs() <= 1e-9 {
                 tied.push(i);
             }
         }

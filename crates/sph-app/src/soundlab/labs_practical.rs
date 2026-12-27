@@ -186,12 +186,12 @@ pub fn render_diffusion(st: &LabState, pal: &Pal) -> FrameOut {
     let seq = [0, 1, 4, 2, 2, 4, 1];
     let well_h = 34.0;
     let top_y = mid_y - 3.5 * well_h;
+    let max_px = (depth_cm / 20.0) * 68.0;
     if mode == 1 {
         let mut ab = SvgBuf::new();
         ab.rect(wall_x - 36.0, top_y, 36.0, 7.0 * well_h);
         stage_layers.push(fill_layer(ab.finish(), pal.green, 0.45));
     } else if mode == 2 {
-        let max_px = (depth_cm / 20.0) * 68.0;
         let mut wells = SvgBuf::new();
         for (i, &s) in seq.iter().enumerate() {
             let d = (s as f64 / 4.0) * max_px;
@@ -204,11 +204,15 @@ pub fn render_diffusion(st: &LabState, pal: &Pal) -> FrameOut {
     // Incident ray + resulting bounce pattern (specular spike vs damped vs QRD hemisphere scatter).
     let src_x = 120.0;
     let src_y = mid_y - 60.0;
+    let hit_x = match mode {
+        1 => wall_x - 36.0,
+        2 => wall_x - max_px,
+        _ => wall_x,
+    };
     let mut inc = SvgBuf::new();
-    inc.line(src_x, src_y, wall_x - 24.0, mid_y);
+    inc.line(src_x, src_y, hit_x, mid_y);
     stage_layers.push(stroke_layer(inc.finish(), pal.blue, 2.4, 0.92));
     let mut ref_b = SvgBuf::new();
-    let hit_x = if mode == 2 { wall_x - 42.0 } else { wall_x };
     let prog = (st.phase / (TAU * 1.3)).rem_euclid(1.0);
     let mut dots = SvgBuf::new();
     match mode {
@@ -219,8 +223,8 @@ pub fn render_diffusion(st: &LabState, pal: &Pal) -> FrameOut {
         }
         1 => {
             let (tx, ty) = (hit_x - 95.0, mid_y + 24.0);
-            ref_b.dashed_line(hit_x - 36.0, mid_y, tx, ty, 4.0, 4.0);
-            dots.circle((hit_x - 36.0) + (tx - (hit_x - 36.0)) * prog, mid_y + (ty - mid_y) * prog, 3.2, 12);
+            ref_b.dashed_line(hit_x, mid_y, tx, ty, 4.0, 4.0);
+            dots.circle(hit_x + (tx - hit_x) * prog, mid_y + (ty - mid_y) * prog, 3.2, 12);
         }
         _ => {
             for a_deg in [-58.0_f64, -36.0, -16.0, 4.0, 24.0, 44.0, 62.0] {
@@ -343,7 +347,11 @@ pub fn render_diffusion(st: &LabState, pal: &Pal) -> FrameOut {
         }
         .into(),
         sum_badge_color: col,
-        sum_readout: if mode == 2 { format!("{f_low:.0} Hz+") } else { format!("{depth_cm:.0} cm") },
+        sum_readout: match mode {
+            0 => "Full bounce".into(),
+            1 => "Damped".into(),
+            _ => format!("{f_low:.0} Hz+"),
+        },
         sum_readout_color: col,
         chart_title: "Scattering vs. frequency (200 Hz–8 kHz)".into(),
         chart_badge: if mode == 2 { "QRD band" } else { "Low scatter" }.into(),

@@ -42,18 +42,22 @@ pub(super) fn build_controls_practical(
                 preset("Absorber", st.df_mode == 1, "Removes energy — tight & dry"),
                 preset("QRD diffuser", st.df_mode == 2, "Prime-7 well array scatters evenly"),
             ],
-            vec![slider(
-                0,
-                "Depth",
-                &format!("{:.0} cm", st.df_depth_cm),
-                5.0,
-                20.0,
-                1.0,
-                st.df_depth_cm,
-                false,
-                12.0,
-                "Deepest well sets the lowest pitch scattered",
-            )],
+            if st.df_mode == 2 {
+                vec![slider(
+                    0,
+                    "Depth",
+                    &format!("{:.0} cm", st.df_depth_cm),
+                    5.0,
+                    20.0,
+                    1.0,
+                    st.df_depth_cm,
+                    false,
+                    12.0,
+                    "Deepest well sets the lowest pitch scattered",
+                )]
+            } else {
+                vec![]
+            },
             vec![],
         ),
         36 => (
@@ -274,9 +278,9 @@ pub(super) fn meta_practical(lab: usize, p: &Pal) -> (Vec<LearningLegend>, Vec<L
             vec![leg("Noise spectrum", p.green)],
             vec![x_tick(cx0, "63"), x_tick((cx0 + cx1) * 0.5, "700"), x_tick(cx1 - 8.0, "8k")],
             vec![
-                y_tick(lin_y(-12.0, -21.0, 36.0), "-12"),
-                y_tick(lin_y(0.0, -21.0, 36.0), "0"),
-                y_tick(lin_y(12.0, -21.0, 36.0), "+12"),
+                y_tick(lin_y(-12.0, -22.0, 44.0), "-12"),
+                y_tick(lin_y(0.0, -22.0, 44.0), "0"),
+                y_tick(lin_y(12.0, -22.0, 44.0), "+12"),
             ],
         ),
     }

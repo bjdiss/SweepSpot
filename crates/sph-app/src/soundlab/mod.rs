@@ -487,8 +487,7 @@ fn wire_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
     let c = ctrl.clone();
     g.on_reset_lab(move || {
         let mut m = c.borrow_mut();
-        let phase = m.st.phase;
-        m.st = LabState { phase, ..LabState::default() };
+        state::reset_lab_state(m.lab, &mut m.st);
         if let Some(ui) = m.ui.upgrade() {
             m.push_controls(&ui);
             m.push_handles_fresh(&ui);
@@ -578,6 +577,7 @@ pub fn on_app_mode_changed(ui: &AppWindow, active: bool, prev_mode: Option<i32>)
                 m.push_controls(ui);
                 m.push_handles_fresh(ui);
                 m.render_frame(ui);
+                deep_link::request_scroll(ui, m.lab);
             } else {
                 deep_link::on_leave_soundlab(&mut m, ui);
             }

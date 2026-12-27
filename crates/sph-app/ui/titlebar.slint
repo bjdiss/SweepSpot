@@ -117,7 +117,7 @@ component BarButton inherits Rectangle {
                 border-color: Theme.line;
                 sc-txt := Text {
                     text: root.shortcut-hint;
-                    font-size: 9.5px;
+                    font-size: Theme.fs-xs;
                     font-weight: 700;
                     color: Theme.faint;
                     horizontal-alignment: center;
@@ -257,6 +257,9 @@ export component TitleBarPreferencesMenu inherits Rectangle {
                 root.dismiss();
                 return accept;
             }
+            if (ev.text == Key.Tab || ev.text == Key.Backtab) {
+                return accept;
+            }
             return reject;
         }
     }
@@ -373,7 +376,7 @@ export component TitleBarPreferencesMenu inherits Rectangle {
                                 viewbox-width: 16;
                                 viewbox-height: 16;
                                 commands: Icons.check;
-                                stroke: white;
+                                stroke: Theme.on-accent;
                                 stroke-width: 2.2px;
                                 stroke-line-cap: round;
                                 stroke-line-join: round;
@@ -440,7 +443,7 @@ export component TitleBar inherits Rectangle {
     in property <string> version;
     in property <bool> maximized;
     in property <int> theme-mode; // 0 system, 1 light, 2 dark
-    // 0 room planner, 1 measure, 2 tune (bass & subs), 3 tune (eq & dsp), 4 learning.
+    // 0 room planner, 1 measure, 2 tune (bass & subs), 3 tune (eq & dsp), 4 learning, 5 mcp.
     in-out property <int> mode;
     // Optional horizontal center to align the mode switcher with the toolbar underneath (0px = window center).
     in property <length> align-center-x: 0px;
@@ -458,6 +461,7 @@ export component TitleBar inherits Rectangle {
     callback open-command-palette();
     callback toggle-setup-sheet();
     callback toggle-learn();
+    callback toggle-mcp();
     callback toggle-prefs-menu();
     callback minimize();
     callback toggle-maximize();
@@ -581,6 +585,21 @@ export component TitleBar inherits Rectangle {
                 }
             }
 
+            VerticalLayout {
+                alignment: center;
+                BarButton {
+                    text: root.width >= 1180px ? "MCP" : "";
+                    active: root.mode == 5;
+                    accent-active: true;
+                    accent-color: Theme.violet;
+                    icon-stroke: "M 5 2.5 L 5 6.5 M 11 2.5 L 11 6.5 M 3.5 6.5 L 12.5 6.5 L 12.5 9 C 12.5 11.2 10.5 13 8 13 C 5.5 13 3.5 11.2 3.5 9 Z M 8 13 L 8 15";
+                    tip: root.mode == 5
+                        ? "Return from AI & MCP Server setup (Esc)"
+                        : "AI & MCP Server (Ctrl+6): connect Claude, Cursor, Codex, or any MCP client to SweepSpot.";
+                    clicked => { root.toggle-mcp(); }
+                }
+            }
+
             prefs-slot := VerticalLayout {
                 alignment: center;
                 BarButton {
@@ -675,7 +694,7 @@ export component TitleBar inherits Rectangle {
                             alignment: center;
                             Text {
                                 text: m.step;
-                                font-size: 10px;
+                                font-size: Theme.fs-xs;
                                 font-weight: 800;
                                 color: mode-btn.is-active ? Theme.accent : Theme.faint;
                                 vertical-alignment: center;
@@ -710,7 +729,7 @@ export component TitleBar inherits Rectangle {
                                 background: Theme.accent-soft;
                                 cnt-lbl := Text {
                                     text: "" + root.measured-count;
-                                    font-size: 9.5px;
+                                    font-size: Theme.fs-xs;
                                     font-weight: 800;
                                     color: Theme.accent;
                                     horizontal-alignment: center;

@@ -38,15 +38,29 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     }
 
     on_eq!(on_source_changed, |ui, c, mode: i32| {
-        c.source_mode = mode.clamp(0, 1);
-        c.cfg.art_excluded_channels.clear();
+        let next_mode = mode.clamp(0, 1);
         let shared = c.shared.clone();
         let st = shared.lock().unwrap();
+        if next_mode == 1 && view::active_indices(&st).is_empty() && !st.reanalysing {
+            drop(st);
+            let studio = ui.global::<EqStudio>();
+            studio.set_source_mode(0);
+            studio.set_status_kind(0);
+            studio.set_status_text(slint::SharedString::from(
+                "Record a measurement in Measure first to use Measured EQ.",
+            ));
+            return;
+        }
+        let prev_source = (c.source_mode, c.measured_pos_fp);
+        c.source_mode = next_mode;
         c.sync_positions_and_input(&ui, &st);
         let (src, pid) = (c.source_mode, c.measured_pos_id);
+        let changed = (c.source_mode, c.measured_pos_fp) != prev_source;
+        if changed {
+            c.cfg.art_excluded_channels.clear();
+        }
         drop(st);
-        let on_eq_tab = ui.get_app_mode() == 3;
-        if on_eq_tab {
+        if ui.get_app_mode() == 3 && (changed || c.result.is_none()) {
             c.spawn_optimize(&ui);
         }
         drop(c);
@@ -55,15 +69,19 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
 
     on_eq!(on_measured_select_mode_changed, |ui, c, mode_idx: i32| {
         c.measured_select_mode = MeasuredSelectMode::from_index(mode_idx);
-        c.cfg.art_excluded_channels.clear();
         let shared = c.shared.clone();
         let st = shared.lock().unwrap();
-        let prev_id = c.measured_pos_id;
+        let prev_fp = c.measured_pos_fp;
         c.sync_positions_and_input(&ui, &st);
         let (src, pid) = (c.source_mode, c.measured_pos_id);
-        let changed = pid != prev_id || c.result.is_none();
+        let changed = c.measured_pos_fp != prev_fp;
+        if changed {
+            c.undo_reset = None;
+            c.result = None;
+            c.cfg.art_excluded_channels.clear();
+        }
         drop(st);
-        if ui.get_app_mode() == 3 && changed {
+        if ui.get_app_mode() == 3 && (changed || c.result.is_none()) {
             c.spawn_optimize(&ui);
         }
         drop(c);
@@ -76,13 +94,19 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
         let st = shared.lock().unwrap();
         let ids = view::active_indices(&st);
         let Some(&pos_id) = ids.get(idx_u) else { return };
-        c.cfg.art_excluded_channels.clear();
-        c.measured_pos_id = Some(pos_id);
+        let prev_fp = c.measured_pos_fp;
+        c.set_measured_pos(&st, Some(pos_id));
         c.measured_select_mode = MeasuredSelectMode::Manual;
         c.sync_positions_and_input(&ui, &st);
         let (src, pid) = (c.source_mode, c.measured_pos_id);
+        let changed = c.measured_pos_fp != prev_fp;
+        if changed {
+            c.undo_reset = None;
+            c.result = None;
+            c.cfg.art_excluded_channels.clear();
+        }
         drop(st);
-        if ui.get_app_mode() == 3 {
+        if ui.get_app_mode() == 3 && (changed || c.result.is_none()) {
             c.spawn_optimize(&ui);
         }
         drop(c);
@@ -98,13 +122,19 @@ fn connect_source_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
         }
         let cur_idx = c.measured_pos_id.and_then(|id| ids.iter().position(|&x| x == id)).unwrap_or(0) as i32;
         let next_idx = (cur_idx + delta).rem_euclid(ids.len() as i32) as usize;
-        c.measured_pos_id = Some(ids[next_idx]);
+        let prev_fp = c.measured_pos_fp;
+        c.set_measured_pos(&st, Some(ids[next_idx]));
         c.measured_select_mode = MeasuredSelectMode::Manual;
-        c.cfg.art_excluded_channels.clear();
         c.sync_positions_and_input(&ui, &st);
         let (src, pid) = (c.source_mode, c.measured_pos_id);
+        let changed = c.measured_pos_fp != prev_fp;
+        if changed {
+            c.undo_reset = None;
+            c.result = None;
+            c.cfg.art_excluded_channels.clear();
+        }
         drop(st);
-        if ui.get_app_mode() == 3 {
+        if ui.get_app_mode() == 3 && (changed || c.result.is_none()) {
             c.spawn_optimize(&ui);
         }
         drop(c);
@@ -149,6 +179,9 @@ fn connect_engine_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     });
 
     on_eq!(on_toggle_bypass, |ui, c, b: bool| {
+        if c.busy || ui.global::<EqStudio>().get_busy() {
+            return;
+        }
         c.bypass = b;
         ui.global::<EqStudio>().set_bypass(b);
         super::audition::sync_bypass(&c);
@@ -344,7 +377,7 @@ fn connect_filter_table_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController
         c.redraw(&ui);
     });
     on_flt!(on_highlight_filter, |ui, c, id: i32| {
-        c.highlighted_filter_id = if c.highlighted_filter_id == id { -1 } else { id };
+        c.highlighted_filter_id = if id < 0 || c.highlighted_filter_id == id { -1 } else { id };
         let studio = ui.global::<EqStudio>();
         studio.set_highlighted_filter_id(c.highlighted_filter_id);
         if c.highlighted_filter_id >= 0 {
@@ -432,7 +465,13 @@ fn connect_export_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
             let ctrl = ctrl.clone();
             s.$cb(move || {
                 let Some(ui) = weak.upgrade() else { return };
-                let res = ctrl.borrow().result.clone();
+                let res = {
+                    let c = ctrl.borrow();
+                    if c.busy || ui.global::<EqStudio>().get_busy() {
+                        return;
+                    }
+                    c.result.clone()
+                };
                 if let Some(res) = res {
                     export_ui::$fn_name(&ui, res);
                 }
@@ -450,6 +489,9 @@ fn connect_export_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
         let Some(ui) = weak.upgrade() else { return };
         let (inp, res) = {
             let c = ctrl_wav.borrow();
+            if c.busy || ui.global::<EqStudio>().get_busy() {
+                return;
+            }
             (c.input.as_deref().cloned(), c.result.clone())
         };
         if let (Some(inp), Some(res)) = (inp, res) {
@@ -463,6 +505,9 @@ fn connect_export_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
         let Some(ui) = weak_copy.upgrade() else { return };
         let (inp, res) = {
             let c = ctrl_copy.borrow();
+            if c.busy || ui.global::<EqStudio>().get_busy() {
+                return;
+            }
             (c.input.as_deref().cloned(), c.result.clone())
         };
         if let (Some(inp), Some(res)) = (inp, res) {

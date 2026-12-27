@@ -79,6 +79,7 @@ pub(super) struct WaveVol {
     cancel: Arc<AtomicBool>,
     pending: Option<Job>,
     requested_key: Option<Key>,
+    cached_key: Option<Key>,
     last_drag_dur: Duration,
     cached: Option<VolumeData>,
     anim_timer: Timer,
@@ -95,6 +96,7 @@ impl Default for WaveVol {
             cancel: Arc::new(AtomicBool::new(false)),
             pending: None,
             requested_key: None,
+            cached_key: None,
             last_drag_dur: Duration::ZERO,
             cached: None,
             anim_timer: Timer::default(),
@@ -120,6 +122,7 @@ impl WaveVol {
         if !c.layout.speakers.iter().any(|s| !s.disabled) {
             self.deactivate();
             self.requested_key = None;
+            self.cached_key = None;
             self.cached = None;
             return None;
         }
@@ -128,11 +131,13 @@ impl WaveVol {
         let key = Key::new(&c.layout, hz, coarse);
         if self.requested_key.as_ref() != Some(&key) {
             let geom_or_freq_changed = self
-                .requested_key
+                .cached_key
                 .as_ref()
+                .or(self.requested_key.as_ref())
                 .is_some_and(|prev| prev.hz_bits != key.hz_bits || prev.layout.room != key.layout.room);
             if geom_or_freq_changed {
                 self.cached = None;
+                self.cached_key = None;
                 self.paused_phase = None;
                 self.last_drag_dur = Duration::ZERO;
             }
@@ -189,6 +194,7 @@ impl WaveVol {
         self.cancel = cancel.clone();
         self.running = true;
         self.pending = None;
+        let job_key = job.key.clone();
         let was_coarse = job.key.coarse;
         std::thread::spawn(move || {
             sph_core::threads::lower_current_thread_priority();
@@ -205,7 +211,7 @@ impl WaveVol {
             let elapsed = t0.elapsed();
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 with_state(|state_rc| {
-                    on_finished(&ui, state_rc, generation, was_coarse, elapsed, packed);
+                    on_finished(&ui, state_rc, generation, job_key, was_coarse, elapsed, packed);
                 });
             });
         });
@@ -238,6 +244,7 @@ fn on_finished(
     ui: &AppWindow,
     state_rc: &Rc<RefCell<State>>,
     generation: u64,
+    job_key: Key,
     was_coarse: bool,
     elapsed: Duration,
     result: Option<PackedVolume>,
@@ -263,6 +270,7 @@ fn on_finished(
         if let Some(PackedVolume { dims, rgba8, peak_phase }) = result {
             let id = wv.next_id;
             wv.next_id = wv.next_id.wrapping_add(1).max(1);
+            wv.cached_key = Some(job_key);
             wv.cached = Some(VolumeData { id, dims, rgba8, peak_phase });
             if !playing {
                 wv.paused_phase = Some(peak_phase);
