@@ -735,6 +735,13 @@ export component SnapshotsPopup inherits Rectangle {
                 }
                 if Planner.snapshot-note == "": Rectangle { horizontal-stretch: 1; }
                 if Planner.compare-active: PrimaryButton {
+                    text: "Before/After card…";
+                    subtle: true;
+                    btn-height: 28px;
+                    tip: "Open a printable Before/After floorplan card in your browser to share what moves";
+                    clicked => { Planner.export-compare-card(); }
+                }
+                if Planner.compare-active: PrimaryButton {
                     text: "Stop compare";
                     subtle: true;
                     btn-height: 28px;

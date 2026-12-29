@@ -253,16 +253,6 @@ component DrawerTogglePill inherits Rectangle {
             vertical-alignment: center;
         }
 
-        if root.show-sel-dot: VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.accent;
-            }
-        }
-
         if root.icon-right && root.icon != "": VerticalLayout {
             alignment: center;
             Path {
@@ -277,6 +267,17 @@ component DrawerTogglePill inherits Rectangle {
                 commands: root.icon;
             }
         }
+    }
+
+    if root.show-sel-dot: Rectangle {
+        x: parent.width - 5px;
+        y: -2px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent;
+        border-width: 1.5px;
+        border-color: Theme.window;
     }
 
     ta := TipArea {

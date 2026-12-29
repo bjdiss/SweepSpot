@@ -57,6 +57,10 @@ pub(super) fn clear_results(ui: &AppWindow) {
     ui.set_next_move_kind(0);
     ui.set_next_move_action_label("".into());
     ui.set_next_move_action(0);
+    let mg = ui.global::<crate::MeasureUi>();
+    mg.set_bass_mode_chips(model(Vec::new()));
+    mg.set_current_room_rev_label("".into());
+    mg.set_current_has_room_layout(false);
 }
 
 pub(super) fn apply_plot(ui: &AppWindow, plot: plot::PlotData, caption: String) {

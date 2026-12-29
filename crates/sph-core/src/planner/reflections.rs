@@ -253,7 +253,7 @@ pub(super) fn boundary_powers(
                     sp.bass_z(),
                     lo_hz,
                     hi_hz,
-                    BoundarySource::from_speaker_facing(sp, wall, rear_is_x),
+                    BoundarySource::from_speaker_facing(sp, wall, rear_is_x_for_role(sp.role, rear_is_x)),
                 )
                 .quality,
                 sp.bass_pos(),
@@ -577,7 +577,12 @@ pub(super) fn compute_reflections(
             }
             let (ix, iy) = seg.reflect_xy(seat.x, seat.y);
             let image = Point3::new(ix, iy, seat.z);
-            let drawn = axis_coord.is_some_and(|c| panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y)));
+            let drawn = axis_coord.is_some_and(|c| {
+                let z_hi = crate::acoustics::PANEL_Z_M.1.min(room.ceiling_height_at(x, y));
+                bounce.z >= crate::acoustics::PANEL_Z_M.0
+                    && bounce.z <= z_hi
+                    && panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y))
+            });
             let covered = treat_obj.is_some() || through_panel || drawn;
             // Off the front face of one of those panels, where the simulation has it; on the
             // wall when none of them has such a bounce.

@@ -359,21 +359,40 @@ fn low_extension_hz(grid: &[f64], db: &[f64]) -> f64 {
         grid.iter().zip(db).filter(|(f, _)| (120.0..=300.0).contains(*f)).map(|(_, y)| *y).collect();
     let reference = if !ref_vals.is_empty() { median(ref_vals) } else { median(db.to_vec()) };
     let thr = reference - 6.0;
-    let mut running = Vec::with_capacity(n);
-    let mut acc = 0.0;
-    for (i, y) in db.iter().enumerate() {
-        acc += y;
-        running.push(acc / (i + 1) as f64);
-    }
-    for i in (0..n).rev() {
+    let oct3 = 2f64.powf(1.0 / 3.0);
+    let mut last_below = None;
+    let mut last_in_band = None;
+    for i in 0..n {
         if grid[i] > 250.0 {
+            break;
+        }
+        let y = db[i];
+        if !y.is_finite() {
             continue;
         }
-        if db[i] < thr && running[i] < thr {
-            return grid[i];
+        last_in_band = Some(grid[i]);
+        if y < thr {
+            last_below = Some(grid[i]);
+            continue;
         }
+        let hi = (grid[i] * oct3).min(250.0);
+        let mut p_sum = 0.0;
+        let mut p_cnt = 0usize;
+        for j in i..n {
+            if grid[j] > hi {
+                break;
+            }
+            if db[j].is_finite() {
+                p_sum += 10f64.powf((db[j] - thr) / 10.0);
+                p_cnt += 1;
+            }
+        }
+        if p_cnt > 0 && p_sum / p_cnt as f64 >= 1.0 {
+            return last_below.unwrap_or_else(|| grid.first().copied().unwrap_or(20.0));
+        }
+        last_below = Some(grid[i]);
     }
-    grid.first().copied().unwrap_or(20.0)
+    last_in_band.unwrap_or_else(|| grid.first().copied().unwrap_or(20.0))
 }
 
 fn high_extension_hz(grid: &[f64], db: &[f64]) -> f64 {
@@ -389,21 +408,40 @@ fn high_extension_hz(grid: &[f64], db: &[f64]) -> f64 {
     if end == 0 {
         return 250.0;
     }
-    let mut suffix = vec![0.0; end];
-    let mut acc = 0.0;
+    let oct3 = 2f64.powf(1.0 / 3.0);
+    let mut last_below = None;
+    let mut first_in_band = None;
     for i in (0..end).rev() {
-        acc += db[i];
-        suffix[i] = acc / (end - i) as f64;
-    }
-    for i in 0..end {
         if grid[i] < 70.0 {
+            break;
+        }
+        let y = db[i];
+        if !y.is_finite() {
             continue;
         }
-        if db[i] < thr && suffix[i] < thr {
-            return grid[i];
+        first_in_band = Some(grid[i]);
+        if y < thr {
+            last_below = Some(grid[i]);
+            continue;
         }
+        let lo = (grid[i] / oct3).max(40.0);
+        let mut p_sum = 0.0;
+        let mut p_cnt = 0usize;
+        for j in (0..=i).rev() {
+            if grid[j] < lo {
+                break;
+            }
+            if db[j].is_finite() {
+                p_sum += 10f64.powf((db[j] - thr) / 10.0);
+                p_cnt += 1;
+            }
+        }
+        if p_cnt > 0 && p_sum / p_cnt as f64 >= 1.0 {
+            return last_below.unwrap_or(250.0);
+        }
+        last_below = Some(grid[i]);
     }
-    250.0
+    first_in_band.unwrap_or(250.0)
 }
 
 fn averaged_bass_thd(takes: &[TakeInput], mains: &[usize]) -> Vec<BassThdAlert> {

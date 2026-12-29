@@ -135,6 +135,7 @@ export component PositionRow inherits Rectangle {
     property <length> chip-w: Math.min(120px, (root.width - 22px - (Math.max(1, root.chip-cols) - 1) * 5px) / Math.max(1, root.chip-cols));
     callback clicked(bool, bool);
     callback toggle-compare();
+    callback toggle-pin-baseline();
     callback stash();
     callback delete();
     private property <bool> confirm-delete: false;
@@ -234,13 +235,22 @@ export component PositionRow inherits Rectangle {
                         alignment: center;
                         Badge { text: "VS"; tint: Theme.violet; }
                     }
+                    if root.item.is-baseline: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "BASE"; tint: Theme.accent; }
+                    }
+                    if root.item.is-imported: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "EXT"; tint: Theme.muted; }
+                    }
                     Rectangle { horizontal-stretch: 1; }
                 }
                 note-lbl := Text {
                     min-width: 0px;
-                    text: root.item.note != "" ? root.item.note : "Initial placement";
+                    text: (root.item.revision-badge != "" ? "[" + root.item.revision-badge + "] " : "")
+                        + (root.item.note != "" ? root.item.note : "Initial placement");
                     font-size: 11px;
-                    font-italic: root.item.note-auto || root.item.note == "";
+                    font-italic: (root.item.note-auto || root.item.note == "") && root.item.revision-badge == "";
                     color: root.item.note-auto || root.item.note == "" ? Theme.faint : Theme.muted;
                     overflow: elide;
                 }
@@ -333,11 +343,35 @@ export component PositionRow inherits Rectangle {
         drop-shadow-blur: 8px;
         drop-shadow-offset-y: 2px;
         drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
-        opacity: touch.has-hover || cmp-touch.has-hover || stash-touch.has-hover || del-touch.has-hover || root.confirm-delete ? 1 : 0;
+        opacity: touch.has-hover || cmp-touch.has-hover || base-touch.has-hover || stash-touch.has-hover || del-touch.has-hover || root.confirm-delete ? 1 : 0;
         animate opacity { duration: 120ms; }
         act-row := HorizontalLayout {
             padding: 2px;
             spacing: 2px;
+            // Pin as baseline toggle.
+            Rectangle {
+                width: 36px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.item.is-baseline
+                    ? Theme.accent-fill
+                    : (base-touch.has-hover ? Theme.accent.with-alpha(0.22) : transparent);
+                Text {
+                    text: "BASE";
+                    font-size: Theme.fs-xs;
+                    font-weight: 800;
+                    color: root.item.is-baseline ? white : (base-touch.has-hover ? Theme.accent : Theme.muted);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                base-touch := TipArea {
+                    tip: root.item.is-baseline
+                        ? "Unpin " + root.item.title + " as baseline"
+                        : "Pin " + root.item.title + " as baseline reference (BASE)";
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-pin-baseline(); }
+                }
+            }
             // Compare (A/B) toggle.
             Rectangle {
                 width: 28px;

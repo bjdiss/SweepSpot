@@ -297,7 +297,13 @@ impl FloorModes2D {
 
     pub(crate) fn solve(room: RoomDims, f_max: f64, c: f64) -> Self {
         let mut r = room.normalized();
-        if let Footprint::Polygon(poly) = r.footprint {
+        let has_angled_bay = r.all_bays().iter().flatten().any(|b| b.front < b.opening - 1e-4);
+        let poly_opt = match r.footprint {
+            Footprint::Polygon(poly) => Some(poly),
+            _ if has_angled_bay => crate::room::RoomPolygon::from_slice(&r.floor_polygon()),
+            _ => None,
+        };
+        if let Some(poly) = poly_opt {
             if poly.is_simple() && !poly.triangulate().is_empty() {
                 let (tri_mesh, modes) = super::tri2d::solve_polygon_modes(r, &poly, f_max, c);
                 if !tri_mesh.elems.is_empty() {
@@ -313,7 +319,9 @@ impl FloorModes2D {
                     };
                 }
             }
-            r = r.with_footprint(Footprint::Rectangle).normalized();
+            if matches!(r.footprint, Footprint::Polygon(_)) {
+                r = r.with_footprint(Footprint::Rectangle).normalized();
+            }
         }
         let perim: f64 = r.wall_segments().iter().map(|s| s.len()).sum();
         let k_max = 2.0 * PI * f_max.max(1.0) / c.max(1.0);

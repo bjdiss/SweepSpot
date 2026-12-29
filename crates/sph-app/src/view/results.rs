@@ -52,6 +52,8 @@ pub fn push_results(ui: &AppWindow, st: &State) {
     );
     push_result_hero_and_system(ui, st, sel, pos, main, r, active_n, lead, eval);
     push_result_speakers_and_quality(ui, st, sel, pos, main, r, eval, c);
+    experiments::push_selected_experiment_context(ui, st, pos);
+    experiments::push_bass_mode_coach(ui, st, sel, compare_idx);
 }
 
 fn push_compare_strip(
@@ -72,7 +74,12 @@ fn push_compare_strip(
         };
         cmp_opts.push(best_lbl.into());
         for &idx in &cmp_targets {
-            cmp_opts.push(format!("vs {}", st.positions[idx].name).into());
+            let p = &st.positions[idx];
+            if p.experiment.pinned_baseline {
+                cmp_opts.push(format!("vs {} [BASE]", p.name).into());
+            } else {
+                cmp_opts.push(format!("vs {}", p.name).into());
+            }
         }
     }
     let cmp_dropdown_idx = match st.compare {
@@ -346,7 +353,10 @@ fn push_result_hero_and_system(
     ui.set_receiver_has_distance(main.distances.len() >= 2);
 
     // ---- What changed ----
-    ui.set_change_hints(model(change_hints(st, sel)));
+    let ref_idx = effective_compare(st).or_else(|| prev_active(st, sel));
+    let mut hints = experiments::experiment_change_hints(st, sel, ref_idx);
+    hints.extend(change_hints(st, sel));
+    ui.set_change_hints(model(hints));
 }
 
 #[allow(clippy::too_many_arguments)]

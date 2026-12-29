@@ -54,6 +54,7 @@ pub(super) fn connect(ui: &AppWindow, shared: &Shared) {
     connect_level_and_view(ui, shared);
     freq_limits::connect(ui, shared);
     connect_positions(ui, shared);
+    experiments::connect(ui, shared);
 }
 
 fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
@@ -112,6 +113,9 @@ fn connect_window_and_setup(ui: &AppWindow, shared: &Shared) {
         setup::sync_meter_timer(&ui, shared);
         if mode == 1 {
             ui.invoke_focus_measure_shortcuts();
+            let st = shared.lock().unwrap();
+            experiments::push_measure_room_banner(&ui, &st);
+            drop(st);
             if synced {
                 view::maybe_compute_room(&ui, shared);
             }

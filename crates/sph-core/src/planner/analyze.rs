@@ -71,12 +71,14 @@ fn eval_boundaries(
     let mut boundaries = Vec::new();
     let mut bq_sum = 0.0;
     if let Some((b_lo, b_hi)) = b_band {
-        let rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
+        let lr_rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
         for (idx, sp) in layout.speakers.iter().enumerate() {
             if sp.is_active_main() {
                 let (wall, distance_m) = nearest_wall(room, sp.pos);
-                let (side, end, floor_m) = loading_surfaces(room, sp.pos, sp.bass_z());
-                let src = BoundarySource::from_speaker_facing(sp, layout.wall_construction, rear_is_x);
+                let (side, end, floor_m, is_ceiling) = loading_surfaces(room, sp.pos, sp.bass_z());
+                let rear_is_x = rear_is_x_for_role(sp.role, lr_rear_is_x);
+                let src = BoundarySource::from_speaker_facing(sp, layout.wall_construction, rear_is_x)
+                    .with_ceiling(is_ceiling);
                 let power = boundary_power_in_band_for(side.1, end.1, floor_m, b_lo, b_hi, src);
                 bq_sum += boundary_q_with(power.quality, sp.bass_pos(), seat, b_lo, b_hi);
                 let floor_hz = floor_bounce_hz(sp.bass_pos(), seat);

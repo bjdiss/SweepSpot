@@ -296,7 +296,11 @@ fn eval_side_speaker_cell(
                 ctx.seat,
                 b_lo,
                 b_hi,
-                BoundarySource::from_speaker_facing(&ctx.sp, ctx.layout.wall_construction, rear_is_x),
+                BoundarySource::from_speaker_facing(
+                    &ctx.sp,
+                    ctx.layout.wall_construction,
+                    rear_is_x_for_role(ctx.sp.role, rear_is_x),
+                ),
             );
         }
         if let (Some(m), Some(pm), Some(mbz)) = (ctx.mir_sp, p_mir, mir_bz) {
@@ -308,7 +312,11 @@ fn eval_side_speaker_cell(
                     ctx.seat,
                     b_lo,
                     b_hi,
-                    BoundarySource::from_speaker_facing(&m, ctx.layout.wall_construction, rear_is_x),
+                    BoundarySource::from_speaker_facing(
+                        &m,
+                        ctx.layout.wall_construction,
+                        rear_is_x_for_role(m.role, rear_is_x),
+                    ),
                 );
             }
         }
@@ -425,7 +433,11 @@ pub(super) fn side_heatmap_speaker(
                             seat,
                             b_lo,
                             b_hi,
-                            BoundarySource::from_speaker_facing(s, layout.wall_construction, rear_is_x),
+                            BoundarySource::from_speaker_facing(
+                                s,
+                                layout.wall_construction,
+                                rear_is_x_for_role(s.role, rear_is_x),
+                            ),
                         );
                     }
                 }

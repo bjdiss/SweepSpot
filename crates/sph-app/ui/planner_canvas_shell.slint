@@ -21,13 +21,14 @@ export component PlannerCanvasRulers inherits Rectangle {
     in property <bool> ruler-x-exact;
     in property <bool> ruler-y-exact;
     in property <int> ruler-step;
+    in property <bool> hide-front-wall-label: false;
 
     // ---- "FRONT WALL" architectural label ----
     Text {
         property <length> label-y: Planner.wall-edit-mode
             ? root.floor-y - root.wall-t - 44px
             : root.floor-y - root.wall-t - 34px;
-        visible: !Planner.wall-edit-mode || self.label-y >= 88px;
+        visible: !root.hide-front-wall-label && (!Planner.wall-edit-mode || self.label-y >= 88px);
         x: root.floor-x;
         y: self.label-y;
         width: root.floor-w;

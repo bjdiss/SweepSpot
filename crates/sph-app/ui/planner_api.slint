@@ -552,6 +552,16 @@ export struct PlannerSelectedCard {
     can-snap-wall: bool,
 }
 
+export struct PlannerCompromiseTier {
+    id: int,
+    name: string,
+    subtitle: string,
+    score-text: string,
+    delta-text: string,
+    move-text: string,
+    active: bool,
+}
+
 export global Planner {
     // ---- Room ----
     in-out property <float> room-w: 4.5;
@@ -1331,6 +1341,21 @@ export global Planner {
     callback item-angle-entered(int, string);
     callback item-angle-picked(int, float);
     callback item-snap-wall(int);
+
+    // ---- Square-room playbook, 3-tier Compromise Ladder & Before/After card ----
+    in-out property <bool> square-room-active: false;
+    in-out property <string> square-room-headline;
+    in-out property <string> square-room-detail;
+    in-out property <string> square-room-modes-text;
+    in-out property <[PlannerCompromiseTier]> compromise-tiers;
+    in-out property <bool> compromise-busy: false;
+    in-out property <string> compromise-note;
+    callback square-playbook-action(int);
+    callback compute-compromise-ladder();
+    callback apply-compromise-tier(int);
+    callback dismiss-compromise-ladder();
+    callback apply-living-room-rules();
+    callback export-compare-card();
 }
 
 export struct SceneTag {

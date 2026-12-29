@@ -388,7 +388,7 @@ pub(super) fn heatmap_frequency(
                             pr += wx[kx] * c_re[kx];
                             pi += wx[kx] * c_im[kx];
                         }
-                        v_row[i] = lin_to_db(pr.hypot(pi));
+                        v_row[i] = pr * pr + pi * pi;
                         p_row[i] = pi.atan2(pr);
                     }
                 }
@@ -400,12 +400,12 @@ pub(super) fn heatmap_frequency(
         return None;
     }
 
-    let (sum, cnt) = values.iter().filter(|v| v.is_finite()).fold((0.0, 0usize), |(s, n), &v| (s + v, n + 1));
+    let (pow_sum, cnt) = values.iter().filter(|v| v.is_finite()).fold((0.0, 0usize), |(s, n), &v| (s + v, n + 1));
     if cnt > 0 {
-        let mean = sum / cnt as f64;
+        let ref_db = 10.0 * (pow_sum / cnt as f64).max(1e-30).log10();
         for v in &mut values {
             if v.is_finite() {
-                *v -= mean;
+                *v = 10.0 * v.max(1e-30).log10() - ref_db;
             }
         }
     }
@@ -500,7 +500,7 @@ pub(super) fn heatmap_frequency_general(
                             pr += buf[k] * c_re_ref[k];
                             pi += buf[k] * c_im_ref[k];
                         }
-                        v_row[i] = lin_to_db(pr.hypot(pi));
+                        v_row[i] = pr * pr + pi * pi;
                         p_row[i] = pi.atan2(pr);
                     }
                 }
@@ -511,12 +511,12 @@ pub(super) fn heatmap_frequency_general(
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
-    let (sum, cnt) = values.iter().filter(|v| v.is_finite()).fold((0.0, 0usize), |(s, n), &v| (s + v, n + 1));
+    let (pow_sum, cnt) = values.iter().filter(|v| v.is_finite()).fold((0.0, 0usize), |(s, n), &v| (s + v, n + 1));
     if cnt > 0 {
-        let mean = sum / cnt as f64;
+        let ref_db = 10.0 * (pow_sum / cnt as f64).max(1e-30).log10();
         for v in &mut values {
             if v.is_finite() {
-                *v -= mean;
+                *v = 10.0 * v.max(1e-30).log10() - ref_db;
             }
         }
     }

@@ -303,10 +303,10 @@ fn it_damps_the_modes_with_its_underside_where_it_hangs() {
     let (bare, with) = (damped(&[]), damped(&[p]));
     let m = mounting(room, &p);
     // Each mode's added damping: the area of the underside, the shifted curve, and the mode's
-    // shape integrated with tensor-product midpoint quadrature where the panel hangs.
+    // shape integrated with tensor-product midpoint quadrature on the backing ceiling boundary (`m.flush`).
     let model = ModalModel::new(room, 300.0, 0.7, crate::SPEED_OF_SOUND);
     let area = 0.6 * 1.2;
-    let (lo, hi) = m.panel;
+    let (lo, hi) = m.flush;
     let nodes = |extent: f64| -> &'static [f64] {
         if extent < 0.25 {
             &[0.5]

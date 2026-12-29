@@ -527,13 +527,13 @@ fn a_room_with_no_panels_has_the_reflections_and_scores_it_had() {
     let s = a.scores;
     assert!(s.consistency.is_some() && s.image.is_some(), "{s:?}");
     let got = [s.overall, s.bass, s.consistency.unwrap(), s.image.unwrap(), s.boundary, s.rough_db];
-    // `boundary` (and thus `overall`) reflects aspect-capped cabinet baffle-step diffraction shielding.
+    // `boundary` (and thus `overall`) reflects 90° baffle shielding on the floor image (`wz = side_shield`).
     let want = [
-        32.28097687332078,
+        32.440368351569724,
         9.74191281789351,
         91.99685345917271,
         78.56791804319127,
-        23.124947412545723,
+        24.336737153916353,
         6.9154852309263894,
     ];
     assert!(got.iter().zip(want).all(|(g, w)| close(*g, w)), "{got:?} is not {want:?}");

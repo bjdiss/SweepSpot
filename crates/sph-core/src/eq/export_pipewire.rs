@@ -362,7 +362,13 @@ pub fn export_pipewire_filter_chain(res: &EqResult, opts: &PipeWireExportOptions
     let sr = fs_f64.round().clamp(1.0, u32::MAX as f64) as u32;
     let node_name = sanitize_ident(&opts.node_name, "sweepspot_dsp");
     let node_desc = escape_spa(&opts.node_description);
-    let preamp_db = finite_or(res.metrics.preamp_db, 0.0);
+    let (wav_files, fir_entries) = collect_fir_entries(res, opts, sr);
+    let embeds_dsp = res.mimo_fir.as_ref().is_some_and(|m| m.embeds_channel_dsp);
+    let preamp_db = if embeds_dsp && !fir_entries.is_empty() {
+        finite_or(res.metrics.preamp_db, 0.0).clamp(-36.0, 0.0)
+    } else {
+        super::export::safe_export_preamp_db(res)
+    };
     let delays_ms = normalized_channel_delays(&res.channels);
     let max_ch_delay_s = delays_ms.iter().copied().fold(0.0_f64, f64::max) * 1e-3;
     let max_delay_s = opts.max_delay_s.max(max_ch_delay_s + 0.01).clamp(0.01, 0.5);
@@ -397,9 +403,7 @@ pub fn export_pipewire_filter_chain(res: &EqResult, opts: &PipeWireExportOptions
         res.shared_filters.iter().filter(|f| is_valid_export_filter(f, fs_f64)).collect();
     gb.build_inputs(preamp_db, &active_shared);
 
-    let (wav_files, fir_entries) = collect_fir_entries(res, opts, sr);
     let channels_list = effective_channels(res, n_in);
-    let embeds_dsp = res.mimo_fir.as_ref().is_some_and(|m| m.embeds_channel_dsp);
 
     if embeds_dsp && !fir_entries.is_empty() {
         gb.build_mimo_channels(&channels_list, fir_entries);

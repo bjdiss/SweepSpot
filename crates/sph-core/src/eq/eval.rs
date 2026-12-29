@@ -5,7 +5,7 @@ use super::{
     MimoFirMatrix,
 };
 use crate::assess::{bass_members, AssessOptions, TakeInput};
-use crate::fft::irfft;
+use crate::fft::{irfft, rfft};
 use crate::groupdelay::{bass_ringing_decays, group_delay, GroupDelay};
 use crate::planner::Layout;
 use crate::response::log_grid;
@@ -112,21 +112,40 @@ pub fn input_from_measured(
                     seat_peaks.push(pk);
                     continue;
                 }
-                let raw_shift = ((cap.start_s - seat_t0[si]) * fs).round();
-                if !raw_shift.is_finite() || raw_shift.abs() > (aligned.len() + cap.ir.len()) as f64 {
+                let shift_samples = (cap.start_s - seat_t0[si]) * fs;
+                if !shift_samples.is_finite() || shift_samples.abs() > (aligned.len() + cap.ir.len()) as f64 {
                     seat_irs.push(aligned);
                     seat_peaks.push(pk);
                     continue;
                 }
-                let shift = raw_shift as isize;
-                for (i, &v) in cap.ir.iter().enumerate() {
-                    if let Some(dst) = (i as isize).checked_add(shift) {
-                        if dst >= 0 && (dst as usize) < aligned.len() {
-                            aligned[dst as usize] = v;
+                let int_shift = shift_samples.round();
+                let frac_s = (shift_samples - int_shift) / fs;
+                let shift = int_shift as isize;
+                if frac_s.abs() > 1e-9 && cap.ir.len() >= 2 {
+                    let n_fft = (cap.ir.len() + 64).next_power_of_two();
+                    let df = fs / n_fft as f64;
+                    let mut sp = rfft(&cap.ir, n_fft);
+                    for (k, bin) in sp.iter_mut().enumerate() {
+                        *bin *= Complex64::from_polar(1.0, -2.0 * PI * k as f64 * df * frac_s);
+                    }
+                    let shifted = irfft(sp, n_fft);
+                    for (i, &v) in shifted.iter().take(cap.ir.len() + 32).enumerate() {
+                        if let Some(dst) = (i as isize).checked_add(shift) {
+                            if dst >= 0 && (dst as usize) < aligned.len() {
+                                aligned[dst as usize] = v;
+                            }
+                        }
+                    }
+                } else {
+                    for (i, &v) in cap.ir.iter().enumerate() {
+                        if let Some(dst) = (i as isize).checked_add(shift) {
+                            if dst >= 0 && (dst as usize) < aligned.len() {
+                                aligned[dst as usize] = v;
+                            }
                         }
                     }
                 }
-                pk = (cap.peak_in_ir + shift as f64).clamp(0.0, (aligned.len() - 1) as f64);
+                pk = (cap.peak_in_ir + shift_samples).clamp(0.0, (aligned.len() - 1) as f64);
             }
             seat_irs.push(aligned);
             seat_peaks.push(pk);
@@ -648,7 +667,11 @@ mod tests {
             filters: Vec::new(),
         };
         let res = evaluate_eq(&input, &EqConfig::default(), vec![ch_eq], vec![], None, vec![]);
-        assert!(res.metrics.preamp_db.abs() < 1e-6, "base_gain_db should not trigger preamp cut: {}", res.metrics.preamp_db);
+        assert!(
+            res.metrics.preamp_db.abs() < 1e-6,
+            "base_gain_db should not trigger preamp cut: {}",
+            res.metrics.preamp_db
+        );
 
         ch_in.base_gain_db = 0.0;
         let input_boost = EqInput { channels: vec![ch_in], ..input };

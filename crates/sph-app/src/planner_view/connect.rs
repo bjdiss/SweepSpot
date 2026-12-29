@@ -10,6 +10,7 @@ pub(super) fn connect_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) 
     connect_ceiling_callbacks(&p, ctrl);
     connect_shape_and_selection(ui, ctrl);
     connect_maps_and_actions(ui, ctrl);
+    square_room_ui::connect(ui, ctrl);
     wall_editor::connect(&p, ctrl);
 }
 

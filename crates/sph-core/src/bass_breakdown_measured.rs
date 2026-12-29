@@ -312,7 +312,11 @@ impl MeasuredBassContext {
 
         let (baseline_sum_db, _) = avg_by_pt(&acc.base_d);
         let (baseline_bass, _) = avg_by_pt(&acc.base_b);
-        let extension = extension_hz(&self.bgrid, &baseline_bass);
+        let extension = if self.has_mains {
+            extension_hz(&self.bgrid, &baseline_bass)
+        } else {
+            crate::assess::extension_hz_from(&self.bgrid, &baseline_bass, 40.0, 100.0)
+        };
         let auto_lo = bass_low_edge_hz(extension);
         let band = self
             .opts

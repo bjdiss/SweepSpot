@@ -236,27 +236,45 @@ pub fn low_frequency_extension(grid: &[f64], curve: &[f64]) -> f64 {
         return *first;
     }
     let threshold = sum / n as f64 - 6.0;
-    // Running mean from the bottom of the grid, ignoring non-finite bins so a single
-    // missing/silent lowest bin cannot poison all higher frequencies.
-    let mut below_mean = Vec::with_capacity(curve.len());
-    let mut acc = 0.0;
-    let mut cnt = 0usize;
-    for &y in curve {
-        if y.is_finite() {
-            acc += y;
-            cnt += 1;
+    // Scan upward from the lowest frequency for genuine passband onset (point >= threshold
+    // whose next 1/3-octave power-mean is also >= threshold). Scanning upward prevents deep
+    // stopband values or isolated high-frequency room dips from poisoning the extension.
+    let oct3 = 2f64.powf(1.0 / 3.0);
+    let len = grid.len().min(curve.len());
+    let mut last_below = None;
+    let mut last_in_band = None;
+    for i in 0..len {
+        let f = grid[i];
+        let y = curve[i];
+        if f >= 300.0 {
+            break;
         }
-        below_mean.push(if cnt > 0 { acc / cnt as f64 } else { f64::NEG_INFINITY });
-    }
-    for (i, (&f, &y)) in grid.iter().zip(curve).enumerate().rev() {
-        if f >= 300.0 || !y.is_finite() {
+        if !y.is_finite() {
             continue;
         }
-        if y < threshold && below_mean[i] < threshold {
-            return f;
+        last_in_band = Some(f);
+        if y < threshold {
+            last_below = Some(f);
+            continue;
         }
+        let hi = (f * oct3).min(300.0);
+        let mut p_sum = 0.0;
+        let mut p_cnt = 0usize;
+        for j in i..len {
+            if grid[j] > hi {
+                break;
+            }
+            if curve[j].is_finite() {
+                p_sum += 10f64.powf((curve[j] - threshold) / 10.0);
+                p_cnt += 1;
+            }
+        }
+        if p_cnt > 0 && p_sum / p_cnt as f64 >= 1.0 {
+            return last_below.unwrap_or(*first);
+        }
+        last_below = Some(f);
     }
-    *first
+    last_in_band.unwrap_or(*first)
 }
 
 /// Octave fraction used for the score features (1/N octave).

@@ -347,7 +347,8 @@ pub fn treatment_absorption_on(
     let floor_alpha = floor.material().alpha;
     let mat = crate::mounting::material_gap(o, types, m.gap)?;
     if m.ceiling {
-        let (exposed, covered, covered_wall) = crate::treatment::ceiling_panel_areas(room, m.panel.0, m.panel.1);
+        let (exposed, covered, covered_wall) =
+            crate::treatment::ceiling_panel_areas_obb(room, m.panel.0, m.panel.1, o.yaw_rad());
         return Some(std::array::from_fn(|b| {
             exposed * mat.alpha[b] - covered * CEILING.alpha[b] - covered_wall * WALLS.alpha[b]
         }));
@@ -643,7 +644,7 @@ impl WallDetour {
             }
         }
         if best_path.is_finite() {
-            (best_path - direct).max(0.05)
+            (best_path - direct).max(0.0)
         } else {
             1.0
         }

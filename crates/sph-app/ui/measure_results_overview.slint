@@ -9,6 +9,9 @@ export component ResultsOverviewSection inherits VerticalLayout {
     in property <bool> wide;
     in property <bool> compact: false;
     callback request-focus();
+    private property <bool> renaming: false;
+    private property <string> draft-name: "";
+    private property <bool> context-open: false;
     spacing: 7px;
     vertical-stretch: 0;
 
@@ -42,17 +45,100 @@ export component ResultsOverviewSection inherits VerticalLayout {
                         alignment: center;
                         Crown { width: 18px; height: 18px; }
                     }
-                    VerticalLayout {
+                    if !root.renaming: VerticalLayout {
                         alignment: center;
                         horizontal-stretch: 0;
                         min-width: 0px;
-                        ElideText {
-                            horizontal-stretch: 0;
-                            text: MeasureUi.result-title;
-                            font-size: 19px;
-                            font-weight: 750;
-                            text-color: Theme.text;
+                        Rectangle {
+                            height: title-lbl.preferred-height;
+                            width: title-lbl.preferred-width;
+                            title-lbl := ElideText {
+                                horizontal-stretch: 0;
+                                text: MeasureUi.result-title;
+                                font-size: 19px;
+                                font-weight: 750;
+                                text-color: Theme.text;
+                            }
+                            TipArea {
+                                tip: "Click to rename this position";
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.draft-name = MeasureUi.result-title;
+                                    root.renaming = true;
+                                }
+                            }
                         }
+                    }
+                    if !root.renaming && MeasureUi.result-title != "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 5px;
+                            background: rn-ic.has-hover ? Theme.card-hover : transparent;
+                            Path {
+                                width: 12px;
+                                height: 12px;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                stroke: rn-ic.has-hover ? Theme.text : Theme.faint;
+                                stroke-width: 1.5px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                                commands: "M 3 13 L 3.8 9.8 L 10.8 2.8 L 13.2 5.2 L 6.2 12.2 Z M 9.5 4.1 L 11.9 6.5";
+                            }
+                            rn-ic := TipArea {
+                                tip: "Rename position";
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.draft-name = MeasureUi.result-title;
+                                    root.renaming = true;
+                                }
+                            }
+                        }
+                    }
+                    if root.renaming: Rectangle {
+                        horizontal-stretch: 1;
+                        height: 28px;
+                        border-radius: 6px;
+                        background: Theme.card;
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+                        rn-in := TextInput {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height;
+                            text <=> root.draft-name;
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            single-line: true;
+                            vertical-alignment: center;
+                            init => { self.focus(); }
+                            accepted => {
+                                MeasureUi.rename-position(-1, self.text);
+                                root.renaming = false;
+                                root.request-focus();
+                            }
+                        }
+                        FocusScope {
+                            key-pressed(ev) => {
+                                if (ev.text == Key.Escape) {
+                                    root.renaming = false;
+                                    root.request-focus();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+                    }
+                    if MeasureUi.current-is-baseline: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "BASE"; tint: Theme.accent; }
+                    }
+                    if MeasureUi.current-is-imported: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "EXT"; tint: Theme.muted; }
                     }
                     if MeasureUi.is-best: VerticalLayout {
                         alignment: center;
@@ -101,6 +187,136 @@ export component ResultsOverviewSection inherits VerticalLayout {
                         : "Add a placement note (e.g. \"30 cm out\")";
                     edited(t) => { MeasureUi.note-edited(t); }
                     blurred => { root.request-focus(); }
+                }
+                // ---- Experiment Context: linked room revision, tags & system/software settings ----
+                HorizontalLayout {
+                    spacing: 5px;
+                    alignment: start;
+                    if MeasureUi.current-room-rev-label != "": Rectangle {
+                        height: 22px;
+                        width: rrev-lbl.preferred-width + 14px;
+                        border-radius: 6px;
+                        background: Theme.sunken;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        rrev-lbl := Text {
+                            text: "Room: " + MeasureUi.current-room-rev-label;
+                            font-size: 10.5px;
+                            font-weight: 600;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    if MeasureUi.current-has-room-layout: GhostButton {
+                        text: "Open";
+                        tint: Theme.accent;
+                        tip: "Load this measurement's frozen floorplan into the Room Planner (Ctrl+Z to undo)";
+                        clicked => { MeasureUi.load-position-room(-1); }
+                    }
+                    if MeasureUi.current-has-room-layout: GhostButton {
+                        text: "Diff";
+                        tint: Theme.violet;
+                        tip: "Pin this measurement's frozen floorplan as Reference A in the Room Planner";
+                        clicked => { MeasureUi.compare-position-room(-1); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    GhostButton {
+                        text: root.context-open ? "Hide tags" : "Tags & settings";
+                        tip: "View or edit change tags, AVR/system settings, and software/EQ settings for this position";
+                        clicked => { root.context-open = !root.context-open; }
+                    }
+                }
+                if root.context-open: VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        for tg[k] in ["Speakers", "Seat", "Furniture", "Treatment", "System / AVR", "Software / EQ"]: Rectangle {
+                            height: 22px;
+                            width: tg-lbl.preferred-width + 12px;
+                            border-radius: 11px;
+                            property <bool> on: MeasureUi.current-change-tags[k];
+                            background: self.on ? Theme.accent-soft : (tg-ta.has-hover ? Theme.card-hover : Theme.sunken);
+                            border-width: 1px;
+                            border-color: self.on ? Theme.accent : Theme.line-strong;
+                            tg-lbl := Text {
+                                text: tg;
+                                font-size: 10px;
+                                font-weight: on ? 700 : 500;
+                                color: on ? Theme.accent : Theme.muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            tg-ta := TipArea {
+                                tip: "Toggle tag \"" + tg + "\" on this position";
+                                mouse-cursor: pointer;
+                                clicked => { MeasureUi.position-tag-toggled(tg); }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 26px;
+                            border-radius: 6px;
+                            background: sys-in.has-focus ? Theme.card : Theme.sunken;
+                            border-width: 1px;
+                            border-color: sys-in.has-focus ? Theme.accent : Theme.line;
+                            sys-in := TextInput {
+                                x: 7px;
+                                width: parent.width - 14px;
+                                height: parent.height;
+                                text <=> MeasureUi.current-system-settings;
+                                font-size: 11px;
+                                color: Theme.text;
+                                single-line: true;
+                                vertical-alignment: center;
+                                edited => { MeasureUi.position-system-edited(self.text); }
+                            }
+                            if MeasureUi.current-system-settings == "": Text {
+                                x: 7px;
+                                width: parent.width - 14px;
+                                height: parent.height;
+                                text: "System / AVR (e.g. Direct, XO 80)";
+                                font-size: 10.5px;
+                                font-italic: true;
+                                color: Theme.faint;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 26px;
+                            border-radius: 6px;
+                            background: sw-in.has-focus ? Theme.card : Theme.sunken;
+                            border-width: 1px;
+                            border-color: sw-in.has-focus ? Theme.accent : Theme.line;
+                            sw-in := TextInput {
+                                x: 7px;
+                                width: parent.width - 14px;
+                                height: parent.height;
+                                text <=> MeasureUi.current-software-settings;
+                                font-size: 11px;
+                                color: Theme.text;
+                                single-line: true;
+                                vertical-alignment: center;
+                                edited => { MeasureUi.position-software-edited(self.text); }
+                            }
+                            if MeasureUi.current-software-settings == "": Text {
+                                x: 7px;
+                                width: parent.width - 14px;
+                                height: parent.height;
+                                text: "Software / EQ (e.g. PEQ v2)";
+                                font-size: 10.5px;
+                                font-italic: true;
+                                color: Theme.faint;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
                 }
             }
             if root.wide: Rectangle {

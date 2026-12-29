@@ -19,11 +19,25 @@ pub struct RoomRules {
     pub off_sofa: f64,
     /// The seat is this far off every wall.
     pub off_wall: f64,
+    /// Optional fixed cap on how far front speakers may sit from the wall ahead, m (`0` = off).
+    #[serde(default)]
+    pub max_front_m: f64,
+    /// Optional living-room leash on max XY shift from starting positions, m (`0` = off).
+    #[serde(default)]
+    pub max_shift_m: f64,
 }
 
 impl Default for RoomRules {
     fn default() -> Self {
-        Self { front_share: 1.0 / 3.0, uneven: 0.3048, walkway: 0.9144, off_sofa: 0.4572, off_wall: 0.6096 }
+        Self {
+            front_share: 1.0 / 3.0,
+            uneven: 0.3048,
+            walkway: 0.9144,
+            off_sofa: 0.4572,
+            off_wall: 0.6096,
+            max_front_m: 0.0,
+            max_shift_m: 0.0,
+        }
     }
 }
 
@@ -51,6 +65,8 @@ pub(super) struct Usable {
     walls: Vec<WallSegment>,
     sofas: Vec<RoomObject>,
     walk: Option<Walk>,
+    start_seat: Point3,
+    start_lr: [Point3; 2],
 }
 
 impl Usable {
@@ -73,6 +89,8 @@ impl Usable {
             walls: room.wall_segments().to_vec(),
             sofas: layout.objects.iter().filter(|o| !o.disabled && o.kind == ObjectKind::Sofa).copied().collect(),
             walk: Walk::new(layout, room, lr, rules.walkway),
+            start_seat: layout.seat,
+            start_lr: [layout.speakers[lr.0].pos, layout.speakers[lr.1].pos],
         }
     }
 
@@ -90,6 +108,12 @@ impl Usable {
         if self.seat_moves && !self.seat_fits(cand, room) {
             return false;
         }
+        if self.seat_moves && rules.max_shift_m > 0.0 {
+            let ds = (cand.seat.x - self.start_seat.x).hypot(cand.seat.y - self.start_seat.y);
+            if ds > rules.max_shift_m + TOL {
+                return false;
+            }
+        }
         if self.pair_moves {
             if self.seat_moves && !self.corner && (sides.0 - sides.1).abs() > rules.uneven + TOL {
                 return false;
@@ -100,6 +124,16 @@ impl Usable {
             let far = |ahead: f64, behind: f64| ahead > rules.front_share * (ahead + behind) + TOL;
             if far(la, lb) || far(ra, rb) || (la - ra).abs() > rules.uneven + TOL {
                 return false;
+            }
+            if rules.max_front_m > 0.0 && (la > rules.max_front_m + TOL || ra > rules.max_front_m + TOL) {
+                return false;
+            }
+            if rules.max_shift_m > 0.0 {
+                let dl = (l.x - self.start_lr[0].x).hypot(l.y - self.start_lr[0].y);
+                let dr = (r.x - self.start_lr[1].x).hypot(r.y - self.start_lr[1].y);
+                if dl > rules.max_shift_m + TOL || dr > rules.max_shift_m + TOL {
+                    return false;
+                }
             }
         }
         self.walk.as_ref().is_none_or(|w| w.is_clear(cand, false))

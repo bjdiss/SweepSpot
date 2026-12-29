@@ -1,11 +1,13 @@
 //! Everything the UI shows, derived from the state: positions, results, the bass system,
 //! receiver settings, the signal-chain check and the room view.
 
+mod experiments;
 mod next_move;
 mod results;
 mod room_panel;
 mod system;
 
+pub use experiments::experiment_revision_filter_values;
 #[cfg(test)]
 pub use next_move::compute_next_move;
 pub use next_move::push_next_move;
@@ -66,9 +68,9 @@ pub fn active_indices(st: &State) -> Vec<usize> {
     st.positions.iter().enumerate().filter(|(_, p)| !p.hidden).map(|(i, _)| i).collect()
 }
 
-/// Visible row index in the active Positions list for `pos_id`, if active.
+/// Visible row index in the filtered/grouped Positions list for `pos_id`, if currently shown.
 pub fn visible_index(st: &State, pos_id: usize) -> Option<usize> {
-    active_indices(st).iter().position(|&i| i == pos_id)
+    experiments::filtered_sorted_indices(st).iter().position(|&i| i == pos_id)
 }
 
 /// Number of active (non-hidden) positions.
@@ -213,12 +215,20 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
         _ => Vec::new(),
     };
     let visible_multi_count = crate::app::visible_multi_select_count(st);
-    let items: Vec<PositionItem> = st
-        .positions
+    let ordered = experiments::filtered_sorted_indices(st);
+    let items: Vec<PositionItem> = ordered
         .iter()
         .enumerate()
-        .filter(|(_, p)| !p.hidden)
-        .map(|(i, p)| {
+        .map(|(vis_pos, &i)| {
+            let p = &st.positions[i];
+            let prev_rev = (vis_pos > 0 && st.pos_group_by_revision)
+                .then(|| experiments::revision_badge_for(&st.positions[ordered[vis_pos - 1]]));
+            let cur_rev = experiments::revision_badge_for(p);
+            let group_header = if st.pos_group_by_revision && prev_rev.as_deref() != Some(cur_rev.as_str()) {
+                if cur_rev.is_empty() { "No room link".to_string() } else { cur_rev.clone() }
+            } else {
+                String::new()
+            };
             let chips: Vec<ChipItem> = p
                 .report()
                 .speakers
@@ -308,6 +318,11 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
                 meta: meta.join(" · ").into(),
                 meta_warn: warn,
                 chips: model(chips),
+                revision_badge: cur_rev.into(),
+                tags_badge: experiments::tags_summary_for(p).into(),
+                is_baseline: p.experiment.pinned_baseline,
+                is_imported: p.experiment.imported_ref,
+                group_header: group_header.into(),
             }
         })
         .collect();
@@ -331,13 +346,16 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
     ui.set_chip_max(chip_max as i32);
     ui.set_positions(model(items));
     ui.set_stashed_positions(model(stashed));
-    ui.set_selected_position(st.selected.and_then(|s| visible_index(st, s)).map_or(-1, |v| v as i32));
+    let vis_sel = st.selected.and_then(|s| ordered.iter().position(|&id| id == s)).map_or(-1, |v| v as i32);
+    let vis_best = best.and_then(|b| ordered.iter().position(|&id| id == b)).map_or(-1, |v| v as i32);
+    ui.set_selected_position(vis_sel);
     ui.global::<crate::MeasureUi>().set_multi_selected_count(if visible_multi_count > 1 {
         visible_multi_count as i32
     } else {
         0
     });
-    ui.set_best_index(best.and_then(|b| visible_index(st, b)).map_or(-1, |v| v as i32));
+    ui.set_best_index(vis_best);
+    experiments::push_filter_options(ui, st);
     let mut focus: Vec<SharedString> = vec!["All speakers".into()];
     focus.extend(all_channels(st).into_iter().map(|(_, l)| SharedString::from(l)));
     ui.set_focus_options(model(focus));

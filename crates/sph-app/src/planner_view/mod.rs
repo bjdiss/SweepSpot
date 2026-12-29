@@ -10,6 +10,7 @@ mod busy_ui;
 mod calibration;
 mod ceiling;
 mod ceiling_tools;
+mod compare_card;
 mod confirm;
 mod distance_locks;
 mod distance_ops;
@@ -24,6 +25,7 @@ mod panel_types;
 mod plan_pan;
 mod render;
 mod render_resample;
+mod revision_bridge;
 mod selection;
 mod selection_actions;
 mod sim_cost;
@@ -34,6 +36,7 @@ mod snapshots_store;
 mod spatial;
 mod speaker_card;
 mod speaker_edits;
+mod square_room_ui;
 mod storage;
 pub mod sub_controls;
 mod tape_guides;
@@ -80,6 +83,10 @@ mod wall_editor_tests;
 #[cfg(test)]
 pub(crate) use bass_panel::lab_id_for_topic;
 pub use calibration::apply_room_calibration;
+pub use revision_bridge::{
+    capture_active_revision, compare_revision_in_planner, jump_to_standing_wave, load_revision_in_planner,
+    quick_save_snapshot_from_measure,
+};
 pub(crate) use guides::wall_reach;
 pub use live_reload::{is_dragging as is_live_reload_blocked, reload_layout_from_path, reload_snapshots_from_disk};
 pub use setup::{

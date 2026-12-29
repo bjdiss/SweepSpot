@@ -166,7 +166,7 @@ speaker (or the mirrored L/R pair) could go to; the best cell within 0.6 m that 
 prediction by more than 0.4 dB is suggested. The fit residual is shown as a trust indicator.
 **Apply calibration to Room Planner** transfers the fitted RT60 (solving for the background
 damping so drawn panels, traps, walls and bay glass are not double-counted) and the smooth
-per-role (mains vs subwoofers) zero-phase bass curve shape back into the Room Planner. If a
+per-role (mains vs subwoofers) minimum-phase bass curve shape back into the Room Planner. If a
 hardware AVR or subwoofer plate-amp crossover was active during sweeps, toggle off **Use measured
 bass curve** in the planner to avoid double-filtering.
 

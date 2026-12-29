@@ -20,6 +20,8 @@ pub(crate) struct Mode3D {
     pub(super) coeffs: Vec<f64>,
     /// Boundary-to-volume ratio `γ = (∬_{∂Ω} ψ² dS) / (∭_Ω ψ² dV)` (1/m).
     pub(crate) gamma: f64,
+    /// Vertical-wall-only portion of `gamma` (excluding floor and ceiling).
+    pub(crate) gamma_walls: f64,
     /// Energy fractions `(fx, fy, fz)` along `x`, `y`, `z` (for human-readable mode labels).
     pub(crate) energy_frac: [f64; 3],
     /// Approximate peak `|ψ_m(x, y, z)|` over the room (for normalizing `at_seat`).
@@ -191,6 +193,9 @@ impl Modal3D {
         let (m_mat, k_mat, kx_mat, ky_mat) = assemble_coupled_3d_system(&pairs, m2, rc, &mats, &vert);
         let n = pairs.len();
         let (eigvals, eigvecs) = solve_gen_sym_eig(&k_mat, &m_mat, n, k_max_sq);
+        // Scale eigenvectors by the mesh-integrated volume (`mats.a_h[0] = ∬ h φ₀² dA` for constant φ₀ = 1)
+        // so `(1/V_mesh) ∭ ψ² dV = 1` holds even when the floor mesh approximates angled bays.
+        let mesh_vol = mats.a_h.first().copied().filter(|&v| v > 1e-6).unwrap_or(full_vol);
         let modes = extract_hybrid_modes(
             &eigvals,
             &eigvecs,
@@ -198,7 +203,7 @@ impl Modal3D {
             m2,
             rc,
             k_max_sq,
-            full_vol.sqrt(),
+            mesh_vol.sqrt(),
             &vert,
             &mats,
             &wall_m,
@@ -634,6 +639,7 @@ fn extract_hybrid_modes(
             int_walls += w_eta * quad(&wall_c[r_i * m2..(r_i + 1) * m2], wall_m, m2);
         }
         let gamma = int_floor + int_ceil + int_walls;
+        let gamma_walls = int_walls;
         let energy_frac = if k2 > 1e-8 {
             let fx = (quad(v, kx_mat, n) / k2).clamp(0.0, 1.0);
             let fy = (quad(v, ky_mat, n) / k2).clamp(0.0, 1.0);
@@ -644,7 +650,7 @@ fn extract_hybrid_modes(
         };
         let sign = v.iter().find(|&&c| c.abs() > 1e-6).map_or(1.0, |&c| if c < 0.0 { -1.0 } else { 1.0 });
         let coeffs: Vec<f64> = v.iter().map(|&c| sign * vol_scale * c).collect();
-        modes.push(Mode3D { k2, sector: 0, coeffs, gamma, energy_frac, max_abs: 1.0 });
+        modes.push(Mode3D { k2, sector: 0, coeffs, gamma, gamma_walls, energy_frac, max_abs: 1.0 });
     }
     modes
 }

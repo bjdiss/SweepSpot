@@ -94,7 +94,7 @@ export component PlannerCanvas inherits Rectangle {
     background: Theme.window;
     clip: true;
 
-    // ---- Room layout geometry (stable pad-top so Standing waves never jumps the floor) ----
+    // ---- Room layout geometry (stable pad-top so Standing waves, selection, and drags never jump the floor) ----
     property <float> rw: Math.max(0.5, Planner.room-w);
     property <float> rl: Math.max(0.5, Planner.room-l);
     property <length> wall-t: 9px;
@@ -104,8 +104,7 @@ export component PlannerCanvas inherits Rectangle {
         && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned));
     property <bool> quick-sel-below: self.quick-sel-shown && (root.top-inset-left + 14px + quick-sel.width + 10px > map-bar.x);
     property <bool> tape-banner-shown: Planner.tape-measure-mode && !Planner.wall-edit-mode && !CanvasState.drag-moved;
-    property <length> top-banner-extra: (self.quick-sel-below ? quick-sel.height + 8px : 0px)
-        + (self.tape-banner-shown ? 38px : 0px);
+    property <length> top-banner-extra: (Planner.tape-measure-mode && !Planner.wall-edit-mode) ? 38px : 0px;
     property <length> pad-top: Planner.wall-edit-mode
         ? map-bar.y + map-bar.height + self.wall-t + 88px
         : map-bar.y + map-bar.height + self.wall-t + 41px + self.top-banner-extra;
@@ -203,6 +202,8 @@ export component PlannerCanvas inherits Rectangle {
         ruler-x-exact: root.ruler-x-exact;
         ruler-y-exact: root.ruler-y-exact;
         ruler-step: root.ruler-step;
+        hide-front-wall-label: root.quick-sel-below
+            && (root.floor-y - root.wall-t - 34px < map-bar.y + map-bar.height + quick-sel.height + 12px);
     }
 
     // ---- Outer thick rounded architectural walls (rectangular / L / U / bay rooms) ----
@@ -655,7 +656,7 @@ export component PlannerCanvas inherits Rectangle {
         props-pinned: root.props-pinned;
         property <bool> fits-beside: root.top-inset-left + 14px + self.width + 10px <= map-bar.x;
         x: self.fits-beside ? (root.top-inset-left + 14px) : (root.width - self.width) / 2;
-        y: self.fits-beside ? 10px : map-bar.y + map-bar.height + 8px;
+        y: self.fits-beside ? 10px : map-bar.y + map-bar.height + 6px;
     }
 
     // ---- Wall Editor banner ----
@@ -672,8 +673,8 @@ export component PlannerCanvas inherits Rectangle {
         compact: root.width < 560px;
         x: (root.width - self.width) / 2;
         y: root.quick-sel-below
-            ? map-bar.y + map-bar.height + 8px + quick-sel.height + 8px
-            : map-bar.y + map-bar.height + 8px;
+            ? map-bar.y + map-bar.height + 6px + quick-sel.height + 6px
+            : map-bar.y + map-bar.height + 6px;
     }
 
     // ---- Pan hint above the zoom controls while part of the room is out of view ----

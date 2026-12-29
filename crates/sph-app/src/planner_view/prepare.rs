@@ -49,6 +49,7 @@ pub(super) fn prepare_analysis_patch(c: &Controller) -> AnalysisPatch {
             .compare
             .as_ref()
             .map(|cmp| snapshots_compare::compute_diff(cmp, &c.layout, &c.analysis, c.bass_view_mode)),
+        square_room: square_room_ui::build_square_room_ui(&c.layout),
     }
 }
 

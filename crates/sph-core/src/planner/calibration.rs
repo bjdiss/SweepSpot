@@ -300,12 +300,86 @@ fn interp_rolloff_lin(curve: &[(f64, f64)], f: f64, fallback_hp: fn(f64) -> Comp
     base
 }
 
+/// Evaluate a calibrated speaker/subwoofer rolloff curve as a causal minimum-phase complex
+/// transfer function `|H(f)| · exp(j φ_min(f))`, reconstructed via real-cepstrum Hilbert transform
+/// on a cached uniform 0..512 Hz grid (`df = 0.5 Hz`, `N = 2048`).
+fn min_phase_rolloff(
+    curve: &[(f64, f64)],
+    f: f64,
+    fallback_hp: fn(f64) -> Complex64,
+    extrap_above_hz: f64,
+) -> Complex64 {
+    use rustfft::num_complex::Complex64 as C;
+    use std::cell::RefCell;
+
+    if !f.is_finite() || f <= 0.0 {
+        let mag = interp_rolloff_lin(curve, f.max(1e-3), fallback_hp, extrap_above_hz);
+        return Complex64::new(mag, 0.0);
+    }
+
+    const N: usize = 2048;
+    const DF: f64 = 0.5; // Nyquist = 512 Hz (well above 250 Hz bass band)
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64 ^ extrap_above_hz.to_bits();
+    for &(hz, db) in curve {
+        hash = (hash ^ hz.to_bits()).wrapping_mul(0x0100_0000_01b3);
+        hash = (hash ^ db.to_bits()).wrapping_mul(0x0100_0000_01b3);
+    }
+
+    thread_local! {
+        static CACHE: RefCell<Vec<(u64, Vec<f64>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    let mag = interp_rolloff_lin(curve, f, fallback_hp, extrap_above_hz);
+    let phi = CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((_, phases)) = cache.iter().find(|(h, _)| *h == hash) {
+            return interp_phase(phases, f, DF);
+        }
+        let bins = N / 2 + 1;
+        let mut log_mag = vec![C::new(0.0, 0.0); bins];
+        for (k, slot) in log_mag.iter_mut().enumerate() {
+            let fk = (k as f64 * DF).clamp(1.0, 250.0);
+            let m = interp_rolloff_lin(curve, fk, fallback_hp, extrap_above_hz).max(1e-5);
+            *slot = C::new(m.ln(), 0.0);
+        }
+        let cep = crate::fft::irfft(log_mag, N);
+        let mut folded = vec![0.0; N];
+        folded[0] = cep[0];
+        for i in 1..N / 2 {
+            folded[i] = 2.0 * cep[i];
+        }
+        folded[N / 2] = cep[N / 2];
+        let spec = crate::fft::rfft(&folded, N);
+        let phases: Vec<f64> = spec.iter().map(|c| c.im).collect();
+        let val = interp_phase(&phases, f, DF);
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((hash, phases));
+        val
+    });
+    Complex64::from_polar(mag, phi)
+}
+
+#[inline]
+fn interp_phase(phases: &[f64], f: f64, df: f64) -> f64 {
+    if phases.is_empty() {
+        return 0.0;
+    }
+    let idx = (f / df).clamp(0.0, (phases.len() - 1) as f64);
+    let i0 = idx.floor() as usize;
+    let i1 = (i0 + 1).min(phases.len() - 1);
+    let t = idx - i0 as f64;
+    phases[i0] + (phases[i1] - phases[i0]) * t
+}
+
 /// Complex source filters `(g_main, g_sub)` incorporating optional measured calibration curves.
 ///
-/// When a role has an active measured curve, its smooth ½-octave zero-phase magnitude shape
+/// When a role has an active measured curve, its smooth ½-octave causal minimum-phase response
 /// replaces the default 45 Hz bookshelf HPF (mains) or 22 Hz sub HPF (subs) inside the measured
-/// band so roll-off is never double-counted. If the measured band starts above deep bass
-/// (`> 35 Hz` mains / `> 28 Hz` subs), the default roll-off slope continues smoothly below it.
+/// band so roll-off is never double-counted while preserving crossover phase accuracy. If the
+/// measured band starts above deep bass (`> 35 Hz` mains / `> 28 Hz` subs), the default roll-off
+/// slope continues smoothly below it.
 pub(super) fn source_factors_for_cal(
     cal: Option<&RoomCalibration>,
     f: f64,
@@ -326,20 +400,18 @@ pub(super) fn source_factors_for_cal(
     };
     let mains_curve = cal.and_then(RoomCalibration::active_mains_corr);
     let main_rolloff = match mains_curve {
-        Some(c) => Complex64::new(interp_rolloff_lin(c, f, bookshelf_hp, 35.0), 0.0),
+        Some(c) => min_phase_rolloff(c, f, bookshelf_hp, 35.0),
         None => bookshelf_hp(f),
     };
     let g_main = match (has_sub, mode) {
         (true, CrossoverFilterMode::Lr24Both) => {
-            let xover = Xover::HighPass(fc).response(f);
-            let shape = mains_curve.map_or(1.0, |c| db_to_lin(interp_log_db(c, f)));
-            xover * shape * main_delay * main_scale
+            Xover::HighPass(fc).response(f) * main_rolloff * main_delay * main_scale
         }
         (true, CrossoverFilterMode::MainsFullRange) => main_rolloff * main_delay * main_scale,
         (false, _) => main_rolloff * main_scale,
     };
     let sub_rolloff = match cal.and_then(RoomCalibration::active_subs_corr) {
-        Some(c) => Complex64::new(interp_rolloff_lin(c, f, sub_hp, 28.0), 0.0),
+        Some(c) => min_phase_rolloff(c, f, sub_hp, 28.0),
         None => sub_hp(f),
     };
     let g_sub = Xover::LowPass(fc).response(f) * sub_rolloff * sub_delay * sub_scale;
@@ -360,7 +432,8 @@ pub fn solve_base_rt60_for_wall(
     let target = safe_rt60(target_rt60_s);
     let room = safe_room(room);
     let has_bay_glass = room.bay.is_some() || room.extra_bays.iter().any(Option::is_some);
-    let has_damping = !wall.is_standard()
+    let has_wall_damping = matches!(wall, super::WallConstruction::Drywall | super::WallConstruction::OpenTimber);
+    let has_damping = has_wall_damping
         || has_bay_glass
         || objects.iter().any(|o| {
             !o.disabled

@@ -65,20 +65,29 @@ struct QuadPt2D {
     hy: f64,
 }
 
-fn double_gable_quarter_quad(hx: f64, hy: f64, h0: f64, h1: f64, run: f64, order: usize) -> Vec<QuadPt2D> {
+fn double_gable_quarter_quad(
+    hx: f64,
+    hy: f64,
+    h0: f64,
+    h1: f64,
+    run: f64,
+    rect_order: usize,
+    tri_order: usize,
+) -> Vec<QuadPt2D> {
     let r = run.clamp(1e-6, hx.min(hy));
     let s = (h1 - h0) / run.max(1e-6);
-    let (gp, gw) = gauss_legendre(order);
+    let (tp, tw) = gauss_legendre(tri_order);
+    let (gp, gw) = gauss_legendre(rect_order);
     let mut pts = Vec::new();
 
     // Corner square `[0, r] × [0, r]` split cleanly along diagonal `y = x`:
     // 1. Lower triangle `0 <= x <= r, 0 <= y <= x` (front slope: h = h0 + s*y):
     //    parameterize `x = r * u`, `y = x * v`, Jacobian `r * x = r² * u` for `u, v ∈ [0, 1]`.
-    for (&xi, &wx) in gp.iter().zip(&gw) {
+    for (&xi, &wx) in tp.iter().zip(&tw) {
         let u = 0.5 * (1.0 + xi);
         let x = r * u;
         let du = 0.5 * wx;
-        for (&yi, &wy) in gp.iter().zip(&gw) {
+        for (&yi, &wy) in tp.iter().zip(&tw) {
             let v = 0.5 * (1.0 + yi);
             let y = x * v;
             let dv = 0.5 * wy;
@@ -206,9 +215,11 @@ fn build_sector_quad_basis(
     slope_run: f64,
     p_count: usize,
     q_count: usize,
+    max_pq_sum: usize,
 ) -> SectorQuadBasis {
-    let q_order = (p_count.max(q_count) + 5).clamp(10, 18);
-    let qpts = double_gable_quarter_quad(hx, hy, wall_h, flat_height, slope_run, q_order);
+    let rect_order = (p_count.max(q_count) + 7).clamp(12, 26);
+    let tri_order = (max_pq_sum + 5).clamp(12, 28);
+    let qpts = double_gable_quarter_quad(hx, hy, wall_h, flat_height, slope_run, rect_order, tri_order);
     let (wg_pts, wg_wts) = gauss_legendre((p_count.max(q_count) + 6).max(14));
 
     let p_deg = p_count + 1;
@@ -496,6 +507,7 @@ fn extract_sector_modes(
             int_walls += w_eta * quad_form(&wall_c[r_i * m2..(r_i + 1) * m2], &horiz.wall_m, m2);
         }
         let gamma = int_floor + int_ceil + int_walls;
+        let gamma_walls = int_walls;
 
         let energy_frac = if k2 > 1e-8 {
             let fx = (quad_form(v, kx_mat, n) / k2).clamp(0.0, 1.0);
@@ -508,7 +520,7 @@ fn extract_sector_modes(
 
         let sign = v.iter().find(|&&c| c.abs() > 1e-6).map_or(1.0, |&c| if c < 0.0 { -1.0 } else { 1.0 });
         let coeffs: Vec<f64> = v.iter().map(|&c| sign * vol_scale * c).collect();
-        out.push(Mode3D { k2, sector, coeffs, gamma, energy_frac, max_abs: 1.0 });
+        out.push(Mode3D { k2, sector, coeffs, gamma, gamma_walls, energy_frac, max_abs: 1.0 });
     }
 }
 
@@ -536,8 +548,9 @@ impl Modal3D {
         let q_count = triples.iter().map(|&(_, q, _)| q).max().unwrap_or(0) + 1;
         let r_count = triples.iter().map(|&(_, _, rr)| rr).max().unwrap_or(0) + 1;
 
+        let max_pq_sum = triples.iter().map(|&(p, q, _)| p + q).max().unwrap_or(0);
         let vert = VerticalMatrices::new(r_count);
-        let basis = build_sector_quad_basis(hx, hy, r.height, flat_height, slope_run, p_count, q_count);
+        let basis = build_sector_quad_basis(hx, hy, r.height, flat_height, slope_run, p_count, q_count, max_pq_sum);
 
         let mut pq_list: Vec<(usize, usize)> = Vec::new();
         let mut pq_index = vec![0usize; triples.len()];

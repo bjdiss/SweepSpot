@@ -181,6 +181,13 @@ export component PositionsColumn inherits Rectangle {
             }
             Rectangle { horizontal-stretch: 1; }
             IconButton {
+                // Import reference position from another .sphs file.
+                icon: "M 8 2.5 L 8 10.5 M 5 7.5 L 8 10.5 L 11 7.5 M 2.5 11.5 L 2.5 13.5 L 13.5 13.5 L 13.5 11.5";
+                tip: "Import best position from another session (.sphs) as a reference";
+                enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
+                clicked => { MeasureUi.import-reference-session(); }
+            }
+            IconButton {
                 // Folder.
                 icon: "M 1.5 12.5 L 1.5 3.5 L 6 3.5 L 7.5 5 L 14.5 5 L 14.5 12.5 Z";
                 tip: "Open a session (.sphs)";
@@ -245,6 +252,75 @@ export component PositionsColumn inherits Rectangle {
                 InfoTip {
                     text: "Rank by the whole position (all speakers + left/right symmetry) or by one speaker. Speakers are measured one at a time, so the best place for Left can come from a different position than the best place for Right.";
                 }
+            }
+        }
+
+        // ---- Filter & Group bar ----
+        if MeasureUi.positions.length >= 2 || MeasureUi.filter-query != "" || MeasureUi.filter-revision-index > 0 || MeasureUi.filter-tag-index > 0: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 5px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: fq-in.has-focus ? Theme.card : Theme.sunken;
+                    border-width: 1px;
+                    border-color: fq-in.has-focus ? Theme.accent : Theme.line;
+                    fq-in := TextInput {
+                        x: 7px;
+                        width: parent.width - 14px;
+                        height: parent.height;
+                        text <=> MeasureUi.filter-query;
+                        single-line: true;
+                        font-size: 11px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        edited => { MeasureUi.filter-query-edited(self.text); }
+                    }
+                    if MeasureUi.filter-query == "": Text {
+                        x: 7px;
+                        width: parent.width - 14px;
+                        height: parent.height;
+                        text: "Filter positions, notes, settings…";
+                        font-size: 11px;
+                        font-italic: true;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    width: grp-lbl.preferred-width + 14px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: MeasureUi.group-by-revision ? Theme.accent-soft : (grp-ta.has-hover ? Theme.card-hover : Theme.card);
+                    border-width: 1px;
+                    border-color: MeasureUi.group-by-revision ? Theme.accent : Theme.line-strong;
+                    grp-lbl := Text {
+                        text: "By room";
+                        font-size: 10.5px;
+                        font-weight: MeasureUi.group-by-revision ? 700 : 500;
+                        color: MeasureUi.group-by-revision ? Theme.accent : Theme.muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    grp-ta := TipArea {
+                        tip: "Group positions by linked Room Planner revision";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            MeasureUi.group-by-revision-toggled(!MeasureUi.group-by-revision);
+                            root.request-focus();
+                        }
+                    }
+                }
+            }
+            if MeasureUi.filter-revision-options.length > 1: ComboBox {
+                height: 26px;
+                model: MeasureUi.filter-revision-options;
+                current-index <=> MeasureUi.filter-revision-index;
+                selected => { MeasureUi.filter-revision-changed(self.current-index); }
             }
         }
 
@@ -398,6 +474,7 @@ export component PositionsColumn inherits Rectangle {
                     can-delete: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
                     clicked(shift, ctrl) => { MeasureUi.select-position-ex(p.id, shift, ctrl); root.request-focus(); }
                     toggle-compare => { MeasureUi.toggle-compare(p.id); root.request-focus(); }
+                    toggle-pin-baseline => { MeasureUi.toggle-pin-baseline(p.id); root.request-focus(); }
                     stash => { MeasureUi.stash-position(p.id); root.request-focus(); }
                     delete => { MeasureUi.delete-position(p.id); root.request-focus(); }
                 }

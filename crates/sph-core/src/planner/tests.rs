@@ -427,8 +427,8 @@ fn heatmaps_sizes_nan_rules_consistency_and_cancel() {
     let fmap = heatmap(&lay, MapKind::Frequency { hz: 57.0 }, 4.0, &cancel).unwrap();
     assert_eq!(fmap.values.len(), fmap.nx * fmap.ny);
     assert!(fmap.values.iter().all(|v| v.is_finite()));
-    let mean_db = fmap.values.iter().sum::<f64>() / fmap.values.len() as f64;
-    assert!(mean_db.abs() < 1e-9);
+    let mean_pow = fmap.values.iter().map(|v| 10f64.powf(v / 10.0)).sum::<f64>() / fmap.values.len() as f64;
+    assert!((mean_pow - 1.0).abs() < 1e-9, "mean linear power {mean_pow} != 1.0");
     let ph = fmap.phase.as_ref().unwrap();
     assert_eq!(ph.len(), fmap.nx * fmap.ny);
     assert!(ph.iter().all(|&p| p.is_finite() && (-PI - 1e-9..=PI + 1e-9).contains(&p)));

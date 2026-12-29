@@ -499,11 +499,11 @@ pub fn iso3382_bass_metrics(ir: &[f64], peak_in_ir: f64, fs: f64) -> (Option<f64
         .map(|(i, &v)| (i, v * v))
         .fold((0usize, 0.0_f64), |(bi, be), (i, e)| if e > be { (i, e) } else { (bi, be) });
     let peak_e = peak_e.max(1e-30);
-    // Truncate integration where smoothed energy approaches noise floor + 6 dB (only when
-    // tail end actually represents a low-level noise floor, not a short high-RT60 decay).
-    // Use a 50 ms block (1.5 full cycles at 30 Hz) so low-frequency zero-crossings do not
-    // trigger premature truncation.
-    let trunc = if nf_energy > peak_e * 1e-6 && nf_energy < peak_e * 0.01 {
+    // ISO 3382-1 requires >= 35 dB peak-to-noise INR for unbiased T20 (-5 to -25 dB with 10 dB margin).
+    let has_noise = nf_energy > peak_e * 1e-6;
+    let inr_db = 10.0 * (peak_e / nf_energy.max(1e-30)).log10();
+    let low_snr = has_noise && inr_db < 35.0;
+    let trunc = if has_noise && nf_energy < peak_e * 0.01 {
         let thresh = nf_energy * 4.0;
         let win = (0.050 * fs).round() as usize;
         let mut cut = tail.len();
@@ -522,11 +522,21 @@ pub fn iso3382_bass_metrics(ir: &[f64], peak_in_ir: f64, fs: f64) -> (Option<f64
         tail.len()
     };
 
-    // Schroeder backward cumulative energy integration.
+    // Schroeder backward integration with noise subtraction and Chu/Lundeby residual tail seed.
     let mut sch = vec![0.0; trunc];
     let mut acc = 0.0;
+    if has_noise && trunc < tail.len() {
+        let w = ((0.050 * fs).round() as usize).clamp(4, trunc);
+        let e_end = (tail[trunc - w..trunc].iter().map(|v| v * v).sum::<f64>() / w as f64 - nf_energy).max(0.0);
+        let dt_s = ((trunc - peak_idx).max(1) as f64) / fs;
+        if e_end > 0.0 && e_end < peak_e {
+            let tau_s = (dt_s / (peak_e / e_end).ln()).clamp(0.005, 1.5);
+            acc = e_end * (tau_s * fs);
+        }
+    }
     for i in (0..trunc).rev() {
-        acc += tail[i] * tail[i];
+        let e = if has_noise { (tail[i] * tail[i] - nf_energy).max(0.0) } else { tail[i] * tail[i] };
+        acc += e;
         sch[i] = acc;
     }
     let total = sch[0].max(1e-30);
@@ -535,17 +545,21 @@ pub fn iso3382_bass_metrics(ir: &[f64], peak_in_ir: f64, fs: f64) -> (Option<f64
     // Linear regression on [-5 dB, -25 dB] extrapolated to -60 dB (T20, reported in ms).
     let i_start = sch_db.iter().position(|&v| v <= -5.0);
     let i_end = sch_db.iter().position(|&v| v <= -25.0);
-    let t20_ms = match (i_start, i_end) {
-        (Some(a), Some(b)) if b > a + 4 => {
-            let n = (b - a + 1) as f64;
-            let mx = (a..=b).map(|i| i as f64 / fs).sum::<f64>() / n;
-            let my = sch_db[a..=b].iter().sum::<f64>() / n;
-            let sxx: f64 = (a..=b).map(|i| (i as f64 / fs - mx).powi(2)).sum();
-            let sxy: f64 = (a..=b).map(|i| (i as f64 / fs - mx) * (sch_db[i] - my)).sum();
-            let slope = if sxx > 1e-12 { sxy / sxx } else { 0.0 };
-            (slope < -1.0).then_some((-60.0 / slope) * 1000.0)
+    let t20_ms = if low_snr {
+        None
+    } else {
+        match (i_start, i_end) {
+            (Some(a), Some(b)) if b > a + 4 => {
+                let n = (b - a + 1) as f64;
+                let mx = (a..=b).map(|i| i as f64 / fs).sum::<f64>() / n;
+                let my = sch_db[a..=b].iter().sum::<f64>() / n;
+                let sxx: f64 = (a..=b).map(|i| (i as f64 / fs - mx).powi(2)).sum();
+                let sxy: f64 = (a..=b).map(|i| (i as f64 / fs - mx) * (sch_db[i] - my)).sum();
+                let slope = if sxx > 1e-12 { sxy / sxx } else { 0.0 };
+                (slope < -1.0).then_some((-60.0 / slope) * 1000.0)
+            }
+            _ => None,
         }
-        _ => None,
     };
 
     // Broadband C50 (early 0..50 ms vs late 50 ms..end) on full IR.
@@ -572,9 +586,11 @@ pub fn compute_headroom(
     let mut max_cut = 0.0_f64;
 
     if let Some(mat) = mimo_fir {
-        let n_fft = mat.tap_len.max(4096).next_power_of_two();
+        let n_fft = (mat.tap_len * 4).max(16_384).next_power_of_two();
         let df = fs / n_fft as f64;
-        let ref_s = mat.causal_delay_samples as f64 / fs;
+        let f_hi = (0.45 * fs).min(20_000.0);
+        let k_lo = (15.0 / df).ceil() as usize;
+        let k_hi = ((f_hi / df).floor() as usize).min(n_fft / 2);
         let mut by_ch: std::collections::BTreeMap<usize, Vec<Complex64>> = std::collections::BTreeMap::new();
         for e in &mat.entries {
             let spec = rfft(&e.taps, n_fft);
@@ -585,8 +601,9 @@ pub fn compute_headroom(
         }
         for (&ch_id, drive_spec) in &by_ch {
             let ch_eq = channels.iter().find(|c| c.channel == ch_id);
-            for &f in &freqs {
-                let mut h = sample_complex_spectrum_aligned(drive_spec, f, df, ref_s);
+            for (k, &spec_k) in drive_spec.iter().enumerate().take(k_hi + 1).skip(k_lo) {
+                let f = k as f64 * df;
+                let mut h = spec_k;
                 if !mat.embeds_channel_dsp {
                     if let Some(ch) = ch_eq {
                         h *= ch.response(f, fs);
@@ -600,7 +617,6 @@ pub fn compute_headroom(
                     max_boost = db;
                 }
                 if mat.embeds_channel_dsp {
-                    // Only count cuts inside the active band so crossover roll-off isn't reported as EQ cut.
                     if f >= mat.active_band_hz.0 && f <= mat.active_band_hz.1 && db < max_cut {
                         max_cut = db;
                     }

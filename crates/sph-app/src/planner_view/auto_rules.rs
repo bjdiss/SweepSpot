@@ -24,7 +24,7 @@ struct Rule {
 }
 
 /// In the order of the fields of the pop-up (`index` in `planner_auto_rules.slint`).
-const RULES: [Rule; 11] = [
+const RULES: [Rule; 13] = [
     Rule { kind: Kind::Percent(0.0, 1.0), get: |s, _| s.fill, set: |s, _, v| s.fill = v },
     Rule { kind: Kind::Length(0.6, 15.0), get: |s, _| s.most_apart, set: |s, _, v| s.most_apart = v },
     Rule { kind: Kind::Percent(0.2, 1.5), get: |s, _| s.least_ratio, set: |s, _, v| s.least_ratio = v },
@@ -36,6 +36,8 @@ const RULES: [Rule; 11] = [
     Rule { kind: Kind::Length(0.0, 5.0), get: |_, r| r.off_sofa, set: |_, r, v| r.off_sofa = v },
     Rule { kind: Kind::Length(0.0, 5.0), get: |_, r| r.off_wall, set: |_, r, v| r.off_wall = v },
     Rule { kind: Kind::Length(0.0, 3.0), get: |_, r| r.walkway, set: |_, r, v| r.walkway = v },
+    Rule { kind: Kind::Length(0.0, 5.0), get: |_, r| r.max_front_m, set: |_, r, v| r.max_front_m = v },
+    Rule { kind: Kind::Length(0.0, 10.0), get: |_, r| r.max_shift_m, set: |_, r, v| r.max_shift_m = v },
 ];
 
 impl Kind {
@@ -173,13 +175,15 @@ mod tests {
     fn every_number_is_shown_and_taken_back_as_it_was() {
         let _units = metric();
         let usual = SpacingRules::default();
-        let shown = ["90", "400", "83", "100", "20", "61", "33", "30", "46", "61", "91"];
+        let shown = ["90", "400", "83", "100", "20", "61", "33", "30", "46", "61", "91", "0", "0"];
         assert_eq!(texts(&usual), shown);
         // A field left as it is changes nothing, although it shows a rounded number.
         for (i, text) in shown.iter().enumerate() {
             assert_eq!(entered(&usual, i, text), Ok(usual), "{i}");
         }
-        for (i, text) in ["95", "350", "70", "110", "15 %", "0.5m", "25", "10", "60", "80", "0"].iter().enumerate() {
+        for (i, text) in
+            ["95", "350", "70", "110", "15 %", "0.5m", "25", "10", "60", "80", "0", "50", "65"].iter().enumerate()
+        {
             let next = entered(&usual, i, text).unwrap();
             assert_ne!(next, usual, "{i}");
             let changed = texts(&next).iter().zip(texts(&usual)).filter(|(a, b)| **a != *b).count();

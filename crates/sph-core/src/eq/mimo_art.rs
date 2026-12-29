@@ -53,10 +53,21 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
         .iter()
         .map(|c| if c.base_delay_ms.is_finite() { c.base_delay_ms } else { 0.0 })
         .fold(0.0_f64, f64::min);
+    let max_base_delay_ms = input
+        .channels
+        .iter()
+        .map(|c| if c.base_delay_ms.is_finite() { c.base_delay_ms } else { 0.0 })
+        .fold(0.0_f64, f64::max);
     let extra_causal_s = (-min_base_delay_ms).clamp(0.0, 250.0) * 1e-3;
     let extra_causal_samples = (extra_causal_s * input.fs).round() as usize;
-    let min_taps_for_delay = (extra_causal_samples.saturating_mul(2) + 1024).clamp(1024, 32_768);
-    let tap_len = cfg.fir_taps.max(min_taps_for_delay).clamp(1024, 32_768).next_power_of_two();
+    let delay_span_samples =
+        ((max_base_delay_ms - min_base_delay_ms).clamp(0.0, 250.0) * 1e-3 * input.fs).ceil() as usize;
+    let min_taps_for_delay =
+        (delay_span_samples.max(extra_causal_samples).saturating_mul(2) + 1024).clamp(1024, 32_768);
+    let mut tap_len = cfg.fir_taps.max(min_taps_for_delay).clamp(1024, 32_768).next_power_of_two();
+    while tap_len < 32_768 && (tap_len / 4) + delay_span_samples > (tap_len * 3) / 4 {
+        tap_len *= 2;
+    }
     let causal_delay_samples = tap_len / 4;
     let total_causal_samples = (causal_delay_samples + extra_causal_samples).min(tap_len.saturating_sub(64));
     let causal_delay_s = causal_delay_samples as f64 / input.fs;
@@ -83,6 +94,7 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
     let w_freq = build_mimo_frequency_filters(
         input,
         cfg,
+        &before_irs,
         &before_peaks,
         target_off,
         causal_delay_s,
@@ -92,8 +104,16 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
         bins,
         df,
     );
-    let entries =
-        synthesize_causal_entries(input, &w_freq, n_fft, df, tap_len, causal_delay_samples, (f_art_lo, f_art_hi));
+    let entries = synthesize_causal_entries(
+        input,
+        &w_freq,
+        n_fft,
+        df,
+        tap_len,
+        causal_delay_samples,
+        delay_span_samples,
+        (f_art_lo, f_art_hi),
+    );
 
     let mimo_fir = MimoFirMatrix {
         fs: input.fs,
@@ -126,6 +146,7 @@ pub fn optimize_mimo_art(input: &EqInput, cfg: &EqConfig) -> EqResult {
 fn build_mimo_frequency_filters(
     input: &EqInput,
     cfg: &EqConfig,
+    before_irs: &[Vec<f64>],
     before_peaks: &[f64],
     target_off: f64,
     causal_delay_s: f64,
@@ -145,6 +166,7 @@ fn build_mimo_frequency_filters(
         }
     }
 
+    let (seat_pol, seat_base_phase) = compute_blend_phases(before_irs, before_peaks, input.fs, n_fft, bins, df);
     let f_blend_lo = f_art_hi * 0.85;
     let f_blend_hi = f_art_hi * 1.20;
     let strength = cfg.art_decay_strength.clamp(0.25, 3.0);
@@ -155,6 +177,10 @@ fn build_mimo_frequency_filters(
         _ => None,
     });
     let mut w_freq: Vec<Vec<Complex64>> = vec![vec![Complex64::new(0.0, 0.0); bins]; n_ch];
+    let active_idx: Vec<usize> =
+        (0..n_ch).filter(|&ci| !cfg.art_excluded_channels.contains(&input.channels[ci].channel)).collect();
+    let excluded_idx: Vec<usize> =
+        (0..n_ch).filter(|&ci| cfg.art_excluded_channels.contains(&input.channels[ci].channel)).collect();
 
     let min_base_delay_ms = input
         .channels
@@ -179,17 +205,7 @@ fn build_mimo_frequency_filters(
     for k in 0..bins {
         let f = k as f64 * df;
         let delay_phase = Complex64::from_polar(1.0, -2.0 * PI * f * causal_delay_s);
-        // Causal 2nd-order Butterworth subsonic HPF so DC and infrasonic energy roll off cleanly.
-        let hpf_c = if cfg.subsonic_hpf_hz >= 12.0 {
-            if f <= 0.0 {
-                Complex64::new(0.0, 0.0)
-            } else {
-                let s = Complex64::new(0.0, f / cfg.subsonic_hpf_hz.clamp(12.0, 40.0));
-                (s * s) / (s * s + s * SQRT_2 + 1.0)
-            }
-        } else {
-            Complex64::new(1.0, 0.0)
-        };
+        let hpf_c = subsonic_hpf_response(cfg.subsonic_hpf_hz, f);
         let nominal: Vec<Complex64> = input
             .channels
             .iter()
@@ -203,7 +219,6 @@ fn build_mimo_frequency_filters(
             continue;
         }
         if f < 6.0 {
-            // Smooth infrasonic taper to zero at DC (never jump back up to unattenuated nominal = 1).
             let dc_taper = if cfg.subsonic_hpf_hz >= 12.0 { (f / 6.0).powi(2) } else { 1.0 };
             for ci in 0..n_ch {
                 w_freq[ci][k] = nominal[ci] * dc_taper;
@@ -216,81 +231,185 @@ fn build_mimo_frequency_filters(
             let u = (f - f_blend_lo) / (f_blend_hi - f_blend_lo).max(1.0);
             0.5 * (1.0 + (PI * u).cos())
         };
-
-        // Match target phase to LR4 crossover all-pass + causal HPF so the blend zone is phase-coherent.
         let xover_ap = mains_hp_fc.map_or(Complex64::new(1.0, 0.0), |fc| {
             crate::sum::Xover::LowPass(fc).response(f) + crate::sum::Xover::HighPass(fc).response(f)
         });
         let cal_lin = input.calibration.as_ref().map_or(1.0, |c| crate::db_to_lin(c.gain_db(f)));
         let target_amp = crate::db_to_lin(cfg.target.db_at(f) + target_off) * cal_lin;
+        let phase_t = ((f - f_blend_lo * 0.7) / (f_blend_hi - f_blend_lo * 0.7).max(1.0)).clamp(0.0, 1.0);
         let d_vec: Vec<Complex64> = (0..n_seats)
             .map(|s| {
                 let arr_s = before_peaks.get(s).copied().unwrap_or(0.0) / input.fs;
-                Complex64::from_polar(target_amp, -2.0 * PI * f * (arr_s + causal_delay_s)) * xover_ap * hpf_c
+                let base_dir = Complex64::new(seat_pol.get(s).copied().unwrap_or(1.0), 0.0) * xover_ap;
+                let ref_ph = target_blend_phase(base_dir, seat_base_phase[s][k], phase_t);
+                ref_ph * Complex64::from_polar(target_amp, -2.0 * PI * f * (arr_s + causal_delay_s)) * hpf_c
             })
             .collect();
 
-        let mut h_scale = 0.0_f64;
-        for (s, seat_row) in h_support.iter().enumerate().take(n_seats) {
-            let raw_w = input.seat_weights.get(s).copied().unwrap_or(1.0 / n_seats as f64);
-            let w_s = if raw_w.is_finite() { raw_w.max(0.0) } else { 0.0 };
-            for ch_spec in seat_row.iter().take(n_ch) {
-                h_scale += w_s * ch_spec[k].norm_sqr();
-            }
-        }
-        let h_scale = (h_scale / n_ch.max(1) as f64).max(1e-18);
-
-        let mut lambdas: Vec<f64> = input
-            .channels
-            .iter()
-            .map(|ch| {
-                let excluded = cfg.art_excluded_channels.contains(&ch.channel);
-                let lf_guard = if f < ch.f_low_hz {
-                    let oct = (ch.f_low_hz / f.max(5.0)).log2();
-                    (1.0 + 40.0 * oct * oct).min(1e4)
-                } else {
-                    1.0
-                };
-                let role_w = if excluded {
-                    1e5
-                } else if ch.is_sub {
-                    0.75 * lf_guard
-                } else {
-                    1.35 * lf_guard
-                };
-                base_lambda * h_scale * role_w
-            })
-            .collect();
-
-        let mut w_art = solve_mimo_bin(&h_support, k, &d_vec, &input.seat_weights, &lambdas);
-        for _iter in 0..5 {
-            let mut clamped = false;
-            for ci in 0..n_ch {
-                let mag = w_art[ci].norm();
-                if mag > max_support_lin {
-                    let ratio = (mag / max_support_lin).min(1e12);
-                    lambdas[ci] = (lambdas[ci] * ratio * ratio * 1.6).min(1e30);
-                    clamped = true;
-                }
-            }
-            if !clamped {
-                break;
-            }
-            w_art = solve_mimo_bin(&h_support, k, &d_vec, &input.seat_weights, &lambdas);
-        }
-        // Final phase-preserving hard excursion ceiling so `art_headroom_db` is never exceeded.
+        let w_art = solve_mimo_bin_constrained(
+            &h_support,
+            k,
+            &d_vec,
+            &input.seat_weights,
+            &input.channels,
+            &nominal,
+            &active_idx,
+            &excluded_idx,
+            f,
+            base_lambda,
+            max_support_lin,
+        );
         for ci in 0..n_ch {
-            if !w_art[ci].re.is_finite() || !w_art[ci].im.is_finite() {
-                w_art[ci] = Complex64::new(0.0, 0.0);
-            }
-            let mag = w_art[ci].norm();
-            if mag > max_support_lin && mag > 1e-18 {
-                w_art[ci] *= max_support_lin / mag;
-            }
             w_freq[ci][k] = w_art[ci] * blend + nominal[ci] * (1.0 - blend);
         }
     }
     w_freq
+}
+
+fn subsonic_hpf_response(subsonic_hpf_hz: f64, f: f64) -> Complex64 {
+    if subsonic_hpf_hz >= 12.0 {
+        if f <= 0.0 {
+            Complex64::new(0.0, 0.0)
+        } else {
+            let s = Complex64::new(0.0, f / subsonic_hpf_hz.clamp(12.0, 40.0));
+            (s * s) / (s * s + s * SQRT_2 + 1.0)
+        }
+    } else {
+        Complex64::new(1.0, 0.0)
+    }
+}
+
+/// Extract direct-arrival polarity and 1/3-octave complex-smoothed phase relative to `before_peaks`
+/// so the blend zone `[0.85, 1.20] * f_art_hi` matches the nominal pass-through phase cleanly.
+fn compute_blend_phases(
+    before_irs: &[Vec<f64>],
+    before_peaks: &[f64],
+    fs: f64,
+    n_fft: usize,
+    bins: usize,
+    df: f64,
+) -> (Vec<f64>, Vec<Vec<Complex64>>) {
+    let mut pols = Vec::with_capacity(before_irs.len());
+    let mut phases = Vec::with_capacity(before_irs.len());
+    for (s, ir) in before_irs.iter().enumerate() {
+        let pk = before_peaks.get(s).copied().unwrap_or(0.0);
+        let pk_i = (pk.round().max(0.0) as usize).min(ir.len().saturating_sub(1));
+        let pol = if ir.get(pk_i).copied().unwrap_or(1.0) < 0.0 { -1.0 } else { 1.0 };
+        pols.push(pol);
+
+        let arr_s = pk / fs;
+        let spec = rfft(ir, n_fft);
+        let aligned: Vec<Complex64> = (0..bins)
+            .map(|k| {
+                let c = spec[k] * Complex64::from_polar(1.0, 2.0 * PI * k as f64 * df * arr_s);
+                let n = c.norm();
+                if n > 1e-18 {
+                    c / n
+                } else {
+                    Complex64::new(pol, 0.0)
+                }
+            })
+            .collect();
+        let mut smoothed = vec![Complex64::new(pol, 0.0); bins];
+        for (k, slot) in smoothed.iter_mut().enumerate().skip(1) {
+            let half = ((k as f64) * 0.12).ceil().max(1.0) as usize;
+            let k0 = k.saturating_sub(half).max(1);
+            let k1 = (k + half).min(bins - 1);
+            let acc: Complex64 = aligned[k0..=k1].iter().copied().sum();
+            let n = acc.norm();
+            *slot = if n > 1e-9 { acc / n } else { Complex64::new(pol, 0.0) };
+        }
+        phases.push(smoothed);
+    }
+    (pols, phases)
+}
+
+fn target_blend_phase(in_band: Complex64, nominal_ph: Complex64, t: f64) -> Complex64 {
+    let a = if in_band.norm() > 1e-12 { in_band / in_band.norm() } else { Complex64::new(1.0, 0.0) };
+    let b = if nominal_ph.norm() > 1e-12 { nominal_ph / nominal_ph.norm() } else { a };
+    let u = 0.5 * (1.0 - (PI * t.clamp(0.0, 1.0)).cos());
+    let delta = (a.conj() * b).arg();
+    a * Complex64::from_polar(1.0, u * delta)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_mimo_bin_constrained(
+    h_support: &[Vec<Vec<Complex64>>],
+    k: usize,
+    d_vec: &[Complex64],
+    seat_weights: &[f64],
+    channels: &[super::EqChannelInput],
+    nominal: &[Complex64],
+    active_idx: &[usize],
+    excluded_idx: &[usize],
+    f: f64,
+    base_lambda: f64,
+    max_support_lin: f64,
+) -> Vec<Complex64> {
+    let n_ch = channels.len();
+    let n_seats = h_support.len();
+    let mut w_out = nominal.to_vec();
+    if active_idx.is_empty() {
+        return w_out;
+    }
+    // Subtract passive nominal drive of excluded channels so they stay at 0 dB untouched.
+    let mut d_res = d_vec.to_vec();
+    for &e in excluded_idx {
+        for s in 0..n_seats {
+            d_res[s] -= h_support[s][e][k] * nominal[e];
+        }
+    }
+    let mut h_scale = 0.0_f64;
+    for (s, seat_row) in h_support.iter().enumerate().take(n_seats) {
+        let raw_w = seat_weights.get(s).copied().unwrap_or(1.0 / n_seats.max(1) as f64);
+        let w_s = if raw_w.is_finite() { raw_w.max(0.0) } else { 0.0 };
+        for &ci in active_idx {
+            h_scale += w_s * seat_row[ci][k].norm_sqr();
+        }
+    }
+    let h_scale = (h_scale / active_idx.len().max(1) as f64).max(1e-18);
+    let mut lambdas: Vec<f64> = active_idx
+        .iter()
+        .map(|&ci| {
+            let ch = &channels[ci];
+            let lf_guard = if f < ch.f_low_hz {
+                let oct = (ch.f_low_hz / f.max(5.0)).log2();
+                (1.0 + 40.0 * oct * oct).min(1e4)
+            } else {
+                1.0
+            };
+            let role_w = if ch.is_sub { 0.75 * lf_guard } else { 1.35 * lf_guard };
+            base_lambda * h_scale * role_w
+        })
+        .collect();
+    let mut w_act = solve_mimo_bin_active(h_support, k, active_idx, &d_res, seat_weights, &lambdas);
+    for _iter in 0..5 {
+        let mut clamped = false;
+        for (ai, w) in w_act.iter().enumerate() {
+            let mag = w.norm();
+            if mag > max_support_lin {
+                let ratio = (mag / max_support_lin).min(1e12);
+                lambdas[ai] = (lambdas[ai] * ratio * ratio * 1.6).min(1e30);
+                clamped = true;
+            }
+        }
+        if !clamped {
+            break;
+        }
+        w_act = solve_mimo_bin_active(h_support, k, active_idx, &d_res, seat_weights, &lambdas);
+    }
+    for (&ci, mut w) in active_idx.iter().zip(w_act) {
+        if !w.re.is_finite() || !w.im.is_finite() {
+            w = Complex64::new(0.0, 0.0);
+        }
+        let mag = w.norm();
+        if mag > max_support_lin && mag > 1e-18 {
+            w *= max_support_lin / mag;
+        }
+        w_out[ci] = w;
+    }
+    let _ = n_ch;
+    w_out
 }
 
 fn synthesize_causal_entries(
@@ -300,18 +419,21 @@ fn synthesize_causal_entries(
     df: f64,
     tap_len: usize,
     causal_delay_samples: usize,
+    max_rel_delay_samples: usize,
     art_band: (f64, f64),
 ) -> Vec<MimoTapEntry> {
     let n_ch = input.channels.len();
     let mut entries = Vec::with_capacity(n_ch);
     let mut total_energy = 0.0_f64;
     let mut ch_energies = vec![0.0_f64; n_ch];
+    let tail_avail = tap_len.saturating_sub(causal_delay_samples + max_rel_delay_samples + 64);
+    let fade_out_len = (tail_avail / 2).min(tap_len / 5).max(16);
 
     for (ci, ch) in input.channels.iter().enumerate() {
         let mut raw_taps = irfft(w_freq[ci].clone(), n_fft);
         raw_taps.truncate(tap_len);
         crate::window::fade_in(&mut raw_taps, (causal_delay_samples / 3).max(16));
-        crate::window::fade_out(&mut raw_taps, (tap_len / 5).max(32));
+        crate::window::fade_out(&mut raw_taps, fade_out_len);
 
         // Measure energy & peak gain from the actual windowed FIR spectrum.
         let win_spec = rfft(&raw_taps, n_fft);
@@ -370,29 +492,30 @@ pub fn summarize_support_contributions(
         .collect()
 }
 
-fn solve_mimo_bin(
+fn solve_mimo_bin_active(
     h_support: &[Vec<Vec<Complex64>>],
     k: usize,
+    active_idx: &[usize],
     d: &[Complex64],
     seat_weights: &[f64],
     lambdas: &[f64],
 ) -> Vec<Complex64> {
     let n_seats = h_support.len();
-    let n_ch = lambdas.len();
-    let mut a = vec![vec![Complex64::new(0.0, 0.0); n_ch]; n_ch];
-    let mut b = vec![Complex64::new(0.0, 0.0); n_ch];
+    let n_act = active_idx.len();
+    let mut a = vec![vec![Complex64::new(0.0, 0.0); n_act]; n_act];
+    let mut b = vec![Complex64::new(0.0, 0.0); n_act];
 
     for s in 0..n_seats {
         let w = seat_weights.get(s).copied().unwrap_or(1.0 / n_seats.max(1) as f64).max(0.0);
-        for i in 0..n_ch {
-            let hi_conj = h_support[s][i][k].conj() * w;
+        for (i, &ci) in active_idx.iter().enumerate() {
+            let hi_conj = h_support[s][ci][k].conj() * w;
             b[i] += hi_conj * d[s];
-            for j in 0..n_ch {
-                a[i][j] += hi_conj * h_support[s][j][k];
+            for (j, &cj) in active_idx.iter().enumerate() {
+                a[i][j] += hi_conj * h_support[s][cj][k];
             }
         }
     }
-    for i in 0..n_ch {
+    for i in 0..n_act {
         a[i][i] += Complex64::new(lambdas[i].max(1e-18), 0.0);
     }
     solve_complex_linear(a, b)

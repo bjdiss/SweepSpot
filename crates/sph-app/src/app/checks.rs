@@ -37,9 +37,11 @@ pub(super) fn add_take(
                 .filter(|p| !p.hidden)
                 .find_map(|p| p.takes.iter().find(|t| t.data.point == take.data.point));
             link_take(&mut take, prev, cal, opts);
-            let name = format!("Position {}", st.next_position);
+            let pos_num = st.next_position;
+            let name = format!("Position {pos_num}");
             st.next_position += 1;
             let mut pos = Position::new(name, take);
+            super::experiments::attach_experiment_on_new_position(ui, st, &mut pos, pos_num);
             let note = std::mem::take(&mut st.pending_note);
             pos.note = note.trim().to_string();
             ui.set_pending_note("".into());

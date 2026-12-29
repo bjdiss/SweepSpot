@@ -24,9 +24,8 @@ pub(super) fn nearest_wall(room: RoomDims, pos: Point3) -> (Wall, f64) {
 }
 
 /// The three surfaces that load a woofer at `pos` (height `bass_z`) the most: the nearer side
-/// wall, the nearer end wall (front or back) and the floor, or the ceiling if that is nearer; with
-/// the distances to them, m.
-pub(super) fn loading_surfaces(room: RoomDims, pos: Point3, bass_z: f64) -> ((Wall, f64), (Wall, f64), f64) {
+/// wall, the nearer end wall (front or back) and the floor (or ceiling if nearer, with `is_ceiling`).
+pub(super) fn loading_surfaces(room: RoomDims, pos: Point3, bass_z: f64) -> ((Wall, f64), (Wall, f64), f64, bool) {
     let (side, end) = if room.is_rectangular() {
         let side = if pos.x <= room.width - pos.x { (Wall::Left, pos.x) } else { (Wall::Right, room.width - pos.x) };
         let end = if pos.y <= room.length - pos.y { (Wall::Front, pos.y) } else { (Wall::Back, room.length - pos.y) };
@@ -72,9 +71,17 @@ pub(super) fn loading_surfaces(room: RoomDims, pos: Point3, bass_z: f64) -> ((Wa
     // Only include the ceiling in Waterhouse's 3-perpendicular-plane model when it is horizontal
     // directly above the speaker (a sloped facet is not orthogonal to the vertical walls).
     let (gx, gy) = room.ceiling_gradient_at(pos.x, pos.y);
-    let floor =
-        if gx * gx + gy * gy < 1e-4 { bass_z.min(room.ceiling_clearance(Point3 { z: bass_z, ..pos })) } else { bass_z };
-    ((side.0, side.1.max(0.0)), (end.0, end.1.max(0.0)), floor.max(0.0))
+    let (floor, is_ceiling) = if gx * gx + gy * gy < 1e-4 {
+        let ceil = room.ceiling_clearance(Point3 { z: bass_z, ..pos });
+        if ceil < bass_z {
+            (ceil, true)
+        } else {
+            (bass_z, false)
+        }
+    } else {
+        (bass_z, false)
+    };
+    ((side.0, side.1.max(0.0)), (end.0, end.1.max(0.0)), floor.max(0.0), is_ceiling)
 }
 
 /// Band of the boundary power response, Hz: from where a living room's modes still dominate to
@@ -122,16 +129,32 @@ pub(super) struct BoundarySource {
     /// True when speakers sit against the Left/Right walls (so the X-axis boundary is behind the
     /// speaker and receives rear-baffle shielding, while the Y-axis boundary is beside it).
     pub(super) rear_is_x: bool,
+    /// True when the nearest Z boundary is the ceiling (uses wall compliance reflectivity).
+    pub(super) z_is_ceiling: bool,
 }
 
 impl BoundarySource {
     #[cfg(test)]
     pub(super) const fn point() -> Self {
-        Self { width_m: 0.0, height_m: 0.0, wall: WallConstruction::Standard, rear_is_x: false }
+        Self { width_m: 0.0, height_m: 0.0, wall: WallConstruction::Standard, rear_is_x: false, z_is_ceiling: false }
     }
 
     pub(super) fn from_speaker_facing(sp: &PlannedSpeaker, wall: WallConstruction, rear_is_x: bool) -> Self {
-        Self { width_m: sp.width(), height_m: sp.cabinet_height(), wall, rear_is_x }
+        Self { width_m: sp.width(), height_m: sp.cabinet_height(), wall, rear_is_x, z_is_ceiling: false }
+    }
+
+    pub(super) fn with_ceiling(self, z_is_ceiling: bool) -> Self {
+        Self { z_is_ceiling, ..self }
+    }
+}
+
+/// True when a speaker of `role` has its rear wall along X given the front L/R pair's
+/// orientation `lr_rear_is_x`: side-wall surrounds face perpendicular to the front L/R pair.
+pub(super) const fn rear_is_x_for_role(role: crate::channels::Role, lr_rear_is_x: bool) -> bool {
+    if matches!(role, crate::channels::Role::SurroundLeft | crate::channels::Role::SurroundRight) {
+        !lr_rear_is_x
+    } else {
+        lr_rear_is_x
     }
 }
 
@@ -193,9 +216,18 @@ pub(super) fn boundary_power_db_for(x: f64, y: f64, z: f64, src: BoundarySource)
     std::array::from_fn(|i| {
         let f_hz = k[i] * SPEED_OF_SOUND / (2.0 * PI);
         let rw = src.wall.sbir_wall_refl(f_hz);
+        let rz = if src.z_is_ceiling { rw } else { 1.0 };
         let (side, rear) = baffle_image_factors(src, f_hz);
-        let (wx, wy) = if src.rear_is_x { (rear, side) } else { (side, rear) };
-        let w = [rw * wx, rw * wy, 1.0, rw * rw * wx * wy, rw * wx, rw * wy, rw * rw * wx * wy];
+        let (wx, wy, wz) = if src.rear_is_x { (rear, side, side) } else { (side, rear, side) };
+        let w = [
+            rw * wx,
+            rw * wy,
+            rz * wz,
+            rw * rw * wx * wy,
+            rw * rz * wx * wz,
+            rw * rz * wy * wz,
+            rw * rw * rz * wx * wy * wz,
+        ];
         let p = 1.0 + d.iter().zip(w).map(|(&di, wi)| wi * (k[i] * di).sin() / (k[i] * di)).sum::<f64>();
         10.0 * p.max(1e-6).log10()
     })
@@ -291,8 +323,8 @@ pub(super) fn speaker_boundary_power_for(
     hi_hz: f64,
     src: BoundarySource,
 ) -> BoundaryPower {
-    let (side, end, floor) = loading_surfaces(room, pos, bass_z);
-    boundary_power_in_band_for(side.1, end.1, floor, lo_hz, hi_hz, src)
+    let (side, end, floor, is_ceiling) = loading_surfaces(room, pos, bass_z);
+    boundary_power_in_band_for(side.1, end.1, floor, lo_hz, hi_hz, src.with_ceiling(is_ceiling))
 }
 
 /// Distances from the end wall (keeping the side-wall gap and the height) that would give a
@@ -419,11 +451,27 @@ mod tests {
             assert!((a - b).abs() < 1e-12);
         }
 
-        let wide = BoundarySource { width_m: 0.42, height_m: 0.72, wall: WallConstruction::Standard, rear_is_x: false };
-        let drywall =
-            BoundarySource { width_m: 0.22, height_m: 0.35, wall: WallConstruction::Drywall, rear_is_x: false };
-        let concrete =
-            BoundarySource { width_m: 0.22, height_m: 0.35, wall: WallConstruction::Concrete, rear_is_x: false };
+        let wide = BoundarySource {
+            width_m: 0.42,
+            height_m: 0.72,
+            wall: WallConstruction::Standard,
+            rear_is_x: false,
+            z_is_ceiling: false,
+        };
+        let drywall = BoundarySource {
+            width_m: 0.22,
+            height_m: 0.35,
+            wall: WallConstruction::Drywall,
+            rear_is_x: false,
+            z_is_ceiling: false,
+        };
+        let concrete = BoundarySource {
+            width_m: 0.22,
+            height_m: 0.35,
+            wall: WallConstruction::Concrete,
+            rear_is_x: false,
+            z_is_ceiling: false,
+        };
 
         let p_pt = boundary_power_in_band_for(0.6, 0.6, 0.6, 120.0, 300.0, BoundarySource::point());
         let p_wide = boundary_power_in_band_for(0.6, 0.6, 0.6, 120.0, 300.0, wide);
@@ -445,10 +493,20 @@ mod tests {
         assert!((baffle_step_hz(0.23) - 500.0).abs() < 1e-6);
 
         // Tall narrow towers must not over-shield via their height dimension.
-        let short_box =
-            BoundarySource { width_m: 0.22, height_m: 0.35, wall: WallConstruction::Standard, rear_is_x: false };
-        let tall_tower =
-            BoundarySource { width_m: 0.22, height_m: 1.20, wall: WallConstruction::Standard, rear_is_x: false };
+        let short_box = BoundarySource {
+            width_m: 0.22,
+            height_m: 0.35,
+            wall: WallConstruction::Standard,
+            rear_is_x: false,
+            z_is_ceiling: false,
+        };
+        let tall_tower = BoundarySource {
+            width_m: 0.22,
+            height_m: 1.20,
+            wall: WallConstruction::Standard,
+            rear_is_x: false,
+            z_is_ceiling: false,
+        };
         assert_eq!(baffle_image_factors(short_box, 250.0), baffle_image_factors(tall_tower, 250.0));
         assert!(baffle_step_hz(0.05) > baffle_step_hz(0.10));
         assert!(baffle_step_hz(1.50) < baffle_step_hz(1.00));

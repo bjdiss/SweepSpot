@@ -53,6 +53,24 @@ fn slope_min(xs: &[f64], ys: &[f64], min_pts: usize) -> Option<f64> {
     (sxx > 1e-15).then_some(sxy / sxx)
 }
 
+/// Bin-width-invariant Early Decay Time from the linearly interpolated −10 dB Schroeder crossing.
+/// Smoothly blends near-field extreme DRR (> +9.55 dB) instead of collapsing discontinuously to 0.01 s.
+fn edt_from_schroeder(sch_db: &[f64]) -> Option<f64> {
+    if sch_db.len() < 2 {
+        return None;
+    }
+    let idx = sch_db.iter().enumerate().skip(1).find(|(_, &v)| v <= -10.0).map(|(i, _)| i)?;
+    if idx == 1 {
+        // Direct energy exceeds 90% of total (DRR >= +9.55 dB): map excess smoothly down to 0.02 s
+        // using a 1-octave (~3 ms) physical direct-pulse width so EDT stays continuous and bin-invariant.
+        let frac = (-10.0 / sch_db[1].min(-10.0001)).clamp(0.0, 1.0);
+        return Some((6.0 * 0.003 * frac).max(0.01));
+    }
+    let (y0, y1) = (sch_db[idx - 1], sch_db[idx]);
+    let frac = if (y1 - y0).abs() > 1e-9 { ((-10.0 - y0) / (y1 - y0)).clamp(0.0, 1.0) } else { 0.0 };
+    Some(6.0 * ((idx - 1) as f64 + frac) * BIN_S)
+}
+
 /// Decay time from the Schroeder curve `sch_db` (0 dB at index 0, 1 ms bins), fitted between
 /// `top` and `bottom` dB and extrapolated to −60 dB, s.
 fn decay_time_min(sch_db: &[f64], top: f64, bottom: f64, min_pts: usize) -> Option<f64> {
@@ -102,7 +120,8 @@ pub(super) fn trace(
     let n_bins = (t_max / BIN_S).ceil() as usize + 1;
     let mut hist = vec![[0.0; NB]; n_bins];
     let max_dist = t_max * C;
-    let v_rcv = 4.0 / 3.0 * PI * RECEIVER_R.powi(3);
+    let air_frac = super::obb::receiver_air_fraction(&scene.shape, &scene.obstacles, rcv, RECEIVER_R);
+    let v_rcv = 4.0 / 3.0 * PI * RECEIVER_R.powi(3) * air_frac;
     let r2 = RECEIVER_R * RECEIVER_R;
     let dirs = sphere_dirs(rays, Rng::new(seed).range(0.0, 2.0 * PI));
     for (i, &d0) in dirs.iter().enumerate() {
@@ -213,6 +232,8 @@ pub(super) fn first_reflections(
             || scene.blocked(p, r, skip).is_some()
             || scene.wall_blocked(s, p)
             || scene.wall_blocked(p, r)
+            || scene.header_blocked(s, p)
+            || scene.header_blocked(p, r)
         {
             return None;
         }
@@ -249,6 +270,9 @@ pub(super) fn first_reflections(
     }
     // 2. Ceiling facets (flat, slanted, gable slopes, or 5-plane double gable).
     for &pl in &scene.ceiling_planes {
+        if pl.signed_dist(s) <= 1e-6 || pl.signed_dist(r) <= 1e-6 {
+            continue;
+        }
         let image = pl.reflect_point(s);
         let denom = dot(pl.normal, sub(r, image));
         if denom.abs() < 1e-9 {
@@ -441,15 +465,27 @@ fn simulate_speaker(
         dr_db[b] = db(direct[b] / refl.max(1e-30));
         let mut sch = vec![0.0; total.len()];
         let mut acc = 0.0;
+        let tot_e: f64 = total.iter().sum();
+        let tail_w = (total.len() / 10).max(1);
+        let late_e: f64 = total[total.len() - tail_w..].iter().sum();
+        if total.len() > 20 && late_e > 1e-4 * tot_e {
+            let quarter = (total.len() / 4).max(4);
+            let e_early: f64 = total[total.len() - 2 * quarter..total.len() - quarter].iter().sum();
+            let e_late: f64 = total[total.len() - quarter..].iter().sum();
+            if e_late > 0.0 && e_early > e_late * 1.05 {
+                let dt = quarter as f64 * BIN_S;
+                let tau = (dt / (e_early / e_late).ln()).clamp(0.02, 5.0);
+                acc = (e_late / quarter as f64) * (tau / BIN_S);
+            }
+        }
         for i in (0..total.len()).rev() {
             acc += total[i];
             sch[i] = acc;
         }
         let sch_db: Vec<f64> = sch.iter().map(|v| db(v / sch[0].max(1e-30))).collect();
         rt60[b] = decay_time_min(&sch_db, -5.0, -25.0, 4).unwrap_or(fallback_rt[b]).clamp(0.05, 10.0);
-        // ISO 3382-1 EDT: linear regression from 0 dB to -10 dB (including bin 0 so strong direct
-        // sound shortens EDT instead of being skipped or falling back to full RT60).
-        edt[b] = decay_time_min(&sch_db, 0.0, -10.0, 2).unwrap_or(rt60[b]).clamp(0.01, 10.0);
+        // ISO 3382-1 EDT from linearly interpolated -10 dB crossing (bin-width invariant).
+        edt[b] = edt_from_schroeder(&sch_db).unwrap_or(rt60[b]).clamp(0.01, 10.0);
     }
     let mids = [2usize, 3, 4];
     let ref_e: f64 = mids.iter().map(|&b| direct[b]).sum();
@@ -490,7 +526,7 @@ pub fn simulate(layout: &Layout, opts: &SimOptions, cancel: &AtomicBool) -> Opti
     let eyring = scene.eyring();
     let sabine = scene.sabine();
     let (absorption, surface) = scene.absorption();
-    let t_max = (1.2 * eyring.iter().copied().fold(0.0, f64::max)).clamp(0.3, 6.0);
+    let t_max = (2.5 * eyring.iter().copied().fold(0.0, f64::max)).clamp(0.5, 12.0);
     let norm_g = dir_mean();
     let frame = layout.aim_frame();
     let mains: Vec<(usize, PlannedSpeaker)> = layout

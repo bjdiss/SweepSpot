@@ -3,7 +3,7 @@
 import { Curve, AxisTick, LegendItem } from "plot.slint";
 import { CrossoverOption, MeasureSubRow } from "measure_sub_ui.slint";
 import { Theme } from "widgets.slint";
-import { SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick } from "app_types.slint";
+import { SpeakerItem, ChipItem, PositionItem, StashedItem, CompareDeltaChip, RoomPlaceChip, PartItem, HintItem, SpeakerCard, SettingRow, BestPick, BassModeChip } from "app_types.slint";
 
 export global MeasureUi {
     in-out property <string> about-version;
@@ -320,4 +320,43 @@ export global MeasureUi {
     in-out property <int> pending-note-focus-request;
     in-out property <int> results-tab: 0;
     out property <color> status-color: self.status-kind == 3 ? Theme.red : self.status-kind == 2 ? Theme.amber : self.status-kind == 1 ? Theme.green : Theme.muted;
+
+    // ---- Experiment tracking, room-revision linking, filtering & bass-mode coach ----
+    in-out property <string> pending-room-label;
+    in-out property <bool> pending-room-modified;
+    in-out property <[bool]> pending-change-tags: [false, false, false, false, false, false];
+    in-out property <string> pending-system-settings;
+    in-out property <string> pending-software-settings;
+    in-out property <string> current-room-rev-label;
+    in-out property <bool> current-has-room-layout;
+    in-out property <string> current-system-settings;
+    in-out property <string> current-software-settings;
+    in-out property <[bool]> current-change-tags: [false, false, false, false, false, false];
+    in-out property <bool> current-is-baseline;
+    in-out property <bool> current-is-imported;
+    in-out property <string> filter-query;
+    in-out property <[string]> filter-revision-options: ["All rooms"];
+    in-out property <int> filter-revision-index: 0;
+    in-out property <[string]> filter-tag-options: ["All tags"];
+    in-out property <int> filter-tag-index: 0;
+    in-out property <bool> group-by-revision: false;
+    in-out property <[BassModeChip]> bass-mode-chips;
+
+    callback rename-position(int, string);
+    callback toggle-pin-baseline(int);
+    callback import-reference-session();
+    callback quick-save-room-revision(string);
+    callback pending-tag-toggled(string);
+    callback pending-system-edited(string);
+    callback pending-software-edited(string);
+    callback position-tag-toggled(string);
+    callback position-system-edited(string);
+    callback position-software-edited(string);
+    callback load-position-room(int);
+    callback compare-position-room(int);
+    callback filter-query-edited(string);
+    callback filter-revision-changed(int);
+    callback filter-tag-changed(int);
+    callback group-by-revision-toggled(bool);
+    callback inspect-mode-in-planner(float);
 }

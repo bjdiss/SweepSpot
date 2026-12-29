@@ -43,7 +43,10 @@ pub fn optimize_mixed_phase(input: &EqInput, cfg: &EqConfig) -> EqResult {
     let lo = pk_i.saturating_sub((0.015 * input.fs) as usize);
     let hi = (pk_i + (0.080 * input.fs) as usize).min(ir.len());
     win_ir[lo..hi].copy_from_slice(&ir[lo..hi]);
-    crate::window::fade_in(&mut win_ir[lo..hi], ((pk_i - lo) / 2).max(4));
+    let pre_fade = (pk_i - lo) / 2;
+    if pre_fade > 1 {
+        crate::window::fade_in(&mut win_ir[lo..hi], pre_fade);
+    }
     crate::window::fade_out(&mut win_ir[lo..hi], (((hi - pk_i) as f64 * 0.45) as usize).max(16));
 
     // Step 2: Real-cepstrum minimum-phase decomposition of `win_ir`.
@@ -88,15 +91,16 @@ pub fn optimize_mixed_phase(input: &EqInput, cfg: &EqConfig) -> EqResult {
         *slot = if n > 1e-9 { acc / n } else { Complex64::new(1.0, 0.0) };
     }
 
-    // Step 4: Integrate the band-weighted inverse excess-phase derivative downward from `2 * f_hi`
-    // (where correction phase is 0), clamping local group-delay shift to the causal FIR budget.
-    // This eliminates branch-cut phase-flip singularities and guarantees smooth unity magnitude.
+    // Step 4: Integrate the band-weighted inverse excess-phase derivative downward from `2 * f_hi`,
+    // then smoothly unwind below `0.5 * f_lo` to the nearest multiple of π so DC is strictly real
+    // and continuous (eliminating Hilbert-transform ripple across 20–80 Hz).
     let f_lo = 35.0_f64;
     let f_hi = 2_000.0_f64;
     let k_top = ((f_hi * 2.0 / df).ceil() as usize).min(bins - 1);
+    let k_lo = ((0.5 * f_lo / df).round() as usize).clamp(2, k_top.max(2));
     let max_step_rad = 2.0 * PI * df * (causal_delay_s * 0.40);
     let mut corr_phase = vec![0.0_f64; bins];
-    for k in (1..k_top).rev() {
+    for k in (k_lo..k_top).rev() {
         let f_mid = (k as f64 + 0.5) * df;
         let blend = phase_band_weight(f_mid, f_lo, f_hi);
         // Step of inverse excess phase `E^{-1}[k] / E^{-1}[k+1] = conj(E[k]) * E[k+1]`.
@@ -104,14 +108,19 @@ pub fn optimize_mixed_phase(input: &EqInput, cfg: &EqConfig) -> EqResult {
         let clamped_step = (step_rad * blend).clamp(-max_step_rad, max_step_rad);
         corr_phase[k] = corr_phase[k + 1] + clamped_step;
     }
-    corr_phase[0] = 0.0;
+    let phi_dc = unwind_phase_to_dc(&mut corr_phase, k_lo);
 
     // Synthesize the shared unity-gain causal excess-phase linearizing FIR taps.
     let mut w_spec = vec![Complex64::new(0.0, 0.0); bins];
     for (k, slot) in w_spec.iter_mut().enumerate().take(bins) {
         let f = k as f64 * df;
-        let angle = if k == 0 || k == bins - 1 { 0.0 } else { corr_phase[k] - 2.0 * PI * f * causal_delay_s };
-        *slot = Complex64::from_polar(1.0, angle);
+        *slot = if k == 0 {
+            Complex64::new(phi_dc.cos(), 0.0)
+        } else if k == bins - 1 {
+            Complex64::new(1.0, 0.0)
+        } else {
+            Complex64::from_polar(1.0, corr_phase[k] - 2.0 * PI * f * causal_delay_s)
+        };
     }
     let mut taps = irfft(w_spec, n_fft);
     taps.truncate(tap_len);
@@ -168,6 +177,21 @@ pub fn optimize_mixed_phase(input: &EqInput, cfg: &EqConfig) -> EqResult {
     );
 
     evaluate_eq(input, cfg, base_res.channels, base_res.shared_filters, Some(fir), notes)
+}
+
+/// Smoothly unwind `corr_phase[0..k_lo]` to the nearest integer multiple of π (`phi_dc`)
+/// so the resulting real-valued FIR has a continuous real spectrum across DC.
+fn unwind_phase_to_dc(corr_phase: &mut [f64], k_lo: usize) -> f64 {
+    let k_lo = k_lo.min(corr_phase.len().saturating_sub(1));
+    let phi_lo = corr_phase[k_lo];
+    let phi_dc = (phi_lo / PI).round() * PI;
+    if k_lo > 0 {
+        for (k, p) in corr_phase.iter_mut().enumerate().take(k_lo) {
+            let t = 0.5 * (1.0 - (PI * k as f64 / k_lo as f64).cos());
+            *p = phi_dc + (phi_lo - phi_dc) * t;
+        }
+    }
+    phi_dc
 }
 
 fn phase_band_weight(f: f64, lo: f64, hi: f64) -> f64 {

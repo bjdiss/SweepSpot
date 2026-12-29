@@ -335,32 +335,34 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
         } else {
             "their reflections cancel"
         };
-        let end_depth = match worst.end.0 {
+        let lr_rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
+        let rear_is_x = rear_is_x_for_role(sp.role, lr_rear_is_x);
+        let (rear_wall, fixed_dist) = if rear_is_x { (worst.side, worst.end.1) } else { (worst.end, worst.side.1) };
+        let rear_depth = match rear_wall.0 {
             Wall::Left | Wall::Right => room.width,
             Wall::Front | Wall::Back => room.length,
         };
-        let rear_is_x = speakers_rear_is_x(&layout.speakers, |i| layout.speakers[i].pos);
         let src = BoundarySource::from_speaker_facing(sp, layout.wall_construction, rear_is_x);
-        let (near, far) = better_end_distances_for(worst.side.1, worst.floor_m, sp.depth(), end_depth, b_lo, b_hi, src);
+        let (near, far) = better_end_distances_for(fixed_dist, worst.floor_m, sp.depth(), rear_depth, b_lo, b_hi, src);
         let now = boundary_power_in_band_for(worst.side.1, worst.end.1, worst.floor_m, b_lo, b_hi, src).quality;
         let mut cand_dists: Vec<(f64, f64)> = [near, far]
             .into_iter()
             .flatten()
-            .filter(|&(dist, q)| q > now + 0.1 && (dist - worst.end.1).abs() > 0.08)
+            .filter(|&(dist, q)| q > now + 0.1 && (dist - rear_wall.1).abs() > 0.08)
             .collect();
         cand_dists.sort_by(|a, b| b.1.total_cmp(&a.1));
         let best_dist = cand_dists.first().map(|&(d, _)| d);
         let mut options: Vec<String> = [near, far]
             .into_iter()
             .flatten()
-            .filter(|&(dist, q)| q > now + 0.1 && (dist - worst.end.1).abs() > 0.08)
+            .filter(|&(dist, q)| q > now + 0.1 && (dist - rear_wall.1).abs() > 0.08)
             .map(|(dist, _)| len(dist))
             .collect();
         options.dedup();
         let fix = if options.is_empty() {
             "Change one wall or floor distance by a third.".to_string()
         } else {
-            format!("Try {} from the {}.", options.join(" or "), wall_name(worst.end.0))
+            format!("Try {} from the {}.", options.join(" or "), wall_name(rear_wall.0))
         };
         let target_speakers: Vec<usize> = match pair {
             Some((li, ri)) => vec![li, ri],
@@ -389,7 +391,7 @@ fn tip_boundaries(layout: &Layout, room: RoomDims, eff_xo: f64, boundaries: &[Bo
         .with_topic(LabTopic::GhostSpeakers);
         if let Some(bd) = best_dist {
             if let Some(moves) =
-                tip_fixes::boundary_end_move_target(layout, room, &target_speakers, worst.end.0, worst.end.1, bd)
+                tip_fixes::boundary_end_move_target(layout, room, &target_speakers, rear_wall.0, rear_wall.1, bd)
             {
                 for &(idx, tx, ty) in &moves {
                     let p = layout.speakers[idx].pos;

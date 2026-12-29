@@ -181,6 +181,7 @@ fn offline_snapshot_end_to_end_populates_all_sections_and_round_trips_json() {
         sub_align_manual: false,
         manual_subs: BTreeMap::new(),
         takes: vec![take],
+        ..Default::default()
     };
     let session_file = SessionFile::new(vec![pos_data], 2, None, None);
     let session_path = dir.join(format!("autosave.{}", session::EXTENSION));
@@ -374,6 +375,7 @@ fn anonymize_strips_all_personal_data_and_preserves_cross_references() {
         sub_align_manual: false,
         manual_subs: BTreeMap::new(),
         takes: vec![take0, take1],
+        ..Default::default()
     };
     let pos1 = PositionData {
         name: "Smith Basement Studio".to_string(),
@@ -402,6 +404,7 @@ fn anonymize_strips_all_personal_data_and_preserves_cross_references() {
                 ..prov
             },
         }],
+        ..Default::default()
     };
     let mut session_file = SessionFile::new(vec![pos0, pos1], 9, Some(cal), None);
     session_file.saved_unix = 1_750_124_000;

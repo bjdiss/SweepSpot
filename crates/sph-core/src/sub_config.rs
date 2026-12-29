@@ -137,6 +137,9 @@ impl SubTune {
     #[inline]
     pub fn factor(self, f: f64) -> Complex64 {
         let g = crate::db_to_lin(self.gain_db);
+        if !f.is_finite() || f <= 0.0 {
+            return Complex64::new(if self.invert { -g } else { g }, 0.0);
+        }
         let phase = -2.0 * PI * f * self.delay_ms * 1e-3 - self.effective_phase_deg().to_radians();
         Complex64::from_polar(g, phase)
     }

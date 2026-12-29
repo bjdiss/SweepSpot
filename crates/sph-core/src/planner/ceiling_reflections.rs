@@ -87,6 +87,29 @@ pub(super) fn compute_ceiling_reflections(
             // Off the underside of a panel, where the simulation has it, when a panel is over
             // the point or in the way of the path to it: the panel over the point first.
             let on_ceiling = Point3::new(p[0], p[1], p[2]);
+            let headers = room.bay_headers();
+            if headers.iter().any(|&(seg, h)| {
+                let hit = |a: Point3, b: Point3| {
+                    let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+                    let denom = seg.normal[0] * dx + seg.normal[1] * dy;
+                    if denom.abs() <= 1e-12 {
+                        return false;
+                    }
+                    let t = -seg.signed_dist(a.x, a.y) / denom;
+                    (1e-6..(1.0 - 1e-6)).contains(&t)
+                        && seg.covers(a.x + t * dx, a.y + t * dy, 1e-5)
+                        && a.z + t * dz >= h - 1e-5
+                };
+                hit(sp.pos, on_ceiling) || hit(on_ceiling, seat)
+            }) {
+                continue;
+            }
+            let solid_blocked = objects_blocking_segment(sp.pos, on_ceiling, obstacles, None)
+                .chain(objects_blocking_segment(on_ceiling, seat, obstacles, None))
+                .any(|k| !objects.get(k).is_some_and(|o| !o.disabled && o.is_ceiling_panel()));
+            if solid_blocked {
+                continue;
+            }
             let in_leg = objects_blocking_segment(sp.pos, on_ceiling, &hung, None)
                 .chain(objects_blocking_segment(on_ceiling, seat, &hung, None))
                 .find(|&k| Some(k) != covering);

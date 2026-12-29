@@ -41,6 +41,20 @@ export struct PositionItem {
     meta: string,
     meta-warn: bool,
     chips: [ChipItem],
+    revision-badge: string,
+    tags-badge: string,
+    is-baseline: bool,
+    is-imported: bool,
+    group-header: string,
+}
+
+export struct BassModeChip {
+    freq-hz: float,
+    label: string,
+    // 0 = EQ-friendly peak (amber), 1 = Placement-only null (red)
+    kind: int,
+    delta-text: string,
+    tip: string,
 }
 
 export struct StashedItem {

@@ -130,24 +130,38 @@ pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
             suggest_repeat: false,
         });
     }
-    // Monte-Carlo P(best).
+    // Monte-Carlo P(best), splitting credit equally on exact ties (e.g. sigma_take == 0).
     const DRAWS: usize = 4000;
     let mut rng = Rng::new(seed ^ 0x5eed);
-    let mut wins = vec![0usize; cands.len()];
+    let mut wins = vec![0.0f64; cands.len()];
+    let mut vals = vec![f64::NEG_INFINITY; cands.len()];
     for _ in 0..DRAWS {
-        let mut best = (leader, f64::NEG_INFINITY);
+        let mut max_v = f64::NEG_INFINITY;
         for (i, c) in cands.iter().enumerate() {
             if !c.score.is_finite() {
+                vals[i] = f64::NEG_INFINITY;
                 continue;
             }
             let v = c.score + sigma[i] * rng.gaussian();
-            if v > best.1 {
-                best = (i, v);
+            vals[i] = v;
+            if v > max_v {
+                max_v = v;
             }
         }
-        wins[best.0] += 1;
+        if max_v.is_finite() {
+            let tol = max_v.abs().max(1.0) * 1e-12;
+            let tie_cnt = vals.iter().filter(|&&v| v.is_finite() && (max_v - v) <= tol).count();
+            if tie_cnt > 0 {
+                let share = 1.0 / tie_cnt as f64;
+                for (i, &v) in vals.iter().enumerate() {
+                    if v.is_finite() && (max_v - v) <= tol {
+                        wins[i] += share;
+                    }
+                }
+            }
+        }
     }
-    let p_best: Vec<f64> = wins.iter().map(|w| *w as f64 / DRAWS as f64).collect();
+    let p_best: Vec<f64> = wins.iter().map(|w| *w / DRAWS as f64).collect();
 
     let leader_score = cands[leader].score;
     let tied: Vec<usize> = (0..cands.len())
@@ -155,12 +169,13 @@ pub fn rank(cands: &[Candidate], sigma_take: f64, seed: u64) -> Option<Ranked> {
             i == leader
                 || (cands[i].score.is_finite() && {
                     let d = leader_score - cands[i].score;
-                    d < Z_CLEAR * (sigma[leader].powi(2) + sigma[i].powi(2)).sqrt()
+                    d <= Z_CLEAR * (sigma[leader].powi(2) + sigma[i].powi(2)).sqrt() + 1e-12
                 })
         })
         .collect();
-    let runner =
-        (0..cands.len()).filter(|&i| i != leader).max_by(|&a, &b| score_of(&cands[a]).total_cmp(&score_of(&cands[b])))?;
+    let runner = (0..cands.len())
+        .filter(|&i| i != leader)
+        .max_by(|&a, &b| score_of(&cands[a]).total_cmp(&score_of(&cands[b])))?;
     let lead = leader_score - score_of(&cands[runner]);
     let lead_sigma = (sigma[leader].powi(2) + sigma[runner].powi(2)).sqrt();
     /// Minimum joint P(best) required to declare [`Verdict::ClearBest`] (prevents multiple-

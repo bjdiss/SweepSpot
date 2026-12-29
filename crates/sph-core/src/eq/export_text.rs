@@ -20,7 +20,11 @@ pub fn export_equalizer_apo(res: &EqResult, wav_file: Option<&str>) -> String {
     let multi_sub = res.channels.iter().filter(|c| c.is_sub).count() > 1;
     let skip_ch_trim = wav_file.is_some() && res.mimo_fir.as_ref().is_some_and(|m| m.embeds_channel_dsp);
 
-    let preamp_db = finite_or(res.metrics.preamp_db, 0.0);
+    let preamp_db = if skip_ch_trim {
+        finite_or(res.metrics.preamp_db, 0.0).clamp(-36.0, 0.0)
+    } else {
+        super::export::safe_export_preamp_db(res)
+    };
     let rough_before = finite_or(res.metrics.roughness_before_db, 0.0);
     let rough_after = finite_or(res.metrics.roughness_after_db, 0.0);
     let _ = writeln!(out, "# SweepSpot Equalisation — EqualizerAPO configuration");
@@ -236,7 +240,7 @@ pub fn export_rew_peq(res: &EqResult) -> String {
     } else {
         48_000.0
     };
-    let preamp_db = finite_or(res.metrics.preamp_db, 0.0);
+    let preamp_db = super::export::safe_export_preamp_db(res);
     let _ = writeln!(out, "Filter Settings file");
     let _ = writeln!(out);
     let _ = writeln!(out, "SweepSpot Equalisation ({})", res.config.mode.label());

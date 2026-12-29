@@ -89,6 +89,7 @@ pub(super) struct AnalysisPatch {
     pub(super) auto_place_why: &'static str,
     pub(super) cal_layout: Option<Layout>,
     pub(super) compare_diff: Option<snapshots_compare::CompareDiff>,
+    pub(super) square_room: square_room_ui::SquareRoomUiState,
 }
 
 pub(super) struct LegendPatch {
@@ -212,6 +213,7 @@ impl UiPatch {
                 Some(d) => snapshots_compare::push_compare_ui(&p, d),
                 None => snapshots_compare::clear_compare_ui(&p),
             }
+            square_room_ui::apply_square_room_ui(&p, a.square_room);
         }
         if let Some(sp) = self.sub_panel {
             sub_controls::apply_sub_panel(&p, sp);

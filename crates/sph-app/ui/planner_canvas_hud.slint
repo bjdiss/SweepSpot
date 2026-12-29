@@ -235,6 +235,10 @@ export component CanvasQuickSelectionBar inherits Rectangle {
     drop-shadow-color: Theme.dark ? #00000055 : #0f172a1a;
     clip: true;
 
+    TouchArea {
+        scroll-event(ev) => { return accept; }
+    }
+
     row := HorizontalLayout {
         padding-left: root.show-title ? (root.compact ? 8px : 10px) : 4px;
         padding-right: 4px;

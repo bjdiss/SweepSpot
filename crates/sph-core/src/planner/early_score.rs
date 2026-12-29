@@ -25,6 +25,30 @@ fn segment_blocked_by_obstacles(a: Point3, b: Point3, obstacles: &[DirectObstacl
     objects_blocking_segment(a, b, obstacles, skip_obj).next().is_some()
 }
 
+fn drawn_panel_covers(panels: &[Panel], wall: Wall, axis_coord: Option<f64>, room: RoomDims, bounce: Point3) -> bool {
+    let Some(c) = axis_coord else { return false };
+    let z_hi = crate::acoustics::PANEL_Z_M.1.min(room.ceiling_height_at(bounce.x, bounce.y));
+    bounce.z >= crate::acoustics::PANEL_Z_M.0
+        && bounce.z <= z_hi
+        && panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, bounce.x, bounce.y))
+}
+
+fn header_blocks_segment(headers: &[(WallSegment, f64)], a: Point3, b: Point3) -> bool {
+    let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+    headers.iter().any(|&(seg, h)| {
+        let denom = seg.normal[0] * dx + seg.normal[1] * dy;
+        if denom.abs() <= 1e-12 {
+            return false;
+        }
+        let t = -seg.signed_dist(a.x, a.y) / denom;
+        if !(1e-6..(1.0 - 1e-6)).contains(&t) {
+            return false;
+        }
+        let (px, py, pz) = (a.x + t * dx, a.y + t * dy, a.z + t * dz);
+        seg.covers(px, py, 1e-5) && pz >= h - 1e-5
+    })
+}
+
 /// Owned precomputed room walls, ceiling planes, and panel metadata for fast per-cell reflection
 /// scoring across heatmaps, `optimize`, and `analyze`.
 pub(super) struct ReflectionCache {
@@ -131,16 +155,18 @@ fn reflection_broadband_db(
     let extra = (path - direct).max(0.0);
     let dist_ratio = direct / path;
 
-    let mut power_sum = 0.0;
+    let mut refl_power = 0.0;
+    let mut direct_power = 0.0;
     for b in [3usize, 4, 5] {
         let f = BANDS_HZ[b];
-        let dir = crate::sim::directivity(f, theta_bounce) / crate::sim::directivity(f, theta_direct).max(1e-6);
+        let d_b = crate::sim::directivity(f, theta_bounce);
+        let d_d = crate::sim::directivity(f, theta_direct);
         let spec_refl = ((1.0 - mat.alpha[b]) * (1.0 - mat.scattering)).max(1e-6);
-        let air = (-AIR_M[b] * extra).exp();
-        let gain_amp = dist_ratio * dir;
-        power_sum += gain_amp * gain_amp * spec_refl * air;
+        refl_power += d_b * d_b / (path * path) * spec_refl * (-AIR_M[b] * path).exp();
+        direct_power += d_d * d_d / (direct * direct) * (-AIR_M[b] * direct).exp();
     }
-    10.0 * (power_sum / 3.0).max(1e-12).log10()
+    let _ = (extra, dist_ratio);
+    10.0 * (refl_power / direct_power.max(1e-30)).max(1e-12).log10()
 }
 
 struct Accum {
@@ -304,7 +330,7 @@ pub(super) fn eval_speaker_early_reflections(
         if blocked {
             continue;
         }
-        let drawn = axis_coord.is_some_and(|c| env.panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, x, y)));
+        let drawn = drawn_panel_covers(env.panels, wall, axis_coord, room, bounce);
         let custom_mat;
         let mat = if let Some(oidx) = treat_obj.or(through_obj).filter(|_| !drawn) {
             custom_mat = taker_material(room, &env.objects[oidx], env.panel_types);
@@ -367,6 +393,10 @@ pub(super) fn eval_speaker_early_reflections(
             continue;
         }
         let bounce = Point3::new(bp[0], bp[1], bp[2]);
+        let headers = room.bay_headers();
+        if header_blocks_segment(&headers, s, bounce) || header_blocks_segment(&headers, bounce, seat) {
+            continue;
+        }
         let covering = crate::treatment::ceiling_face_over(env.ceiling_faces, bp[0], bp[1]);
         let mut in_leg: Option<usize> = None;
         let mut blocked = false;

@@ -343,7 +343,7 @@ pub(super) fn system_view(
             let freq_hz = r0.freq_hz;
             let mut pt_sum = 0.0;
             let mut pt_n = 0usize;
-            let mut all_open = true;
+            let mut any_open = false;
             for pts in by_point.values() {
                 let mut sum = 0.0;
                 let mut cnt = 0usize;
@@ -351,7 +351,7 @@ pub(super) fn system_view(
                     if let Some(r) = t.ringing.get(fi) {
                         sum += r.decay_ms;
                         cnt += 1;
-                        all_open &= r.open;
+                        any_open |= r.open;
                     }
                 }
                 if cnt > 0 {
@@ -360,7 +360,7 @@ pub(super) fn system_view(
                 }
             }
             if pt_n > 0 {
-                avg_ring.push(Ringing { freq_hz, decay_ms: pt_sum / pt_n as f64, open: all_open });
+                avg_ring.push(Ringing { freq_hz, decay_ms: pt_sum / pt_n as f64, open: any_open });
             }
         }
         crate::groupdelay::worst_perceptual_ringing_in_band(&avg_ring, r_lo, r_hi)

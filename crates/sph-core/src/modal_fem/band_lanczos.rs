@@ -303,13 +303,13 @@ pub(super) fn lanczos_shift_invert(
             if mu <= 1e-12 {
                 return None;
             }
+            let lam = 1.0 / mu - tau;
             if m < n && beta_last > 0.0 {
-                let rel_res = beta_last * z[col * m + (m - 1)].abs() / mu;
-                if rel_res > 0.05 {
+                let phys_res = beta_last * z[col * m + (m - 1)].abs() / (mu * mu * lam.max(tau));
+                if phys_res > 1e-3 {
                     return None;
                 }
             }
-            let lam = 1.0 / mu - tau;
             let k2 = if lam < 1e-8 { 0.0 } else { lam };
             (k2 <= k_max_sq).then_some((k2, col))
         })

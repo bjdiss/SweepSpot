@@ -10,6 +10,7 @@ mod command_palette;
 mod connect;
 mod connect_positions;
 mod devices;
+mod experiments;
 mod freq_limits;
 mod live_sync;
 mod measure;
@@ -406,6 +407,15 @@ pub struct State {
     pub demo_session: bool,
     /// Snapshot of the last permanently deleted measurement position for Undo toast recovery.
     pub(super) deleted_undo: Option<ui_extras::DeletedPositionUndo>,
+    /// Deduplicated frozen Room Planner layout JSON keyed by FNV-1a hash.
+    pub room_revisions: BTreeMap<String, String>,
+    pub pending_change_tags: Vec<String>,
+    pub pending_system_settings: String,
+    pub pending_software_settings: String,
+    pub pos_filter_query: String,
+    pub pos_filter_revision: String,
+    pub pos_filter_tag: String,
+    pub pos_group_by_revision: bool,
 }
 
 impl State {
@@ -626,12 +636,14 @@ impl State {
     }
 
     pub fn session_file(&self) -> SessionFile {
-        SessionFile::new(
+        let mut f = SessionFile::new(
             self.positions.iter().map(|p| p.to_data()).collect(),
             self.next_position,
             self.calibration.clone(),
             self.geometry.clone(),
-        )
+        );
+        f.room_revisions = self.room_revisions.clone();
+        f
     }
 }
 

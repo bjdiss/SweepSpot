@@ -436,10 +436,10 @@ fn the_gap_damps_the_modes_from_where_the_panel_stands() {
     let room = room();
     let m = mounting(room, &spaced);
     // Each mode's added damping: the area of the flush panel, the shifted curve, and the mode's
-    // shape integrated with tensor-product midpoint quadrature where the panel stands.
+    // shape integrated with tensor-product midpoint quadrature on the backing wall boundary (`m.flush`).
     let model = ModalModel::new(room, 300.0, 0.7, crate::SPEED_OF_SOUND);
     let area = crate::treatment::exposed_and_covered_areas(room, m.flush.0, m.flush.1).0;
-    let (lo, hi) = m.panel;
+    let (lo, hi) = m.flush;
     let nodes = |extent: f64| -> &'static [f64] {
         if extent < 0.25 {
             &[0.5]

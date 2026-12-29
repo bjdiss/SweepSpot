@@ -260,7 +260,28 @@ impl ModalModel {
                 }
                 1.0
             }
-            _ => 1.0,
+            ModalBasis::Sloped { slope_axis, cs } => {
+                let m2d = m.n[0] as usize;
+                let n_par = m.n[1];
+                if let Some(fm) = cs.modes.get(m2d) {
+                    let l_par = if *slope_axis == 0 { self.room.length } else { self.room.width }.max(1e-6);
+                    let eps_par = if n_par > 0 { 2.0 } else { 1.0 };
+                    let vol = self.room.volume().max(1e-6);
+                    let s_walls = self.room.wall_area_total().max(1e-6);
+                    let gamma_w = 2.0 * eps_par / l_par + fm.gamma_walls;
+                    return (0.5 * gamma_w * vol / s_walls).clamp(0.5, 1.0);
+                }
+                1.0
+            }
+            ModalBasis::Full3D { modal3d } => {
+                let m3d = m.n[0] as usize;
+                if let Some(fm) = modal3d.modes.get(m3d) {
+                    let vol = self.room.volume().max(1e-6);
+                    let s_walls = self.room.wall_area_total().max(1e-6);
+                    return (0.5 * fm.gamma_walls * vol / s_walls).clamp(0.5, 1.0);
+                }
+                1.0
+            }
         }
     }
 

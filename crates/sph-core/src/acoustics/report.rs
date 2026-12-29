@@ -41,6 +41,7 @@ impl ClarityModel {
         for (s, _) in &sources {
             scene.make_room_for(*s);
         }
+        scene.make_room_for(p3(seat_pt));
         let rt = scene.eyring();
         let v = scene.volume();
         let a_eff = std::array::from_fn(|b| 0.161 * v / rt[b].max(1e-6));

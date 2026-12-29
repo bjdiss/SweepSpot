@@ -175,17 +175,34 @@ impl Biquad {
         }
     }
 
-    /// Zero-phase forward–backward filtering (`filtfilt`) with odd-symmetric edge reflection.
-    ///
-    /// Applies the filter once forward and once backward, yielding squared magnitude `|H(ω)|²`
-    /// and identically zero phase / zero group-delay distortion (critical for impulse-response
-    /// envelope and early-reflection analysis).
+    /// Transposed Direct Form II processing initialized to the DC steady state of `x[0]`,
+    /// avoiding boundary step transients in forward–backward zero-phase filtering.
+    fn process_with_dc_init(&self, x: &mut [f64]) {
+        let denom = 1.0 + self.a1 + self.a2;
+        let u0 = x.first().copied().unwrap_or(0.0);
+        let (mut z1, mut z2) = if denom.abs() > 1e-12 && u0.is_finite() {
+            let h_dc = (self.b0 + self.b1 + self.b2) / denom;
+            ((h_dc - self.b0) * u0, (self.b2 - self.a2 * h_dc) * u0)
+        } else {
+            (0.0, 0.0)
+        };
+        for v in x.iter_mut() {
+            let input = *v;
+            let out = self.b0 * input + z1;
+            z1 = self.b1 * input - self.a1 * out + z2;
+            z2 = self.b2 * input - self.a2 * out;
+            *v = out;
+        }
+    }
+
+    /// Zero-phase forward–backward filtering (`filtfilt`) with odd-symmetric edge reflection
+    /// and DC steady-state initialization.
     pub fn process_zero_phase(&self, x: &mut [f64]) {
         let n = x.len();
         if n < 4 {
             return;
         }
-        let pad = 12.min(n - 1);
+        let pad = 36.min(n - 1);
         let mut buf = Vec::with_capacity(n + 2 * pad);
         let x0 = x[0];
         let xn = x[n - 1];
@@ -196,9 +213,9 @@ impl Biquad {
         for i in 1..=pad {
             buf.push(2.0 * xn - x[n - 1 - i]);
         }
-        self.process(&mut buf);
+        self.process_with_dc_init(&mut buf);
         buf.reverse();
-        self.process(&mut buf);
+        self.process_with_dc_init(&mut buf);
         buf.reverse();
         x.copy_from_slice(&buf[pad..pad + n]);
     }

@@ -178,6 +178,7 @@ pub struct Position {
     pub hidden: bool,
     pub sub_align_manual: bool,
     pub manual_subs: BTreeMap<usize, SubTune>,
+    pub experiment: sph_core::experiment::ExperimentMeta,
     pub takes: Vec<Take>,
     pub eval: Option<Eval>,
     /// (mic points used, options version, take count) the eval was made with.
@@ -197,6 +198,7 @@ impl Position {
             hidden: false,
             sub_align_manual: false,
             manual_subs: BTreeMap::new(),
+            experiment: sph_core::experiment::ExperimentMeta::default(),
             takes: vec![first],
             eval: None,
             eval_key: None,
@@ -216,6 +218,7 @@ impl Position {
         p.hidden = d.hidden;
         p.sub_align_manual = d.sub_align_manual;
         p.manual_subs = d.manual_subs;
+        p.experiment = d.experiment;
         p.takes.extend(takes);
         Some(p)
     }
@@ -228,6 +231,7 @@ impl Position {
             hidden: self.hidden,
             sub_align_manual: self.sub_align_manual,
             manual_subs: self.manual_subs.clone(),
+            experiment: self.experiment.clone(),
             takes: self.takes.iter().map(|t| t.data.clone()).collect(),
         }
     }

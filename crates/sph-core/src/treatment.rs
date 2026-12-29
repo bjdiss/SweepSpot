@@ -279,23 +279,25 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
         Object(&'a RoomObject),
         Bay(crate::room::Bay),
     }
-    // Every absorber as (exposed area, tensor-product quadrature points, the object or bay glass,
-    // its panel type, the air gap behind it).
-    type Entry<'a> = (f64, Vec<Point3>, Absorber<'a>, Option<&'a PanelType>, f64);
+    // Every absorber as (exposed area, quadrature points, object or bay glass,
+    // panel type, air gap, freestanding flag for velocity coupling).
+    type Entry<'a> = (f64, Vec<Point3>, Absorber<'a>, Option<&'a PanelType>, f64, bool);
     let absorbers: Vec<Entry<'_>> = objects
         .iter()
         .filter(|o| !o.disabled)
         .filter_map(|o| {
-            // A panel with an air gap: the area of the flush panel, sampled where it stands.
-            let (area_box, (lo, hi), gap, yaw) = if o.kind.is_treatment() {
+            // Wall/ceiling-mounted panels (including air-gapped ones) are modeled as an effective
+            // locally reacting admittance ON the rigid backing boundary (`m.flush`); sampling at
+            // `m.panel` would multiply by cos²(k_n d) and vanish at the quarter-wave peak.
+            let (area_box, (lo, hi), gap, yaw, is_freestanding) = if o.kind.is_treatment() {
                 let m = crate::mounting::mounting(room, o);
-                (m.flush, m.panel, m.gap, o.yaw_rad())
+                let sample_box = if m.is_wall_mounted() || m.ceiling { m.flush } else { m.panel };
+                let free = !m.is_wall_mounted() && !m.ceiling && !matches!(o.kind, ObjectKind::Soffit);
+                (m.flush, sample_box, m.gap, o.yaw_rad(), free)
             } else {
                 let (lo, hi, yaw) = crate::openings::opening_obb(room, o)?;
-                ((lo, hi), (lo, hi), 0.0, yaw)
+                ((lo, hi), (lo, hi), 0.0, yaw, false)
             };
-            // Tensor-product midpoint quadrature across the (possibly rotated) box: exact cosine-squared
-            // integration for low-order modes without nodal blind spots on tall or 45° angled panels.
             let (s_y, c_y) = yaw.sin_cos();
             let (cx, cy) = (0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]));
             let (us, vs, ws) = (axis_nodes(hi[0] - lo[0]), axis_nodes(hi[1] - lo[1]), axis_nodes(hi[2] - lo[2]));
@@ -316,10 +318,12 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
             }
             let area = if o.is_ceiling_panel() {
                 (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0)
+            } else if !o.kind.is_treatment() {
+                (hi[0] - lo[0]).max(hi[1] - lo[1]).max(0.0) * (hi[2] - lo[2]).max(0.0)
             } else {
                 exposed_and_covered_areas_obb(room, area_box.0, area_box.1, yaw).0
             };
-            Some((area, samples, Absorber::Object(o), panel_type_of(types, o), gap))
+            Some((area, samples, Absorber::Object(o), panel_type_of(types, o), gap, is_freestanding))
         })
         // Every bay's glass panes, sampled across width and height 2 cm into the room.
         .chain(room.wall_segments().into_iter().filter(|s| s.bay).filter_map(|s| {
@@ -334,7 +338,7 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
                     samples.push(Point3::new(x + 0.02 * s.normal[0], y + 0.02 * s.normal[1], z0 + z * (z1 - z0)));
                 }
             }
-            Some((s.len() * (z1 - z0), samples, Absorber::Bay(b), None, 0.0))
+            Some((s.len() * (z1 - z0), samples, Absorber::Bay(b), None, 0.0, false))
         }))
         .collect();
     if absorbers.is_empty() || model.modes.is_empty() {
@@ -344,14 +348,13 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
     let coeff = model.c / (16.0 * vol);
     let n_modes = model.modes.len();
     let mut shapes = vec![0.0; n_modes];
+    let mut shapes_b = vec![0.0; n_modes];
     let mut delta_add = vec![0.0; n_modes];
 
-    for (s_eff, samples, abs, panel_type, gap) in absorbers {
+    for (s_eff, samples, abs, panel_type, gap, is_freestanding) in absorbers {
         if s_eff <= 1e-4 {
             continue;
         }
-        // How far the air gap shifts the piece's bass absorption down in frequency, worked out
-        // once for all the modes.
         let gap_scale = match abs {
             Absorber::Object(o) if gap > 0.0 => crate::mounting::scale_of(o, gap),
             _ => 1.0,
@@ -359,10 +362,22 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
         let mut psi2_avg = vec![0.0; n_modes];
         let inv_n = 1.0 / samples.len().max(1) as f64;
         for sp in samples {
-            let p = room.clamp(sp, 0.01);
-            model.shapes_into(&p, &mut shapes);
-            for (acc, &v) in psi2_avg.iter_mut().zip(&shapes) {
-                *acc += inv_n * v * v;
+            if is_freestanding {
+                crate::treatment_geom::accumulate_velocity_coupling(
+                    room,
+                    model,
+                    sp,
+                    inv_n,
+                    &mut psi2_avg,
+                    &mut shapes,
+                    &mut shapes_b,
+                );
+            } else {
+                let p = room.clamp(sp, 0.01);
+                model.shapes_into(&p, &mut shapes);
+                for (acc, &v) in psi2_avg.iter_mut().zip(&shapes) {
+                    *acc += inv_n * v * v;
+                }
             }
         }
         for (mi, m) in model.modes.iter().enumerate() {
@@ -401,21 +416,19 @@ pub fn apply_modal_damping_typed(model: &mut ModalModel, objects: &[RoomObject],
 /// Equals `model.rt60_s` exactly when no active treatment is present, and scales smoothly down as
 /// bass traps increase modal damping over 40–160 Hz.
 pub fn effective_lf_rt60(model: &ModalModel) -> f64 {
-    let delta0 = 6.91 / model.rt60_s.max(0.05);
-    let mut ratio_sum = 0.0;
+    let mut inv_rt_sum = 0.0;
     let mut count = 0usize;
     for m in &model.modes {
         let f = m.omega / (2.0 * PI);
-        if (40.0..=160.0).contains(&f) && m.delta > 1e-6 {
-            let base_delta = delta0 * m.damp_factor;
-            ratio_sum += (base_delta / m.delta).clamp(0.1, 1.0);
+        if (40.0..=160.0).contains(&f) && m.delta > 1e-6 && m.damp_factor > 1e-6 {
+            inv_rt_sum += (m.delta / m.damp_factor) / 6.91;
             count += 1;
         }
     }
     if count > 0 {
-        (model.rt60_s * (ratio_sum / count as f64)).clamp(0.10, 2.0)
+        (count as f64 / inv_rt_sum.max(1e-9)).clamp(0.05, 5.0)
     } else {
-        model.rt60_s
+        model.rt60_s.clamp(0.05, 5.0)
     }
 }
 

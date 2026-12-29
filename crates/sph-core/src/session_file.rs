@@ -108,6 +108,9 @@ pub struct PositionData {
     /// Per-subwoofer manual delay, polarity, and gain trim keyed by channel index.
     #[serde(default)]
     pub manual_subs: BTreeMap<usize, SubTune>,
+    /// Optional room-revision link, change tags, and system/software settings.
+    #[serde(default, skip_serializing_if = "crate::experiment::ExperimentMeta::is_empty")]
+    pub experiment: crate::experiment::ExperimentMeta,
     pub takes: Vec<TakeData>,
 }
 
@@ -127,6 +130,9 @@ pub struct SessionFile {
     /// The room as entered (speaker positions of the latest placement).
     #[serde(default)]
     pub geometry: Option<Geometry>,
+    /// Deduplicated frozen Room Planner `Layout` JSON blobs keyed by `layout_hash`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub room_revisions: BTreeMap<String, String>,
     pub positions: Vec<PositionData>,
 }
 
@@ -145,6 +151,7 @@ impl SessionFile {
             next_position,
             calibration,
             geometry,
+            room_revisions: BTreeMap::new(),
             positions,
         }
     }

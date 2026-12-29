@@ -34,6 +34,7 @@ pub mod coupled_space;
 pub mod crossover;
 pub mod deconv;
 pub mod eq;
+pub mod experiment;
 pub mod fft;
 pub mod filters;
 pub mod floor_covering;

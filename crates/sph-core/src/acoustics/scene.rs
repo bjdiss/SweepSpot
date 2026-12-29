@@ -420,6 +420,24 @@ impl Scene {
         self.blockers.segment_blocked_2d(a[0], a[1], b[0], b[1])
     }
 
+    /// True if segment `a → b` hits a solid bay-window header wall above the opening height.
+    pub(super) fn header_blocked(&self, a: V3, b: V3) -> bool {
+        let d = sub(b, a);
+        self.headers.iter().any(|&(seg, h)| {
+            let pl = seg.to_plane();
+            let denom = dot(pl.normal, d);
+            if denom.abs() <= 1e-12 {
+                return false;
+            }
+            let t = -pl.signed_dist(a) / denom;
+            if !(1e-6..(1.0 - 1e-6)).contains(&t) {
+                return false;
+            }
+            let p = lerp3(a, b, t);
+            seg.covers(p[0], p[1], 1e-5) && p[2] >= h - 1e-5
+        })
+    }
+
     /// The first object (index into `Layout::objects`) the segment `a → b` passes through.
     pub(super) fn blocked(&self, a: V3, b: V3, skip: Option<usize>) -> Option<usize> {
         let d = sub(b, a);

@@ -168,17 +168,18 @@ pub fn time_frequency_map(
         (0..n_times).map(|i| t_start_ms + (t_end_ms - t_start_ms) * i as f64 / (n_times - 1) as f64).collect();
     let nf = freqs.len();
     let mut values = vec![-200.0; nf * n_times];
-    if ir.len() < 16
-        || nf == 0
-        || !fs.is_finite()
-        || fs <= 0.0
-        || !peak_in_ir.is_finite()
-        || !q.is_finite()
-        || q <= 0.0
+    if ir.len() < 16 || nf == 0 || !fs.is_finite() || fs <= 0.0 || !peak_in_ir.is_finite() || !q.is_finite() || q <= 0.0
     {
         return TimeFrequencyMap { freqs: freqs.to_vec(), times_ms, values_db: values };
     }
-    let n = fft_len(ir);
+    let f_min = freqs.iter().copied().filter(|f| f.is_finite() && *f > 0.0).fold(f64::INFINITY, f64::min);
+    let sigma_min = if f_min.is_finite() { (f_min / q).max(0.25) } else { 2.5 };
+    let tail_s = (4.0 / (2.0 * std::f64::consts::PI * sigma_min)).min(0.6);
+    let tail_samples = (tail_s * fs).ceil() as usize;
+    let span_s = ((t_end_ms - t_start_ms).abs() / 1000.0).min(4.0);
+    let span_samples = (span_s * fs).ceil() as usize + 2 * tail_samples;
+    let res_samples = (fs / sigma_min).ceil() as usize;
+    let n = (ir.len() + tail_samples).max(32_768).max(span_samples).max(res_samples).min(1 << 20).next_power_of_two();
     let df = fs / n as f64;
     let h = rfft(ir, n);
     let mut buf = vec![Complex64::new(0.0, 0.0); n];

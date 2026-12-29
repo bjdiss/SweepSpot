@@ -177,6 +177,7 @@ pub(crate) fn install_session_selecting(
         st.session_path = path.clone();
         st.next_position = file.next_position.max(file.positions.len() as u32 + 1);
         st.geometry = file.geometry.clone();
+        st.room_revisions = file.room_revisions.clone();
         maybe_sync_planner_geometry(&mut st);
         if let Some(c) = &file.calibration {
             if st.calibration.as_ref().map(|x| x.fingerprint()) != Some(c.fingerprint()) {
@@ -333,6 +334,10 @@ pub(super) fn new_session(ui: &AppWindow, shared: &Shared) {
     ui.set_countdown_remaining(0);
     st.next_position = 1;
     st.session_path = None;
+    st.room_revisions.clear();
+    st.pos_filter_query.clear();
+    st.pos_filter_revision.clear();
+    st.pos_filter_tag.clear();
     st.room = RoomUi::default();
     st.autosave_due = None;
     resume_media(&mut st);

@@ -17,6 +17,7 @@ mod bass_fixed;
 mod boundary;
 pub mod calibration;
 mod ceiling_reflections;
+mod compromise;
 mod early_score;
 mod frame;
 mod heatmap;
@@ -43,6 +44,7 @@ mod planner_volume;
 mod reflections;
 mod spacing;
 mod speaker_set;
+mod square_room;
 mod tip_actions;
 mod tip_fixes;
 mod tips;
@@ -107,6 +109,10 @@ pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 pub use planner_volume::{wave_volume, WaveVolume};
 pub use spacing::{spacing, Spacing, SpacingFound, SpacingRules};
 pub use speaker_set::{SetAsideSpeaker, SET_ASIDE_MAX};
+pub use compromise::{compute_compromise_ladder, max_layout_shift_m, CompromiseTier};
+pub use square_room::{
+    build_playbook_layout, diagnose_square_room, SquarePlaybookAction, SquareRoomDiagnosis, StackedModeInfo,
+};
 pub use tip_actions::{
     preview_layout_for_action, wall_panel_object, wall_reflection_panel_coord, TipAction, TipSegment, TipSpotlight,
 };

@@ -250,6 +250,17 @@ export component AutoRulesPopup inherits Rectangle {
                                 Rectangle { horizontal-stretch: 1; }
                             }
                         }
+                        HorizontalLayout {
+                            spacing: 20px;
+                            RuleGroup {
+                                width: (parent.width - parent.spacing) / 2;
+                                title: "Living-room limits";
+                                note: "Keep moves practical (0 turns each cap off).";
+                                RuleField { index: 11; label: "MAX FROM FRONT"; tip: "Maximum distance front speakers may sit from the wall ahead (0 = no extra cap)"; done => { keys.focus(); } }
+                                RuleField { index: 12; label: "MAX MOVE"; tip: "Maximum shift from each item's current position (0 = unlimited)"; done => { keys.focus(); } }
+                            }
+                            Rectangle { width: (parent.width - parent.spacing) / 2; }
+                        }
                     }
 
                     if card.is-narrow: VerticalLayout {
@@ -296,6 +307,13 @@ export component AutoRulesPopup inherits Rectangle {
                             RuleField { index: 10; label: "AS WIDE AS"; tip: "Where the furniture alone leaves less, as wide as it leaves"; done => { keys.focus(); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
+                        RuleGroup {
+                            compact: true;
+                            title: "Living-room limits";
+                            note: "Keep moves practical (0 turns each cap off).";
+                            RuleField { index: 11; label: "MAX FROM FRONT"; tip: "Maximum distance front speakers may sit from the wall ahead (0 = no extra cap)"; done => { keys.focus(); } }
+                            RuleField { index: 12; label: "MAX MOVE"; tip: "Maximum shift from each item's current position (0 = unlimited)"; done => { keys.focus(); } }
+                        }
                     }
                 }
             }
@@ -312,6 +330,13 @@ export component AutoRulesPopup inherits Rectangle {
                     horizontal-stretch: 1;
                     min-width: 0px;
                     vertical-alignment: center;
+                }
+                PrimaryButton {
+                    text: "Living-room preset";
+                    subtle: true;
+                    btn-height: 28px;
+                    tip: "Apply practical shared-room limits (50 cm max front-wall pullout, 65 cm max move, 91 cm walkway)";
+                    clicked => { Planner.apply-living-room-rules(); }
                 }
                 PrimaryButton {
                     text: "Reset";

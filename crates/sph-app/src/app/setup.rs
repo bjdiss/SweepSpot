@@ -161,6 +161,14 @@ pub fn setup(ui: &AppWindow, demo_runs: Option<u32>) -> App {
         session_path: None,
         demo_session: demo_runs.is_some(),
         deleted_undo: None,
+        room_revisions: BTreeMap::new(),
+        pending_change_tags: Vec::new(),
+        pending_system_settings: String::new(),
+        pending_software_settings: String::new(),
+        pos_filter_query: String::new(),
+        pos_filter_revision: String::new(),
+        pos_filter_tag: String::new(),
+        pos_group_by_revision: false,
     };
     let shared: Shared = Arc::new(Mutex::new(state));
 

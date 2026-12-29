@@ -248,21 +248,40 @@ pub fn extension_hz_from(grid: &[f64], db: &[f64], ref_lo: f64, ref_hi: f64) -> 
         mean(grid[..n].iter().zip(&db[..n]).filter(|(f, _)| (ref_lo..=ref_hi).contains(*f)).map(|(_, y)| *y));
     let Some(reference) = reference else { return grid[0] };
     let thr = reference - 6.0;
-    let mut running = Vec::with_capacity(n);
-    let mut acc = 0.0;
-    for (i, y) in db[..n].iter().enumerate() {
-        acc += y;
-        running.push(acc / (i + 1) as f64);
-    }
-    for i in (0..n).rev() {
+    let oct3 = 2f64.powf(1.0 / 3.0);
+    let mut last_below = None;
+    let mut last_in_band = None;
+    for i in 0..n {
         if grid[i] > ref_hi {
+            break;
+        }
+        let y = db[i];
+        if !y.is_finite() {
             continue;
         }
-        if db[i] < thr && running[i] < thr {
-            return grid[i];
+        last_in_band = Some(grid[i]);
+        if y < thr {
+            last_below = Some(grid[i]);
+            continue;
         }
+        let hi = (grid[i] * oct3).min(ref_hi);
+        let mut p_sum = 0.0;
+        let mut p_cnt = 0usize;
+        for j in i..n {
+            if grid[j] > hi {
+                break;
+            }
+            if db[j].is_finite() {
+                p_sum += 10f64.powf((db[j] - thr) / 10.0);
+                p_cnt += 1;
+            }
+        }
+        if p_cnt > 0 && p_sum / p_cnt as f64 >= 1.0 {
+            return last_below.unwrap_or(grid[0]);
+        }
+        last_below = Some(grid[i]);
     }
-    grid[0]
+    last_in_band.unwrap_or(grid[0])
 }
 
 /// Which channels play the bass together in this report: the front pair (or the one main

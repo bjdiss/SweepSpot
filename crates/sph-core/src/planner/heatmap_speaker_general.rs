@@ -118,7 +118,11 @@ impl SpeakerMapSetup {
                                 seat,
                                 b_lo,
                                 b_hi,
-                                BoundarySource::from_speaker_facing(s, layout.wall_construction, rear_is_x),
+                                BoundarySource::from_speaker_facing(
+                                    s,
+                                    layout.wall_construction,
+                                    rear_is_x_for_role(s.role, rear_is_x),
+                                ),
                             );
                         }
                     }
@@ -291,7 +295,11 @@ impl SpeakerMapSetup {
                     self.seat,
                     b_lo,
                     b_hi,
-                    BoundarySource::from_speaker_facing(&self.sp, layout.wall_construction, rear_is_x),
+                    BoundarySource::from_speaker_facing(
+                        &self.sp,
+                        layout.wall_construction,
+                        rear_is_x_for_role(self.sp.role, rear_is_x),
+                    ),
                 );
             }
             if let (Some(m), Some(pm)) = (self.mir_sp, p_mir) {
@@ -303,7 +311,11 @@ impl SpeakerMapSetup {
                         self.seat,
                         b_lo,
                         b_hi,
-                        BoundarySource::from_speaker_facing(&m, layout.wall_construction, rear_is_x),
+                        BoundarySource::from_speaker_facing(
+                            &m,
+                            layout.wall_construction,
+                            rear_is_x_for_role(m.role, rear_is_x),
+                        ),
                     );
                 }
             }

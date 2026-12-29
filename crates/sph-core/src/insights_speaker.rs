@@ -71,12 +71,12 @@ pub fn early_reflections(ir: &[f64], peak: f64, fs: f64, c: f64) -> Option<Early
     let mut maxima: Vec<(usize, f64)> = Vec::new();
     for i in first.max(half)..last.min(env.len().saturating_sub(half)) {
         let v = env[i];
-        if i < split_5ms {
-            ultra_peak = ultra_peak.max(v);
-        } else {
-            lateral_peak = lateral_peak.max(v);
-        }
         if env[i - half..=i + half].iter().all(|&w| w <= v) {
+            if i < split_5ms {
+                ultra_peak = ultra_peak.max(v);
+            } else {
+                lateral_peak = lateral_peak.max(v);
+            }
             maxima.push((i, v));
             if strongest.is_none_or(|(_, b)| v > b) {
                 strongest = Some((i, v));

@@ -144,6 +144,14 @@ fn geometry_from_planner_maps_roles_room_and_seat() {
         session_path: None,
         demo_session: false,
         deleted_undo: None,
+        room_revisions: BTreeMap::new(),
+        pending_change_tags: Vec::new(),
+        pending_system_settings: String::new(),
+        pending_software_settings: String::new(),
+        pos_filter_query: String::new(),
+        pos_filter_revision: String::new(),
+        pos_filter_tag: String::new(),
+        pos_group_by_revision: false,
     };
     let room = RoomDims::slanted(5.2, 6.4, 2.3, 3.1, SlopeWall::Back).with_footprint(Footprint::LShape {
         corner: CutoutCorner::BackRight,
@@ -220,6 +228,14 @@ fn simple_stereo_tune_channels_and_next_move_guidance() {
         session_path: None,
         demo_session: false,
         deleted_undo: None,
+        room_revisions: BTreeMap::new(),
+        pending_change_tags: Vec::new(),
+        pending_system_settings: String::new(),
+        pending_software_settings: String::new(),
+        pos_filter_query: String::new(),
+        pos_filter_revision: String::new(),
+        pos_filter_tag: String::new(),
+        pos_group_by_revision: false,
     };
     assert!(st.is_simple_stereo());
     assert_eq!(st.stereo_tune_channels(), None);
@@ -334,6 +350,14 @@ fn geometry_from_planner_skips_disabled_subwoofer() {
         session_path: None,
         demo_session: false,
         deleted_undo: None,
+        room_revisions: BTreeMap::new(),
+        pending_change_tags: Vec::new(),
+        pending_system_settings: String::new(),
+        pending_software_settings: String::new(),
+        pos_filter_query: String::new(),
+        pos_filter_revision: String::new(),
+        pos_filter_tag: String::new(),
+        pos_group_by_revision: false,
     };
     let geom = super::devices::geometry_from_planner(&st, &layout);
     let sub_pos = geom.speakers[&2];
@@ -445,6 +469,14 @@ fn freq_limits_edit_validation_badge_and_mismatch_warning() {
         session_path: None,
         demo_session: false,
         deleted_undo: None,
+        room_revisions: BTreeMap::new(),
+        pending_change_tags: Vec::new(),
+        pending_system_settings: String::new(),
+        pending_software_settings: String::new(),
+        pos_filter_query: String::new(),
+        pos_filter_revision: String::new(),
+        pos_filter_tag: String::new(),
+        pos_group_by_revision: false,
     };
     let warn = freq_limits::setup_warning(&st).expect("expected sweep/rating mismatch warning");
     assert!(warn.contains("50 Hz") && warn.contains("80 Hz"), "{warn}");
@@ -529,6 +561,14 @@ fn empty_test_state() -> State {
         session_path: None,
         demo_session: false,
         deleted_undo: None,
+        room_revisions: BTreeMap::new(),
+        pending_change_tags: Vec::new(),
+        pending_system_settings: String::new(),
+        pending_software_settings: String::new(),
+        pos_filter_query: String::new(),
+        pos_filter_revision: String::new(),
+        pos_filter_tag: String::new(),
+        pos_group_by_revision: false,
     }
 }
 

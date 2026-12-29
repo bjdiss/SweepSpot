@@ -67,6 +67,20 @@ pub(super) fn finite_or(v: f64, fallback: f64) -> f64 {
     }
 }
 
+/// Effective digital preamp attenuation (`<= 0 dB`) covering both `res.metrics.preamp_db` and
+/// the full exported per-channel gains (preventing digital clipping when `base_gain_db > 0`).
+pub(crate) fn safe_export_preamp_db(res: &EqResult) -> f64 {
+    let base = finite_or(res.metrics.preamp_db, 0.0).min(0.0);
+    let fs = if res.config.sample_rate.is_finite() && res.config.sample_rate > 1000.0 {
+        res.config.sample_rate
+    } else {
+        48_000.0
+    };
+    let actual = crate::eq::psycho::compute_headroom(&res.channels, &res.shared_filters, res.mimo_fir.as_ref(), fs).2;
+    let actual = if actual.is_finite() { actual.min(0.0) } else { 0.0 };
+    base.min(actual).clamp(-36.0, 0.0)
+}
+
 /// Export a complete CamillaDSP v2/v3 YAML configuration.
 ///
 /// When `fir_filenames` is provided (mapping `(from_channel, to_channel) -> relative .wav path`),
@@ -79,7 +93,9 @@ pub fn export_camilladsp_yaml(res: &EqResult, fir_filenames: &[(usize, usize, St
         48_000.0
     };
     let fs = fs_f64.round().clamp(1.0, u32::MAX as f64) as u32;
-    let preamp_db = finite_or(res.metrics.preamp_db, 0.0);
+    let skip_ch_trim = !fir_filenames.is_empty() && res.mimo_fir.as_ref().is_some_and(|m| m.embeds_channel_dsp);
+    let preamp_db =
+        if skip_ch_trim { finite_or(res.metrics.preamp_db, 0.0).clamp(-36.0, 0.0) } else { safe_export_preamp_db(res) };
     let schroeder_hz = finite_or(res.metrics.schroeder_hz, 200.0);
     let rough_before = finite_or(res.metrics.roughness_before_db, 0.0);
     let rough_after = finite_or(res.metrics.roughness_after_db, 0.0);
@@ -92,7 +108,6 @@ pub fn export_camilladsp_yaml(res: &EqResult, fir_filenames: &[(usize, usize, St
         .unwrap_or(1)
         .max(res.channels.len());
     let delays_ms = normalized_channel_delays(&res.channels);
-    let skip_ch_trim = !fir_filenames.is_empty() && res.mimo_fir.as_ref().is_some_and(|m| m.embeds_channel_dsp);
 
     let _ = writeln!(out, "# SweepSpot Equalisation — CamillaDSP v2/v3 configuration");
     let _ = writeln!(

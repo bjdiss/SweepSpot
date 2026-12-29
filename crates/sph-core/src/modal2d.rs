@@ -42,6 +42,8 @@ pub(crate) struct Mode2D {
     /// Boundary-to-area ratio `γ = (∮_{∂Ω} φ² ds) / (∬_Ω φ² dA)` (1/m), excluding any internal
     /// symmetry plane; used for per-mode boundary damping (Morse & Ingard, §9.5).
     pub(crate) gamma: f64,
+    /// Vertical-wall-only portion of `gamma` (excluding floor and ceiling).
+    pub(crate) gamma_walls: f64,
     /// Share of modal gradient energy along `u` vs total (`∬ φ_u² / ∬ |∇φ|²`, in `0..=1`).
     /// Near 1 = mostly horizontal (`u`) mode, near 0 = mostly vertical (`z`) mode, in between =
     /// coupled sloped mode.
@@ -557,7 +559,8 @@ fn solve_trapezoid(
         let int_ceil = 0.5 * ceil_len * quad_form(&ceil_c, &u_edge, p_count);
         let int_wall0 = 0.5 * h0 * quad_form(&wall0_c, &a_eta, q_count);
         let int_wall1 = if is_gable { 0.0 } else { 0.5 * h1 * quad_form(&wall1_c, &a_eta, q_count) };
-        let gamma = int_floor + int_ceil + int_wall0 + int_wall1;
+        let gamma_walls = int_wall0 + int_wall1;
+        let gamma = int_floor + int_ceil + gamma_walls;
 
         // Horizontal gradient energy share: vᵀ K_u v / k².
         let u_energy_frac = if k2 > 1e-8 {
@@ -571,7 +574,7 @@ fn solve_trapezoid(
         let sign = v.iter().find(|&&c| c.abs() > 1e-6).map_or(1.0, |&c| if c < 0.0 { -1.0 } else { 1.0 });
         let coeffs: Vec<f64> = v.iter().map(|&c| sign * area_scale * c).collect();
 
-        out.push(Mode2D { k2, is_odd, coeffs, gamma, u_energy_frac, max_abs: 1.0 });
+        out.push(Mode2D { k2, is_odd, coeffs, gamma, gamma_walls, u_energy_frac, max_abs: 1.0 });
     }
     out
 }

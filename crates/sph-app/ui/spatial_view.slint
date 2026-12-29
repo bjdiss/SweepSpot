@@ -598,9 +598,8 @@ export component SpatialCanvas inherits Rectangle {
     property <bool> map: RoomView.layer == RoomView.map-layer;
     property <bool> quick-sel-shown: RoomView.supported && Planner.selected-count > 0
         && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned));
-    property <bool> quick-sel-below: self.quick-sel-shown && (root.top-inset-left + 12px + spatial-quick-sel.width + 8px > top-bar.x);
     property <length> top: RoomView.supported
-        ? (top-bar.y + top-bar.height + 6px + (self.quick-sel-below ? spatial-quick-sel.height + 6px : 0px))
+        ? (top-bar.y + top-bar.height + 6px)
         : 12px;
     property <bool> has-ray: RoomView.layer != 0 && !root.map;
     property <bool> show-micro-hint: RoomView.supported

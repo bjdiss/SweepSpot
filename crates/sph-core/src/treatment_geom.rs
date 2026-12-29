@@ -245,3 +245,43 @@ pub fn placement_zone(room: RoomDims, o: &RoomObject) -> TreatmentZone {
         _ => TreatmentZone::Corner,
     }
 }
+
+/// Accumulate normalized particle-velocity coupling `|∇ψ_m|² / k_m²` at sample point `p`
+/// using centered finite differences (`eps = 0.01 m`, falling back to one-sided near walls)
+/// for freestanding porous absorbers without a rigid backing boundary.
+pub(crate) fn accumulate_velocity_coupling(
+    room: RoomDims,
+    model: &crate::room::ModalModel,
+    p: crate::room::Point3,
+    weight: f64,
+    out: &mut [f64],
+    scratch_a: &mut [f64],
+    scratch_b: &mut [f64],
+) {
+    use crate::room::Point3;
+    let eps = 0.01_f64;
+    let c = model.c.max(1.0);
+    let axes = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)];
+    let mut grad2 = vec![0.0_f64; out.len()];
+    for (ax, ay, az) in axes {
+        let pm = room.clamp(Point3::new(p.x - eps * ax, p.y - eps * ay, p.z - eps * az), 0.005);
+        let pp = room.clamp(Point3::new(p.x + eps * ax, p.y + eps * ay, p.z + eps * az), 0.005);
+        let step = (pp.x - pm.x) * ax + (pp.y - pm.y) * ay + (pp.z - pm.z) * az;
+        if step.abs() < 1e-4 {
+            continue;
+        }
+        model.shapes_into(&pm, scratch_a);
+        model.shapes_into(&pp, scratch_b);
+        let inv_step = 1.0 / step;
+        for (g2, (&va, &vb)) in grad2.iter_mut().zip(scratch_a.iter().zip(scratch_b.iter())) {
+            let d = (vb - va) * inv_step;
+            *g2 += d * d;
+        }
+    }
+    for (acc, (&g2, m)) in out.iter_mut().zip(grad2.iter().zip(&model.modes)) {
+        let k2 = (m.omega / c).powi(2);
+        if k2 > 1e-8 {
+            *acc += weight * (g2 / k2);
+        }
+    }
+}

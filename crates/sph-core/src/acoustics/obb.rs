@@ -109,9 +109,22 @@ pub(crate) fn box_detour_with_room(
             (lx, ly)
         }
     };
-    let over = |z: f64| {
-        let (a, b) = ([a[0], a[1], z], [b[0], b[1], z]);
-        dist(s, a) + dist(a, b) + dist(b, r)
+    let over = |z: f64, is_top: bool| {
+        let mut len = 0.0;
+        let mut prev = s;
+        let use_a = if is_top { a[2] < z } else { a[2] > z };
+        let use_b = if is_top { b[2] < z } else { b[2] > z };
+        if use_a {
+            let p = [a[0], a[1], z];
+            len += dist(prev, p);
+            prev = p;
+        }
+        if use_b {
+            let p = [b[0], b[1], z];
+            len += dist(prev, p);
+            prev = p;
+        }
+        len + dist(prev, r)
     };
     let can_go_over = match world_ctx {
         Some((room, ..)) => {
@@ -120,34 +133,72 @@ pub(crate) fn box_detour_with_room(
         }
         None => true,
     };
-    let mut best = if can_go_over { over(hi[2]) } else { f64::INFINITY };
+    let mut best = if can_go_over { over(hi[2], true) } else { f64::INFINITY };
     if lo[2] > 0.05 {
-        best = best.min(over(lo[2]));
+        best = best.min(over(lo[2], false));
     }
-    // Around a vertical edge on either side of the line (top view).
+    // Around vertical edges on either side of s -> r via the exact 2D convex outer hull chain
+    // and unfolded 3D geodesic length `xy_len.hypot(r[2] - s[2])` (never cuts through the box).
     let (dx, dy) = (r[0] - s[0], r[1] - s[1]);
-    let len2 = (dx * dx + dy * dy).max(1e-12);
+    let dz = r[2] - s[2];
     let box_cx = 0.5 * (lo[0] + hi[0]);
     let box_cy = 0.5 * (lo[1] + hi[1]);
     let corners = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]];
     for side in [1.0, -1.0] {
-        let far = corners
+        let mut side_pts: Vec<(f64, [f64; 2])> = corners
             .iter()
-            .map(|c| (side * (dx * (c[1] - s[1]) - dy * (c[0] - s[0])), c))
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, c)) = far.filter(|f| f.0 > 0.0) {
-            if let Some((room, ..)) = world_ctx {
+            .filter_map(|&c| {
+                let cross = side * (dx * (c[1] - s[1]) - dy * (c[0] - s[0]));
+                (cross > 1e-9).then(|| ((c[0] - s[0]) * dx + (c[1] - s[1]) * dy, c))
+            })
+            .collect();
+        if side_pts.is_empty() {
+            continue;
+        }
+        side_pts.sort_by(|p, q| p.0.total_cmp(&q.0));
+        let mut hull: Vec<[f64; 2]> = vec![[s[0], s[1]]];
+        for (_, c) in side_pts {
+            while hull.len() >= 2 {
+                let p1 = hull[hull.len() - 2];
+                let p2 = hull[hull.len() - 1];
+                let turn = side * ((p2[0] - p1[0]) * (c[1] - p1[1]) - (p2[1] - p1[1]) * (c[0] - p1[0]));
+                if turn <= 1e-9 {
+                    hull.pop();
+                } else {
+                    break;
+                }
+            }
+            hull.push(c);
+        }
+        let er = [r[0], r[1]];
+        while hull.len() >= 2 {
+            let p1 = hull[hull.len() - 2];
+            let p2 = hull[hull.len() - 1];
+            let turn = side * ((p2[0] - p1[0]) * (er[1] - p1[1]) - (p2[1] - p1[1]) * (er[0] - p1[0]));
+            if turn <= 1e-9 {
+                hull.pop();
+            } else {
+                break;
+            }
+        }
+        hull.push(er);
+        if hull.len() < 3 {
+            continue;
+        }
+        let inside_ok = hull[1..hull.len() - 1].iter().all(|c| match world_ctx {
+            Some((room, ..)) => {
                 let nx = if c[0] >= box_cx { 0.02 } else { -0.02 };
                 let ny = if c[1] >= box_cy { 0.02 } else { -0.02 };
                 let (wx, wy) = to_world_xy(c[0] + nx, c[1] + ny);
-                if !room.contains_xy(wx, wy) {
-                    continue;
-                }
+                room.contains_xy(wx, wy)
             }
-            let u = (((c[0] - s[0]) * dx + (c[1] - s[1]) * dy) / len2).clamp(0.0, 1.0);
-            let p = [c[0], c[1], s[2] + u * (r[2] - s[2])];
-            best = best.min(dist(s, p) + dist(p, r));
+            None => true,
+        });
+        if !inside_ok {
+            continue;
         }
+        let xy_len: f64 = hull.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+        best = best.min(xy_len.hypot(dz));
     }
     if best.is_finite() {
         Some((best - direct).max(0.0))
@@ -194,4 +245,33 @@ pub(crate) fn obb_face_bounce(s: V3, r: V3, lo: V3, hi: V3, yaw_rad: f64, ax: us
     let rl = to_local_point(r, cx, cy, cs, sn);
     let (img_l, p_l) = box_face_bounce(sl, rl, lo, hi, ax, high)?;
     Some((to_world_point(img_l, cx, cy, cs, sn), to_world_point(p_l, cx, cy, cs, sn)))
+}
+
+/// Accessible air-volume fraction of the spherical receiver `B(rcv, radius)` inside `shape`
+/// and outside solid `obstacles`, using 256 deterministic stratified Fibonacci-ball points.
+pub(super) fn receiver_air_fraction(
+    shape: &crate::room::RoomShape,
+    obstacles: &[super::Obstacle],
+    rcv: V3,
+    radius: f64,
+) -> f64 {
+    const N: usize = 256;
+    const GOLDEN: f64 = 2.399_963_229_728_653;
+    let mut inside = 0usize;
+    for i in 0..N {
+        let u = (i as f64 + 0.5) / N as f64;
+        let rad = radius * u.cbrt();
+        let z = 1.0 - 2.0 * (((i * 197 + 17) % N) as f64 + 0.5) / N as f64;
+        let xy = (1.0 - z * z).max(0.0).sqrt();
+        let phi = i as f64 * GOLDEN;
+        let p = [rcv[0] + rad * xy * phi.cos(), rcv[1] + rad * xy * phi.sin(), rcv[2] + rad * z];
+        if shape.contains_xy(p[0], p[1])
+            && p[2] >= 0.0
+            && p[2] <= shape.ceiling_height_at(p[0], p[1])
+            && !obstacles.iter().any(|ob| ob.contains(p))
+        {
+            inside += 1;
+        }
+    }
+    (inside as f64 / N as f64).max(0.05)
 }
