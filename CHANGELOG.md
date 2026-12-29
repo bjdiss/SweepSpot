@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Thick panels stay where they hang**: Auto-place no longer takes a thick wall panel that hangs a little off the wall for one that hangs on no wall, and moves it only where that helps.
 - **Locked distances**: a one-click tip that would change a locked Left–Right or Head–Speakers distance now says so and changes nothing. Undoing a snapshot load or a Quick Start brings the locks of the room back, and the lock buttons show that Quick Start turns them off (one that leaves the room as it was leaves the locks on).
 - **Dragging a new window or wall opening** no longer resizes the room: the handle that sizes the room moves along its wall to make way for a window, wall opening or panel there. A window or opening can also be grabbed where it is drawn, in the wall.
+- **`Ctrl+Z` after Quick Start, loading a snapshot or New blank room** works at once, without a click on the plan first.
 - **Rotate 90° on interior walls**: Rotate (right-click menu, the buttons and `R`) now turns an interior wall by 90°, as it says, not by 45°. For 45° and 135°, use the angle buttons in Properties.
 
 ## [0.5.0] - 2026-12-31
