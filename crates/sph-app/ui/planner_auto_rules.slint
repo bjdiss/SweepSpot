@@ -1,7 +1,7 @@
 // What Auto-place keeps to: the settings pop-up beside its button.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, GhostButton, PrimaryButton, Card } from "widgets.slint";
+import { Theme, Icons, PrimaryButton, Card, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 import { PropField } from "planner_item_card_parts.slint";
 
@@ -22,8 +22,9 @@ component RuleField inherits PropField {
 component RuleGroup inherits VerticalLayout {
     in property <string> title;
     in property <string> note;
+    in property <bool> compact: false;
 
-    spacing: 5px;
+    spacing: root.compact ? 3px : 5px;
     horizontal-stretch: 1;
     alignment: start;
 
@@ -31,7 +32,7 @@ component RuleGroup inherits VerticalLayout {
         spacing: 1px;
         Text {
             text: root.title;
-            font-size: 12px;
+            font-size: root.compact ? 11.5px : 12px;
             font-weight: 700;
             color: Theme.text;
         }
@@ -94,11 +95,18 @@ export component AutoRulesPopup inherits Rectangle {
         changed has-focus => { if (self.has-focus) { done-button.focus(); } }
     }
 
-    Card {
-        width: Math.min(600px, parent.width - 48px);
-        height: Math.min(head.preferred-height + body.preferred-height + foot.preferred-height + 60px, parent.height - 32px);
+    card := Card {
+        property <bool> is-narrow: self.width < 560px;
+
+        width: Math.min(640px, parent.width - 16px);
+        height: Math.min(
+            head.preferred-height + body.preferred-height + foot.preferred-height
+                + (self.is-narrow ? 28px : 32px) + 11px * 4 + 2px,
+            parent.height - 16px
+        );
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
+        clip: true;
         drop-shadow-blur: 28px;
         drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.dark ? #00000080 : #0f172a2e;
@@ -123,80 +131,166 @@ export component AutoRulesPopup inherits Rectangle {
         }
 
         VerticalLayout {
-            padding: 18px;
-            spacing: 12px;
+            padding: card.is-narrow ? 14px : 16px;
+            spacing: 11px;
 
-            head := VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: "Auto-place settings";
-                    font-size: 16px;
-                    font-weight: 750;
-                    color: Theme.text;
+            head := HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 2px;
+                    Text {
+                        text: "Auto-place settings";
+                        font-size: 16px;
+                        font-weight: 750;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "Auto-place looks for the best sound among the layouts that keep to these. Pinned items and locked distances go first.";
+                        font-size: 10.5px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
                 }
-                Text {
-                    text: "Auto-place looks for the best sound among the layouts that keep to these. Pinned items and locked distances go first.";
-                    font-size: 10.5px;
-                    color: Theme.muted;
-                    wrap: word-wrap;
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: x-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                        border-width: 1px;
+                        border-color: x-ta.has-hover ? Theme.line-strong : Theme.line;
+                        animate background, border-color { duration: 100ms; }
+                        Path {
+                            width: 10px;
+                            height: 10px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: x-ta.has-hover ? Theme.text : Theme.muted;
+                            stroke-width: 1.9px;
+                            stroke-line-cap: round;
+                            commands: Icons.close;
+                        }
+                        x-ta := TipArea {
+                            tip: "Close (Esc)";
+                            mouse-cursor: pointer;
+                            clicked => { root.close(); }
+                        }
+                    }
                 }
             }
 
+            Rectangle { height: 1px; background: Theme.line; }
+
             sv := ScrollView {
                 vertical-stretch: 1;
+                min-height: 0px;
                 content-width: self.visible-width;
                 content-height: body.preferred-height;
 
                 body := VerticalLayout {
                     width: sv.visible-width;
-                    spacing: 14px;
-                    padding-right: 4px;
+                    spacing: card.is-narrow ? 9px : 14px;
+                    padding-right: 14px;
+                    padding-bottom: 4px;
 
-                    HorizontalLayout {
-                        spacing: 22px;
+                    if !card.is-narrow: VerticalLayout {
+                        spacing: 14px;
+                        HorizontalLayout {
+                            spacing: 20px;
+                            RuleGroup {
+                                width: (parent.width - parent.spacing) / 2;
+                                title: "How wide the speakers stand";
+                                note: "Left and Right, of the widest that fits in the room.";
+                                RuleField { index: 0; percent: true; label: "AT LEAST"; tip: "100 sets them as wide as the other settings allow; less leaves room to look for smoother bass"; done => { keys.focus(); } }
+                                RuleField { index: 1; label: "NEVER MORE THAN"; tip: "The furthest apart they may stand, in any room"; done => { keys.focus(); } }
+                            }
+                            RuleGroup {
+                                width: (parent.width - parent.spacing) / 2;
+                                title: "The seat in front of them";
+                                note: "How far apart they are, of the distance to the seat.";
+                                RuleField { index: 2; percent: true; label: "AT LEAST"; tip: "100 is a triangle with equal sides; less sets the seat further back"; steps: false; done => { keys.focus(); } }
+                                RuleField { index: 3; percent: true; label: "AT MOST"; tip: "100 is a triangle with equal sides; more sets the seat closer"; steps: false; done => { keys.focus(); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 20px;
+                            RuleGroup {
+                                width: (parent.width - parent.spacing) / 2;
+                                title: "Clear of the side walls";
+                                note: "Each speaker keeps this share of the room's width free.";
+                                RuleField { index: 4; percent: true; label: "OF THE WIDTH"; tip: "The gap beside each speaker, of the room's width where they stand"; done => { keys.focus(); } }
+                                RuleField { index: 5; label: "NEVER MORE THAN"; tip: "In a wide room this much is enough"; done => { keys.focus(); } }
+                            }
+                            RuleGroup {
+                                width: (parent.width - parent.spacing) / 2;
+                                title: "At the front, in the middle";
+                                note: "Of the room's depth from the wall they stand at.";
+                                RuleField { index: 6; percent: true; label: "WITHIN"; tip: "33 is the front third of the room"; done => { keys.focus(); } }
+                                RuleField { index: 7; label: "GAPS DIFFER BY"; tip: "The most that the gaps on the left and right may differ, and those to the wall they stand at"; done => { keys.focus(); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 20px;
+                            RuleGroup {
+                                width: (parent.width - parent.spacing) / 2;
+                                title: "A place to sit";
+                                note: "On a sofa, or clear of it and of the walls.";
+                                RuleField { index: 8; label: "FROM A SOFA"; tip: "From the listener's head to the edge of a sofa they do not sit on"; done => { keys.focus(); } }
+                                RuleField { index: 9; label: "FROM ANY WALL"; tip: "From the listener's head to the nearest wall"; done => { keys.focus(); } }
+                            }
+                            RuleGroup {
+                                width: (parent.width - parent.spacing) / 2;
+                                title: "A way to walk";
+                                note: "From each door to the seat. 0 turns it off.";
+                                RuleField { index: 10; label: "AS WIDE AS"; tip: "Where the furniture alone leaves less, as wide as it leaves"; done => { keys.focus(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
+                    }
+
+                    if card.is-narrow: VerticalLayout {
+                        spacing: 9px;
                         RuleGroup {
-                            width: (parent.width - parent.spacing) / 2;
+                            compact: true;
                             title: "How wide the speakers stand";
                             note: "Left and Right, of the widest that fits in the room.";
-                            first-field := RuleField { index: 0; percent: true; label: "AT LEAST"; tip: "100 sets them as wide as the other settings allow; less leaves room to look for smoother bass"; done => { keys.focus(); } }
+                            RuleField { index: 0; percent: true; label: "AT LEAST"; tip: "100 sets them as wide as the other settings allow; less leaves room to look for smoother bass"; done => { keys.focus(); } }
                             RuleField { index: 1; label: "NEVER MORE THAN"; tip: "The furthest apart they may stand, in any room"; done => { keys.focus(); } }
                         }
                         RuleGroup {
-                            width: (parent.width - parent.spacing) / 2;
+                            compact: true;
                             title: "The seat in front of them";
                             note: "How far apart they are, of the distance to the seat.";
                             RuleField { index: 2; percent: true; label: "AT LEAST"; tip: "100 is a triangle with equal sides; less sets the seat further back"; steps: false; done => { keys.focus(); } }
                             RuleField { index: 3; percent: true; label: "AT MOST"; tip: "100 is a triangle with equal sides; more sets the seat closer"; steps: false; done => { keys.focus(); } }
                         }
-                    }
-                    HorizontalLayout {
-                        spacing: 22px;
                         RuleGroup {
-                            width: (parent.width - parent.spacing) / 2;
+                            compact: true;
                             title: "Clear of the side walls";
                             note: "Each speaker keeps this share of the room's width free.";
                             RuleField { index: 4; percent: true; label: "OF THE WIDTH"; tip: "The gap beside each speaker, of the room's width where they stand"; done => { keys.focus(); } }
                             RuleField { index: 5; label: "NEVER MORE THAN"; tip: "In a wide room this much is enough"; done => { keys.focus(); } }
                         }
                         RuleGroup {
-                            width: (parent.width - parent.spacing) / 2;
+                            compact: true;
                             title: "At the front, in the middle";
                             note: "Of the room's depth from the wall they stand at.";
                             RuleField { index: 6; percent: true; label: "WITHIN"; tip: "33 is the front third of the room"; done => { keys.focus(); } }
                             RuleField { index: 7; label: "GAPS DIFFER BY"; tip: "The most that the gaps on the left and right may differ, and those to the wall they stand at"; done => { keys.focus(); } }
                         }
-                    }
-                    HorizontalLayout {
-                        spacing: 22px;
                         RuleGroup {
-                            width: (parent.width - parent.spacing) / 2;
+                            compact: true;
                             title: "A place to sit";
                             note: "On a sofa, or clear of it and of the walls.";
                             RuleField { index: 8; label: "FROM A SOFA"; tip: "From the listener's head to the edge of a sofa they do not sit on"; done => { keys.focus(); } }
                             RuleField { index: 9; label: "FROM ANY WALL"; tip: "From the listener's head to the nearest wall"; done => { keys.focus(); } }
                         }
                         RuleGroup {
-                            width: (parent.width - parent.spacing) / 2;
+                            compact: true;
                             title: "A way to walk";
                             note: "From each door to the seat. 0 turns it off.";
                             RuleField { index: 10; label: "AS WIDE AS"; tip: "Where the furniture alone leaves less, as wide as it leaves"; done => { keys.focus(); } }
@@ -205,6 +299,8 @@ export component AutoRulesPopup inherits Rectangle {
                     }
                 }
             }
+
+            Rectangle { height: 1px; background: Theme.line; }
 
             foot := HorizontalLayout {
                 spacing: 8px;
@@ -217,14 +313,17 @@ export component AutoRulesPopup inherits Rectangle {
                     min-width: 0px;
                     vertical-alignment: center;
                 }
-                GhostButton {
+                PrimaryButton {
                     text: "Reset";
+                    subtle: true;
+                    btn-height: 28px;
                     tip: "Back to the usual settings";
                     enabled: Planner.auto-rules-changed;
                     clicked => { root.finish(true); }
                 }
                 done-button := PrimaryButton {
                     text: "Done";
+                    btn-height: 28px;
                     clicked => { root.finish(false); }
                 }
             }
@@ -234,6 +333,6 @@ export component AutoRulesPopup inherits Rectangle {
     last := FocusScope {
         width: 1px;
         height: 1px;
-        changed has-focus => { if (self.has-focus) { first-field.focus-field(); } }
+        changed has-focus => { if (self.has-focus) { done-button.focus(); } }
     }
 }

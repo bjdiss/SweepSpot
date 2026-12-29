@@ -19,7 +19,7 @@ component SignedFloatBox inherits Rectangle {
     callback committed(float);
 
     private property <bool> dirty: false;
-    min-width: 58px;
+    min-width: 52px;
     height: 24px;
     border-radius: 6px;
     background: edit.has-focus ? Theme.card : (ta.has-hover && root.enabled ? Theme.card-hover : transparent);
@@ -255,6 +255,7 @@ export component SubTunePanel inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
+                min-width: 0px;
                 ElideText {
                     text: root.label;
                     font-size: 11.5px;
@@ -605,11 +606,13 @@ export component SubSummaryRow inherits Rectangle {
             }
         }
         Text {
+            min-width: 0px;
             text: root.label;
             font-size: 11px;
             font-weight: 650;
             color: Theme.text;
             vertical-alignment: center;
+            overflow: elide;
         }
         Text {
             horizontal-stretch: 1;

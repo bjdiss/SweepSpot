@@ -18,7 +18,7 @@ pub use system::{measurement_summary, push_chain};
 use next_move::{change_hints, verdict_text};
 use system::{
     apply_delta_plot, apply_plot, clear_results, component_tip, distance_fact, hint, hint_kind, part, push_system,
-    ringing_notes, short_component_label, single_moved_front_main, speaker_parts,
+    ringing_notes_for_view, short_component_label, single_moved_front_main, speaker_parts,
 };
 
 use crate::app::{hide_tip, model, State};
@@ -183,13 +183,11 @@ pub fn push_session_label(ui: &AppWindow, st: &State) {
     let label = match (&st.session_path, takes) {
         (_, 0) => String::new(),
         (Some(p), _) => format!(
-            "{} · {takes} take{} · saved automatically",
+            "{} · {takes} take{} · saved",
             p.file_name().map_or_else(String::new, |n| n.to_string_lossy().to_string()),
             if takes == 1 { "" } else { "s" }
         ),
-        (None, _) => {
-            format!("{takes} take{} · kept automatically, also after closing", if takes == 1 { "" } else { "s" })
-        }
+        (None, _) => format!("{takes} take{} · auto-saved", if takes == 1 { "" } else { "s" }),
     };
     ui.set_session_label(label.into());
 }

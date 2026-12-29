@@ -8,8 +8,10 @@ export component AddItemButton inherits Rectangle {
     in property <bool> is-sub;
     callback clicked();
 
-    height: 40px;
+    min-width: 0px;
+    height: 38px;
     border-radius: 9px;
+    clip: true;
     background: touch.pressed
         ? Theme.accent-soft
         : touch.has-hover ? Theme.card-hover : Theme.card;
@@ -34,22 +36,22 @@ export component AddItemButton inherits Rectangle {
 
     HorizontalLayout {
         alignment: center;
-        spacing: 6px;
-        padding-left: 7px;
-        padding-right: 7px;
+        spacing: 5px;
+        padding-left: 6px;
+        padding-right: 6px;
 
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 24px;
-                height: 24px;
-                border-radius: 6px;
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
                 background: touch.has-hover ? Theme.accent-soft : Theme.sunken;
                 animate background { duration: 120ms; }
 
                 if !root.is-sub: Path {
-                    width: 14px;
-                    height: 14px;
+                    width: 12px;
+                    height: 12px;
                     viewbox-width: 20;
                     viewbox-height: 20;
                     stroke: touch.has-hover ? Theme.accent : Theme.muted;
@@ -60,8 +62,8 @@ export component AddItemButton inherits Rectangle {
                 }
 
                 if root.is-sub: Path {
-                    width: 14px;
-                    height: 14px;
+                    width: 12px;
+                    height: 12px;
                     viewbox-width: 20;
                     viewbox-height: 20;
                     stroke: touch.has-hover ? Theme.accent : Theme.muted;
@@ -74,6 +76,7 @@ export component AddItemButton inherits Rectangle {
         }
 
         Text {
+            min-width: 0px;
             text: root.label;
             font-size: 11px;
             font-weight: 650;
@@ -95,18 +98,21 @@ export component HistoryButton inherits Rectangle {
     in property <string> label;
     in property <string> icon-commands;
     in property <string> tip;
+    in property <string> shortcut: "";
     in property <bool> enabled: true;
     callback clicked();
 
+    min-width: 0px;
     height: 30px;
     border-radius: 8px;
+    clip: true;
     background: !root.enabled
         ? Theme.sunken.with-alpha(0.6)
         : touch.pressed ? Theme.line-strong
         : touch.has-hover ? Theme.card-hover : Theme.card;
     border-width: fs.has-focus ? 1.5px : 1px;
     border-color: fs.has-focus ? Theme.accent : (root.enabled && touch.has-hover ? Theme.line-strong : Theme.line);
-    opacity: root.enabled ? 1.0 : 0.45;
+    opacity: root.enabled ? 1.0 : (Theme.dark ? 0.58 : 0.72);
     animate background, border-color, opacity { duration: 120ms; }
 
     fs := FocusScope {
@@ -142,10 +148,20 @@ export component HistoryButton inherits Rectangle {
         }
 
         Text {
+            min-width: 0px;
             text: root.label;
             font-size: 11.5px;
             font-weight: 600;
             color: root.enabled ? Theme.text : Theme.faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.shortcut != "": Text {
+            text: root.shortcut;
+            font-size: 9.5px;
+            font-weight: 600;
+            color: Theme.faint;
             vertical-alignment: center;
         }
     }

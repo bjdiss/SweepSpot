@@ -15,8 +15,10 @@ component TreatChip inherits Rectangle {
     in property <bool> is-ceiling: false;
     callback clicked();
 
+    min-width: 0px;
     height: 30px;
     border-radius: 7px;
+    clip: true;
     background: touch.pressed
         ? Theme.green.with-alpha(0.22)
         : touch.has-hover ? Theme.green.with-alpha(Theme.dark ? 0.14 : 0.10) : Theme.card;
@@ -27,8 +29,8 @@ component TreatChip inherits Rectangle {
     animate background, border-color { duration: 110ms; }
 
     HorizontalLayout {
-        padding-left: 7px;
-        padding-right: 7px;
+        padding-left: 6px;
+        padding-right: 6px;
         spacing: 5px;
         alignment: center;
 
@@ -43,6 +45,7 @@ component TreatChip inherits Rectangle {
         }
 
         Text {
+            min-width: 0px;
             text: root.text;
             font-size: 11px;
             font-weight: 600;
@@ -124,7 +127,41 @@ export component PlannerTreatmentPicker inherits VerticalLayout {
     if Planner.has-ceiling-panels: PresetChip {
         compact: true;
         text: "Select all ceiling panels";
+        icon-commands: "M 2 2.5 L 14 2.5 L 14 13.5 L 2 13.5 Z M 5 6 L 11 6 M 5 10 L 11 10";
         tip: "Select every ceiling panel, to move, edit, disable, delete or arrange them together in Properties";
         clicked => { Planner.select-ceiling-panels(); }
+    }
+
+    // Surface power-user treatment tools right inside the Treatment palette.
+    HorizontalLayout {
+        spacing: 6px;
+        PresetChip {
+            compact: true;
+            horizontal-stretch: 1;
+            preferred-width: 10px;
+            text: "Panel types…";
+            icon-commands: "M 2 13 L 14 13 M 4.5 13 L 4.5 8.5 M 8 13 L 8 5.5 M 11.5 13 L 11.5 3.5";
+            tip: "Create or edit custom panel absorption specs from manufacturer test reports";
+            clicked => { Planner.panel-editor-open = true; }
+        }
+        PresetChip {
+            compact: true;
+            horizontal-stretch: 1;
+            preferred-width: 10px;
+            opacity: Planner.has-ceiling-panels ? 1.0 : 0.55;
+            text: "Ceiling grid…";
+            icon-commands: "M 2.5 2.5 L 7 2.5 L 7 7 L 2.5 7 Z M 9 2.5 L 13.5 2.5 L 13.5 7 L 9 7 Z M 2.5 9 L 7 9 L 7 13.5 L 2.5 13.5 Z M 9 9 L 13.5 9 L 13.5 13.5 L 9 13.5 Z";
+            tip: Planner.has-ceiling-panels
+                ? "Select ceiling panels and arrange them into an even grid (needs 2+ ceiling panels)"
+                : "Add 2 or more ceiling panels first, then arrange them in an even grid";
+            clicked => {
+                if (Planner.group.has-grid) {
+                    Planner.grid-popup-open = true;
+                } else if (Planner.has-ceiling-panels) {
+                    Planner.select-ceiling-panels();
+                    Planner.grid-popup-open = true;
+                }
+            }
+        }
     }
 }

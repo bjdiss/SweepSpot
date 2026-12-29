@@ -204,6 +204,8 @@ pub fn collect_measure_info(st: &State) -> Option<MeasureSheetInfo> {
             "In-chain hardware crossover".to_string()
         }
     });
+    let non_sub_count = r.speakers.iter().filter(|s| !s.is_sub).count();
+    let mains_lbl = if non_sub_count > 2 { "L/R/C/Surr" } else { "L/R" };
     let sub_rows = sv
         .map(|s| {
             let fc = eff_fc.unwrap_or(80.0);
@@ -230,8 +232,24 @@ pub fn collect_measure_info(st: &State) -> Option<MeasureSheetInfo> {
                         color: role_hex(Role::Sub, k),
                         delay_text: format!("{:+.2} ms", sub.delay_ms),
                         phase_text,
-                        gain_text: format!("{:+.1} dB", sub.gain_db),
-                        avr_text: hw.format_compact(),
+                        gain_text: if sub.gain_db >= 11.5 {
+                            format!("{:+.1} dB (trim max — raise sub knob)", sub.gain_db)
+                        } else if sub.gain_db >= 8.0 {
+                            format!("{:+.1} dB (or raise sub knob)", sub.gain_db)
+                        } else {
+                            format!("{:+.1} dB", sub.gain_db)
+                        },
+                        avr_text: if sub.delay_ms <= -0.05 {
+                            let pol = if sub.invert { " + 180° polarity" } else { "" };
+                            let dist = units::short(hw.avr_delta_m.abs());
+                            let net_ph = (combined + hw.phase_deg).rem_euclid(360.0);
+                            format!(
+                                "AVR delay: add +{:.2} ms to {mains_lbl} (keep Sub){pol}  |  AVR dist: Sub +{dist}{pol}\nOr sub phase dial: {net_ph:.0}° @ {fc:.0} Hz (0° polarity, 0 ms delay)",
+                                -sub.delay_ms
+                            )
+                        } else {
+                            hw.format_compact()
+                        },
                     }
                 })
                 .collect()

@@ -24,6 +24,8 @@ export component SpeakerMountSection inherits VerticalLayout {
                 letter-spacing: 0.3px;
                 color: Theme.faint;
                 vertical-alignment: center;
+                min-width: 0px;
+                overflow: elide;
             }
             Rectangle { horizontal-stretch: 1; }
             Text {
@@ -121,6 +123,8 @@ export component SpeakerMountSection inherits VerticalLayout {
                 letter-spacing: 0.3px;
                 color: Theme.faint;
                 vertical-alignment: center;
+                min-width: 0px;
+                overflow: elide;
             }
             Rectangle { horizontal-stretch: 1; }
             Text {
@@ -145,21 +149,21 @@ export component SpeakerMountSection inherits VerticalLayout {
         HorizontalLayout {
             spacing: 4px;
             PropChip {
-                horizontal-stretch: 1;
+                horizontal-stretch: 3;
                 label: "Floor";
                 active: root.card.lift-m <= 0.005;
                 tip: "Rest on the floor (0 elevation)";
                 clicked => { Planner.item-lift-changed(root.card.item-index, 0); }
             }
             if root.card.surface-label != "": PropChip {
-                horizontal-stretch: 2;
+                horizontal-stretch: 5;
                 label: root.card.surface-label;
                 active: root.card.lift-m > 0.005 && Math.abs(root.card.lift-m - root.card.surface-height-m) < 0.015;
                 tip: root.card.surface-tip;
                 clicked => { Planner.item-lift-changed(root.card.item-index, root.card.surface-height-m); }
             }
             lift-field := PropField {
-                horizontal-stretch: 1;
+                horizontal-stretch: 4;
                 show-label: false;
                 dimmed: root.card.disabled;
                 tip: root.card.is-sub

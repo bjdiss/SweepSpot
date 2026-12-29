@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, SharedString};
 
 use sph_core::eq::{EqFilter, EqResult, FilterKind};
 use sph_core::preference::TargetCurve;
@@ -346,6 +346,30 @@ fn find_and_edit_filter(res: &mut EqResult, id: u32, mut f: impl FnMut(&mut EqFi
     }
 }
 
+fn parse_filter_param(field: i32, raw: &str) -> Option<f64> {
+    let mut s = raw.trim().to_ascii_lowercase().replace('−', "-").replace(',', ".");
+    let is_khz = field == 0 && (s.ends_with("khz") || s.ends_with('k'));
+    if field == 0 {
+        for suf in ["khz", "hz", "k"] {
+            if let Some(stripped) = s.strip_suffix(suf) {
+                s = stripped.trim().to_string();
+                break;
+            }
+        }
+    } else if field == 1 {
+        if let Some(stripped) = s.strip_suffix("db") {
+            s = stripped.trim().to_string();
+        }
+    } else if field == 2 {
+        s = s.trim_start_matches('q').trim().to_string();
+    }
+    let v: f64 = s.parse().ok()?;
+    if !v.is_finite() {
+        return None;
+    }
+    Some(if is_khz { v * 1000.0 } else { v })
+}
+
 fn connect_filter_table_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController>>) {
     let s = ui.global::<EqStudio>();
 
@@ -417,6 +441,40 @@ fn connect_filter_table_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<EqController
         c.mutate_filters(&ui, |_, res| {
             find_and_edit_filter(res, id as u32, |f| {
                 f.q = ((f.q * mul as f64).clamp(0.3, 18.0) * 100.0).round() / 100.0
+            });
+        });
+    });
+    on_flt!(on_set_filter_freq_gain, |ui, c, id: i32, freq_hz: f32, gain_db: f32| {
+        if !freq_hz.is_finite() || !gain_db.is_finite() {
+            return;
+        }
+        c.highlighted_filter_id = id;
+        ui.global::<EqStudio>().set_highlighted_filter_id(id);
+        c.mutate_filters(&ui, |_, res| {
+            find_and_edit_filter(res, id as u32, |f| {
+                let f_clamped = (freq_hz as f64).clamp(15.0, 18_000.0);
+                f.freq_hz = if f_clamped < 100.0 { (f_clamped * 10.0).round() / 10.0 } else { f_clamped.round() };
+                if f.kind.uses_gain() {
+                    f.gain_db = ((gain_db as f64) * 10.0).round().clamp(-180.0, 120.0) / 10.0;
+                }
+            });
+        });
+    });
+    on_flt!(on_set_filter_param_text, |ui, c, id: i32, field: i32, raw: SharedString| {
+        let Some(val) = parse_filter_param(field, &raw) else { return };
+        c.mutate_filters(&ui, |_, res| {
+            find_and_edit_filter(res, id as u32, |f| match field {
+                0 => {
+                    let cl = val.clamp(15.0, 18_000.0);
+                    f.freq_hz = if cl < 100.0 { (cl * 10.0).round() / 10.0 } else { cl.round() };
+                }
+                1 if f.kind.uses_gain() => {
+                    f.gain_db = (val * 10.0).round().clamp(-180.0, 120.0) / 10.0;
+                }
+                2 if f.kind.uses_q() => {
+                    f.q = (val.clamp(0.3, 18.0) * 100.0).round() / 100.0;
+                }
+                _ => {}
             });
         });
     });

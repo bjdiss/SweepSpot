@@ -109,7 +109,15 @@ pub(super) fn detect_room_state(current: &Layout, idx: &SnapshotIndex, store: &S
 /// `status_code`: 0 = default, 1 = matches snapshot, 2 = modified from active, 3 = unsaved new room.
 pub(super) fn room_status_ui(current: &Layout, state: &CurrentRoomState) -> (i32, String, Option<String>, bool) {
     match state {
-        CurrentRoomState::DefaultRoom => (0, "Default empty room".into(), None, false),
+        CurrentRoomState::DefaultRoom => {
+            let core_n = current.speakers.len() + current.objects.len() + current.panels.len();
+            let txt = if core_n == 0 {
+                format!("Empty room ({})", room_summary(current.room))
+            } else {
+                format!("Starter room ({} · {} items)", room_summary(current.room), core_n + 1)
+            };
+            (0, txt, None, false)
+        }
         CurrentRoomState::MatchesSnapshot { id, name } => {
             (1, format!("Current room matches \"{name}\""), Some(id.clone()), false)
         }

@@ -322,6 +322,14 @@ pub fn refresh_live(ui: &AppWindow) {
     });
 }
 
+/// Record a live-reload action received from an AI MCP client so the MCP tab shows live activity.
+pub fn record_live_activity(ui: &AppWindow, label: &str) {
+    let g = ui.global::<McpGuide>();
+    let n = g.get_activity_count().saturating_add(1);
+    g.set_activity_count(n);
+    g.set_last_activity_text(label.into());
+}
+
 /// Called by `app/connect.rs` when switching into or out of the MCP tab (`mode == 5`).
 pub fn on_app_mode_changed(ui: &AppWindow, active: bool, prev_mode: Option<i32>) {
     let maybe_test = CTRL.with(|slot| {
@@ -393,12 +401,7 @@ fn push_all(ui: &AppWindow, m: &McpCtrl) {
     let opts = current_options(m);
     let g = ui.global::<McpGuide>();
     g.set_server_mode_label(
-        if m.server_cmd.is_standalone {
-            "Standalone binary (sweepspot-mcp)"
-        } else {
-            "Built-in server (sweepspot --mcp)"
-        }
-        .into(),
+        if m.server_cmd.is_standalone { "sweepspot-mcp" } else { "Built-in server (sweepspot --mcp)" }.into(),
     );
     g.set_server_command_display(m.server_cmd.display_command(&opts).into());
     g.set_in_temp_dir(m.server_cmd.in_temp_dir);
@@ -602,7 +605,7 @@ pub(crate) fn starter_prompt(idx: i32) -> (&'static str, &'static str) {
         ),
         _ => (
             "Practice safely in simulated Demo Mode (no mic needed)",
-            "Use SweepSpot's built-in demo room (demo:simulated-5.1 + demo:simulated) to walk me through a full 2.1 measurement, crossover recommendation, subwoofer alignment, and Room EQ comparison — without touching my real audio hardware.",
+            "Open SweepSpot in demo mode via sync_desktop_app_state(action='show_app', demo=true), sync the simulated room with the Room Planner using demo_room_control(action='sync_from_planner'), and walk me through a full measurement (demo:simulated-5.1 or demo:simulated-2.1-shared + demo:simulated), deterministic speaker move confirmation, crossover recommendation, subwoofer alignment, and Room EQ comparison — without touching my real audio hardware.",
         ),
     }
 }

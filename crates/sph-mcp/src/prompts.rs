@@ -55,6 +55,27 @@ pub fn list_prompts() -> Value {
                 "arguments": [
                     { "name": "target", "description": "DSP target: auto, equalizer_apo, pipewire, or camilladsp", "required": false }
                 ]
+            },
+            {
+                "name": "build-room-from-scratch",
+                "description": "Build a complete 3D Room Planner layout from a plain-language description, including polygon wall shaping, speaker presets, furniture, floor-plan rendering, snapshots, and a setup sheet.",
+                "arguments": [
+                    { "name": "room_description", "description": "Plain-language room shape, dimensions, speakers, and furniture description", "required": false }
+                ]
+            },
+            {
+                "name": "treat-room-acoustics",
+                "description": "Diagnose room decay and reflections, select or define custom acoustic panel types, arrange ceiling/wall absorber grids, apply top planner tips, and generate a treatment shopping list.",
+                "arguments": [
+                    { "name": "target_rt60_s", "description": "Target RT60 reverberation time in seconds (e.g. 0.30)", "required": false }
+                ]
+            },
+            {
+                "name": "multi-point-listening-area",
+                "description": "Run a guided 3- or 5-point listening-area measurement walk, verify seat-to-seat consistency, solve spatially guarded multi-seat EQ, and export CSV and WAV data.",
+                "arguments": [
+                    { "name": "points", "description": "Number of listening-area measurement points (default: 3; typically 3 or 5)", "required": false }
+                ]
             }
         ]
     })
@@ -167,6 +188,52 @@ pub fn get_prompt(name: &str, args: &Value) -> Result<Value, String> {
                 ),
             )
         }
+        "build-room-from-scratch" => {
+            let room_desc = arg_str(
+                "room_description",
+                "<ask user for room shape, dimensions, speakers, seat, and major furniture>",
+            );
+            (
+                "End-to-end 3D room construction, visual check, snapshot, and setup sheet",
+                format!(
+                    "Build a complete 3D Room Planner layout from this description: `{room_desc}`.\n\
+                     1. Read the `sweepspot://schemas/room` resource first so every `footprint`, `ceiling`, wall, opening, speaker, and object field matches the exact schema.\n\
+                     2. Configure the room shell with `room_layout_manage(action='update_room', ...)` (dimensions, `footprint`, `ceiling`, `notches`, `bays`, and live-reload flags when linked).\n\
+                     3. For angled corners, chamfers, bevels, or custom walls, refine the outline with `room_layout_manage(action='edit_polygon', op=...)` (e.g. `inspect`, `cut_corner`, `move_vertex`, `move_edge`).\n\
+                     4. Apply the closest speaker layout with `room_layout_manage(action='switch_speaker_preset', ...)`, then place or fine-tune each speaker/sub via `room_layout_manage(action='upsert_speaker', ...)` and furniture/doors/windows/panels via `room_layout_manage(action='upsert_object', ...)`.\n\
+                     5. Call `render_room_plan` to visually verify geometry, labels, dimensions, and first-order reflections, and ask the user to confirm any guessed dimensions.\n\
+                     6. Save a baseline with `room_snapshots(action='save', name='Initial room')`, then call `generate_setup_sheet` to produce the documented layout, coordinates, and setup guide."
+                ),
+            )
+        }
+        "treat-room-acoustics" => {
+            let target_rt60 = arg_str("target_rt60_s", "0.30");
+            (
+                "Guided acoustic treatment diagnosis, panel grid layout, and shopping list",
+                format!(
+                    "Design a practical acoustic treatment plan targeting an RT60 around `{target_rt60} s`:\n\
+                     1. Run `analyze_room_layout(include_3d_acoustics=true)` to inspect RT60, early-reflection points, modal bass decay, and prioritized planner tips.\n\
+                     2. Call `room_panel_types(action='list')` to inspect existing absorption tables; add or update custom third-octave/octave materials with `room_panel_types(action='add'|'update'|'assign', ...)` as needed.\n\
+                     3. Arrange ceiling cloud or wall absorber clusters cleanly using `room_group_edit(action='arrange_grid', indices=..., rows=..., spacing=...)` and batch-tune air gaps, thickness, dimensions, or panel types with `room_group_edit(action='set_properties', ...)`.\n\
+                     4. Evaluate and apply high-payoff suggestions via `apply_planner_tip`, re-running `analyze_room_layout(include_3d_acoustics=true)` to verify progress toward `{target_rt60} s` without over-damping.\n\
+                     5. Finish by calling `generate_setup_sheet` (optionally with `compare_snapshot_id` set to the untreated baseline) to deliver a complete installation checklist and panel shopping list."
+                ),
+            )
+        }
+        "multi-point-listening-area" => {
+            let points = arg_str("points", "3");
+            (
+                "Guided multi-point listening-area sweep walk and spatially guarded EQ",
+                format!(
+                    "Run a guided `{points}`-point listening-area measurement walk (typically 3 points: MLP, left, right; or 5 points: MLP, left, right, forward, back):\n\
+                     1. Confirm the audio setup, microphone calibration, and listening-area spacing with the user before starting.\n\
+                     2. For each point index `i` from 0 to `{points}-1`, instruct the user where to place the mic, WAIT for confirmation, and call `run_measurement(take_kind='point', point_index=i, ...)` to capture that seat.\n\
+                     3. After all points are captured, call `get_position_report` to check seat-to-seat consistency, modal variance, and any outlier point that should be re-measured.\n\
+                     4. Compute multi-seat-safe correction using `solve_eq(spatial_mode='capz_spatial_guard', ...)` so narrow single-seat dips are not over-boosted across the listening area.\n\
+                     5. Export the multi-point response curves with `export_session_csv` and the raw impulse/sweep captures with `export_session_wav`, then summarize the spatial spread and recommended EQ."
+                ),
+            )
+        }
         _ => return Err(format!("unknown prompt: {name}")),
     };
 
@@ -180,4 +247,38 @@ pub fn get_prompt(name: &str, args: &Value) -> Result<Value, String> {
             }
         }]
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn list_prompts_returns_ten_unique_prompts() {
+        let list = list_prompts();
+        let prompts = list["prompts"].as_array().expect("prompts array");
+        assert_eq!(prompts.len(), 10, "expected 10 guided prompts");
+
+        let mut seen = HashSet::new();
+        for prompt in prompts {
+            let name = prompt["name"].as_str().expect("prompt name");
+            assert!(seen.insert(name.to_string()), "duplicate prompt name: {name}");
+            assert!(!prompt["description"].as_str().unwrap_or("").is_empty(), "empty description for {name}");
+        }
+    }
+
+    #[test]
+    fn get_prompt_succeeds_for_every_listed_prompt_and_errors_on_unknown() {
+        let list = list_prompts();
+        let prompts = list["prompts"].as_array().expect("prompts array");
+        for prompt in prompts {
+            let name = prompt["name"].as_str().expect("prompt name");
+            let res = get_prompt(name, &json!({})).unwrap_or_else(|e| panic!("get_prompt({name}) failed: {e}"));
+            assert!(!res["description"].as_str().unwrap_or("").is_empty(), "missing description for {name}");
+            let text = res["messages"][0]["content"]["text"].as_str().unwrap_or("");
+            assert!(!text.is_empty(), "missing prompt text for {name}");
+        }
+        assert!(get_prompt("nonexistent-prompt", &json!({})).is_err());
+    }
 }

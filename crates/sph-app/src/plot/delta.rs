@@ -65,7 +65,7 @@ pub(super) fn delta_axes(view: View, series: &[(&[f64], &[f64])]) -> (Axes, f64)
     } else if max_abs <= 14.0 {
         (15.0, 5.0)
     } else if max_abs <= 19.0 {
-        (20.0, 5.0)
+        (20.0, 10.0)
     } else {
         (30.0, 10.0)
     };

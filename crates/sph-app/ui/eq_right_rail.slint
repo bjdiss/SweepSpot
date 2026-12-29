@@ -4,7 +4,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { EqStudio, EqFilterRow } from "eq_api.slint";
-import { Theme, Icons, Overline, Badge, GhostButton, PrimaryButton, TipArea } from "widgets.slint";
+import { Theme, Icons, Overline, Badge, Segmented, GhostButton, PrimaryButton, TipArea } from "widgets.slint";
 
 component MiniStepBtn inherits Rectangle {
     in property <string> label;
@@ -48,17 +48,21 @@ component ParamCell inherits Rectangle {
     in property <string> value-text;
     in property <color> value-color: Theme.text;
     in property <bool> enabled: true;
+    in property <bool> show-steppers: true;
     in property <string> dec-tip;
     in property <string> inc-tip;
     callback dec();
     callback inc();
+    callback value-entered(string);
+
+    private property <bool> editing: false;
 
     horizontal-stretch: 1;
     height: 46px;
     border-radius: 6px;
     background: Theme.card;
     border-width: 1px;
-    border-color: Theme.line;
+    border-color: root.editing ? Theme.accent : Theme.line;
 
     VerticalLayout {
         padding-left: 3px;
@@ -81,7 +85,7 @@ component ParamCell inherits Rectangle {
             spacing: 2px;
             alignment: center;
 
-            VerticalLayout {
+            if root.show-steppers: VerticalLayout {
                 alignment: center;
                 MiniStepBtn {
                     label: "−";
@@ -91,19 +95,75 @@ component ParamCell inherits Rectangle {
                 }
             }
 
-            Text {
+            Rectangle {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                text: root.value-text;
-                font-size: 13px;
-                font-weight: 800;
-                color: root.enabled ? root.value-color : Theme.faint;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
+                height: 24px;
+                border-radius: 4px;
+                background: root.editing || (val-ta.has-hover && root.enabled) ? Theme.sunken : transparent;
+                border-width: root.editing ? 1px : 0px;
+                border-color: Theme.accent;
+                clip: true;
+
+                Text {
+                    visible: !root.editing;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.value-text;
+                    font-size: 13px;
+                    font-weight: 800;
+                    color: root.enabled ? root.value-color : Theme.faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                val-ta := TipArea {
+                    visible: !root.editing;
+                    tip: root.enabled ? "Click to type exact " + root.caption : "";
+                    enabled: root.enabled && !root.editing;
+                    mouse-cursor: root.enabled ? text : default;
+                    clicked => {
+                        root.editing = true;
+                    }
+                }
+
+                if root.editing: val-input := TextInput {
+                    x: 2px;
+                    width: parent.width - 4px;
+                    height: parent.height;
+                    text: root.value-text;
+                    font-size: 12.5px;
+                    font-weight: 800;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    single-line: true;
+                    init => {
+                        self.focus();
+                        self.select-all();
+                    }
+                    accepted => {
+                        root.editing = false;
+                        root.value-entered(self.text);
+                    }
+                    changed has-focus => {
+                        if (!self.has-focus && root.editing) {
+                            root.editing = false;
+                            root.value-entered(self.text);
+                        }
+                    }
+                    key-pressed(ev) => {
+                        if (ev.text == Key.Escape) {
+                            root.editing = false;
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
             }
 
-            VerticalLayout {
+            if root.show-steppers: VerticalLayout {
                 alignment: center;
                 MiniStepBtn {
                     label: "+";
@@ -176,53 +236,6 @@ component FilterShapeGlyph inherits Rectangle {
     }
 }
 
-component CompactGainBar inherits Rectangle {
-    in property <float> gain-norm;
-    in property <bool> uses-gain: true;
-    in property <bool> enabled: true;
-
-    horizontal-stretch: 1;
-    min-width: 32px;
-    height: 7px;
-    border-radius: 3.5px;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: Theme.line;
-    clip: true;
-    opacity: root.enabled ? 1.0 : 0.35;
-
-    // Zero center tick
-    Rectangle {
-        x: parent.width / 2 - 0.5px;
-        y: 0px;
-        width: 1px;
-        height: parent.height;
-        background: Theme.line-strong;
-    }
-
-    // Cut bar (left)
-    if root.uses-gain && root.gain-norm < -0.01: Rectangle {
-        property <length> w: Math.max(3px, Math.min(parent.width / 2 - 1px, -root.gain-norm * (parent.width / 2 - 1px)));
-        x: parent.width / 2 - self.w;
-        y: 1px;
-        width: self.w;
-        height: parent.height - 2px;
-        border-radius: 2.5px;
-        background: Theme.accent;
-    }
-
-    // Boost bar (right)
-    if root.uses-gain && root.gain-norm > 0.01: Rectangle {
-        property <length> w: Math.max(3px, Math.min(parent.width / 2 - 1px, root.gain-norm * (parent.width / 2 - 1px)));
-        x: parent.width / 2;
-        y: 1px;
-        width: self.w;
-        height: parent.height - 2px;
-        border-radius: 2.5px;
-        background: Theme.amber;
-    }
-}
-
 component PeqPointCard inherits Rectangle {
     in property <EqFilterRow> flt;
     property <bool> highlighted: EqStudio.highlighted-filter-id == root.flt.id;
@@ -278,7 +291,7 @@ component PeqPointCard inherits Rectangle {
                             ? Theme.green
                             : chk-ta.has-hover ? Theme.line : Theme.card;
                         border-width: 1.5px;
-                        border-color: root.flt.applied ? Theme.green : Theme.line-strong;
+                        border-color: root.flt.applied ? Theme.green : Theme.muted.with-alpha(0.65);
                         Text {
                             text: root.flt.applied ? "✓" : "";
                             font-size: 11px;
@@ -364,16 +377,7 @@ component PeqPointCard inherits Rectangle {
                 enabled: root.flt.enabled;
             }
 
-            // Compact bipolar Cut/Boost meter
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                CompactGainBar {
-                    gain-norm: root.flt.gain-norm;
-                    uses-gain: root.flt.uses-gain;
-                    enabled: root.flt.enabled;
-                }
-            }
+            Rectangle { horizontal-stretch: 1; }
 
             // Quick ON/OFF pill
             Rectangle {
@@ -415,7 +419,7 @@ component PeqPointCard inherits Rectangle {
                     text: "×";
                     font-size: 13px;
                     font-weight: 700;
-                    color: del-ta.has-hover ? Theme.red : Theme.faint;
+                    color: del-ta.has-hover ? Theme.red : Theme.muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -441,27 +445,165 @@ component PeqPointCard inherits Rectangle {
                 inc-tip: "Increase frequency 5%";
                 dec => { EqStudio.nudge-filter-freq(root.flt.id, 0.95); }
                 inc => { EqStudio.nudge-filter-freq(root.flt.id, 1.05); }
+                value-entered(t) => { EqStudio.set-filter-param-text(root.flt.id, 0, t); }
             }
 
             ParamCell {
                 caption: "GAIN";
-                value-text: root.flt.uses-gain ? root.flt.gain-text : "0 dB";
+                value-text: root.flt.uses-gain ? root.flt.gain-text : "—";
                 value-color: root.flt.gain-db > 0.05 ? Theme.amber : root.flt.gain-db < -0.05 ? Theme.accent : Theme.text;
                 enabled: root.flt.uses-gain && EqStudio.has-data && !EqStudio.busy;
+                show-steppers: root.flt.uses-gain;
                 dec-tip: "Cut 0.5 dB";
                 inc-tip: "Boost 0.5 dB";
                 dec => { EqStudio.nudge-filter-gain(root.flt.id, -0.5); }
                 inc => { EqStudio.nudge-filter-gain(root.flt.id, 0.5); }
+                value-entered(t) => { EqStudio.set-filter-param-text(root.flt.id, 1, t); }
             }
 
             ParamCell {
                 caption: "Q";
                 value-text: root.flt.uses-q ? root.flt.q-text : "1st";
                 enabled: root.flt.uses-q && EqStudio.has-data && !EqStudio.busy;
+                show-steppers: root.flt.uses-q;
                 dec-tip: "Wider bandwidth (lower Q)";
                 inc-tip: "Narrower bandwidth (higher Q)";
                 dec => { EqStudio.nudge-filter-q(root.flt.id, 0.85); }
                 inc => { EqStudio.nudge-filter-q(root.flt.id, 1.18); }
+                value-entered(t) => { EqStudio.set-filter-param-text(root.flt.id, 2, t); }
+            }
+        }
+    }
+}
+
+component PeqCompactRow inherits Rectangle {
+    in property <EqFilterRow> flt;
+    property <bool> highlighted: EqStudio.highlighted-filter-id == root.flt.id;
+    property <color> band-tint: root.flt.applied
+        ? Theme.green
+        : !root.flt.uses-gain
+            ? Theme.violet
+            : root.flt.gain-db < -0.05
+                ? Theme.accent
+                : root.flt.gain-db > 0.05
+                    ? Theme.amber
+                    : Theme.muted;
+
+    height: 29px;
+    border-radius: 6px;
+    background: root.highlighted ? root.band-tint.with-alpha(Theme.dark ? 0.14 : 0.09) : Theme.sunken;
+    border-width: root.highlighted ? 1.5px : 1px;
+    border-color: root.highlighted ? root.band-tint : Theme.line;
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { EqStudio.highlight-filter(root.flt.id); }
+    }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 5px;
+        spacing: 5px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 19px;
+                height: 19px;
+                border-radius: 9.5px;
+                background: root.flt.enabled ? root.band-tint : transparent;
+                border-width: root.flt.enabled ? 0px : 1.5px;
+                border-color: root.band-tint;
+                Text {
+                    text: root.flt.band-num + "";
+                    font-size: 10px;
+                    font-weight: 800;
+                    color: !root.flt.enabled ? root.band-tint : Theme.on-accent;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Text {
+            width: 24px;
+            text: root.flt.kind-code;
+            font-size: 10px;
+            font-weight: 750;
+            color: root.band-tint;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.flt.freq-text;
+            font-size: 11px;
+            font-weight: 700;
+            color: root.flt.enabled ? Theme.text : Theme.faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            width: 48px;
+            text: root.flt.uses-gain ? root.flt.gain-text : "—";
+            font-size: 11px;
+            font-weight: 750;
+            color: !root.flt.enabled ? Theme.faint : root.flt.gain-db > 0.05 ? Theme.amber : root.flt.gain-db < -0.05 ? Theme.accent : Theme.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 34px;
+            text: root.flt.uses-q ? ("Q" + root.flt.q-text) : "1st";
+            font-size: 10px;
+            color: Theme.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 17px;
+                border-radius: 8.5px;
+                background: root.flt.enabled ? Theme.green.with-alpha(Theme.dark ? 0.22 : 0.16) : Theme.card;
+                border-width: 1px;
+                border-color: root.flt.enabled ? Theme.green.with-alpha(0.55) : Theme.line-strong;
+                Text {
+                    text: root.flt.enabled ? "ON" : "OFF";
+                    font-size: 9px;
+                    font-weight: 800;
+                    color: root.flt.enabled ? Theme.green : Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TipArea {
+                    tip: root.flt.enabled ? "Bypass this band" : "Re-enable this band";
+                    mouse-cursor: pointer;
+                    clicked => { EqStudio.toggle-filter(root.flt.id); }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                background: cdel-ta.has-hover ? Theme.red.with-alpha(0.18) : transparent;
+                Text {
+                    text: "×";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: cdel-ta.has-hover ? Theme.red : Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                cdel-ta := TipArea {
+                    tip: "Remove this filter";
+                    mouse-cursor: pointer;
+                    clicked => { EqStudio.delete-filter(root.flt.id); }
+                }
             }
         }
     }
@@ -469,6 +611,7 @@ component PeqPointCard inherits Rectangle {
 
 export component EqRightRail inherits Rectangle {
     in property <length> expanded-width: 344px;
+    private property <bool> compact-rows: false;
     width: EqStudio.right-rail-open ? root.expanded-width : 32px;
     horizontal-stretch: 0;
     background: Theme.panel;
@@ -568,6 +711,23 @@ export component EqRightRail inherits Rectangle {
             }
         }
 
+        if EqStudio.highlighted-filter-id >= 0: Rectangle {
+            height: 20px;
+            border-radius: 5px;
+            background: Theme.accent-soft;
+            border-width: 1px;
+            border-color: Theme.accent.with-alpha(0.35);
+            Text {
+                text: "←/→ Freq · ↑/↓ Gain · Alt+←/→ Q · Del remove";
+                font-size: 10px;
+                font-weight: 650;
+                color: Theme.accent;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
         // ---- Quick Actions Strip ----
         HorizontalLayout {
             spacing: 5px;
@@ -580,6 +740,18 @@ export component EqRightRail inherits Rectangle {
                 enabled: EqStudio.has-data && !EqStudio.busy;
                 tip: "Append a manual peaking filter band.";
                 clicked => { EqStudio.add-filter(); }
+            }
+
+            if EqStudio.filters.length > 0: Segmented {
+                small: true;
+                controlled: true;
+                items: ["Cards", "Compact"];
+                tips: [
+                    "Detailed filter cards with visual curve shapes and steppers",
+                    "Compact 1-line table showing all EQ bands at once"
+                ];
+                current: root.compact-rows ? 1 : 0;
+                changed(i) => { root.compact-rows = i == 1; }
             }
 
             if EqStudio.applied-filter-count > 0: GhostButton {
@@ -642,9 +814,29 @@ export component EqRightRail inherits Rectangle {
             }
         }
 
-        // ---- Per-channel delay/trim strip (omits read-only ART duplicate while left rail is open) ----
-        if EqStudio.has-data && (EqStudio.mode-index != 2 || !EqStudio.left-rail-open) && (EqStudio.channels.length > 1 || (EqStudio.channels.length == 1 && EqStudio.channels[0].invert)): VerticalLayout {
+        // ---- Scope / per-channel delay & trim strip ----
+        if EqStudio.has-data && EqStudio.mode-index == 0 && EqStudio.filters.length > 0: HorizontalLayout {
+            spacing: 6px;
+            Overline {
+                text: "SHARED PEQ · ALL CHANNELS";
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "☐ = entered in DSP";
+                font-size: 10px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+        }
+
+        if EqStudio.has-data && EqStudio.mode-index != 0 && (EqStudio.mode-index != 2 || !EqStudio.left-rail-open) && (EqStudio.channels.length > 1 || (EqStudio.channels.length == 1 && EqStudio.channels[0].invert)): VerticalLayout {
             spacing: 4px;
+            Overline {
+                text: EqStudio.mode-index == 2 ? "ART SUPPORT CHANNELS" : "CHANNEL DELAY & TRIM";
+                color: Theme.muted;
+            }
             for ch in EqStudio.channels: Rectangle {
                 height: 26px;
                 border-radius: 6px;
@@ -710,19 +902,39 @@ export component EqRightRail inherits Rectangle {
             }
         }
 
-        // ---- Scrollable PEQ Point Cards ----
-        if EqStudio.has-data && EqStudio.filters.length > 0: sv := ScrollView {
+        // ---- Scrollable PEQ Point Cards with smooth bottom fade ----
+        if EqStudio.has-data && EqStudio.filters.length > 0: Rectangle {
             vertical-stretch: 1;
-            content-width: self.visible-width;
-            content-height: cards-col.preferred-height;
+            clip: true;
 
-            cards-col := VerticalLayout {
-                width: sv.visible-width;
-                spacing: 7px;
+            sv := ScrollView {
+                width: parent.width;
+                height: parent.height;
+                content-width: self.visible-width;
+                content-height: cards-col.preferred-height;
 
-                for flt in EqStudio.filters: PeqPointCard {
-                    flt: flt;
+                cards-col := VerticalLayout {
+                    width: sv.visible-width;
+                    padding-bottom: 24px;
+                    spacing: root.compact-rows ? 4px : 7px;
+
+                    for flt in EqStudio.filters: VerticalLayout {
+                        if !root.compact-rows: PeqPointCard {
+                            flt: flt;
+                        }
+                        if root.compact-rows: PeqCompactRow {
+                            flt: flt;
+                        }
+                    }
                 }
+            }
+
+            if sv.content-height + sv.content-y > sv.visible-height + 4px: Rectangle {
+                x: 0px;
+                y: parent.height - 36px;
+                width: parent.width;
+                height: 36px;
+                background: @linear-gradient(180deg, Theme.panel.with-alpha(0.0) 0%, Theme.panel.with-alpha(0.88) 55%, Theme.panel 100%);
             }
         }
     }

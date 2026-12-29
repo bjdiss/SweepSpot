@@ -56,11 +56,13 @@ component WallActionPill inherits Rectangle {
 
 export component WallEditBanner inherits Rectangle {
     in property <bool> compact: false;
+    in property <length> max-w: 640px;
     callback request-focus();
 
-    width: row.preferred-width;
+    width: Math.min(row.preferred-width, Math.max(180px, root.max-w));
     height: 30px;
     border-radius: 9px;
+    clip: true;
     background: Theme.card.with-alpha(0.96);
     border-width: 1.2px;
     border-color: Theme.accent.with-alpha(0.65);
@@ -87,6 +89,7 @@ export component WallEditBanner inherits Rectangle {
         }
 
         Text {
+            min-width: 0px;
             text: root.compact
                 ? "Edit walls"
                 : "Edit walls · Drag corners/walls · + splits · Click corner to cut 45°";
@@ -94,6 +97,7 @@ export component WallEditBanner inherits Rectangle {
             font-weight: 700;
             color: Theme.text;
             vertical-alignment: center;
+            overflow: elide;
         }
 
         VerticalLayout {
@@ -450,11 +454,12 @@ export component PlannerCanvasWallEditor inherits Rectangle {
             property <length> raw-x: self.vx + v.bx * self.dist - self.width / 2;
             property <length> raw-y: self.vy + v.by * self.dist - self.height / 2;
 
-            width: pop-row.preferred-width;
+            width: Math.min(pop-row.preferred-width, Math.max(120px, root.width - 16px));
             height: 28px;
             x: Math.max(8px, Math.min(root.width - self.width - 8px, self.raw-x));
             y: Math.max(root.top-safe-y, Math.min(root.bottom-safe-y - self.height - 6px, self.raw-y));
             border-radius: 8px;
+            clip: true;
             background: Theme.card.with-alpha(0.98);
             border-width: 1.2px;
             border-color: Theme.amber.with-alpha(0.75);

@@ -90,7 +90,7 @@ fn svg_html_and_checklist_escape_custom_names_and_include_measure_settings() {
     let meas = MeasureSheetInfo {
         position_name: "Position 2".into(),
         position_score: Some(79.0),
-        crossover_text: Some("80 Hz · LR24 HP+LP".into()),
+        crossover_text: Some("80 Hz · Split (LR24)".into()),
         sub_rows: vec![SubSettingRow {
             label: "Subwoofer".into(),
             color: HexColor("#8b5cf6"),
@@ -261,7 +261,7 @@ fn bay_room_dims_and_rulers_use_main_box_span_instead_of_total_bbox() {
     }));
     let src = source_for(cur, None);
     let sheet = build_setup_sheet(&src, None, None);
-    assert!(sheet.room_dims.starts_with("450 cm × 600 cm"), "got {}", sheet.room_dims);
+    assert!(sheet.room_dims_text.starts_with("450 cm × 600 cm"), "got {}", sheet.room_dims_text);
     let svg = render_blueprint_svg(&src.layout, &src.analysis, None, &sheet, false);
     assert!(svg.contains(">450 cm</text>"), "X ruler endpoint must show main width 450 cm");
     assert!(!svg.contains(">530 cm</text>"), "X ruler must not print bbox width 530 cm at main_box end");

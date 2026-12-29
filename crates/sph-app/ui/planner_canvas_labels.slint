@@ -116,7 +116,7 @@ export component PlannerCanvasLabelsLayer inherits Rectangle {
             property <string> text-str: m.label != "" ? m.label : "Try here";
 
             x: m.x * root.ppm - self.width / 2 + m.label-dx * 1px;
-            y: m.y * root.ppm + 17px + m.label-dy * 1px;
+            y: m.y * root.ppm + 22px + m.label-dy * 1px;
             width: mlbl.preferred-width + 12px;
             height: Math.max(19px, mlbl.preferred-height + 5px);
             border-radius: 7px;

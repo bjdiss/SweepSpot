@@ -277,7 +277,12 @@ pub fn sync_measurement_to_desktop(
     };
 
     let is_demo = is_demo_id(params.output_id) && is_demo_id(params.input_id);
+    let is_demo_target = is_demo || presence.demo_session;
     let sync_settings = args.get("sync_settings").and_then(Value::as_bool).unwrap_or(!is_demo || presence.demo_session);
+    let fallback_session_path = match params.fallback_session_path {
+        Some(p) => Some(p),
+        None => crate::tools::session_sync::persist_desktop_autosave(state, &target_dir, is_demo_target).ok(),
+    };
 
     let settings_patch = if sync_settings {
         let patch = build_settings_patch_from_measurement(
@@ -313,7 +318,7 @@ pub fn sync_measurement_to_desktop(
         take: take.clone(),
         calibration: state.active_calibration().cloned(),
         geometry: state.session.geometry.clone(),
-        fallback_session_path: params.fallback_session_path,
+        fallback_session_path,
     };
 
     let delta_path = live_reload::write_take_delta(&target_dir, &delta)?;

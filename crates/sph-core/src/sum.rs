@@ -384,18 +384,22 @@ impl Evaluator<'_> {
 /// speakers averages 3 dB lower there, from comb filtering, without sounding any quieter).
 /// Median of `v` (0 for an empty slice). Robust level estimate in a band with modal peaks
 /// and cancellation dips.
-pub fn median(mut v: Vec<f64>) -> f64 {
+pub fn median(v: Vec<f64>) -> f64 {
+    percentile(v, 0.5)
+}
+
+/// Linearly interpolated percentile `p` (`0.0..=1.0`) of finite values in `v` (0 if empty).
+fn percentile(mut v: Vec<f64>, p: f64) -> f64 {
     v.retain(|x| x.is_finite());
     if v.is_empty() {
         return 0.0;
     }
     v.sort_by(f64::total_cmp);
-    let n = v.len();
-    if n % 2 == 1 {
-        v[n / 2]
-    } else {
-        0.5 * (v[n / 2 - 1] + v[n / 2])
-    }
+    let idx = p.clamp(0.0, 1.0) * (v.len() - 1) as f64;
+    let lo = idx.floor() as usize;
+    let hi = idx.ceil() as usize;
+    let t = idx - lo as f64;
+    v[lo] * (1.0 - t) + v[hi] * t
 }
 
 fn sub_trim(
@@ -419,8 +423,8 @@ fn sub_trim(
     // Only where the subwoofer's level is what decides the level: below the crossover. Above
     // it the mains dominate, and asking the sub to make up for their cancellations there
     // would only make the deep bass boom.
-    let lo_start = 30.0_f64.max(band.0);
-    let lo_end = (0.8 * fc).max(45.0).min(band.1);
+    let lo_start = 25.0_f64.max(band.0);
+    let lo_end = (0.9 * fc).max(50.0).min(band.1);
     if lo_end < lo_start * 1.15 {
         return 0.0;
     }
@@ -439,8 +443,14 @@ fn sub_trim(
             g.iter().zip(&db).map(|(f, y)| y - cal.map_or(0.0, |c| c.gain_db(*f)) - target.db_at(*f)).collect()
         };
         let mids = devs(&inc, hi_band.0, hi_band.1, 3.0);
+        let mids_mean = mids.iter().sum::<f64>() / mids.len() as f64;
+        let lo_devs = devs(&power, lo_band.0, lo_band.1, 6.0);
         // Median, not mean: a cancellation dip must not pull the level up (no gain fills it).
-        total += mids.iter().sum::<f64>() / mids.len() as f64 - median(devs(&power, lo_band.0, lo_band.1, 6.0));
+        // Also guard positive boost so a wide room null never overdrives modal peaks above target.
+        let raw = mids_mean - median(lo_devs.clone());
+        let upper = percentile(lo_devs, 0.85);
+        let safe = if raw > 0.0 { raw.min((mids_mean + 6.0 - upper).max(0.0)) } else { raw };
+        total += safe;
     }
     (total / points.len().max(1) as f64).clamp(-12.0, 12.0)
 }
@@ -696,5 +706,34 @@ mod tests {
         let mc = MemberCfg { delay_ms: 2.5, gain_db: -3.0, invert: false, phase_deg: 115.0, xover: Xover::None };
         let st = crate::sub_config::SubTune { delay_ms: 2.5, gain_db: -3.0, invert: false, phase_deg: 115.0 };
         assert!((mc.factor(80.0) - st.factor(80.0)).norm() < 1e-12);
+    }
+
+    #[test]
+    fn sub_trim_does_not_overdrive_peaks_for_deep_null() {
+        // Construct a sub with a strong modal peak at ~58 Hz (~0 dB re target) and a wide
+        // cancellation null across 32–52 Hz (via a delayed inverted reflection), so the
+        // bass median sits far below the target while the 85th-percentile peak is already on target.
+        let fs = 48_000.0;
+        let mut main = vec![0.0; 24_000];
+        fractional_impulse(&mut main, 1440.0, 1.0, 0.9);
+        let mut sub = vec![0.0; 24_000];
+        // Two impulses ~12 ms apart with inverted polarity cancel strongly around 42 Hz and
+        // reinforce strongly around 83 Hz (and let's also add a narrow modal ring at 58 Hz).
+        fractional_impulse(&mut sub, 1440.0, 1.0, 0.9);
+        fractional_impulse(&mut sub, 1440.0 + 0.012 * fs, -0.95, 0.9);
+        let n_sub = sub.len();
+        for (i, sample) in sub.iter_mut().enumerate().take(n_sub).skip(1440) {
+            let t = (i - 1440) as f64 / fs;
+            *sample += 0.025 * (2.0 * PI * 58.0 * t).sin() * (-t / 0.12).exp();
+        }
+        let m = measurement(vec![capture(0, main, 1440.0, -0.030), capture(3, sub, 1440.0, -0.030)]);
+        let p = Prepared::new(&m, &[0, 3]).unwrap();
+        let base = [
+            MemberCfg { xover: Xover::HighPass(80.0), ..Default::default() },
+            MemberCfg { xover: Xover::LowPass(80.0), ..Default::default() },
+        ];
+        let target = TargetCurve::harman(4.0);
+        let a = align_subs(&[&p], &base, &[false, true], 80.0, &target).unwrap();
+        assert!(a.subs[0].gain_db < 9.0, "expected peak-guarded sub trim < +9 dB, got {:.2} dB", a.subs[0].gain_db);
     }
 }

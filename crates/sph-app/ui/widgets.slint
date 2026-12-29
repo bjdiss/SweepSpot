@@ -58,8 +58,10 @@ export component Segmented inherits Rectangle {
         for it[i] in root.items: Rectangle {
             border-radius: 6px;
             background: i == root.current ? Theme.card : (seg-touch.has-hover && root.enabled) ? Theme.line : transparent;
+            border-width: i == root.current ? 1px : 0px;
+            border-color: Theme.dark ? #ffffff22 : #94a3b875;
             drop-shadow-blur: i == root.current ? 4px : 0px;
-            drop-shadow-color: #0000001f;
+            drop-shadow-color: Theme.dark ? #00000028 : #0f172a1c;
             animate background { duration: 120ms; }
             min-width: seg-label.preferred-width + (root.small ? 14px : 20px);
             horizontal-stretch: 1;

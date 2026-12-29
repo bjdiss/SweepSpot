@@ -3,15 +3,16 @@
 import { ResponsePlot } from "plot.slint";
 import { BassStudio } from "bass_api.slint";
 import { EqStudio } from "eq_api.slint";
-import { Theme, Card, Overline, GhostButton } from "widgets.slint";
+import { Theme, Card, Overline, Segmented, GhostButton } from "widgets.slint";
+import { BassTogglePill } from "bass_component_card.slint";
 
 export component BassAnalysisWorkspace inherits Rectangle {
     horizontal-stretch: 1;
     min-width: 320px;
 
     VerticalLayout {
-        padding: 12px;
-        spacing: 10px;
+        padding: 10px;
+        spacing: 8px;
 
         if !BassStudio.has-data: Card {
             vertical-stretch: 1;
@@ -41,6 +42,109 @@ export component BassAnalysisWorkspace inherits Rectangle {
                         clicked => { EqStudio.source-changed(0); }
                     }
                 }
+            }
+        }
+
+        if BassStudio.has-data: HorizontalLayout {
+            spacing: 7px;
+            height: 26px;
+
+            if BassStudio.layout-mode == 0: Segmented {
+                small: true;
+                horizontal-stretch: 0;
+                items: ["Impact", "Interference", "Phase"];
+                tips: [
+                    "dB change each speaker makes when added to the rest of the system",
+                    "Coherent sum minus ideal power sum: green reinforces, red cancels",
+                    "Relative phase (−180°..+180°) between each speaker and the rest at the seat"
+                ];
+                current <=> BassStudio.bottom-mode;
+                changed(i) => { BassStudio.bottom-mode-changed(i); }
+            }
+
+            if BassStudio.layout-mode == 1: Segmented {
+                small: true;
+                controlled: true;
+                horizontal-stretch: 0;
+                items: ["Impact", "Interference"];
+                tips: [
+                    "dB change each speaker makes when added to the rest of the system",
+                    "Coherent sum minus ideal power sum: green reinforces, red cancels"
+                ];
+                current: BassStudio.bottom-mode == 1 ? 1 : 0;
+                changed(i) => { BassStudio.bottom-mode-changed(i); }
+            }
+
+            Segmented {
+                small: true;
+                horizontal-stretch: 0;
+                items: ["2 Plots", "3 Plots"];
+                tips: [
+                    "Two large stacked plots: Combined Bass on top, selected diagnostic below",
+                    "Three-plot dashboard: Combined Bass on top, Impact/Interference and Phase side by side"
+                ];
+                current <=> BassStudio.layout-mode;
+                changed(i) => { BassStudio.layout-mode-changed(i); }
+            }
+
+            BassTogglePill {
+                text: "Target";
+                checked <=> BassStudio.show-target;
+                tip: "Overlay your preference target curve on the bass plot";
+                toggled => { BassStudio.display-changed(); }
+            }
+
+            BassTogglePill {
+                text: "Ideal sum";
+                checked <=> BassStudio.show-power-sum;
+                tip: "Show ideal incoherent power sum (what bass would look like without phase cancellation or reinforcement)";
+                toggled => { BassStudio.display-changed(); }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            if BassStudio.can-zoom-500: Segmented {
+                small: true;
+                horizontal-stretch: 0;
+                items: ["250 Hz", "500 Hz"];
+                tips: [
+                    "Zoom into 20–250 Hz room-mode bass",
+                    "Show 20–500 Hz including upper bass"
+                ];
+                current <=> BassStudio.range-index;
+                changed(i) => { BassStudio.range-changed(i); }
+            }
+        }
+
+        if BassStudio.has-data: HorizontalLayout {
+            padding-left: 2px;
+            padding-right: 2px;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: BassStudio.bottom-mode == 1 ? Theme.green
+                        : BassStudio.bottom-mode == 2 ? Theme.violet
+                        : Theme.accent;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: BassStudio.layout-mode == 1
+                    ? "Top: Final sum (" + (Theme.dark ? "white" : "black") + ") vs target · Bottom-left: speaker impact (±dB) · Bottom-right: relative phase (±60° green band)"
+                    : BassStudio.bottom-mode == 1
+                        ? "Top: Final sum (" + (Theme.dark ? "white" : "black") + ") vs target · Bottom: green = speakers add in phase · red = speakers cancel out"
+                        : BassStudio.bottom-mode == 2
+                            ? "Top: Final sum (" + (Theme.dark ? "white" : "black") + ") vs target · Bottom: relative phase — stay inside ±60° (green band) so speakers reinforce"
+                            : "Top: Final sum (" + (Theme.dark ? "white" : "black") + ") vs target · Bottom: dB each speaker adds (+) or cancels (−) · high +dB on Sub = solo sub bass";
+                font-size: 10.5px;
+                color: Theme.muted;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
 

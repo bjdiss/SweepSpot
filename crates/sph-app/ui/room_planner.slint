@@ -2,7 +2,7 @@
 // Center Interactive Canvas | collapsible resizable Right Tabbed Inspector), plus optional
 // pinned side-by-side Properties split on wide screens and unified keyboard shortcut routing.
 
-import { Theme, PaneSplitter } from "widgets.slint";
+import { Theme, Icons, PaneSplitter, TipArea } from "widgets.slint";
 import { CanvasViewBar, ConfirmPopup } from "planner_canvas_hud.slint";
 import { SpatialCanvas } from "spatial_view.slint";
 import { Planner, RoomView } from "planner_api.slint";
@@ -163,17 +163,140 @@ component PlannerRoomMenu inherits Rectangle {
     }
 }
 
+component DrawerTogglePill inherits Rectangle {
+    in property <string> label: "";
+    in property <string> prefix-label: "";
+    in property <string> suffix-label: "";
+    in property <string> icon: "";
+    in property <string> badge-text: "";
+    in property <color> badge-color: Theme.accent;
+    in property <bool> show-sel-dot: false;
+    in property <string> tip: "";
+    in property <bool> icon-right: false;
+    callback clicked();
+
+    height: 34px;
+    width: row.preferred-width;
+    border-radius: 9px;
+    background: ta.pressed
+        ? Theme.card-hover
+        : Theme.card.with-alpha(Theme.dark ? 0.92 : 0.96);
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.accent.with-alpha(0.65) : Theme.line-strong;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.dark ? #00000066 : #0f172a20;
+    animate background, border-color { duration: 100ms; }
+
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+
+        if !root.icon-right && root.icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 13px;
+                height: 13px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: ta.has-hover ? Theme.accent : Theme.text;
+                stroke-width: 1.65px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.icon;
+            }
+        }
+
+        if root.prefix-label != "": Text {
+            text: root.prefix-label;
+            font-size: 11px;
+            font-weight: 650;
+            color: ta.has-hover ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+        }
+
+        if root.badge-text != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 20px;
+                width: Math.max(22px, badge-lbl.preferred-width + 8px);
+                border-radius: 6px;
+                background: root.badge-color.with-alpha(Theme.dark ? 0.22 : 0.14);
+                border-width: 1px;
+                border-color: root.badge-color.with-alpha(0.55);
+                badge-lbl := Text {
+                    text: root.badge-text;
+                    font-size: Theme.fs-xs;
+                    font-weight: 800;
+                    color: root.badge-color;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if root.suffix-label != "": Text {
+            text: root.suffix-label;
+            font-size: 11px;
+            font-weight: 650;
+            color: ta.has-hover ? Theme.accent : Theme.muted;
+            vertical-alignment: center;
+        }
+
+        if root.label != "": Text {
+            text: root.label;
+            font-size: 11px;
+            font-weight: 650;
+            color: ta.has-hover ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+        }
+
+        if root.show-sel-dot: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+
+        if root.icon-right && root.icon != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: ta.has-hover ? Theme.accent : Theme.muted;
+                stroke-width: 1.75px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.icon;
+            }
+        }
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component RoomPlanner inherits Rectangle {
     background: Theme.window;
     in property <int> focus-request: 0;
 
-    init => { planner-focus.focus(); }
-    changed focus-request => {
-        if (self.focus-request > 0) {
-            planner-focus.focus();
-        }
-    }
-
+    // 3-tier responsive layout:
+    //   Wide   (>= 1040px): Docked 3-pane studio
+    //   Medium (780..1040): Docked rails with mutual exclusion so Canvas always gets >= 420px
+    //   Narrow (< 780px):   100%-width Canvas + slide-over overlay drawers with dimmed scrim
+    property <bool> is-narrow: Planner.is-narrow(root.width);
+    property <bool> is-wide: Planner.is-wide(root.width);
+    property <bool> is-medium: !self.is-narrow && !self.is-wide;
     property <bool> wide-enough-for-split: root.width >= 1360px;
     property <bool> show-pinned-split: self.wide-enough-for-split && Planner.properties-pinned-split;
 
@@ -181,9 +304,98 @@ export component RoomPlanner inherits Rectangle {
     property <length> eff-left-w: Planner.eff-left-width(root.width);
     property <length> eff-right-w: Planner.eff-right-width(root.width);
     property <length> eff-split-w: Planner.eff-split-width(root.width);
+    property <length> drawer-w: Planner.drawer-width(root.width);
+
+    private property <bool> track-controls: Planner.controls-open;
+    private property <bool> track-inspector: Planner.inspector-open;
+    private property <bool> has-wide-snapshot: false;
+    private property <bool> pre-wide-controls: true;
+    private property <bool> pre-wide-inspector: true;
+
+    init => {
+        planner-focus.focus();
+        root.pre-wide-controls = Planner.controls-open;
+        root.pre-wide-inspector = Planner.inspector-open;
+        if (root.is-narrow) {
+            root.has-wide-snapshot = true;
+            if (Planner.controls-open && Planner.inspector-open) {
+                Planner.controls-open = false;
+                Planner.inspector-open = false;
+            }
+        } else if (root.is-medium) {
+            root.has-wide-snapshot = true;
+            if (Planner.controls-open && Planner.inspector-open) {
+                Planner.controls-open = false;
+            }
+        }
+    }
+    changed focus-request => {
+        if (self.focus-request > 0) {
+            planner-focus.focus();
+        }
+    }
     changed show-pinned-split => {
         if (self.show-pinned-split && Planner.inspector-tab == 1) {
             Planner.inspector-tab = 0;
+        }
+    }
+    changed is-narrow => {
+        if (self.is-narrow) {
+            if (!root.has-wide-snapshot) {
+                root.pre-wide-controls = Planner.controls-open;
+                root.pre-wide-inspector = Planner.inspector-open;
+                root.has-wide-snapshot = true;
+            }
+            Planner.controls-open = false;
+            Planner.inspector-open = false;
+        } else if (self.is-wide) {
+            if (root.has-wide-snapshot) {
+                Planner.controls-open = root.pre-wide-controls;
+                Planner.inspector-open = root.pre-wide-inspector;
+                root.has-wide-snapshot = false;
+            }
+        } else {
+            // Crossing Narrow -> Medium: reopen one docked rail if both are closed, keeping wide snapshot intact.
+            if (!Planner.controls-open && !Planner.inspector-open) {
+                if (root.pre-wide-inspector) {
+                    Planner.inspector-open = true;
+                } else if (root.pre-wide-controls) {
+                    Planner.controls-open = true;
+                }
+            }
+        }
+    }
+    changed is-wide => {
+        if (!self.is-wide && !self.is-narrow) {
+            // Crossing Wide -> Medium: snapshot Wide state once, then enforce mutual exclusion.
+            if (!root.has-wide-snapshot) {
+                root.pre-wide-controls = Planner.controls-open;
+                root.pre-wide-inspector = Planner.inspector-open;
+                root.has-wide-snapshot = true;
+            }
+            if (Planner.controls-open && Planner.inspector-open) {
+                Planner.controls-open = false;
+            }
+        } else if (self.is-wide) {
+            if (root.has-wide-snapshot) {
+                Planner.controls-open = root.pre-wide-controls;
+                Planner.inspector-open = root.pre-wide-inspector;
+                root.has-wide-snapshot = false;
+            }
+        }
+    }
+    changed track-controls => {
+        if (root.is-wide) {
+            root.pre-wide-controls = self.track-controls;
+        } else if (self.track-controls && Planner.inspector-open) {
+            Planner.inspector-open = false;
+        }
+    }
+    changed track-inspector => {
+        if (root.is-wide) {
+            root.pre-wide-inspector = self.track-inspector;
+        } else if (self.track-inspector && Planner.controls-open) {
+            Planner.controls-open = false;
         }
     }
 
@@ -323,6 +535,12 @@ export component RoomPlanner inherits Rectangle {
                     Planner.wall-edit-toggled(false);
                     return accept;
                 }
+                if (root.is-narrow && (Planner.controls-open || Planner.inspector-open)) {
+                    Planner.controls-open = false;
+                    Planner.inspector-open = false;
+                    planner-focus.focus();
+                    return accept;
+                }
                 if (Planner.selected-count > 0 || Planner.selected >= 0) {
                     Planner.background-clicked();
                     return accept;
@@ -415,40 +633,88 @@ export component RoomPlanner inherits Rectangle {
         }
 
         HorizontalLayout {
-            // ---- 1. Collapsible, resizable Left Controls rail ----
-            PlannerControls {
+            // ---- 1. Collapsible, resizable Left Controls rail (Wide & Medium docked) ----
+            if !root.is-narrow: PlannerControls {
                 horizontal-stretch: 0;
                 panel-width: root.eff-left-w;
                 props-pinned: root.show-pinned-split;
             }
 
-            PaneSplitter {
+            if !root.is-narrow: PaneSplitter {
                 active: Planner.controls-open;
                 dragged(dx) => {
                     Planner.left-rail-w = Math.max(220px, Math.min(340px, Planner.left-rail-w + dx));
                 }
             }
 
-            // ---- 2. Interactive Floor Plan Canvas ----
-            Rectangle {
+            // ---- 2. Interactive Floor Plan Canvas (100% width in Narrow mode) ----
+            canvas-host := Rectangle {
                 horizontal-stretch: 1;
-                min-width: 320px;
+                min-width: root.is-narrow ? 0px : 320px;
                 clip: true;
+
+                property <bool> show-left-pill: root.is-narrow && !Planner.controls-open;
+                property <bool> show-right-pill: root.is-narrow && !Planner.inspector-open;
+                property <length> left-pill-inset: self.show-left-pill ? (left-drawer-pill.width + 10px) : 0px;
+                property <length> right-pill-inset: self.show-right-pill ? (right-drawer-pill.width + 10px) : 0px;
+
                 canvas := PlannerCanvas {
                     visible: RoomView.mode == 0;
                     view-bar-right: view-bar.x + view-bar.width;
                     props-pinned: root.show-pinned-split;
+                    top-inset-left: canvas-host.left-pill-inset;
+                    top-inset-right: canvas-host.right-pill-inset;
                     request-focus => { planner-focus.focus(); }
                 }
                 if RoomView.mode != 0: SpatialCanvas {
                     props-pinned: root.show-pinned-split;
+                    top-inset-left: canvas-host.left-pill-inset;
+                    top-inset-right: canvas-host.right-pill-inset;
                     request-focus => { planner-focus.focus(); }
                 }
+
+                // ---- Narrow / 1/3-screen floating drawer toggle pills ----
+                left-drawer-pill := DrawerTogglePill {
+                    visible: canvas-host.show-left-pill;
+                    opacity: (RoomView.mode == 0 && canvas.is-moving) ? 0.25 : 1.0;
+                    animate opacity { duration: 140ms; }
+                    x: 10px;
+                    y: 10px;
+                    icon: Icons.sliders;
+                    label: canvas-host.width >= 600px ? "Room & Add" : "Tools";
+                    tip: "Open Room, Add & Auto-place tools (Hotkey: [)";
+                    clicked => {
+                        Planner.controls-open = true;
+                        planner-focus.focus();
+                    }
+                }
+
+                right-drawer-pill := DrawerTogglePill {
+                    visible: canvas-host.show-right-pill;
+                    opacity: (RoomView.mode == 0 && canvas.is-moving) ? 0.25 : 1.0;
+                    animate opacity { duration: 140ms; }
+                    x: parent.width - self.width - 10px;
+                    y: 10px;
+                    prefix-label: Planner.overall > 0 && canvas-host.width >= 600px ? "Score" : "";
+                    badge-text: Planner.overall > 0 ? ("" + Math.round(Planner.overall)) : "";
+                    badge-color: Theme.score-color(Planner.overall);
+                    suffix-label: Planner.overall > 0 && canvas-host.width < 600px ? "· Fix" : "";
+                    label: Planner.overall <= 0 ? (canvas-host.width >= 600px ? "Overview" : "Fixes") : "";
+                    show-sel-dot: Planner.selected-count > 0;
+                    tip: "Open Overview, Top Fixes & Selected inspector (Hotkey: ])"
+                        + (Planner.overall > 0 ? (" · Score " + Math.round(Planner.overall) + "/100") : "")
+                        + (Planner.selected-count > 0 ? (" · " + Planner.selected-count + " selected") : "");
+                    clicked => {
+                        Planner.inspector-open = true;
+                        planner-focus.focus();
+                    }
+                }
+
                 view-bar := CanvasViewBar {
                     visible: !canvas.context-menu-open || RoomView.mode != 0;
                     opacity: (RoomView.mode == 0 && canvas.is-moving) ? 0.25 : 1.0;
                     animate opacity { duration: 140ms; }
-                    compact: parent.width < 500px;
+                    compact: parent.width < 540px;
                     x: 12px;
                     y: parent.height - self.height - 12px;
                     request-focus => { planner-focus.focus(); }
@@ -456,30 +722,104 @@ export component RoomPlanner inherits Rectangle {
             }
 
             // ---- Optional 3b. Pinned side-by-side Properties (wide screens only, user opted in) ----
-            if root.show-pinned-split: PaneSplitter {
+            if !root.is-narrow && root.show-pinned-split: PaneSplitter {
                 active: true;
                 dragged(dx) => {
                     Planner.split-props-w = Math.max(248px, Math.min(360px, Planner.split-props-w - dx));
                 }
             }
-            if root.show-pinned-split: PlannerPropertiesPanel {
+            if !root.is-narrow && root.show-pinned-split: PlannerPropertiesPanel {
                 horizontal-stretch: 0;
                 embedded: false;
                 width: root.eff-split-w;
             }
 
-            PaneSplitter {
+            if !root.is-narrow: PaneSplitter {
                 active: Planner.inspector-open;
                 dragged(dx) => {
                     Planner.right-rail-w = Math.max(272px, Math.min(440px, Planner.right-rail-w - dx));
                 }
             }
 
-            // ---- 3. Collapsible, resizable Right Tabbed Studio Inspector ----
-            PlannerInspector {
+            // ---- 3. Collapsible, resizable Right Tabbed Studio Inspector (Wide & Medium docked) ----
+            if !root.is-narrow: PlannerInspector {
                 horizontal-stretch: 0;
                 panel-width: root.eff-right-w;
                 allow-pin-split: root.wide-enough-for-split;
+            }
+        }
+
+        // ---- Narrow / 1/3-screen slide-over overlay drawers with dimmed scrim ----
+        if root.is-narrow && (Planner.controls-open || Planner.inspector-open): Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: Theme.dark ? #00000088 : #0f172a52;
+
+            TouchArea {
+                scroll-event(ev) => { return accept; }
+                clicked => {
+                    Planner.controls-open = false;
+                    Planner.inspector-open = false;
+                    planner-focus.focus();
+                }
+            }
+
+            if Planner.controls-open: Rectangle {
+                x: 0px;
+                y: 0px;
+                width: root.drawer-w;
+                height: parent.height;
+                background: Theme.panel;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-x: 6px;
+                drop-shadow-color: Theme.dark ? #00000090 : #0f172a38;
+
+                TouchArea {}
+
+                PlannerControls {
+                    x: 0px;
+                    y: 0px;
+                    height: parent.height;
+                    panel-width: root.drawer-w;
+                    props-pinned: false;
+                }
+
+                Rectangle {
+                    x: parent.width - 1px;
+                    y: 0px;
+                    width: 1px;
+                    height: parent.height;
+                    background: Theme.line-strong;
+                }
+            }
+
+            if Planner.inspector-open: Rectangle {
+                x: parent.width - root.drawer-w;
+                y: 0px;
+                width: root.drawer-w;
+                height: parent.height;
+                background: Theme.panel;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-x: -6px;
+                drop-shadow-color: Theme.dark ? #00000090 : #0f172a38;
+
+                TouchArea {}
+
+                PlannerInspector {
+                    x: 0px;
+                    y: 0px;
+                    height: parent.height;
+                    panel-width: root.drawer-w;
+                    allow-pin-split: false;
+                }
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 1px;
+                    height: parent.height;
+                    background: Theme.line-strong;
+                }
             }
         }
 

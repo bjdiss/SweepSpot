@@ -12,7 +12,7 @@ export component ResultsColumn inherits Rectangle {
     callback request-focus();
     clip: true;
     property <length> graph-inner-w: root.width - 48px;
-    property <int> graph-rows: root.graph-inner-w >= (MeasureUi.compare-active ? 980px : 900px) ? 1 : root.graph-inner-w >= 610px ? 2 : 3;
+    property <int> graph-rows: root.graph-inner-w >= (MeasureUi.compare-active ? 920px : 780px) ? 1 : root.graph-inner-w >= 610px ? 2 : 3;
 
     // ===================== 3. Results =====================
     if MeasureUi.positions.length == 0 && MeasureUi.stashed-positions.length > 0: Rectangle {
@@ -259,12 +259,12 @@ export component ResultsColumn inherits Rectangle {
     // never feeds back into the window's own size.
     if MeasureUi.positions.length > 0: results-area := Rectangle {
       horizontal-stretch: 1;
-      // At least 150px of scores, and enough graph for its toolbar rows and plot(s).
+      // At least 140px of scores, and enough graph for its toolbar rows and plot(s).
       property <bool> split-compare: MeasureUi.compare-active && MeasureUi.compare-mode == 2 && MeasureUi.graph-tab <= 1;
       property <length> graph-min: self.split-compare
-          ? (root.graph-rows >= 3 ? 370px : 340px)
-          : (root.graph-rows >= 3 ? 300px : 265px);
-      property <length> top-h: Math.max(150px, Math.min(self.height - self.graph-min, self.height * MeasureUi.results-split));
+          ? (self.height >= 680px ? 440px : 370px)
+          : (self.height < 640px ? 295px : (root.graph-rows >= 3 ? 300px : 265px));
+      property <length> top-h: Math.max(self.height < 640px ? 140px : 150px, Math.min(self.height - self.graph-min, self.height * MeasureUi.results-split));
       results := ScrollView {
         property <bool> wide: self.visible-width >= 760px;
         x: 0px;
@@ -276,9 +276,10 @@ export component ResultsColumn inherits Rectangle {
         res-col := VerticalLayout {
             width: results.visible-width;
             padding: 12px;
-            padding-top: 10px;
+            padding-top: 8px;
             padding-right: 14px;
-            spacing: 10px;
+            padding-bottom: 8px;
+            spacing: 8px;
             alignment: start;
 
             // ---- Clean Results sub-tabs (Overview | Speakers & AVR) ----
@@ -328,6 +329,14 @@ export component ResultsColumn inherits Rectangle {
         }
       }
 
+      if results.content-height + results.content-y > results.visible-height + 4px: Rectangle {
+          x: 0px;
+          y: results-area.top-h - 10px;
+          width: parent.width;
+          height: 10px;
+          background: @linear-gradient(180deg, Theme.window.with-alpha(0.0) 0%, Theme.window.with-alpha(0.65) 65%, Theme.window 100%);
+      }
+
       // ---- Divider: drag to give the scores or the graph more room ----
       Rectangle {
         y: results-area.top-h;
@@ -346,7 +355,7 @@ export component ResultsColumn inherits Rectangle {
             width: 44px;
             height: 4px;
             border-radius: 2px;
-            background: split-touch.pressed || split-touch.has-hover ? Theme.accent : Theme.faint;
+            background: split-touch.pressed || split-touch.has-hover ? Theme.accent : (Theme.dark ? Theme.faint : Theme.line-strong);
         }
         split-touch := TouchArea {
             mouse-cursor: row-resize;

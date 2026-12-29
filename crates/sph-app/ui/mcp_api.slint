@@ -50,6 +50,10 @@ export global McpGuide {
     in-out property <string> feedback-text: "";
     in-out property <int> feedback-kind: 0;
 
+    // Live MCP activity indicator (updated whenever an AI client drives the running app).
+    in-out property <int> activity-count: 0;
+    in-out property <string> last-activity-text: "";
+
     callback install-client(string);
     callback uninstall-client(string);
     callback install-all-detected();

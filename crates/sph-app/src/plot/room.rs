@@ -9,6 +9,8 @@ pub struct RoomMarker {
     pub color: Color,
     /// Highlight ring (the speaker the map is about).
     pub ring: bool,
+    /// Label used to derive a compact map tag (`L`, `R`, `C`, `SUB`, `RL`, `RR`).
+    pub label: String,
 }
 
 /// Pixels per metre of the room view.
@@ -86,16 +88,25 @@ pub fn room_image(
         }
     };
     let ink = if dark { (232, 232, 232) } else { (30, 34, 42) };
-    // Suggested move: a dotted trail and a ring at the target.
-    if let Some(s) = map.and_then(|m| m.suggestion) {
-        let (ax, ay) = to_px(&map.map_or(s.to, |m| m.current));
-        let (bx, by) = to_px(&s.to);
-        let n = (((bx - ax).powi(2) + (by - ay).powi(2)).sqrt() / 6.0).ceil().max(1.0) as usize;
-        for k in 0..=n {
-            let t = k as f64 / n as f64;
-            disc(ax + (bx - ax) * t, ay + (by - ay) * t, 1.6, ink, 0.8, false);
+    // Suggested move: a dotted trail and a ring at the target (and its mirror partner if mirrored).
+    if let Some(m) = map {
+        if let Some(s) = m.suggestion {
+            let mut draw_move = |from: Point3, to: Point3| {
+                let (ax, ay) = to_px(&from);
+                let (bx, by) = to_px(&to);
+                let n = (((bx - ax).powi(2) + (by - ay).powi(2)).sqrt() / 6.0).ceil().max(1.0) as usize;
+                for k in 0..=n {
+                    let t = k as f64 / n as f64;
+                    disc(ax + (bx - ax) * t, ay + (by - ay) * t, 1.6, ink, 0.8, false);
+                }
+                disc(bx, by, 9.0, ink, 0.95, true);
+            };
+            draw_move(m.current, s.to);
+            if m.mirror.is_some() {
+                let mx = |x: f64| (2.0 * seat.x - x).clamp(0.0, room.width);
+                draw_move(Point3::new(mx(m.current.x), m.current.y, m.current.z), Point3::new(mx(s.to.x), s.to.y, s.to.z));
+            }
         }
-        disc(bx, by, 9.0, ink, 0.95, true);
     }
     for p in mic_points {
         let (x, y) = to_px(p);
@@ -112,6 +123,12 @@ pub fn room_image(
         if s.ring {
             disc(x, y, 12.5, c, 0.9, true);
         }
+    }
+    let pts: Vec<(f64, f64)> = speakers.iter().map(|s| to_px(&s.pos)).collect();
+    for (idx, s) in speakers.iter().enumerate() {
+        let (x, y) = pts[idx];
+        let tag = short_marker_tag(&s.label);
+        draw_marker_label(px, w, h, x, y, &tag, s.ring, &pts, idx);
     }
     // Architectural ceiling slope / gable overlay when enabled.
     if show_ceiling && !room.is_flat() {
@@ -473,6 +490,135 @@ fn draw_cutouts(px: &mut [Rgba8Pixel], w: usize, h: usize, room: &RoomDims, ink:
                 for t in 0..3 {
                     let y = (py1 + t).min(h - 1);
                     blend(&mut px[y * w + x], ink, 0.78);
+                }
+            }
+        }
+    }
+}
+
+fn short_marker_tag(label: &str) -> String {
+    let base = label.split(" · ").next().unwrap_or(label).trim();
+    let low = base.to_ascii_lowercase();
+    if low.starts_with("sub") {
+        "SUB".to_string()
+    } else if low.starts_with("rear l") {
+        "RL".to_string()
+    } else if low.starts_with("rear r") {
+        "RR".to_string()
+    } else if low.starts_with("surround l") {
+        "SL".to_string()
+    } else if low.starts_with("surround r") {
+        "SR".to_string()
+    } else if low == "left" {
+        "L".to_string()
+    } else if low == "right" {
+        "R".to_string()
+    } else if low == "center" || low == "centre" {
+        "C".to_string()
+    } else {
+        base.chars().filter(|c| c.is_ascii_alphanumeric()).take(3).collect::<String>().to_ascii_uppercase()
+    }
+}
+
+fn glyph_3x5(ch: char) -> [u8; 5] {
+    match ch {
+        'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
+        'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
+        'C' => [0b111, 0b100, 0b100, 0b100, 0b111],
+        'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
+        'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
+        'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
+        'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
+        'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
+        'S' => [0b111, 0b100, 0b111, 0b001, 0b111],
+        'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
+        '0' => [0b111, 0b101, 0b101, 0b101, 0b111],
+        '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
+        '2' => [0b111, 0b001, 0b111, 0b100, 0b111],
+        '3' => [0b111, 0b001, 0b111, 0b001, 0b111],
+        '4' => [0b101, 0b101, 0b111, 0b001, 0b001],
+        '5' => [0b111, 0b100, 0b111, 0b001, 0b111],
+        '6' => [0b111, 0b100, 0b111, 0b101, 0b111],
+        '7' => [0b111, 0b001, 0b010, 0b010, 0b010],
+        '8' => [0b111, 0b101, 0b111, 0b101, 0b111],
+        '9' => [0b111, 0b101, 0b111, 0b001, 0b111],
+        _ => [0b000, 0b010, 0b000, 0b010, 0b000],
+    }
+}
+
+fn draw_marker_label(
+    px: &mut [Rgba8Pixel],
+    w: usize,
+    h: usize,
+    cx: f64,
+    cy: f64,
+    tag: &str,
+    ring: bool,
+    others: &[(f64, f64)],
+    self_idx: usize,
+) {
+    if tag.is_empty() {
+        return;
+    }
+    let scale = 2usize;
+    let chars: Vec<char> = tag.chars().collect();
+    let gw = chars.len() * (3 * scale) + chars.len().saturating_sub(1) * 2;
+    let gh = 5 * scale;
+    let (pad_x, pad_y, margin) = (4usize, 3usize, 8isize);
+    let (pw, ph) = (gw + pad_x * 2, gh + pad_y * 2);
+    let gap = if ring { 14.0 } else { 11.0 };
+    let (pw_f, ph_f, w_i, h_i) = (pw as f64, ph as f64, w as isize, h as isize);
+    let near_bot = cy > h as f64 * 0.80;
+    let cands: [(isize, isize, i32); 4] = [
+        ((cx - pw_f * 0.5).round() as isize, (cy + gap).round() as isize, if near_bot { 12 } else { 0 }),
+        ((cx - pw_f * 0.5).round() as isize, (cy - gap - ph_f).round() as isize, if near_bot { 0 } else { 2 }),
+        ((cx + gap).round() as isize, (cy - ph_f * 0.5).round() as isize, 4),
+        ((cx - gap - pw_f).round() as isize, (cy - ph_f * 0.5).round() as isize, 5),
+    ];
+    let (best_x, best_y) = cands
+        .iter()
+        .min_by_key(|&&(rx, ry, bias)| {
+            let out = rx < margin || ry < margin || rx + pw as isize > w_i - margin || ry + ph as isize > h_i - margin;
+            let mut pen = bias + if out { 100 } else { 0 };
+            for (j, &(ox, oy)) in others.iter().enumerate() {
+                if j == self_idx {
+                    continue;
+                }
+                let dx = ((rx as f64) - ox).max(ox - (rx + pw as isize) as f64).max(0.0);
+                let dy = ((ry as f64) - oy).max(oy - (ry + ph as isize) as f64).max(0.0);
+                if dx * dx + dy * dy < 14.0 * 14.0 {
+                    pen += 50;
+                }
+            }
+            pen
+        })
+        .map(|&(rx, ry, _)| (rx, ry))
+        .unwrap_or((cands[0].0, cands[0].1));
+    let x0 = best_x.clamp(margin, (w_i - pw as isize - margin).max(margin)) as usize;
+    let y0 = best_y.clamp(margin, (h_i - ph as isize - margin).max(margin)) as usize;
+    for y in y0..(y0 + ph).min(h) {
+        for x in x0..(x0 + pw).min(w) {
+            let corner = (x == x0 || x + 1 == x0 + pw) && (y == y0 || y + 1 == y0 + ph);
+            if !corner {
+                blend(&mut px[y * w + x], (15, 19, 28), 0.86);
+            }
+        }
+    }
+    for (ci, &ch) in chars.iter().enumerate() {
+        let rows = glyph_3x5(ch);
+        let gx = x0 + pad_x + ci * (3 * scale + 2);
+        let gy = y0 + pad_y;
+        for (ry, &bits) in rows.iter().enumerate() {
+            for col in 0..3 {
+                if (bits >> (2 - col)) & 1 == 1 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let (pxi, pyi) = (gx + col * scale + sx, gy + ry * scale + sy);
+                            if pxi < w && pyi < h {
+                                px[pyi * w + pxi] = Rgba8Pixel { r: 245, g: 248, b: 252, a: 255 };
+                            }
+                        }
+                    }
                 }
             }
         }

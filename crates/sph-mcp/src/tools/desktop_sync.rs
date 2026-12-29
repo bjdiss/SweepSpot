@@ -9,9 +9,9 @@ use crate::state::ServerState;
 use crate::tools::desktop_settings::{
     build_settings_patch_from_state, parse_settings_patch, write_settings_json_patch,
 };
+pub use crate::tools::desktop_sync_schema::tool_schema;
 use crate::tools::helpers::{opt_bool, opt_str};
 use crate::tools::live_reload as mcp_live;
-use crate::tools::schemas::tool_def;
 use serde_json::{json, Map, Value};
 use sph_core::calibration::Calibration;
 use sph_core::layout_file::LayoutFile;
@@ -59,7 +59,9 @@ pub fn resolve_desktop_data_dir(state: &ServerState, explicit: Option<&str>) -> 
 }
 
 fn has_desktop_files(dir: &Path) -> bool {
-    ["planner.json", "settings.json", "autosave.sphs", "hardware-profile.json"].iter().any(|f| dir.join(f).is_file())
+    ["planner.json", "settings.json", "autosave.sphs", "autosave-demo.sphs", "hardware-profile.json"]
+        .iter()
+        .any(|f| dir.join(f).is_file())
 }
 
 pub fn inspect_desktop_state(state: &ServerState, explicit_dir: Option<&str>) -> Value {
@@ -85,112 +87,22 @@ pub fn inspect_desktop_state(state: &ServerState, explicit_dir: Option<&str>) ->
             "modified_unix": modified_unix,
         })
     };
+    let app_live = mcp_live::inspect_live_app(dir.as_deref());
+    let active_autosave =
+        crate::tools::session_sync::autosave_filename(app_live["demo_session"].as_bool().unwrap_or(false));
     json!({
         "found": dir.is_some(),
         "data_dir": dir,
-        "app_live": mcp_live::inspect_live_app(dir.as_deref()),
+        "app_live": app_live,
+        "active_autosave": active_autosave,
         "files": {
             "planner": file_info("planner.json"),
             "settings": file_info("settings.json"),
             "autosave_session": file_info("autosave.sphs"),
+            "autosave_demo_session": file_info("autosave-demo.sphs"),
             "hardware_profile": file_info("hardware-profile.json"),
         }
     })
-}
-
-pub fn tool_schema() -> Value {
-    tool_def(
-        "sync_desktop_app_state",
-        "Inspect, pull from, push to, show/launch & navigate, or live-reload any SweepSpot file (.sphroom, planner.json, .sphs, mic calibration .txt/.cal/.frd/.csv, hardware-profile.json) in the running SweepSpot desktop app without restarting. Use action='show_app' to open/focus SweepSpot and navigate to the Room Planner (or any tab, 2D/3D/Side view, or heatmap overlay); action='load_file' to live-reload a file; action='pull' to import GUI state into MCP; action='push' to write and live-reload MCP state.",
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["inspect", "pull", "push", "load_file", "show_app"],
-                    "description": "'inspect' checks files & live app status; 'pull' imports GUI state into MCP; 'push' writes MCP state & live-reloads GUI; 'load_file' loads any supported file path directly into the running GUI (and MCP); 'show_app' launches or focuses the SweepSpot desktop app, navigates to 'tab' (default 'planner'), and syncs the room layout."
-                },
-                "tab": {
-                    "type": "string",
-                    "enum": ["planner", "measure", "bass", "eq", "soundlab", "mcp"],
-                    "description": "Workspace tab to navigate to for action='show_app' (default 'planner', or 'measure' when 'position' is given)."
-                },
-                "position": {
-                    "description": "Optional Measure position to select and scroll to for action='show_app' ('latest', 'best', 0-based index, or position name)."
-                },
-                "room_view": {
-                    "type": "string",
-                    "enum": ["2d", "3d", "side"],
-                    "description": "Optional Room Planner view mode for action='show_app' (2D plan, 3D spatial, or Side elevation)."
-                },
-                "map_overlay": {
-                    "type": "string",
-                    "enum": ["best_seat", "speaker_spot", "standing_waves", "clarity", "off"],
-                    "description": "Optional Room Planner heatmap overlay for action='show_app'."
-                },
-                "focus_window": {
-                    "type": "boolean",
-                    "description": "Unminimize and bring the SweepSpot window to front for action='show_app' (default true)."
-                },
-                "launch_if_closed": {
-                    "type": "boolean",
-                    "description": "Launch the SweepSpot GUI automatically if it is not already running for action='show_app' (default true)."
-                },
-                "sync_layout": {
-                    "type": "boolean",
-                    "description": "For action='show_app', automatically hand over/sync the room layout between MCP and GUI (default true)."
-                },
-                "path": {
-                    "type": "string",
-                    "description": "File path to load into SweepSpot for action='load_file' (.sphroom, planner.json, .sphs, calibration .txt/.cal/.frd/.csv, or hardware-profile.json)."
-                },
-                "file_kind": {
-                    "type": "string",
-                    "enum": ["auto", "layout", "session", "calibration", "hardware"],
-                    "description": "Optional explicit file type for action='load_file' (default 'auto')."
-                },
-                "switch_tab": {
-                    "type": "boolean",
-                    "description": "Switch the running desktop app to the matching workspace tab (default true for load_file and push with include_session=true, false otherwise)."
-                },
-                "sync_mcp": {
-                    "type": "boolean",
-                    "description": "For action='load_file', also load the file into MCP's active in-memory state (default true)."
-                },
-                "live_reload": {
-                    "type": "boolean",
-                    "description": "For action='push', signal the running SweepSpot GUI to live-reload immediately without restarting (default true)."
-                },
-                "wait_ms": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 30000,
-                    "description": "Max milliseconds to wait for live-reload confirmation from the running SweepSpot app (default 4000; 15000 for session reloads; 6000 when launching)."
-                },
-                "wait_for_complete": {
-                    "type": "boolean",
-                    "description": "Wait for background session re-analysis to finish (default true; if false, returns immediately on the desktop app's 'accepted' acknowledgement)."
-                },
-                "data_dir": {
-                    "type": "string",
-                    "description": "Optional explicit SweepSpot data folder (auto-detected if omitted)."
-                },
-                "include_planner": { "type": "boolean", "description": "Sync planner.json 3D room layout (default true)." },
-                "include_settings": { "type": "boolean", "description": "Pull or push audio I/O devices, channels, roles, shared sub, crossover, and bass shelf via settings.json (default true on pull; on push defaults true when 'settings' is passed, else false)." },
-                "settings": {
-                    "type": "object",
-                    "description": "Optional desktop Measure settings patch for action='push' (persisted to settings.json and applied live without restarting): {input_id?, output_id?, enabled_channels?, roles?, stereo_sub?, crossover_hz?, crossover_auto?, crossover_mode?, bass_shelf_db?}."
-                },
-                "include_session": { "type": "boolean", "description": "Sync autosave.sphs session (default true on pull if MCP session is empty, false on push unless requested)." },
-                "include_calibration": { "type": "boolean", "description": "On push, also live-reload the active MCP microphone calibration file path into the GUI (default false)." },
-                "include_hardware": { "type": "boolean", "description": "Pull hardware-profile.json if present (default true on pull; false on push unless requested)." }
-            },
-            "required": ["action"]
-        }),
-        false,
-        false,
-        true,
-    )
 }
 
 pub fn sync_desktop_app_state(state: &mut ServerState, args: &Value) -> Result<Value, String> {
@@ -203,8 +115,9 @@ pub fn sync_desktop_app_state(state: &mut ServerState, args: &Value) -> Result<V
         "push" => push_to_desktop(state, args, explicit_dir),
         "load_file" => mcp_live::load_file_in_desktop(state, args, explicit_dir),
         "show_app" | "open_app" | "navigate" => mcp_live::show_desktop_app(state, args, explicit_dir),
+        "capture_ui" => crate::tools::eq_sync::capture_desktop_ui(state, args, explicit_dir),
         other => Err(format!(
-            "unknown sync_desktop_app_state action '{other}' (expected inspect, pull, push, load_file, show_app)"
+            "unknown sync_desktop_app_state action '{other}' (expected inspect, pull, push, load_file, show_app, capture_ui)"
         )),
     }
 }
@@ -266,28 +179,54 @@ fn pull_from_desktop(state: &mut ServerState, args: &Value, explicit_dir: Option
         }
     }
 
+    let mut pulled_demo = false;
     if inc_session {
-        let p = dir.join("autosave.sphs");
-        if p.is_file() {
-            match session_file::load(&p) {
+        let explicit_demo = args.get("demo_session").and_then(Value::as_bool);
+        let prefer_demo = explicit_demo.unwrap_or_else(|| {
+            live_reload::read_live_app(&dir).is_some_and(|p| p.demo_session)
+                || (state.config.demo_only && !dir.join("autosave.sphs").is_file())
+        });
+        let primary = dir.join(crate::tools::session_sync::autosave_filename(prefer_demo));
+        let (sess_path, used_demo) = if primary.is_file() || explicit_demo.is_some() {
+            (primary, prefer_demo)
+        } else {
+            (dir.join(crate::tools::session_sync::autosave_filename(!prefer_demo)), !prefer_demo)
+        };
+        if sess_path.is_file() {
+            match session_file::load(&sess_path) {
                 Ok(sess) => {
                     if state.calibration.is_none() {
                         state.calibration = sess.calibration.clone();
                     }
                     state.session = sess;
-                    state.session_path = Some(p);
-                    pulled.push("autosave_session");
+                    state.session_path = Some(sess_path);
+                    pulled_demo = used_demo;
+                    pulled.push(if used_demo { "autosave_demo_session" } else { "autosave_session" });
                 }
-                Err(e) => warnings.push(format!("autosave.sphs skipped: {e}")),
+                Err(e) => {
+                    warnings.push(format!("{} skipped: {e}", crate::tools::session_sync::autosave_filename(used_demo)))
+                }
             }
         }
     }
+
+    let pulled_eq = if opt_bool(args, "include_eq", false) {
+        let eq_sum = crate::tools::eq_sync::pull_eq_from_desktop(state, args, &dir)?;
+        if eq_sum.is_some() {
+            pulled.push("eq");
+        }
+        eq_sum
+    } else {
+        None
+    };
 
     Ok(json!({
         "action": "pull",
         "data_dir": dir,
         "pulled": pulled,
         "warnings": warnings,
+        "session_is_demo": pulled_demo,
+        "eq": pulled_eq,
         "room": {
             "width_m": state.layout.room.width,
             "length_m": state.layout.room.length,
@@ -438,13 +377,17 @@ fn push_to_desktop(state: &mut ServerState, args: &Value, explicit_dir: Option<&
         pushed.push("planner");
     }
 
+    let live_presence = live_reload::read_live_app(&dir);
+    let session_is_demo =
+        inc_session && crate::tools::session_sync::resolve_is_demo_session(state, live_presence.as_ref(), args);
     if inc_session {
-        let p = dir.join("autosave.sphs");
+        let fname = crate::tools::session_sync::autosave_filename(session_is_demo);
+        let p = dir.join(fname);
         state.session.saved_unix = session_file::Provenance::now();
         state.session.calibration = state.active_calibration().cloned();
-        session_file::save(&p, &state.session).map_err(|e| format!("save autosave.sphs: {e}"))?;
+        session_file::save(&p, &state.session).map_err(|e| format!("save {fname}: {e}"))?;
         state.session_path = Some(p);
-        pushed.push("autosave_session");
+        pushed.push(if session_is_demo { "autosave_demo_session" } else { "autosave_session" });
     }
 
     let mut pushed_hw = false;
@@ -496,7 +439,9 @@ fn push_to_desktop(state: &mut ServerState, args: &Value, explicit_dir: Option<&
     let outcome = if want_reload && !pushed.is_empty() {
         let cmd = LiveReloadCommand::ReloadDesktopState {
             planner: inc_planner,
+            snapshots: false,
             session: inc_session,
+            session_is_demo,
             calibration_path: cal_path,
             clear_calibration: false,
             hardware_profile: pushed_hw,
@@ -537,6 +482,16 @@ fn push_to_desktop(state: &mut ServerState, args: &Value, explicit_dir: Option<&
         ),
     };
 
+    let eq_live = if opt_bool(args, "include_eq", false) && want_reload {
+        let res = crate::tools::eq_sync::sync_eq_to_desktop(state, args, false)?;
+        if res.as_ref().is_some_and(|v| v["live_reloaded"].as_bool() == Some(true)) {
+            pushed.push("eq");
+        }
+        res
+    } else {
+        None
+    };
+
     Ok(json!({
         "action": "push",
         "data_dir": dir,
@@ -546,6 +501,7 @@ fn push_to_desktop(state: &mut ServerState, args: &Value, explicit_dir: Option<&
         "in_progress": in_progress,
         "timed_out": timed_out,
         "ack": ack,
+        "eq_live_reload": eq_live,
         "hint": hint,
     }))
 }
@@ -576,7 +532,12 @@ mod tests {
         .unwrap();
 
         let mut state = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
-        pull_from_desktop(&mut state, &json!({ "include_planner": false, "include_session": false }), Some(dir.to_str().unwrap())).unwrap();
+        pull_from_desktop(
+            &mut state,
+            &json!({ "include_planner": false, "include_session": false }),
+            Some(dir.to_str().unwrap()),
+        )
+        .unwrap();
         let hw = state.hardware.as_ref().unwrap();
         assert_eq!(hw.routing.input_id.as_deref(), Some("mic-v1"));
         assert_eq!(hw.routing.output_id.as_deref(), Some("dac-v1"));
@@ -596,7 +557,12 @@ mod tests {
         )
         .unwrap();
 
-        pull_from_desktop(&mut state, &json!({ "include_planner": false, "include_session": false }), Some(dir.to_str().unwrap())).unwrap();
+        pull_from_desktop(
+            &mut state,
+            &json!({ "include_planner": false, "include_session": false }),
+            Some(dir.to_str().unwrap()),
+        )
+        .unwrap();
         let hw2 = state.hardware.as_ref().unwrap();
         assert_eq!(hw2.routing.input_id.as_deref(), Some("mic-v1"));
         assert_eq!(hw2.routing.output_id.as_deref(), Some("dac-v2"));

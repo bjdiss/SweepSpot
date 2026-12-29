@@ -323,7 +323,7 @@ pub fn render_ghost(st: &LabState, pal: &Pal) -> FrameOut {
         stage_badge: format!("{:.0} Hz", a.probe_f),
         stage_top_label: "FRONT WALL (MIRROR)".into(),
         stage_left_label: "SIDE WALL".into(),
-        stage_corner_note: "Behind walls = 3 in-plane mirrors (4 more involve the floor)".into(),
+        stage_corner_note: "Front + side + corner mirrors (+4 with floor)".into(),
         stage_field: Some(field),
         stage_layers,
         stage_nodes,

@@ -75,12 +75,12 @@ export global EqStudio {
     // ---- 3-Zone Rail Visibility & Sizes ----
     in-out property <bool> left-rail-open: true;
     in-out property <length> left-rail-width: 304px;
-    in-out property <bool> right-rail-open: false;
-    in-out property <length> right-rail-width: 344px;
+    in-out property <bool> right-rail-open: true;
+    in-out property <length> right-rail-width: 316px;
     in-out property <bool> target-details-expanded: false;
     in-out property <bool> diagnostics-open: false;
     // 0 CamillaDSP, 1 EqualizerAPO, 2 miniDSP, 3 REW, 4 WAV/FIR WAV
-    in-out property <int> export-format-index: 0;
+    in-out property <int> export-format-index: 1;
     in property <bool> has-subs: false;
 
     // ---- SOTA Engine & Simple Controls ----
@@ -218,6 +218,8 @@ export global EqStudio {
     callback nudge-filter-freq(int, float);
     callback nudge-filter-gain(int, float);
     callback nudge-filter-q(int, float);
+    callback set-filter-freq-gain(int /* id */, float /* freq_hz */, float /* gain_db */);
+    callback set-filter-param-text(int /* id */, int /* field: 0=freq, 1=gain, 2=q */, string);
     callback delete-filter(int);
     callback add-filter();
     callback copy-peq-summary();

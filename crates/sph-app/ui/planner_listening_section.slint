@@ -28,7 +28,7 @@ export component PlannerListeningSection inherits VerticalLayout {
             spacing: 5px;
             HorizontalLayout {
                 spacing: 6px;
-                Text { text: "Seats"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                Text { min-width: 0px; text: "Seats"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; overflow: elide; }
                 VerticalLayout {
                     alignment: center;
                     InfoTip { text: "Number of listening positions (" + Planner.seat-pitch-text + " apart). Weighted power average across seats."; lab-id: Learning.lab-one-seat-vs-couch; }
@@ -49,7 +49,7 @@ export component PlannerListeningSection inherits VerticalLayout {
             spacing: 5px;
             HorizontalLayout {
                 spacing: 6px;
-                Text { text: "Listening location"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                Text { min-width: 0px; text: "Listening location"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; overflow: elide; }
                 VerticalLayout {
                     alignment: center;
                     InfoTip { text: "Chair/Sofa keeps Auto-place clear of desks. Head position draws ear-centred markers that can sit over a desk."; }

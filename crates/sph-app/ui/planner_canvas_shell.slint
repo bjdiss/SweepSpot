@@ -46,7 +46,7 @@ export component PlannerCanvasRulers inherits Rectangle {
         property <float> at-m: Planner.main-x0 + self.i * root.unit-m;
         // A tick in a right bay too close to the exact-width label is left out.
         visible: self.at-m >= -0.0001 && self.at-m <= root.rw + 0.0001 && Math.mod(Math.abs(self.i), root.ruler-step) == 0
-            && !(root.ruler-x-exact && self.at-m > Planner.main-x1 && (self.at-m - Planner.main-x1) * root.ppm < 44px);
+            && !(root.ruler-x-exact && Math.abs(self.at-m - Planner.main-x1) * root.ppm < 48px);
         x: root.floor-x + self.at-m * root.ppm - 22px;
         y: root.floor-y - root.wall-t - 18px;
         width: 44px;
@@ -91,7 +91,7 @@ export component PlannerCanvasRulers inherits Rectangle {
         property <float> at-m: Planner.main-y0 + self.i * root.unit-m;
         // A tick in a back bay too close to the exact-length label is left out.
         visible: self.at-m >= -0.0001 && self.at-m <= root.rl + 0.0001 && Math.mod(Math.abs(self.i), root.ruler-step) == 0
-            && !(root.ruler-y-exact && self.at-m > Planner.main-y1 && (self.at-m - Planner.main-y1) * root.ppm < 16px);
+            && !(root.ruler-y-exact && Math.abs(self.at-m - Planner.main-y1) * root.ppm < 18px);
         x: root.floor-x - root.wall-t - 48px;
         y: root.floor-y + self.at-m * root.ppm - 7px;
         width: 48px;
@@ -381,10 +381,11 @@ export component PlannerCanvasScaleAndHud inherits Rectangle {
     in property <length> ppm;
     in property <length> pad-bottom;
     in property <length> map-bar-right;
+    in property <length> top-inset-right: 0px;
 
     // ---- Architectural scale bar ("100 cm") in top-right ----
     scale-bar := Rectangle {
-        visible: self.width + 26px < root.width - root.map-bar-right;
+        visible: root.top-inset-right == 0px && self.width + 26px < root.width - root.map-bar-right;
         property <float> meters: Planner.imperial
             ? (root.ppm > 200px ? 0.3048 : 0.9144)
             : (root.ppm > 200px ? 0.5 : 1.0);
@@ -446,11 +447,11 @@ export component PlannerCanvasScaleAndHud inherits Rectangle {
                         : CanvasState.snapped-center-y
                             ? "Vertical centre"
                             : CanvasState.active-drag-axis == 0
-                                ? "Shift: lock line · X/Y: axis · Alt: free move"
-                                : "");
+                        ? (root.width < 520px ? "Shift: line · X/Y: axis · Alt: free" : "Shift: lock line · X/Y: axis · Alt: free move")
+                        : "");
         x: (root.width - self.width) / 2;
         y: root.height - root.pad-bottom - 16px;
-        width: hud-row.preferred-width;
+        width: Math.min(hud-row.preferred-width, root.width - 24px);
         height: 22px;
         border-radius: 11px;
         background: self.constrained ? Theme.accent-fill : Theme.card.with-alpha(0.92);
@@ -485,6 +486,8 @@ export component PlannerCanvasScaleAndHud inherits Rectangle {
                 color: drag-hud.constrained ? white : Theme.muted;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
             }
         }
     }

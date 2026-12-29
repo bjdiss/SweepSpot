@@ -18,6 +18,7 @@ import { PlannerListeningSection } from "planner_listening_section.slint";
 export component PlannerControls inherits Rectangle {
     in property <length> panel-width: 256px;
     in property <bool> props-pinned: false;
+    private property <bool> more-furniture-open: false;
 
     width: Planner.controls-open ? root.panel-width : 32px;
     background: Theme.panel;
@@ -79,7 +80,7 @@ export component PlannerControls inherits Rectangle {
 
         // Single compact top utility header: Room menu + Snapshots / A/B compare + Collapse.
         HorizontalLayout {
-            padding-left: 10px;
+            padding-left: 9px;
             padding-right: 6px;
             padding-top: 7px;
             padding-bottom: 7px;
@@ -184,6 +185,7 @@ export component PlannerControls inherits Rectangle {
                         vertical-alignment: center;
                     }
                     if Planner.compare-active && Planner.compare-overall-delta-text != "": VerticalLayout {
+                        horizontal-stretch: 0;
                         alignment: center;
                         Rectangle {
                             height: 16px;
@@ -284,14 +286,15 @@ export component PlannerControls inherits Rectangle {
         // Scrollable controls body.
         scroll := ScrollView {
             vertical-stretch: 1;
+            min-height: 0px;
             content-width: self.visible-width;
             content-height: body.preferred-height;
 
             body := VerticalLayout {
                 width: scroll.visible-width;
-                padding: 13px;
-                padding-bottom: 16px;
-                spacing: 12px;
+                padding: 11px;
+                padding-bottom: 14px;
+                spacing: 11px;
                 alignment: start;
 
                 // ---- 1. ROOM GEOMETRY ----
@@ -394,7 +397,9 @@ export component PlannerControls inherits Rectangle {
                         title: "ADD";
                         info-tip: "Furniture shapes 3D reflections, decay time and shadowing above the bass. Auto-place keeps speakers and seat off beds, desks, cabinets and door swings (rugs are walkable).";
                         info-lab-id: Learning.lab-bass-vs-objects;
-                        badge: Planner.add-collapsed ? "Speakers · Furniture" : "";
+                        badge: Planner.add-collapsed
+                            ? (Planner.add-category == 0 ? "Speakers · Furniture" : Planner.add-category == 1 ? "Doors · Walls" : "Panels · Traps")
+                            : "";
                         collapsed <=> Planner.add-collapsed;
                     }
 
@@ -405,12 +410,14 @@ export component PlannerControls inherits Rectangle {
                             spacing: 6px;
                             AddItemButton {
                                 horizontal-stretch: 1;
+                                preferred-width: 10px;
                                 label: "+ Speaker";
                                 tip: "Add a main speaker (L, R, C, surrounds…)";
                                 clicked => { Planner.add-item(0); }
                             }
                             AddItemButton {
                                 horizontal-stretch: 1;
+                                preferred-width: 10px;
                                 label: "+ Subwoofer";
                                 is-sub: true;
                                 tip: "Add a subwoofer. Multiple subs at opposite wall midpoints even out bass across seats.";
@@ -430,32 +437,133 @@ export component PlannerControls inherits Rectangle {
                         }
 
                         if Planner.add-category == 0: VerticalLayout {
-                            spacing: 5px;
+                            spacing: 6px;
 
                             HorizontalLayout {
-                                spacing: 5px;
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Sofa"; tip: "Add a sofa (" + Planner.object-sizes[5] + "): absorbs sound & shortens echo"; clicked => { Planner.add-object(5); } }
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Rug"; tip: "Add a rug (" + Planner.object-sizes[4] + "): absorbs floor bounce. For a wall-to-wall carpeted room, use Room → Floor instead."; clicked => { Planner.add-object(4); } }
+                                spacing: 6px;
+                                PresetChip {
+                                    compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                    text: "Sofa";
+                                    icon-commands: "M 2 9 L 2 6.5 Q 2 5 3.5 5 L 12.5 5 Q 14 5 14 6.5 L 14 9 M 1.5 9 L 3.5 9 L 3.5 11.5 L 12.5 11.5 L 12.5 9 L 14.5 9 L 14.5 13 L 1.5 13 Z";
+                                    tip: "Add a sofa (" + Planner.object-sizes[5] + "): absorbs sound & shortens echo";
+                                    clicked => { Planner.add-object(5); }
+                                }
+                                PresetChip {
+                                    compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                    text: "Rug";
+                                    icon-commands: "M 2.5 4 L 13.5 4 L 13.5 12 L 2.5 12 Z M 4.5 6 L 11.5 6 L 11.5 10 L 4.5 10 Z";
+                                    tip: "Add a rug (" + Planner.object-sizes[4] + "): absorbs floor bounce. For a wall-to-wall carpeted room, use Room → Floor instead.";
+                                    clicked => { Planner.add-object(4); }
+                                }
                             }
                             HorizontalLayout {
-                                spacing: 5px;
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Bed"; tip: "Add a bed (" + Planner.object-sizes[0] + ")"; clicked => { Planner.add-object(0); } }
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Desk"; tip: "Add a desk or table (" + Planner.object-sizes[1] + ")"; clicked => { Planner.add-object(1); } }
+                                spacing: 6px;
+                                PresetChip {
+                                    compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                    text: "Bed";
+                                    icon-commands: "M 2 11.5 L 2 4.5 M 2 9 L 14 9 L 14 11.5 M 2 11.5 L 14 11.5 M 3.5 6.8 L 6.8 6.8 L 6.8 9 L 3.5 9 Z M 7.8 7.2 L 13 7.2 L 13 9";
+                                    tip: "Add a bed (" + Planner.object-sizes[0] + ")";
+                                    clicked => { Planner.add-object(0); }
+                                }
+                                PresetChip {
+                                    compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                    text: "Desk";
+                                    icon-commands: "M 1.5 6 L 14.5 6 L 14.5 7.6 L 1.5 7.6 Z M 3 7.6 L 3 13 M 13 7.6 L 13 13 M 9.5 7.6 L 9.5 10.5 L 13 10.5";
+                                    tip: "Add a desk or table (" + Planner.object-sizes[1] + ")";
+                                    clicked => { Planner.add-object(1); }
+                                }
                             }
-                            HorizontalLayout {
-                                spacing: 5px;
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "TV console"; tip: "Add a low TV console (" + Planner.object-sizes[11] + "): speakers can sit on top"; clicked => { Planner.add-object(11); } }
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "TV"; tip: "Add a flat-screen TV (" + Planner.object-sizes[12] + "): hard reflective screen at ear height"; clicked => { Planner.add-object(12); } }
+                            if root.more-furniture-open: VerticalLayout {
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    PresetChip {
+                                        compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                        text: "TV console";
+                                        icon-commands: "M 1.5 6.5 L 14.5 6.5 L 14.5 11.5 L 1.5 11.5 Z M 8 6.5 L 8 11.5 M 3.5 11.5 L 3.5 13 M 12.5 11.5 L 12.5 13 M 5.5 9 L 6.5 9 M 9.5 9 L 10.5 9";
+                                        tip: "Add a low TV console (" + Planner.object-sizes[11] + "): speakers can sit on top";
+                                        clicked => { Planner.add-object(11); }
+                                    }
+                                    PresetChip {
+                                        compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                        text: "TV";
+                                        icon-commands: "M 1.5 3.5 L 14.5 3.5 L 14.5 10.8 L 1.5 10.8 Z M 8 10.8 L 8 13 M 5 13 L 11 13";
+                                        tip: "Add a flat-screen TV (" + Planner.object-sizes[12] + "): hard reflective screen at ear height";
+                                        clicked => { Planner.add-object(12); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    PresetChip {
+                                        compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                        text: "Cabinet";
+                                        icon-commands: "M 3.5 2 L 12.5 2 L 12.5 14 L 3.5 14 Z M 8 2 L 8 14 M 6.4 7.5 L 6.4 8.8 M 9.6 7.5 L 9.6 8.8";
+                                        tip: "Add a cabinet or bookcase (" + Planner.object-sizes[2] + ")";
+                                        clicked => { Planner.add-object(2); }
+                                    }
+                                    PresetChip {
+                                        compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                        text: "Chair";
+                                        icon-commands: "M 4.5 3 L 4.5 9 L 11.5 9 L 11.5 3 M 4.5 9 L 4.5 13.5 M 11.5 9 L 11.5 13.5 M 4.5 6.5 L 11.5 6.5";
+                                        tip: "Add a chair (" + Planner.object-sizes[15] + "): seat may sit on it; speakers keep off it";
+                                        clicked => { Planner.add-object(15); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    PresetChip {
+                                        compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                        text: "Bookshelf";
+                                        icon-commands: "M 3 2 L 13 2 L 13 14 L 3 14 Z M 3 6 L 13 6 M 3 10 L 13 10 M 5.5 3 L 5.5 6 M 8 3.5 L 8 6 M 10.5 10 L 10.5 14 M 6 6.8 L 6 10";
+                                        tip: "Add a loaded bookshelf (" + Planner.object-sizes[16] + "): scatters mids & treble";
+                                        clicked => { Planner.add-object(16); }
+                                    }
+                                    PresetChip {
+                                        compact: true; horizontal-stretch: 1; preferred-width: 10px;
+                                        text: "Dining table";
+                                        icon-commands: "M 1.5 7 L 14.5 7 L 14.5 8.5 L 1.5 8.5 Z M 3.5 8.5 L 3.5 13 M 12.5 8.5 L 12.5 13 M 5 4 L 11 4";
+                                        tip: "Add a dining table (" + Planner.object-sizes[14] + "): open underneath; speakers can sit on top";
+                                        clicked => { Planner.add-object(14); }
+                                    }
+                                }
                             }
-                            HorizontalLayout {
-                                spacing: 5px;
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Cabinet"; tip: "Add a cabinet or bookcase (" + Planner.object-sizes[2] + ")"; clicked => { Planner.add-object(2); } }
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Chair"; tip: "Add a chair (" + Planner.object-sizes[15] + "): seat may sit on it; speakers keep off it"; clicked => { Planner.add-object(15); } }
-                            }
-                            HorizontalLayout {
-                                spacing: 5px;
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Bookshelf"; tip: "Add a loaded bookshelf (" + Planner.object-sizes[16] + "): scatters mids & treble"; clicked => { Planner.add-object(16); } }
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Dining table"; tip: "Add a dining table (" + Planner.object-sizes[14] + "): open underneath; speakers can sit on top"; clicked => { Planner.add-object(14); } }
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 6px;
+                                background: mf-ta.has-hover ? Theme.accent-soft : Theme.sunken;
+                                border-width: 1px;
+                                border-color: mf-ta.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line;
+                                animate background, border-color { duration: 100ms; }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    alignment: center;
+                                    Text {
+                                        text: root.more-furniture-open ? "Fewer furniture" : "More furniture (6)";
+                                        font-size: 10.5px;
+                                        font-weight: 650;
+                                        color: mf-ta.has-hover ? Theme.accent : Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Path {
+                                            width: 9px;
+                                            height: 9px;
+                                            viewbox-width: 16;
+                                            viewbox-height: 16;
+                                            stroke: mf-ta.has-hover ? Theme.accent : Theme.muted;
+                                            stroke-width: 2px;
+                                            stroke-line-cap: round;
+                                            stroke-line-join: round;
+                                            commands: root.more-furniture-open ? Icons.chevron-up : Icons.chevron-down;
+                                        }
+                                    }
+                                }
+                                mf-ta := TipArea {
+                                    tip: "Show TV console, TV, cabinet, chair, bookshelf & dining table";
+                                    mouse-cursor: pointer;
+                                    clicked => { root.more-furniture-open = !root.more-furniture-open; }
+                                }
                             }
                         }
 
@@ -463,12 +571,21 @@ export component PlannerControls inherits Rectangle {
                             spacing: 6px;
                             HorizontalLayout {
                                 spacing: 6px;
-                                PresetChip { compact: true; horizontal-stretch: 1; preferred-width: 10px; text: "Door"; tip: "Add a door + swing zone (" + Planner.object-sizes[3] + ")"; clicked => { Planner.add-object(3); } }
+                                PresetChip {
+                                    compact: true;
+                                    horizontal-stretch: 1;
+                                    preferred-width: 10px;
+                                    text: "Door";
+                                    icon-commands: "M 3.5 2 L 10.5 2 L 10.5 14 L 3.5 14 Z M 8.5 8 L 8.6 8 M 10.5 14 A 4.5 4.5 0 0 0 14 10";
+                                    tip: "Add a door + swing zone (" + Planner.object-sizes[3] + ")";
+                                    clicked => { Planner.add-object(3); }
+                                }
                                 PresetChip {
                                     compact: true;
                                     horizontal-stretch: 1;
                                     preferred-width: 10px;
                                     text: "Opening";
+                                    icon-commands: "M 1.5 4 L 5 4 L 5 13 L 1.5 13 M 14.5 4 L 11 4 L 11 13 L 14.5 13 M 5 4 L 11 4";
                                     tip: "Add a wall opening to another room (" + Planner.object-sizes[13] + ") with no door leaf or swing zone";
                                     clicked => { Planner.add-object(13); }
                                 }
@@ -480,6 +597,7 @@ export component PlannerControls inherits Rectangle {
                                     horizontal-stretch: 1;
                                     preferred-width: 10px;
                                     text: "Window";
+                                    icon-commands: "M 2.5 3 L 13.5 3 L 13.5 13 L 2.5 13 Z M 8 3 L 8 13 M 2.5 8 L 13.5 8";
                                     tip: "Add a window (" + Planner.object-sizes[10] + ") in a wall: glass damps bass, drapes absorb mids and treble";
                                     clicked => { Planner.add-object(10); }
                                 }
@@ -488,6 +606,7 @@ export component PlannerControls inherits Rectangle {
                                     horizontal-stretch: 1;
                                     preferred-width: 10px;
                                     text: "Wall";
+                                    icon-commands: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 2 6.3 L 14 6.3 M 2 9.7 L 14 9.7 M 8 3 L 8 6.3 M 5.5 6.3 L 5.5 9.7 M 10.5 6.3 L 10.5 9.7 M 8 9.7 L 8 13";
                                     tip: "Add an interior / partition wall (" + Planner.object-sizes[17] + "): full ceiling height by default (or lower for a half-wall). Blocks sound and reflects early reflections; Rotate 90° to flip orientation.";
                                     clicked => { Planner.add-object(17); }
                                 }
@@ -543,7 +662,7 @@ export component PlannerControls inherits Rectangle {
 
                         HorizontalLayout {
                             spacing: 6px;
-                            Text { text: "Auto-align subs"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                            Text { min-width: 0px; text: "Auto-align subs"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; overflow: elide; }
                             VerticalLayout {
                                 alignment: center;
                                 InfoTip {
@@ -564,7 +683,7 @@ export component PlannerControls inherits Rectangle {
 
                         HorizontalLayout {
                             spacing: 6px;
-                            Text { text: "Use sub delay"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                            Text { min-width: 0px; text: "Use sub delay"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; overflow: elide; }
                             VerticalLayout {
                                 alignment: center;
                                 InfoTip {
@@ -611,33 +730,54 @@ export component PlannerControls inherits Rectangle {
         }
 
         VerticalLayout {
-            padding: 11px;
-            padding-left: 13px;
-            padding-right: 13px;
+            padding: 10px;
+            padding-left: 11px;
+            padding-right: 11px;
             spacing: 7px;
 
             if Planner.constraints-summary != "": Rectangle {
-                height: 21px;
+                height: 25px;
                 border-radius: 6px;
-                background: Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10);
+                background: cstr-ta.has-hover
+                    ? Theme.amber.with-alpha(Theme.dark ? 0.22 : 0.16)
+                    : Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10);
                 border-width: 1px;
-                border-color: Theme.amber.with-alpha(0.35);
+                border-color: Theme.amber.with-alpha(cstr-ta.has-hover ? 0.65 : 0.35);
+                clip: true;
+                animate background, border-color { duration: 100ms; }
                 HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
-                    spacing: 5px;
-                    alignment: center;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.amber;
+                        }
+                    }
                     Text {
-                        text: "Constraints: " + Planner.constraints-summary;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: Planner.constraints-summary;
                         font-size: 10.5px;
                         font-weight: 650;
                         color: Theme.amber;
                         vertical-alignment: center;
                         overflow: elide;
                     }
+                    Text {
+                        text: "Manage →";
+                        font-size: Theme.fs-xs;
+                        font-weight: 750;
+                        color: Theme.amber;
+                        vertical-alignment: center;
+                    }
                 }
-                TipArea {
-                    tip: "Auto-place respects pinned items and ignores disabled items. Click to open Properties.";
+                cstr-ta := TipArea {
+                    tip: "Auto-place respects pinned items and ignores disabled items. Click to open Selected items.";
                     mouse-cursor: pointer;
                     clicked => {
                         Planner.inspector-open = true;
@@ -693,6 +833,7 @@ export component PlannerControls inherits Rectangle {
                         }
 
                         Text {
+                            min-width: 0px;
                             text: Planner.optimizing
                                 ? (auto-touch.has-hover ? "Cancel Auto-place" : "Optimizing… (Cancel)")
                                 : "Auto-place";
@@ -700,6 +841,7 @@ export component PlannerControls inherits Rectangle {
                             font-weight: 700;
                             color: auto-btn.fg;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
 
@@ -721,25 +863,41 @@ export component PlannerControls inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 38px;
+                    width: rules-row.preferred-width;
                     height: 38px;
                     border-radius: 9px;
                     background: rules-touch.pressed ? Theme.line-strong : rules-touch.has-hover ? Theme.card-hover : Theme.card;
                     border-width: 1px;
                     border-color: rules-touch.has-hover ? Theme.line-strong : Theme.line;
                     animate background, border-color { duration: 120ms; }
-                    Path {
-                        width: 16px;
-                        height: 16px;
-                        viewbox-width: 16;
-                        viewbox-height: 16;
-                        stroke: Theme.text;
-                        stroke-width: 1.5px;
-                        stroke-line-cap: round;
-                        commands: Icons.sliders;
+                    rules-row := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 5px;
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            Path {
+                                width: 14px;
+                                height: 14px;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                stroke: Theme.text;
+                                stroke-width: 1.5px;
+                                stroke-line-cap: round;
+                                commands: Icons.sliders;
+                            }
+                        }
+                        Text {
+                            text: "Rules";
+                            font-size: 11.5px;
+                            font-weight: 650;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
                     }
                     rules-touch := TipArea {
-                        tip: "Auto-place settings: how wide the speakers stand, and what keeps the room usable";
+                        tip: "Auto-place rules: speaker width, listening triangle, wall gaps, and walkways";
                         mouse-cursor: pointer;
                         clicked => { Planner.open-auto-rules(); }
                     }
@@ -751,6 +909,7 @@ export component PlannerControls inherits Rectangle {
                 HistoryButton {
                     horizontal-stretch: 1;
                     label: "Undo";
+                    shortcut: "Ctrl+Z";
                     tip: "Undo last change (Ctrl+Z)";
                     enabled: Planner.can-undo;
                     icon-commands: "M 6 4 L 2.5 7.5 L 6 11 M 3 7.5 L 10.5 7.5 A 3 3 0 0 1 10.5 13.5 L 7.5 13.5";
@@ -759,6 +918,7 @@ export component PlannerControls inherits Rectangle {
                 HistoryButton {
                     horizontal-stretch: 1;
                     label: "Redo";
+                    shortcut: "Ctrl+Y";
                     tip: "Redo change (Ctrl+Y)";
                     enabled: Planner.can-redo;
                     icon-commands: "M 10 4 L 13.5 7.5 L 10 11 M 13.5 7.5 L 5.5 7.5 A 3 3 0 0 0 5.5 13.5 L 8.5 13.5";

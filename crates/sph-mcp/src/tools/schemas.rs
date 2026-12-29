@@ -125,10 +125,11 @@ fn session_and_measure_schemas() -> Vec<Value> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["summary", "new", "open", "save", "rename_position", "set_note", "set_hidden", "delete_position", "delete_take", "set_manual_subs", "set_geometry"]
+                        "enum": ["summary", "new", "open", "save", "rename_position", "set_note", "set_hidden", "batch_set_hidden", "delete_position", "batch_delete_positions", "delete_take", "set_manual_subs", "set_geometry"]
                     },
                     "path": { "type": "string", "description": "File path to .sphs session for open/save/new." },
                     "position": { "description": "0-based position index or position name (defaults to latest)." },
+                    "positions": { "type": "array", "description": "Array of 0-based position indices or names for batch_set_hidden / batch_delete_positions." },
                     "name": { "type": "string", "description": "New position name for rename_position." },
                     "note": { "type": "string", "description": "Position or speaker note text." },
                     "speaker_channel": { "type": "integer", "minimum": 0 },
@@ -151,17 +152,28 @@ fn session_and_measure_schemas() -> Vec<Value> {
         ),
         tool_def(
             "demo_room_control",
-            "Control SweepSpot's built-in physically simulated demo room (reset seed, nudge speakers 10-40 cm, set mic listening-area offset, mute shared sub for 2-pass 2.1 extraction, read true geometry).",
+            "Control SweepSpot's built-in physically simulated demo room (reset seed, random or deterministic speaker moves, explicit speaker coordinates, mic offset, mute shared sub for 2-pass 2.1 extraction, read true geometry, and sync bidirectionally with the 3D Room Planner).",
             json!({
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["reset", "move_speakers", "set_mic_offset", "set_shared_sub_muted", "get_geometry"] },
+                    "action": { "type": "string", "enum": ["reset", "move_speakers", "set_speaker_pos", "set_mic_offset", "set_shared_sub_muted", "get_geometry", "sync_from_planner", "sync_to_planner"] },
                     "seed": { "type": "integer" },
+                    "channel": { "type": "integer", "minimum": 0, "description": "0-based channel index for set_speaker_pos." },
                     "channels": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
-                    "dx_m": { "type": "number", "description": "Mic offset right (+) / left (-) of seat, meters." },
-                    "dy_m": { "type": "number", "description": "Mic offset behind (+) / front (-) of seat, meters." },
+                    "x": { "description": "Absolute X coordinate from left wall (meters or unit string like '120cm')." },
+                    "y": { "description": "Absolute Y coordinate from front wall (meters or unit string)." },
+                    "z": { "description": "Absolute height from floor (meters or unit string)." },
+                    "dx": { "description": "Relative X shift (+right/-left, meters or unit string)." },
+                    "dy": { "description": "Relative Y shift (+back/-front, meters or unit string)." },
+                    "dz": { "description": "Relative Z shift (+up/-down, meters or unit string)." },
+                    "dx_m": { "type": "number", "description": "Mic/speaker offset right (+) / left (-), meters." },
+                    "dy_m": { "type": "number", "description": "Mic/speaker offset behind (+) / front (-), meters." },
+                    "dz_m": { "type": "number", "description": "Speaker offset up (+) / down (-), meters." },
                     "muted": { "type": "boolean" },
-                    "output_id": { "type": "string" }
+                    "output_id": { "type": "string" },
+                    "sync_desktop": { "type": "boolean", "description": "For sync_from_planner, auto-pull live room from desktop app first (default true)." },
+                    "live_reload": { "type": "boolean", "description": "For sync_to_planner, push layout live to running desktop app." },
+                    "data_dir": { "type": "string", "description": "Optional explicit SweepSpot desktop data folder." }
                 },
                 "required": ["action"]
             }),
@@ -213,7 +225,8 @@ fn session_and_measure_schemas() -> Vec<Value> {
                     "switch_tab": { "type": "boolean", "description": "Switch the running desktop app to Measure and jump to the newly measured position (default true; pass false to stay on the current tab)." },
                     "wait_ms": { "type": "integer", "minimum": 0, "maximum": 30000, "description": "Max ms to wait for desktop live-reload ack (default 4000)." },
                     "wait_for_complete": { "type": "boolean", "description": "Wait for desktop evaluation to finish vs returning on immediate 'accepted' ack (default true)." },
-                    "data_dir": { "type": "string", "description": "Optional explicit SweepSpot desktop data folder for live_reload." }
+                    "data_dir": { "type": "string", "description": "Optional explicit SweepSpot desktop data folder for live_reload." },
+                    "preflight_check": { "type": "boolean", "description": "Run a quick 300 ms passive microphone check before capture to catch dead/silent/clipping inputs (default false)." }
                 }
             }),
             false, false, false,
@@ -262,7 +275,10 @@ fn analysis_schemas() -> Vec<Value> {
                     "include_group_delay": { "type": "boolean" },
                     "include_ringing_spectrum": { "type": "boolean" },
                     "include_thd": { "type": "boolean" },
-                    "temperature_c": { "type": "number" }
+                    "temperature_c": { "type": "number" },
+                    "include_png": { "type": "boolean", "description": "Attach a rendered frequency-response PNG chart image block (default false)." },
+                    "width_px": { "type": "integer", "minimum": 320, "maximum": 2000, "description": "Optional PNG width in pixels (default 760)." },
+                    "theme": { "type": "string", "enum": ["light", "dark"], "description": "Color theme for optional PNG output (default 'light')." }
                 }
             }),
             true, false, true,
@@ -371,7 +387,8 @@ fn analysis_schemas() -> Vec<Value> {
                     "mirror_channel": { "type": "integer", "minimum": 0, "description": "Optional mirror partner channel moved symmetrically." },
                     "crossover_hz": { "type": "number" },
                     "eq_plan": { "type": "string", "enum": ["none", "cut_only", "full"] },
-                    "step_m": { "type": "number" }
+                    "step_m": { "type": "number" },
+                    "include_sim_vs_measured": { "type": "boolean", "description": "Include quantitative simulation-vs-measured comparison metrics and config mismatch diagnostics (default true)." }
                 }
             }),
             false, false, true,
@@ -412,7 +429,10 @@ fn eq_schemas() -> Vec<Value> {
                     "fir_taps": { "type": "integer", "minimum": 1024, "maximum": 32768 },
                     "art_excluded_channels": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
                     "sample_rate": { "type": "number" },
-                    "curve_points": { "type": "integer", "minimum": 16, "maximum": 240 }
+                    "curve_points": { "type": "integer", "minimum": 16, "maximum": 240 },
+                    "include_png": { "type": "boolean", "description": "Attach a rendered Before/After/Target EQ response PNG chart image block (default false)." },
+                    "width_px": { "type": "integer", "minimum": 320, "maximum": 2000, "description": "Optional PNG width in pixels (default 760)." },
+                    "theme": { "type": "string", "enum": ["light", "dark"], "description": "Color theme for optional PNG output (default 'light')." }
                 }
             }),
             false, false, true,

@@ -72,6 +72,7 @@ export component DimField inherits VerticalLayout {
 
     changed active => { root.active-changed(self.active); }
 
+    min-width: 0px;
     spacing: 3px;
 
     changed value => {
@@ -99,13 +100,16 @@ export component DimField inherits VerticalLayout {
             }
 
             Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
                 text: root.label;
                 font-size: Theme.fs-xs;
                 font-weight: 700;
-                letter-spacing: 0.4px;
+                letter-spacing: 0.25px;
                 color: (edit.has-focus || root.scrubbing || lbl-tip.has-hover)
                     ? (root.dot-color != transparent ? root.dot-color : Theme.accent)
                     : Theme.muted;
+                overflow: elide;
                 animate color { duration: 120ms; }
             }
         }
@@ -164,8 +168,8 @@ export component DimField inherits VerticalLayout {
             }
 
             HorizontalLayout {
-                padding-left: 6px;
-                padding-right: 5px;
+                padding-left: 5px;
+                padding-right: 4px;
                 spacing: 2px;
 
                 FocusScope {
@@ -263,8 +267,10 @@ export component PresetChip inherits Rectangle {
     in property <string> icon-commands;
     callback clicked();
 
-    height: root.compact ? 27px : 28px;
+    min-width: 0px;
+    height: root.compact ? 27px : 29px;
     border-radius: 7px;
+    clip: true;
     background: touch.pressed
         ? Theme.accent-soft
         : touch.has-hover ? Theme.card-hover : Theme.card;
@@ -273,20 +279,20 @@ export component PresetChip inherits Rectangle {
     animate background, border-color { duration: 110ms; }
 
     HorizontalLayout {
-        padding-left: root.compact ? 8px : 9px;
-        padding-right: 8px;
-        spacing: 7px;
-        alignment: root.compact ? center : start;
+        padding-left: root.icon-commands != "" ? 8px : (root.compact ? 6px : 9px);
+        padding-right: root.compact ? 6px : 8px;
+        spacing: root.icon-commands != "" ? 7px : 6px;
+        alignment: (root.compact && root.icon-commands == "") ? center : start;
 
         if root.icon-commands != "": VerticalLayout {
             alignment: center;
             Path {
-                width: 12px;
-                height: 12px;
+                width: 13px;
+                height: 13px;
                 viewbox-width: 16;
                 viewbox-height: 16;
-                stroke: touch.has-hover ? Theme.accent : Theme.faint;
-                stroke-width: 1.5px;
+                stroke: touch.has-hover ? Theme.accent : Theme.muted;
+                stroke-width: 1.45px;
                 stroke-line-cap: round;
                 stroke-line-join: round;
                 commands: root.icon-commands;
@@ -294,14 +300,15 @@ export component PresetChip inherits Rectangle {
         }
 
         Text {
+            min-width: 0px;
             text: root.text;
             font-size: 11.5px;
             font-weight: 550;
             color: touch.has-hover ? Theme.text : Theme.text.with-alpha(0.88);
             vertical-alignment: center;
-            horizontal-alignment: root.compact ? center : left;
+            horizontal-alignment: (root.compact && root.icon-commands == "") ? center : left;
             overflow: elide;
-            horizontal-stretch: root.compact ? 0 : 1;
+            horizontal-stretch: 1;
         }
     }
 

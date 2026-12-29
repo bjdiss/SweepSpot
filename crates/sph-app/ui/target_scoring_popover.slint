@@ -24,8 +24,8 @@ export component TargetScoringRow inherits Rectangle {
                 + "–"
                 + (MeasureUi.rating-max-hz != "" ? MeasureUi.rating-max-hz : "Auto")
                 + " Hz")
-            : "Auto Hz");
-    property <bool> customized: self.shelf != 4 || self.eq-idx != 0 || self.range-label != "Auto Hz";
+            : "Band: Auto");
+    property <bool> customized: self.shelf != 4 || self.eq-idx != 0 || self.range-label != "Band: Auto";
 
     height: col.preferred-height;
     border-radius: 8px;
@@ -199,10 +199,24 @@ export component TargetScoringOverlay inherits Rectangle {
                     }
                     VerticalLayout {
                         alignment: start;
-                        GhostButton {
-                            text: "Close (Esc)";
-                            tint: Theme.muted;
-                            clicked => { root.commit-and-close(); }
+                        Rectangle {
+                            height: 26px;
+                            width: close-row.preferred-width;
+                            border-radius: 7px;
+                            background: close-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                            border-width: 1px;
+                            border-color: Theme.line-strong;
+                            close-row := HorizontalLayout {
+                                padding-left: 9px;
+                                padding-right: 9px;
+                                spacing: 5px;
+                                Text { text: "Close"; font-size: 11px; font-weight: 650; color: Theme.text; vertical-alignment: center; }
+                                Text { text: "Esc"; font-size: 10px; font-weight: 600; color: Theme.faint; vertical-alignment: center; }
+                            }
+                            close-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.commit-and-close(); }
+                            }
                         }
                     }
                 }
@@ -316,6 +330,12 @@ export component TargetScoringOverlay inherits Rectangle {
                         current: root.eq-idx;
                         changed(i) => { root.apply-eq-plan(i); }
                     }
+                    Text {
+                        text: "Scores raw room (None), peak-cutting EQ (Cuts), or full Auto EQ (Full) — does not alter active filters.";
+                        font-size: 10.5px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
                 }
 
                 Rectangle { height: 1px; background: Theme.line; }
@@ -350,7 +370,7 @@ export component TargetScoringOverlay inherits Rectangle {
                         min-edit := LineEdit {
                             horizontal-stretch: 1;
                             text <=> MeasureUi.rating-min-hz;
-                            placeholder-text: "Auto low (Hz)";
+                            placeholder-text: "Auto low";
                             enabled: root.open && !MeasureUi.busy;
                             edited => { root.min-dirty = true; }
                             accepted(t) => {
@@ -373,7 +393,7 @@ export component TargetScoringOverlay inherits Rectangle {
                         max-edit := LineEdit {
                             horizontal-stretch: 1;
                             text <=> MeasureUi.rating-max-hz;
-                            placeholder-text: "Auto high (Hz)";
+                            placeholder-text: "Auto high";
                             enabled: root.open && !MeasureUi.busy;
                             edited => { root.max-dirty = true; }
                             accepted(t) => {

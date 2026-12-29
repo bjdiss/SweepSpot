@@ -3,17 +3,17 @@
 use crate::compact::{resample_pairs, DEFAULT_CURVE_POINTS};
 use crate::safety::round_f64;
 use crate::state::ServerState;
-use crate::tools::helpers::{opt_bool, opt_f64, opt_str, opt_usize, parse_role};
+use crate::tools::helpers::{opt_bool, opt_f64, opt_length_m, opt_str, opt_usize, parse_role};
 use crate::tools::live_reload::{attach_live_reload, ensure_desktop_layout_handover, sync_modified_layout_to_desktop};
 use serde_json::{json, Value};
 use sph_core::acoustics::{self, SimOptions, BAND_LABELS};
 use sph_core::layout_file::sanitize_layout;
 use sph_core::planner::{
-    analyze, auto_place_keeping, blocked_by_objects, heatmap_at_z, preview_layout_for_action, spacing, KeepDistances,
-    Layout, MapKind, OptimizeWhat, PlannedSpeaker, RoomRules, SpacingRules,
+    analyze, auto_place_keeping, blocked_by_objects, heatmap_at_z, preview_layout_for_action, side_heatmap_on_axis,
+    side_slice_pos, spacing, KeepDistances, Layout, MapKind, OptimizeWhat, PlannedSpeaker, RoomRules, SideAxis,
+    SpacingRules,
 };
 use sph_core::room::{describe_move, Point3};
-use std::sync::atomic::AtomicBool;
 
 pub fn analyze_room_layout(state: &mut ServerState, args: &Value) -> Result<Value, String> {
     if args.get("layout_override").is_none() {
@@ -33,8 +33,12 @@ pub fn analyze_room_layout(state: &mut ServerState, args: &Value) -> Result<Valu
 
     let acoustics_json = if include_3d {
         let rays = opt_usize(args, "rays").unwrap_or(4000).clamp(256, 20_000);
-        let cancel = AtomicBool::new(false);
-        let sim = acoustics::simulate(&layout, &SimOptions { rays, seed: 0x5EED_AC05 }, &cancel);
+        state.report_progress(10.0, Some(100.0), "Simulating 3D acoustics...");
+        let sim = acoustics::simulate(&layout, &SimOptions { rays, seed: 0x5EED_AC05 }, &state.cancel_flag);
+        if sim.is_none() && state.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        state.report_progress(100.0, Some(100.0), "Analysis complete");
         sim.map(|a| {
             let (rt_lo, rt_hi) = acoustics::rt_target(a.volume_m3);
             json!({
@@ -199,9 +203,10 @@ pub fn auto_place_layout(state: &mut ServerState, args: &Value) -> Result<Value,
         }
     }
 
-    let cancel = AtomicBool::new(false);
-    let placed = auto_place_keeping(&work, what, place_panels, keep, rules, &cancel)
+    state.report_progress(10.0, Some(100.0), "Optimizing placement...");
+    let placed = auto_place_keeping(&work, what, place_panels, keep, rules, &state.cancel_flag)
         .ok_or("auto_place was cancelled or failed")?;
+    state.report_progress(100.0, Some(100.0), "Placement complete");
     let after_an = analyze(&placed.layout);
 
     let mut moves = Vec::new();
@@ -234,6 +239,9 @@ pub fn auto_place_layout(state: &mut ServerState, args: &Value) -> Result<Value,
 
     let apply = opt_bool(args, "apply", true);
     let live = if apply {
+        if placed.layout != state.layout {
+            state.push_layout_undo();
+        }
         state.layout = placed.layout.clone();
         sync_modified_layout_to_desktop(state, args)?
     } else {
@@ -354,6 +362,9 @@ pub fn evaluate_candidate_positions(state: &mut ServerState, args: &Value) -> Re
     let mut live = None;
     if apply_best {
         if let Some((_, best_layout, _)) = ranked.first() {
+            if *best_layout != state.layout {
+                state.push_layout_undo();
+            }
             state.layout = best_layout.clone();
             live = sync_modified_layout_to_desktop(state, args)?;
         }
@@ -389,11 +400,18 @@ pub fn compute_room_heatmap(state: &mut ServerState, args: &Value) -> Result<Val
         other => return Err(format!("unknown heatmap kind '{other}' (expected seat, speaker, frequency, clarity)")),
     };
     let cells_per_m = opt_f64(args, "cells_per_m").unwrap_or(3.0).clamp(1.0, 8.0);
-    let slice_z = opt_f64(args, "slice_z_m");
     let include_grid = opt_bool(args, "include_grid", false);
-    let cancel = AtomicBool::new(false);
-    let hm = heatmap_at_z(&state.layout, kind, slice_z, cells_per_m, &cancel)
-        .ok_or("heatmap computation returned no data")?;
+    let top_n = opt_usize(args, "top_spots").unwrap_or(5).clamp(1, 20);
+    match opt_str(args, "view").unwrap_or("top").to_ascii_lowercase().as_str() {
+        "top" => {}
+        "side" => return compute_side_heatmap(state, kind, cells_per_m, include_grid, top_n, args),
+        other => return Err(format!("unknown heatmap view '{other}' (expected top, side)")),
+    }
+    let slice_z = opt_f64(args, "slice_z_m");
+    state.report_progress(10.0, Some(100.0), "Computing heatmap...");
+    let hm = heatmap_at_z(&state.layout, kind, slice_z, cells_per_m, &state.cancel_flag).ok_or_else(|| {
+        if state.is_cancelled() { "cancelled" } else { "heatmap computation returned no data" }.to_string()
+    })?;
 
     let w = state.layout.room.width;
     let l = state.layout.room.length;
@@ -413,7 +431,6 @@ pub fn compute_room_heatmap(state: &mut ServerState, args: &Value) -> Result<Val
         }
     }
     ranked_cells.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let top_n = opt_usize(args, "top_spots").unwrap_or(5).clamp(1, 20);
     let mut distinct_top: Vec<Value> = Vec::new();
     let mut picked_xy: Vec<(f64, f64)> = Vec::new();
     for (v, x, y) in ranked_cells {
@@ -426,7 +443,7 @@ pub fn compute_room_heatmap(state: &mut ServerState, args: &Value) -> Result<Val
         }
     }
 
-    Ok(json!({
+    let mut out = json!({
         "kind": format!("{:?}", hm.kind),
         "nx": hm.nx,
         "ny": hm.ny,
@@ -436,7 +453,127 @@ pub fn compute_room_heatmap(state: &mut ServerState, args: &Value) -> Result<Val
         "current_value": hm.current.and_then(|v| round_f64(v, 3)),
         "top_distinct_spots": distinct_top,
         "grid_values": include_grid.then(|| hm.values.iter().map(|&v| round_f64(v, 2)).collect::<Vec<_>>()),
-    }))
+    });
+    if opt_bool(args, "include_png", false) {
+        let best_norm = hm.best.map(|(bx, by)| (bx / w.max(0.01), by / l.max(0.01)));
+        let title = format!("Room Heatmap ({:?})", hm.kind);
+        crate::tools::chart_helpers::attach_heatmap_png(
+            &mut out,
+            &title,
+            "Width x (m)",
+            "Length y (m)",
+            hm.nx,
+            hm.ny,
+            &hm.values,
+            best_norm,
+            kind,
+            args,
+        )?;
+    }
+    state.report_progress(100.0, Some(100.0), "Heatmap complete");
+    Ok(out)
+}
+
+fn compute_side_heatmap(
+    state: &ServerState,
+    kind: MapKind,
+    cells_per_m: f64,
+    include_grid: bool,
+    top_n: usize,
+    args: &Value,
+) -> Result<Value, String> {
+    let layout = &state.layout;
+    let (axis, axis_name, horiz_name) = match opt_str(args, "axis").unwrap_or("x").to_ascii_lowercase().as_str() {
+        "x" => (SideAxis::X, "x", "y"),
+        "y" => (SideAxis::Y, "y", "x"),
+        other => return Err(format!("unknown side heatmap axis '{other}' (expected x, y)")),
+    };
+    let (span, fixed_max) = match axis {
+        SideAxis::X => (layout.room.length, layout.room.width),
+        SideAxis::Y => (layout.room.width, layout.room.length),
+    };
+    let raw_slice = opt_length_m(args, &["slice_pos", "slice_pos_m"], Some("slice_pos_cm"))?
+        .unwrap_or_else(|| side_slice_pos(layout, kind, axis));
+    let slice_pos = raw_slice.clamp(0.02, (fixed_max - 0.02).max(0.02));
+    let max_h = layout.room.max_height();
+    state.report_progress(10.0, Some(100.0), "Computing side heatmap...");
+    let hm = side_heatmap_on_axis(layout, kind, axis, slice_pos, cells_per_m, &state.cancel_flag).ok_or_else(|| {
+        if state.is_cancelled() { "cancelled" } else { "side heatmap computation returned no data" }.to_string()
+    })?;
+
+    let mut ranked: Vec<(f64, f64, f64)> = Vec::with_capacity(hm.values.len());
+    for j in 0..hm.ny {
+        let z = max_h - (j as f64 + 0.5) * max_h / hm.ny.max(1) as f64;
+        for i in 0..hm.nx {
+            let v = hm.values[j * hm.nx + i];
+            if v.is_finite() {
+                let u = (i as f64 + 0.5) * span / hm.nx.max(1) as f64;
+                ranked.push((v, u, z));
+            }
+        }
+    }
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut top_spots: Vec<Value> = Vec::new();
+    let mut picked: Vec<(f64, f64)> = Vec::new();
+    for (v, u, z) in ranked {
+        if picked.iter().all(|&(pu, pz)| (pu - u).hypot(pz - z) >= 0.35) {
+            picked.push((u, z));
+            let (x, y) = match axis {
+                SideAxis::X => (slice_pos, u),
+                SideAxis::Y => (u, slice_pos),
+            };
+            top_spots.push(json!({
+                "x_m": round_f64(x, 3),
+                "y_m": round_f64(y, 3),
+                "z_m": round_f64(z, 3),
+                "value": round_f64(v, 3),
+            }));
+            if top_spots.len() >= top_n {
+                break;
+            }
+        }
+    }
+
+    let mut out = json!({
+        "view": "side",
+        "kind": format!("{:?}", hm.kind),
+        "axis": axis_name,
+        "slice_pos_m": round_f64(slice_pos, 3),
+        "horizontal_axis": horiz_name,
+        "horizontal_span_m": round_f64(span, 3),
+        "max_height_m": round_f64(max_h, 3),
+        "nx": hm.nx,
+        "ny": hm.ny,
+        "best_valid_spot_m": hm.best.map(|(u, z)| {
+            let (x, y) = match axis {
+                SideAxis::X => (slice_pos, u),
+                SideAxis::Y => (u, slice_pos),
+            };
+            json!({ "x_m": round_f64(x, 3), "y_m": round_f64(y, 3), "z_m": round_f64(z, 3) })
+        }),
+        "current_value": hm.current.and_then(|v| round_f64(v, 3)),
+        "top_distinct_spots": top_spots,
+        "grid_values": include_grid.then(|| hm.values.iter().map(|&v| round_f64(v, 2)).collect::<Vec<_>>()),
+    });
+    if opt_bool(args, "include_png", false) {
+        let best_norm = hm.best.map(|(u, z)| (u / span.max(0.01), (max_h - z) / max_h.max(0.01)));
+        let title = format!("Side Heatmap ({:?}, {axis_name}={slice_pos:.2}m)", hm.kind);
+        let x_lbl = format!("{horiz_name} (m)");
+        crate::tools::chart_helpers::attach_heatmap_png(
+            &mut out,
+            &title,
+            &x_lbl,
+            "Height z (m)",
+            hm.nx,
+            hm.ny,
+            &hm.values,
+            best_norm,
+            kind,
+            args,
+        )?;
+    }
+    state.report_progress(100.0, Some(100.0), "Side heatmap complete");
+    Ok(out)
 }
 
 pub fn apply_planner_tip(state: &mut ServerState, args: &Value) -> Result<Value, String> {
@@ -454,6 +591,9 @@ pub fn apply_planner_tip(state: &mut ServerState, args: &Value) -> Result<Value,
         .ok_or_else(|| format!("tip action '{}' does not mutate layout", action.button_label()))?;
     let after_an = analyze(&next);
     let live = if apply {
+        if next != state.layout {
+            state.push_layout_undo();
+        }
         state.layout = next;
         sync_modified_layout_to_desktop(state, args)?
     } else {
@@ -489,8 +629,8 @@ mod tests {
         bed.y = state.layout.room.length * 0.55;
         state.layout.objects.push(bed);
 
-        let out = compute_room_heatmap(&mut state, &json!({ "kind": "seat", "cells_per_m": 2.0, "top_spots": 5 }))
-            .unwrap();
+        let out =
+            compute_room_heatmap(&mut state, &json!({ "kind": "seat", "cells_per_m": 2.0, "top_spots": 5 })).unwrap();
         let mask = MapMask::new(&state.layout, MapKind::Seat).unwrap();
         let spots = out["top_distinct_spots"].as_array().unwrap();
         assert!(!spots.is_empty());
@@ -499,5 +639,58 @@ mod tests {
             let y = spot["y_m"].as_f64().unwrap();
             assert!(mask.margin(x, y) >= -0.002, "spot ({x}, {y}) violated MapMask margin={}", mask.margin(x, y));
         }
+    }
+
+    #[test]
+    fn auto_place_layout_apply_pushes_undo() {
+        let mut state = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
+        let before = state.layout.clone();
+        assert_eq!(state.layout_undo.len(), 0);
+        auto_place_layout(&mut state, &json!({ "apply": true, "sync_desktop": false })).unwrap();
+        if state.layout != before {
+            assert_eq!(state.layout_undo.len(), 1);
+            assert_eq!(state.layout_undo[0], before);
+        } else {
+            assert_eq!(state.layout_undo.len(), 0);
+        }
+    }
+
+    #[test]
+    fn compute_room_heatmap_side_view_axes_and_validation() {
+        let mut state = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
+        let sx = compute_room_heatmap(
+            &mut state,
+            &json!({ "view": "side", "axis": "x", "kind": "seat", "cells_per_m": 2.0, "top_spots": 3 }),
+        )
+        .unwrap();
+        assert_eq!(sx["view"], "side");
+        assert_eq!(sx["axis"], "x");
+        assert_eq!(sx["horizontal_axis"], "y");
+        let slice_x = sx["slice_pos_m"].as_f64().unwrap();
+        let spots_x = sx["top_distinct_spots"].as_array().unwrap();
+        assert!(!spots_x.is_empty());
+        for spot in spots_x {
+            assert!((spot["x_m"].as_f64().unwrap() - slice_x).abs() < 1e-3);
+            assert!(spot["z_m"].as_f64().unwrap() > 0.0);
+        }
+
+        let sy = compute_room_heatmap(
+            &mut state,
+            &json!({ "view": "side", "axis": "y", "kind": "frequency", "freq_hz": 66.0, "slice_pos": "200cm", "cells_per_m": 2.0 }),
+        )
+        .unwrap();
+        assert_eq!(sy["view"], "side");
+        assert_eq!(sy["axis"], "y");
+        assert_eq!(sy["horizontal_axis"], "x");
+        assert!((sy["slice_pos_m"].as_f64().unwrap() - 2.0).abs() < 1e-3);
+        let spots_y = sy["top_distinct_spots"].as_array().unwrap();
+        assert!(!spots_y.is_empty());
+        for spot in spots_y {
+            assert!((spot["y_m"].as_f64().unwrap() - 2.0).abs() < 1e-3);
+            assert!(spot["z_m"].as_f64().unwrap() > 0.0);
+        }
+
+        assert!(compute_room_heatmap(&mut state, &json!({ "view": "diagonal" })).is_err());
+        assert!(compute_room_heatmap(&mut state, &json!({ "view": "side", "axis": "z" })).is_err());
     }
 }

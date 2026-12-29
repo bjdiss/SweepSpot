@@ -30,6 +30,7 @@ use crate::room::{
 use crate::sum::Xover;
 use crate::{db_to_lin, SPEED_OF_SOUND};
 use rustfft::num_complex::Complex64;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, SQRT_2};
 
@@ -43,7 +44,7 @@ pub fn ir_seconds_for(room: &SimRoom) -> f64 {
     IR_SECONDS.max(1.5 * room.rt60_lf_s.max(room.rt60_hf_s)).clamp(IR_SECONDS, 2.0)
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimSpeaker {
     pub pos: Point3,
     /// The point the speaker is aimed at (toe-in): usually the seat.
@@ -57,7 +58,7 @@ pub struct SimSpeaker {
 
 /// A subwoofer automatically fed from a stereo L/R output through a hardware crossover
 /// (e.g., subwoofer line-in/high-level pass-through, 2.1 amp, or stereo bass management).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SharedSubSim {
     pub speaker: SimSpeaker,
     /// Hardware crossover frequency, Hz (LR4 low-pass on the sub, and LR4 high-pass on L/R
@@ -75,7 +76,7 @@ pub struct SharedSubSim {
     pub muted: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimRoom {
     pub dims: RoomDims,
     pub mic: Point3,

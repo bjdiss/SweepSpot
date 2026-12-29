@@ -320,7 +320,8 @@ mod linux {
         let pcts = parse_sink_volumes_pct(&vol_str);
         let is_100 = !pcts.is_empty() && pcts.iter().all(|&p| (p - 100.0).abs() < 0.5);
         if is_internal && !vol_str.is_empty() && !is_100 {
-            sink_issues.push(format!("Internal/hardware sink '{name}' is not at 100% (0 dB) on all channels: {vol_str}"));
+            sink_issues
+                .push(format!("Internal/hardware sink '{name}' is not at 100% (0 dB) on all channels: {vol_str}"));
         }
 
         let (mute_str, muted) = match mute_res {

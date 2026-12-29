@@ -120,10 +120,24 @@ pub(super) fn build_placements(layout: &Layout) -> Vec<PlacementRow> {
 
         if sp.role.is_sub() {
             let facing = layout.sub_facing_wall(i);
-            let gap_note = layout
-                .sub_driver_wall_gap(i)
-                .map(|(w, g)| format!("Driver {} clear of {}", units::len(g), w.name()))
-                .unwrap_or_default();
+            let dir = layout.speaker_dir_xy(i);
+            let (aim_note, gap_note) = match layout.sub_driver_wall_gap(i) {
+                Some((w, g)) if g > 1.5 => {
+                    let rear_x = sp.pos.x - dir.0 * (sp.depth() * 0.5);
+                    let rear_y = sp.pos.y - dir.1 * (sp.depth() * 0.5);
+                    let [rl, rr, rf, rb] = wall_reach(layout.room, rear_x, rear_y);
+                    let min_rear = rl.min(rr).min(rf).min(rb);
+                    (
+                        format!("Driver faces room (toward {})", w.name()),
+                        format!("Rear clearance ~{}", units::len(min_rear)),
+                    )
+                }
+                Some((w, g)) => (
+                    format!("Driver faces {}", facing.name()),
+                    format!("Driver {} clear of {}", units::len(g), w.name()),
+                ),
+                None => (format!("Driver faces {}", facing.name()), String::new()),
+            };
             rows.push(PlacementRow {
                 tag,
                 name,
@@ -131,8 +145,8 @@ pub(super) fn build_placements(layout: &Layout) -> Vec<PlacementRow> {
                 color: col,
                 wall_side: side,
                 wall_fb: fb,
-                height_note: format!("Centre {} · Bottom {}", units::len(sp.pos.z), units::len(sp.cabinet_bottom_z())),
-                aim_note: format!("Driver faces {}", facing.name()),
+                height_note: format!("Driver height {} · Bottom {}", units::len(sp.pos.z), units::len(sp.cabinet_bottom_z())),
+                aim_note,
                 seat_dist: dist_seat,
                 extra_note: gap_note,
             });
@@ -173,7 +187,7 @@ pub(super) fn build_placements(layout: &Layout) -> Vec<PlacementRow> {
                 aim_note: format!("{toe_str} · {tilt_str}"),
                 seat_dist: dist_seat,
                 extra_note: format!(
-                    "Baffle ref · Cabinet {} deep · Rear clearance ~{}",
+                    "Measured to front face · Cabinet {} deep · Rear clearance ~{}",
                     units::len(sp.depth()),
                     units::len(min_rear)
                 ),

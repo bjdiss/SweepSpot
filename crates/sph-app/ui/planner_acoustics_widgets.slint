@@ -6,35 +6,37 @@ import { Planner, PlannerMode, PlannerReflection } from "planner_api.slint";
 import { PlannerFmt } from "planner_utils.slint";
 
 export component RtBars inherits Rectangle {
-    height: 98px;
+    height: 100px;
     border-radius: 8px;
     background: Theme.sunken;
     border-width: 1px;
     border-color: Theme.line;
+    clip: true;
 
-    property <length> pad-x: 8px;
-    property <length> pad-top: 16px;
-    property <length> pad-bottom: 18px;
+    property <length> pad-x: 6px;
+    property <length> pad-top: 18px;
+    property <length> pad-bottom: 22px;
     property <length> plot-h: self.height - self.pad-top - self.pad-bottom;
     property <length> plot-w: self.width - 2 * self.pad-x;
     property <float> scale: Math.max(0.1, Planner.rt-scale);
 
-    Rectangle {
-        x: root.pad-x;
-        width: root.plot-w;
-        y: root.pad-top + root.plot-h * (1 - PlannerFmt.clamp(Planner.rt-target-hi / root.scale, 0, 1));
-        height: root.plot-h * PlannerFmt.clamp((Planner.rt-target-hi - Planner.rt-target-lo) / root.scale, 0, 1);
-        background: Theme.green.with-alpha(Theme.dark ? 0.10 : 0.09);
-    }
-
     for b[i] in Planner.bands: Rectangle {
         property <length> slot: root.plot-w / Math.max(1, Planner.bands.length);
         property <float> frac: PlannerFmt.clamp(b.rt / root.scale, 0, 1);
+        property <float> band-hi: i == 0 ? Planner.rt-target-hi * 1.5 : (i == 1 ? Planner.rt-target-hi * 1.25 : Planner.rt-target-hi);
         property <color> bar-color: b.verdict == 1 ? Theme.green : b.verdict == 2 ? Theme.amber : Theme.accent;
         x: root.pad-x + i * self.slot;
         y: 0;
         width: self.slot;
         height: root.height;
+
+        Rectangle {
+            x: 0px;
+            width: parent.width;
+            y: root.pad-top + root.plot-h * (1 - PlannerFmt.clamp(parent.band-hi / root.scale, 0, 1));
+            height: root.plot-h * PlannerFmt.clamp((parent.band-hi - Planner.rt-target-lo) / root.scale, 0, 1);
+            background: Theme.green.with-alpha(Theme.dark ? 0.12 : 0.11);
+        }
 
         Rectangle {
             x: parent.width * 0.22;
@@ -67,16 +69,17 @@ export component RtBars inherits Rectangle {
 }
 
 export component EchoPlot inherits Rectangle {
-    height: 96px;
+    height: 98px;
     border-radius: 8px;
     background: Theme.sunken;
     border-width: 1px;
     border-color: Theme.line;
+    clip: true;
 
-    property <length> pad-left: 28px;
+    property <length> pad-left: 34px;
     property <length> pad-right: 10px;
-    property <length> pad-top: 7px;
-    property <length> pad-bottom: 18px;
+    property <length> pad-top: 8px;
+    property <length> pad-bottom: 22px;
 
     for tick in [
         { frac: 0.0, label: "0" },
@@ -85,7 +88,7 @@ export component EchoPlot inherits Rectangle {
     ]: Text {
         x: 2px;
         width: root.pad-left - 6px;
-        y: root.pad-top + tick.frac * area.height - self.height / 2;
+        y: Math.min(root.pad-top + area.height - self.height - 1px, Math.max(root.pad-top, root.pad-top + tick.frac * area.height - self.height / 2));
         text: tick.label;
         font-size: Theme.fs-xs;
         color: Theme.faint;
@@ -115,7 +118,7 @@ export component EchoPlot inherits Rectangle {
         Rectangle {
             width: parent.width / 3;
             height: parent.height;
-            background: Theme.accent.with-alpha(Theme.dark ? 0.06 : 0.05);
+            background: Theme.accent.with-alpha(Theme.dark ? 0.07 : 0.08);
         }
         Rectangle {
             y: parent.height / 2;
@@ -140,10 +143,17 @@ export component ReflectionRow inherits Rectangle {
     callback activated();
     in property <bool> active;
     background: root.active || hover.has-hover ? Theme.accent-soft : transparent;
-    border-radius: 4px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent.with-alpha(0.45) : transparent;
     height: row.preferred-height;
+    clip: true;
 
     row := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 4px;
+        padding-bottom: 4px;
         spacing: 7px;
 
         VerticalLayout {
@@ -166,6 +176,7 @@ export component ReflectionRow inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 0px;
             spacing: 2px;
 
             HorizontalLayout {
@@ -197,10 +208,17 @@ export component ReflectionRow inherits Rectangle {
                     min-width: 0px;
                     overflow: elide;
                 }
-                VerticalLayout {
+                if root.active || hover.has-hover: Text {
+                    text: root.active ? "Viewing" : "Inspect →";
+                    font-size: Theme.fs-xs;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                }
+                if !(root.active || hover.has-hover): VerticalLayout {
                     alignment: center;
                     Rectangle {
-                        width: 56px;
+                        width: 48px;
                         height: 4px;
                         border-radius: 2px;
                         background: Theme.line;
@@ -246,17 +264,17 @@ export component ModeRow inherits Rectangle {
     animate background, border-color { duration: 110ms; }
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 5px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
 
         Text {
             text: root.mode.freq;
-            font-size: 11.5px;
+            font-size: 11px;
             font-weight: 700;
             color: root.active ? Theme.accent : Theme.text;
             vertical-alignment: center;
-            min-width: 42px;
+            min-width: 38px;
         }
 
         Text {
@@ -268,7 +286,7 @@ export component ModeRow inherits Rectangle {
 
         Text {
             text: root.mode.label;
-            font-size: 11.5px;
+            font-size: 11px;
             color: root.active ? Theme.text : Theme.muted;
             vertical-alignment: center;
             overflow: elide;
@@ -276,17 +294,25 @@ export component ModeRow inherits Rectangle {
             min-width: 0px;
         }
 
-        Text {
+        if !(root.active || touch.has-hover): Text {
             text: root.mode.ring;
-            font-size: 10.5px;
+            font-size: 10px;
             color: Theme.faint;
+            vertical-alignment: center;
+        }
+
+        if root.active || touch.has-hover: Text {
+            text: root.active ? "Mapped" : "Map →";
+            font-size: Theme.fs-xs;
+            font-weight: 700;
+            color: Theme.accent;
             vertical-alignment: center;
         }
 
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 40px;
+                width: 32px;
                 height: 5px;
                 border-radius: 2.5px;
                 background: Theme.line;

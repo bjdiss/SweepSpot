@@ -24,6 +24,27 @@ pub struct SubConfigEntry {
     pub physical_distance_m: Option<f64>,
 }
 
+/// Normalize any phase angle (in degrees) to a subwoofer plate-amp `0–180°` continuous dial
+/// plus polarity switch (`invert = true` means `180° (Inverted)`).
+///
+/// Non-finite inputs map safely to `(false, 0.0)`. Values within `0.5°` of `0°`/`360°` snap to
+/// `(false, 0.0)`, and values within `0.5°` of `180°` snap to `(true, 0.0)`.
+pub fn normalize_phase_dial_0_180(total_deg: f64) -> (bool, f64) {
+    if !total_deg.is_finite() {
+        return (false, 0.0);
+    }
+    let deg = total_deg.rem_euclid(360.0);
+    if deg <= 0.5 || deg >= 359.5 {
+        (false, 0.0)
+    } else if (deg - 180.0).abs() <= 0.5 {
+        (true, 0.0)
+    } else if deg >= 180.0 {
+        (true, deg - 180.0)
+    } else {
+        (false, deg)
+    }
+}
+
 /// Build an actionable, hardware-adapted subwoofer setup guide (AVR/DSP + subwoofer plate-amp
 /// controls) from either measured alignment results or 3D Room Planner predictions.
 pub fn build_hardware_setup_guide(
@@ -52,25 +73,43 @@ pub fn build_hardware_setup_guide(
                 ));
             }
         }
-        let eff_phase = (if entry.invert { 180.0 } else { 0.0 } + entry.phase_deg).rem_euclid(360.0);
-        let polarity_label = if (eff_phase - 180.0).abs() < 45.0 { "180° (Inverted)" } else { "0° (Normal)" };
-        let phase_dial_advice = if supports_delay {
-            format!(
-                "Set plate-amp phase to {polarity_label} and handle fine timing via AVR/DSP delay ({:+.2} ms / {}).",
-                entry.delay_ms,
-                readout.format_compact()
-            )
+        let base_phase = if entry.phase_deg.is_finite() { entry.phase_deg } else { 0.0 };
+        let eff_phase = (if entry.invert { 180.0 } else { 0.0 } + base_phase).rem_euclid(360.0);
+        let (eff_invert, eff_dial_deg) = normalize_phase_dial_0_180(eff_phase);
+        let (dial_invert, dial_deg, phase_dial_advice) = if supports_delay {
+            let pol = if eff_invert { "180° (Inverted)" } else { "0° (Normal)" };
+            let advice = if eff_dial_deg > 0.0 {
+                format!(
+                    "Set plate-amp polarity to {pol} (phase dial ~{eff_dial_deg:.0}° on 0–180° scale) and handle fine timing via AVR/DSP delay ({:+.2} ms / {}).",
+                    entry.delay_ms,
+                    readout.format_compact()
+                )
+            } else {
+                format!(
+                    "Set plate-amp phase to {pol} and handle fine timing via AVR/DSP delay ({:+.2} ms / {}).",
+                    entry.delay_ms,
+                    readout.format_compact()
+                )
+            };
+            (eff_invert, eff_dial_deg, advice)
         } else if supports_continuous_phase {
             let total_phase = (eff_phase + readout.phase_deg).rem_euclid(360.0);
-            format!(
-                "No DSP delay available: set plate-amp continuous phase dial to ~{:.0}° (closest to {:+.2} ms at {:.0} Hz).",
-                total_phase, entry.delay_ms, fc
-            )
+            let (d_inv, d_deg) = normalize_phase_dial_0_180(total_phase);
+            let pol_word = if d_inv { "Inverted" } else { "Normal" };
+            let advice = format!(
+                "No DSP delay available: set plate-amp polarity to {pol_word} and phase dial to ~{d_deg:.0}° (0–180° scale; equivalent to {total_phase:.0}° total phase)."
+            );
+            (d_inv, d_deg, advice)
         } else {
             let total_phase = (eff_phase + readout.phase_deg).rem_euclid(360.0);
-            let switch_0_180 = if (90.0..270.0).contains(&total_phase) { "180° (Inverted)" } else { "0° (Normal)" };
-            format!("No DSP delay available: set plate-amp 0°/180° phase switch to {switch_0_180}.")
+            let switch_inv = (90.0..270.0).contains(&total_phase);
+            let pol = if switch_inv { "180° (Inverted)" } else { "0° (Normal)" };
+            let advice = format!(
+                "No DSP delay available: set plate-amp 0°/180° phase switch to {pol} (equivalent to {total_phase:.0}° total phase)."
+            );
+            (switch_inv, 0.0, advice)
         };
+        let plate_amp_polarity = if dial_invert { "180° (Inverted)" } else { "0° (Normal)" };
 
         let gain_advice = if entry.gain_db.abs() < 0.4 {
             "Keep current subwoofer volume/gain".to_string()
@@ -83,8 +122,10 @@ pub fn build_hardware_setup_guide(
         sub_rows.push(json!({
             "label": entry.label,
             "delay_ms": round_f64(entry.delay_ms, 2),
-            "invert": entry.invert,
-            "phase_deg": round_f64(eff_phase, 1),
+            "invert": eff_invert,
+            "phase_deg": round_f64(eff_dial_deg, 1),
+            "plate_amp_polarity": plate_amp_polarity,
+            "plate_amp_phase_dial_deg": round_f64(dial_deg, 1),
             "gain_db": round_f64(entry.gain_db, 2),
             "physical_distance_m": entry.physical_distance_m.and_then(|d| round_f64(d, 3)),
             "avr_distance_m": readout.avr_distance_m.and_then(|d| round_f64(d, 3)),
@@ -218,10 +259,15 @@ pub fn planner_recommend_crossover(state: &mut ServerState, args: &Value) -> Res
 
     let apply = opt_bool(args, "apply_to_planner", false);
     let live = if apply {
-        state.layout.crossover_hz = clamp_crossover_hz(*best_fc);
-        state.layout.auto_crossover = false;
-        state.layout.crossover_mode = mode;
-        sanitize_layout(&mut state.layout);
+        let mut next = state.layout.clone();
+        next.crossover_hz = clamp_crossover_hz(*best_fc);
+        next.auto_crossover = false;
+        next.crossover_mode = mode;
+        sanitize_layout(&mut next);
+        if next != state.layout {
+            state.push_layout_undo();
+        }
+        state.layout = next;
         sync_modified_layout_to_desktop(state, args)?
     } else {
         None
@@ -300,6 +346,9 @@ pub fn planner_align_subwoofers(state: &mut ServerState, args: &Value) -> Result
 
     let apply = opt_bool(args, "apply_to_planner", false);
     let live = if apply {
+        if work != state.layout {
+            state.push_layout_undo();
+        }
         state.layout = work.clone();
         sync_modified_layout_to_desktop(state, args)?
     } else {
@@ -322,4 +371,92 @@ pub fn planner_align_subwoofers(state: &mut ServerState, args: &Value) -> Result
         }),
         live,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_phase_dial_folds_and_snaps_cleanly() {
+        assert_eq!(normalize_phase_dial_0_180(0.0), (false, 0.0));
+        assert_eq!(normalize_phase_dial_0_180(45.0), (false, 45.0));
+        assert_eq!(normalize_phase_dial_0_180(179.7), (true, 0.0));
+        assert_eq!(normalize_phase_dial_0_180(180.0), (true, 0.0));
+        let (inv, deg) = normalize_phase_dial_0_180(225.0);
+        assert!(inv);
+        assert!((deg - 45.0).abs() < 1e-9);
+        let (inv, deg) = normalize_phase_dial_0_180(350.0);
+        assert!(inv);
+        assert!((deg - 170.0).abs() < 1e-9);
+        assert_eq!(normalize_phase_dial_0_180(359.8), (false, 0.0));
+        assert_eq!(normalize_phase_dial_0_180(f64::NAN), (false, 0.0));
+        assert_eq!(normalize_phase_dial_0_180(f64::INFINITY), (false, 0.0));
+    }
+
+    #[test]
+    fn hardware_setup_guide_no_delay_continuous_phase_stays_0_to_180() {
+        let hw = HardwareProfile {
+            supports_delay: Some(false),
+            supports_continuous_phase: Some(true),
+            ..Default::default()
+        };
+        let subs = [SubConfigEntry {
+            label: "Sub".into(),
+            delay_ms: 2.0,
+            invert: true,
+            phase_deg: 210.0,
+            gain_db: -2.5,
+            physical_distance_m: Some(3.0),
+        }];
+        let guide = build_hardware_setup_guide(
+            80.0,
+            CrossoverFilterMode::Lr24Both,
+            &subs,
+            Some(&hw),
+            SPEED_OF_SOUND,
+            "measured",
+        );
+        let row = &guide["subwoofers"][0];
+        let phase_deg = row["phase_deg"].as_f64().unwrap();
+        let dial_deg = row["plate_amp_phase_dial_deg"].as_f64().unwrap();
+        assert!((0.0..180.0).contains(&phase_deg));
+        assert!((0.0..180.0).contains(&dial_deg));
+        assert_eq!(row["invert"], false);
+        assert!((phase_deg - 30.0).abs() < 0.2);
+        let advice = row["plate_amp_phase"].as_str().unwrap();
+        assert!(advice.contains("0–180° scale; equivalent to"));
+        assert!(row["plate_amp_polarity"] == "0° (Normal)" || row["plate_amp_polarity"] == "180° (Inverted)");
+    }
+
+    #[test]
+    fn hardware_setup_guide_no_delay_switch_only_picks_0_or_180() {
+        let hw = HardwareProfile {
+            supports_delay: Some(false),
+            supports_continuous_phase: Some(false),
+            ..Default::default()
+        };
+        let subs = [SubConfigEntry {
+            label: "Sub".into(),
+            delay_ms: 0.0,
+            invert: false,
+            phase_deg: 200.0,
+            gain_db: 0.0,
+            physical_distance_m: Some(3.0),
+        }];
+        let guide = build_hardware_setup_guide(
+            80.0,
+            CrossoverFilterMode::Lr24Both,
+            &subs,
+            Some(&hw),
+            SPEED_OF_SOUND,
+            "measured",
+        );
+        let row = &guide["subwoofers"][0];
+        assert_eq!(row["invert"], true);
+        assert!((row["phase_deg"].as_f64().unwrap() - 20.0).abs() < 0.2);
+        assert_eq!(row["plate_amp_polarity"], "180° (Inverted)");
+        assert_eq!(row["plate_amp_phase_dial_deg"], 0.0);
+        assert!(row["plate_amp_phase"].as_str().unwrap().contains("0°/180° phase switch to 180° (Inverted)"));
+    }
 }

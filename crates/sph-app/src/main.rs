@@ -227,7 +227,7 @@ fn center_on_screen(ui: &AppWindow) {
     const MDT_EFFECTIVE_DPI: u32 = 0;
     // AppWindow's preferred and minimum size in app.slint, logical px.
     const PREFERRED: (f32, f32) = (1480.0, 800.0);
-    const MINIMUM: (f32, f32) = (1024.0, 560.0);
+    const MINIMUM: (f32, f32) = (480.0, 480.0);
     // Room left around the window for its shadow / resize border, logical px.
     const MARGIN: f32 = 16.0;
 

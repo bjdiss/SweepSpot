@@ -691,12 +691,32 @@ export global Planner {
     in-out property <length> right-rail-w: 316px;
     in-out property <length> split-props-w: 272px;
 
+    public pure function is-narrow(total-w: length) -> bool {
+        return total-w < 780px;
+    }
+
+    public pure function is-wide(total-w: length) -> bool {
+        return total-w >= 1040px;
+    }
+
+    public pure function drawer-width(total-w: length) -> length {
+        return Math.max(240px, Math.min(total-w - 40px, 320px));
+    }
+
     public pure function eff-left-width(total-w: length) -> length {
-        return Math.max(220px, Math.min(340px, Math.min(root.left-rail-w, total-w * 0.26)));
+        return total-w < 780px
+            ? root.drawer-width(total-w)
+            : total-w < 1040px
+                ? Math.max(220px, Math.min(280px, Math.min(root.left-rail-w, total-w - 457px)))
+                : Math.max(220px, Math.min(340px, Math.min(root.left-rail-w, total-w < 1240px ? total-w * 0.228 : total-w * 0.25)));
     }
 
     public pure function eff-right-width(total-w: length) -> length {
-        return Math.max(272px, Math.min(440px, Math.min(root.right-rail-w, total-w * 0.30)));
+        return total-w < 780px
+            ? root.drawer-width(total-w)
+            : total-w < 1040px
+                ? Math.max(264px, Math.min(340px, Math.min(root.right-rail-w, total-w - 457px)))
+                : Math.max(264px, Math.min(440px, Math.min(root.right-rail-w, total-w < 1240px ? total-w * 0.255 : total-w * 0.29)));
     }
 
     public pure function eff-split-width(total-w: length) -> length {
@@ -715,15 +735,23 @@ export global Planner {
         );
     }
 
-    public pure function canvas-center-x(total-w: length) -> length {
-        return (root.controls-open ? root.eff-left-width(total-w) + 5px : 33px)
-            + Math.max(
+    public pure function canvas-width(total-w: length) -> length {
+        return total-w < 780px
+            ? total-w
+            : Math.max(
                 320px,
                 total-w
                     - (root.controls-open ? root.eff-left-width(total-w) + 5px : 33px)
                     - ((total-w >= 1360px && root.properties-pinned-split) ? root.eff-split-width(total-w) + 5px : 0px)
                     - (root.inspector-open ? root.eff-right-width(total-w) + 5px : 33px)
-            ) / 2;
+            );
+    }
+
+    public pure function canvas-center-x(total-w: length) -> length {
+        return total-w < 780px
+            ? total-w / 2
+            : (root.controls-open ? root.eff-left-width(total-w) + 5px : 33px)
+                + root.canvas-width(total-w) / 2;
     }
     // 0 = Analysis (Score + Bass + Advice), 1 = Properties (Selection editor), 2 = Acoustics (3D + Modes)
     in-out property <int> inspector-tab: 0;
@@ -750,6 +778,7 @@ export global Planner {
     in-out property <bool> mount-aim-open: false;
     in-out property <bool> speaker-specs-open: false;
     in-out property <bool> room-menu-open: false;
+    in-out property <bool> display-menu-open: false;
     in property <string> constraints-summary: "";
     in property <[PlannerGuide]> guides;
     in property <[PlannerMarker]> markers;

@@ -313,6 +313,7 @@ export component PropChip inherits Rectangle {
             color: root.active ? Theme.accent : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
+            min-width: 0px;
             overflow: elide;
         }
         if root.trailing-icon != "": VerticalLayout {
@@ -328,6 +329,80 @@ export component PropChip inherits Rectangle {
                 stroke-line-join: round;
                 commands: root.trailing-icon;
             }
+        }
+    }
+
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component QuickActBtn inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <color> active-color: Theme.accent;
+    callback clicked();
+
+    property <color> fg: root.danger
+        ? (touch.has-hover || touch.pressed ? Theme.red : Theme.red.with-alpha(0.86))
+        : root.active
+            ? root.active-color
+            : touch.has-hover ? Theme.text : Theme.muted;
+
+    horizontal-stretch: 1;
+    min-width: 0px;
+    height: 36px;
+    border-radius: 7px;
+    background: root.danger
+        ? (touch.pressed
+            ? Theme.red.with-alpha(0.24)
+            : touch.has-hover ? Theme.red.with-alpha(0.14) : Theme.sunken)
+        : root.active
+            ? root.active-color.with-alpha(Theme.dark ? 0.22 : 0.14)
+            : touch.pressed ? Theme.line-strong
+            : touch.has-hover ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.danger
+        ? (touch.has-hover || touch.pressed ? Theme.red.with-alpha(0.60) : Theme.line)
+        : root.active
+            ? root.active-color.with-alpha(0.65)
+            : touch.has-hover ? Theme.line-strong : Theme.line;
+    animate background, border-color { duration: 100ms; }
+
+    VerticalLayout {
+        padding-left: 2px;
+        padding-right: 2px;
+        spacing: 2px;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.fg;
+                stroke-width: 1.55px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.icon;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: 9.5px;
+            font-weight: root.active || root.danger ? 700 : 600;
+            color: root.fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            min-width: 0px;
+            overflow: elide;
         }
     }
 
@@ -357,6 +432,8 @@ export component SpeakerOrientSection inherits VerticalLayout {
                 letter-spacing: 0.3px;
                 color: Theme.faint;
                 vertical-alignment: center;
+                min-width: 0px;
+                overflow: elide;
             }
             Rectangle { horizontal-stretch: 1; }
             Text {
@@ -431,6 +508,8 @@ export component SpeakerOrientSection inherits VerticalLayout {
                 letter-spacing: 0.3px;
                 color: Theme.faint;
                 vertical-alignment: center;
+                min-width: 0px;
+                overflow: elide;
             }
             Rectangle { horizontal-stretch: 1; }
             Text {
@@ -509,6 +588,8 @@ export component SpeakerOrientSection inherits VerticalLayout {
                 letter-spacing: 0.3px;
                 color: Theme.faint;
                 vertical-alignment: center;
+                min-width: 0px;
+                overflow: elide;
             }
             Rectangle { horizontal-stretch: 1; }
             Text {

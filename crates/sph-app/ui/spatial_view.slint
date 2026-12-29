@@ -1,13 +1,66 @@
 // 3D perspective and Side-elevation spatial canvas with a unified top control bar.
 
-import { Theme, Segmented, TipArea, ProSlider } from "widgets.slint";
+import { Theme, Icons, Segmented, TipArea, ProSlider } from "widgets.slint";
 import { Planner, RoomView } from "planner_api.slint";
 import { FloatingLegend } from "planner_canvas.slint";
 import { CanvasQuickSelectionBar, CanvasZoomBar } from "planner_canvas_hud.slint";
 import { SideWallControls, SideOrientationChips } from "side_wall_bar.slint";
 
+component SpatialStyleBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> open: false;
+    callback clicked();
+
+    height: 24px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    background: root.open
+        ? Theme.accent-soft
+        : ta.has-hover ? Theme.card-hover : Theme.sunken;
+    border-width: 1px;
+    border-color: root.open ? Theme.accent : Theme.line-strong;
+    animate background, border-color { duration: 100ms; }
+
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 7px;
+        spacing: 5px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: 10.5px;
+            font-weight: 650;
+            color: root.open ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 9px;
+                height: 9px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.open ? Theme.accent : Theme.muted;
+                stroke-width: 1.8px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.open ? Icons.chevron-up : Icons.chevron-down;
+            }
+        }
+    }
+
+    ta := TipArea {
+        tip: root.open
+            ? "Hide 3D map style & cutting-plane sliders"
+            : "Choose 3D projection style (Floor / Slices / 3D Waves) and adjust cutting planes";
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component SpatialTopBar inherits Rectangle {
     in property <length> max-w;
+    in property <bool> compact-map: self.max-w < 460px;
     callback request-focus();
 
     property <bool> is-map: RoomView.layer == RoomView.map-layer;
@@ -19,6 +72,7 @@ component SpatialTopBar inherits Rectangle {
     property <bool> inline-map-seg: self.is-map && root.max-w >= 700px;
     property <bool> inline-side: self.is-side && !self.is-map && root.max-w >= 620px;
     property <bool> wrap-sliders: root.max-w < 640px;
+    property <bool> stack-3d-opts: self.show-3d-opts && !self.inline-map-seg && root.max-w < 380px;
     property <string> style-label: (self.is-waves && RoomView.map-3d-style == 2)
         ? "3D Waves"
         : (RoomView.map-3d-style == 0 ? "Floor" : "Slices");
@@ -34,8 +88,8 @@ component SpatialTopBar inherits Rectangle {
     drop-shadow-color: Theme.dark ? #00000060 : #0f172a1c;
 
     col := VerticalLayout {
-        padding: 5px;
-        spacing: 5px;
+        padding: 4px;
+        spacing: 4px;
 
         // ---- Row 1: Layers + inline Map mode / 3D options pill (or inline Side wall selector) ----
         HorizontalLayout {
@@ -78,7 +132,7 @@ component SpatialTopBar inherits Rectangle {
 
             if root.inline-side: SideWallControls {
                 show-compass: root.max-w >= 680px;
-                show-label: false;
+                show-label: true;
                 request-focus => { root.request-focus(); }
             }
 
@@ -112,34 +166,49 @@ component SpatialTopBar inherits Rectangle {
 
             if root.show-3d-opts && root.inline-map-seg: VerticalLayout {
                 alignment: center;
-                Rectangle {
-                    height: 24px;
-                    width: opt-lbl.preferred-width + 14px;
-                    border-radius: 6px;
-                    background: RoomView.slice-sliders-open
-                        ? Theme.accent-soft
-                        : opt-ta.has-hover ? Theme.card-hover : Theme.sunken;
-                    border-width: 1px;
-                    border-color: RoomView.slice-sliders-open ? Theme.accent : Theme.line-strong;
-                    opt-lbl := Text {
-                        text: root.style-label + (RoomView.slice-sliders-open ? " ▴" : " ▾");
-                        font-size: 10.5px;
-                        font-weight: 650;
-                        color: RoomView.slice-sliders-open ? Theme.accent : Theme.text;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    opt-ta := TipArea {
-                        tip: RoomView.slice-sliders-open
-                            ? "Hide 3D map style & cutting-plane sliders"
-                            : "Choose 3D projection style (Floor / Slices / 3D Waves) and adjust cutting planes";
-                        mouse-cursor: pointer;
-                        clicked => {
-                            RoomView.slice-sliders-open = !RoomView.slice-sliders-open;
-                            root.request-focus();
-                        }
+                SpatialStyleBtn {
+                    label: root.style-label;
+                    open: RoomView.slice-sliders-open;
+                    clicked => {
+                        RoomView.slice-sliders-open = !RoomView.slice-sliders-open;
+                        root.request-focus();
                     }
                 }
+            }
+        }
+
+        // ---- 3D / Side micro-legend ----
+        if (RoomView.mode == 1 || RoomView.mode == 2) && !root.is-map && root.max-w >= 360px: HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 2px;
+            spacing: 5px;
+            alignment: center;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: RoomView.layer == 0 ? Theme.accent : Theme.amber;
+                }
+            }
+
+            Text {
+                max-width: Math.max(120px, root.max-w - 36px);
+                text: RoomView.mode == 2
+                    ? (RoomView.layer == 0
+                        ? "Drag speaker or seat to change height & wall distance · Scroll to zoom"
+                        : "Orange ray = early bounce · Drag speaker or seat to adjust height")
+                    : (RoomView.layer == 0
+                        ? "Drag to orbit · Right-drag pan · Scroll zoom · Double-click to reset"
+                        : "Orange ray = early bounce path · Drag to orbit · Right-drag pan");
+                font-size: 10.5px;
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
 
@@ -150,7 +219,7 @@ component SpatialTopBar inherits Rectangle {
 
             Segmented {
                 small: true;
-                items: root.max-w < 460px
+                items: root.compact-map
                     ? ["Seat", "Speaker", "Waves", "Clarity", "Off"]
                     : ["Best seat", "Speaker spot", "Standing waves", "Clarity", "Off"];
                 tips: [
@@ -167,35 +236,27 @@ component SpatialTopBar inherits Rectangle {
                 }
             }
 
-            if root.show-3d-opts: VerticalLayout {
+            if root.show-3d-opts && !root.stack-3d-opts: VerticalLayout {
                 alignment: center;
-                Rectangle {
-                    height: 24px;
-                    width: opt2-lbl.preferred-width + 14px;
-                    border-radius: 6px;
-                    background: RoomView.slice-sliders-open
-                        ? Theme.accent-soft
-                        : opt2-ta.has-hover ? Theme.card-hover : Theme.sunken;
-                    border-width: 1px;
-                    border-color: RoomView.slice-sliders-open ? Theme.accent : Theme.line-strong;
-                    opt2-lbl := Text {
-                        text: root.style-label + (RoomView.slice-sliders-open ? " ▴" : " ▾");
-                        font-size: 10.5px;
-                        font-weight: 650;
-                        color: RoomView.slice-sliders-open ? Theme.accent : Theme.text;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                SpatialStyleBtn {
+                    label: root.style-label;
+                    open: RoomView.slice-sliders-open;
+                    clicked => {
+                        RoomView.slice-sliders-open = !RoomView.slice-sliders-open;
+                        root.request-focus();
                     }
-                    opt2-ta := TipArea {
-                        tip: RoomView.slice-sliders-open
-                            ? "Hide 3D map style & cutting-plane sliders"
-                            : "Choose 3D projection style (Floor / Slices / 3D Waves) and adjust cutting planes";
-                        mouse-cursor: pointer;
-                        clicked => {
-                            RoomView.slice-sliders-open = !RoomView.slice-sliders-open;
-                            root.request-focus();
-                        }
-                    }
+                }
+            }
+        }
+
+        if root.stack-3d-opts: HorizontalLayout {
+            alignment: center;
+            SpatialStyleBtn {
+                label: "3D style: " + root.style-label;
+                open: RoomView.slice-sliders-open;
+                clicked => {
+                    RoomView.slice-sliders-open = !RoomView.slice-sliders-open;
+                    root.request-focus();
                 }
             }
         }
@@ -247,7 +308,7 @@ component SpatialTopBar inherits Rectangle {
             }
 
             Text {
-                text: "Frequency";
+                text: root.max-w < 340px ? "Freq" : "Frequency";
                 font-size: 11px;
                 font-weight: 600;
                 color: Theme.muted;
@@ -256,7 +317,7 @@ component SpatialTopBar inherits Rectangle {
 
             ProSlider {
                 horizontal-stretch: 1;
-                min-width: 90px;
+                min-width: 64px;
                 minimum: 20;
                 maximum: 200;
                 step: 1;
@@ -268,7 +329,7 @@ component SpatialTopBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    min-width: 52px;
+                    min-width: root.max-w < 340px ? 46px : 52px;
                     height: 22px;
                     border-radius: 6px;
                     background: Theme.accent-soft;
@@ -336,7 +397,9 @@ component SpatialTopBar inherits Rectangle {
                     border-color: RoomView.slice-x-enabled ? Theme.accent : Theme.line-strong;
 
                     vt-text := Text {
-                        text: RoomView.slice-x-enabled ? "Vert: On" : "Vert: Off";
+                        text: root.max-w < 350px
+                            ? "Vert"
+                            : (RoomView.slice-x-enabled ? "Vert: On" : "Vert: Off");
                         font-size: 10.5px;
                         font-weight: 600;
                         color: RoomView.slice-x-enabled ? Theme.accent : Theme.muted;
@@ -395,7 +458,9 @@ component SpatialTopBar inherits Rectangle {
 
                 ProSlider {
                     controlled: true;
-                    width: root.wrap-sliders ? 82px : 108px;
+                    horizontal-stretch: root.wrap-sliders ? 1 : 0;
+                    min-width: root.wrap-sliders ? 68px : 108px;
+                    preferred-width: 108px;
                     minimum: 0.05;
                     maximum: Math.max(0.10, RoomView.slice-z-max);
                     step: 0.02;
@@ -480,7 +545,9 @@ component SpatialTopBar inherits Rectangle {
 
                 ProSlider {
                     controlled: true;
-                    width: 110px;
+                    horizontal-stretch: 1;
+                    min-width: 68px;
+                    preferred-width: 110px;
                     minimum: 0.05;
                     maximum: Math.max(0.10, RoomView.slice-x-max);
                     step: 0.02;
@@ -526,11 +593,25 @@ component SpatialTopBar inherits Rectangle {
 export component SpatialCanvas inherits Rectangle {
     callback request-focus();
     in property <bool> props-pinned: false;
+    in property <length> top-inset-left: 0px;
+    in property <length> top-inset-right: 0px;
     property <bool> map: RoomView.layer == RoomView.map-layer;
-    property <length> top: RoomView.supported ? (top-bar.y + top-bar.height + 6px) : 12px;
+    property <bool> quick-sel-shown: RoomView.supported && Planner.selected-count > 0
+        && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned));
+    property <bool> quick-sel-below: self.quick-sel-shown && (root.top-inset-left + 12px + spatial-quick-sel.width + 8px > top-bar.x);
+    property <length> top: RoomView.supported
+        ? (top-bar.y + top-bar.height + 6px + (self.quick-sel-below ? spatial-quick-sel.height + 6px : 0px))
+        : 12px;
     property <bool> has-ray: RoomView.layer != 0 && !root.map;
+    property <bool> show-micro-hint: RoomView.supported
+        && !self.has-ray
+        && RoomView.coordinates == ""
+        && !(self.map && Planner.map-mode != 4)
+        && self.width >= 420px;
     property <bool> stacked: self.width < 750px;
-    property <length> bottom: self.stacked && (self.has-ray || self.map) ? 102px : 62px;
+    property <length> bottom: self.stacked && (self.has-ray || self.map || RoomView.coordinates != "")
+        ? (self.has-ray && !self.map ? 106px : 98px)
+        : (self.stacked && self.show-micro-hint ? 76px : 60px);
     background: Theme.window;
     clip: true;
 
@@ -609,24 +690,42 @@ export component SpatialCanvas inherits Rectangle {
 
     top-bar := SpatialTopBar {
         visible: RoomView.supported;
-        max-w: Math.max(240px, parent.width - 16px);
-        x: (parent.width - self.width) / 2;
-        y: 12px;
+        compact-map: parent.width < 660px;
+        max-w: Math.max(220px, parent.width - root.top-inset-left - root.top-inset-right - 16px);
+        x: Math.max(
+            root.top-inset-left + 6px,
+            Math.min(
+                parent.width - root.top-inset-right - self.width - 6px,
+                (parent.width - self.width) / 2
+            )
+        );
+        y: 10px;
         request-focus => { root.request-focus(); }
     }
 
     if root.map && Planner.map-mode != 4 && RoomView.coordinates == "": FloatingLegend {
         max-w: root.stacked ? parent.width - 24px : parent.width - 320px;
+        compact-cb: parent.width < 490px;
         caption: RoomView.mode == 2
             ? RoomView.side-caption
             : (RoomView.map-3d-caption != ""
                 ? RoomView.map-3d-caption
-                : (Planner.map-mode <= 1 ? "Relative map" : Planner.map-caption));
+                : (Planner.map-mode == 0
+                    ? "Best seat"
+                    : Planner.map-mode == 1
+                        ? "Speaker spot"
+                        : Planner.map-mode == 3
+                            ? "Clarity (C50)"
+                            : Planner.map-caption));
         tip-caption: RoomView.mode == 2
             ? RoomView.side-tip
             : (RoomView.map-3d-tip != ""
                 ? RoomView.map-3d-tip
-                : ((Planner.map-mode <= 1 ? "Relative map (5th–95th percentile range across the room).\n" : "") + Planner.map-caption));
+                : ((Planner.map-mode == 0
+                    ? "Best seat map (5th–95th percentile range across the room).\n"
+                    : Planner.map-mode == 1
+                        ? "Speaker spot map (5th–95th percentile range across the room).\n"
+                        : "") + Planner.map-caption));
         lo-label: RoomView.mode == 2 ? RoomView.side-lo-label : (Planner.map-mode <= 1 ? "Worse" : Planner.map-lo-label);
         hi-label: RoomView.mode == 2 ? RoomView.side-hi-label : (Planner.map-mode <= 1 ? "Better" : Planner.map-hi-label);
         raw-lo-label: RoomView.mode == 2 ? RoomView.side-lo-label : Planner.map-lo-label;
@@ -638,6 +737,7 @@ export component SpatialCanvas inherits Rectangle {
     if RoomView.supported: CanvasZoomBar {
         x: parent.width - self.width - 12px;
         y: parent.height - self.height - 12px;
+        compact: parent.width < 540px;
         show-layers: false;
         zoom: RoomView.zoom;
         zoom-in => { RoomView.camera(1.18); }
@@ -645,34 +745,37 @@ export component SpatialCanvas inherits Rectangle {
         reset-view => { RoomView.camera(0); }
     }
 
-    if RoomView.supported && Planner.selected-count > 0
-        && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned)): CanvasQuickSelectionBar {
-        compact: top-bar.x < 280px;
+    spatial-quick-sel := CanvasQuickSelectionBar {
+        visible: root.quick-sel-shown;
+        compact: top-bar.x - root.top-inset-left < 280px;
+        show-title: parent.width >= 520px;
+        max-w: Math.max(200px, parent.width - 16px);
         props-pinned: root.props-pinned;
-        property <bool> fits-beside: 12px + self.width + 8px <= top-bar.x;
-        x: self.fits-beside ? 12px : (parent.width - self.width) / 2;
-        y: self.fits-beside ? 12px : top-bar.y + top-bar.height + 6px;
+        property <bool> fits-beside: root.top-inset-left + 12px + self.width + 8px <= top-bar.x;
+        x: self.fits-beside ? (root.top-inset-left + 12px) : (parent.width - self.width) / 2;
+        y: self.fits-beside ? 10px : top-bar.y + top-bar.height + 6px;
     }
 
     if RoomView.supported && ((!root.map && root.has-ray) || RoomView.coordinates != ""): Rectangle {
         width: root.stacked ? parent.width - 24px : parent.width - 320px;
-        height: 38px;
+        height: Math.min(58px, Math.max(38px, path-col.preferred-height));
         x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - (root.stacked ? 50px : 9px);
-        VerticalLayout {
+        y: parent.height - self.height - (root.stacked ? 48px : 9px);
+        path-col := VerticalLayout {
+            width: parent.width;
             alignment: center;
             spacing: 2px;
             Text {
                 text: RoomView.coordinates != "" ? RoomView.coordinates : RoomView.path-title;
                 color: RoomView.coordinates != "" ? Theme.accent : Theme.text;
-                font-size: 11.5px;
+                font-size: root.stacked ? 11px : 11.5px;
                 font-weight: 650;
                 horizontal-alignment: center;
-                overflow: elide;
+                wrap: word-wrap;
             }
             if RoomView.coordinates == "" && RoomView.path-detail != "": Text {
                 text: RoomView.path-detail;
-                font-size: 11px;
+                font-size: root.stacked ? 10.5px : 11px;
                 color: Theme.muted;
                 horizontal-alignment: center;
                 overflow: elide;
@@ -687,5 +790,22 @@ export component SpatialCanvas inherits Rectangle {
                     ? "Drag items along the wall and vertically. Drag background to pan. Scroll to zoom."
                     : "Drag to orbit. Right-drag to pan. Scroll to zoom. Shift-drag a speaker or seat to change its height.");
         }
+    }
+
+    // ---- Calm interaction micro-hint when no reflection path caption or map legend is shown ----
+    if root.show-micro-hint: Text {
+        width: root.stacked ? parent.width - 24px : parent.width - 310px;
+        height: 20px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - (root.stacked ? 48px : 18px);
+        text: RoomView.mode == 2
+            ? "Choose a wall above · Drag items along wall or height"
+            : "Drag to orbit · Scroll to zoom · Right-drag to pan";
+        font-size: 11px;
+        font-weight: 500;
+        color: Theme.faint;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
     }
 }

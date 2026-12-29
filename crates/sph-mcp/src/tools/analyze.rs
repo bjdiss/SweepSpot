@@ -150,7 +150,7 @@ pub fn get_position_report(state: &ServerState, args: &Value) -> Result<Value, S
         })
     });
 
-    Ok(json!({
+    let mut out = json!({
         "position_index": pos_idx,
         "position_name": pos.name,
         "note": pos.note,
@@ -202,7 +202,11 @@ pub fn get_position_report(state: &ServerState, args: &Value) -> Result<Value, S
             "min_snr_db": round_f64(rep.min_snr_db, 1),
             "input_peak_dbfs": round_f64(rep.input_peak_dbfs, 2),
         }
-    }))
+    });
+    if opt_bool(args, "include_png", false) {
+        crate::tools::chart_helpers::attach_position_report_png(&mut out, rep, &assessment, &opts.target, args)?;
+    }
+    Ok(out)
 }
 
 pub fn compare_positions(state: &ServerState, args: &Value) -> Result<Value, String> {
@@ -561,7 +565,8 @@ pub fn align_subwoofers(state: &mut ServerState, args: &Value) -> Result<Value, 
         (al, fc, opts.crossover_mode, c_mps, dists, labels, pos.name.clone())
     };
 
-    if opt_bool(args, "save_to_position", false) {
+    let saved = opt_bool(args, "save_to_position", false);
+    let live = if saved {
         let pos = state.position_mut(pos_idx)?;
         pos.sub_align_manual = true;
         for s in &alignment.subs {
@@ -572,7 +577,10 @@ pub fn align_subwoofers(state: &mut ServerState, args: &Value) -> Result<Value, 
             );
         }
         state.autosave_session()?;
-    }
+        crate::tools::session_sync::sync_modified_session_to_desktop(state, args, false)?
+    } else {
+        None
+    };
 
     let sub_entries: Vec<SubConfigEntry> = alignment
         .subs
@@ -595,21 +603,24 @@ pub fn align_subwoofers(state: &mut ServerState, args: &Value) -> Result<Value, 
         "measured",
     );
 
-    Ok(json!({
-        "source": "measured",
-        "position_index": pos_idx,
-        "position_name": pos_name,
-        "crossover_hz": crossover_hz,
-        "rms_before_db": round_f64(alignment.rms_before_db, 2),
-        "rms_after_db": round_f64(alignment.rms_after_db, 2),
-        "rms_improvement_db": round_f64(alignment.rms_before_db - alignment.rms_after_db, 2),
-        "efficiency_before_db": round_f64(alignment.efficiency_before_db, 2),
-        "efficiency_after_db": round_f64(alignment.efficiency_after_db, 2),
-        "saved_to_position": opt_bool(args, "save_to_position", false),
-        "hardware_setup_guide": setup_guide,
-        "subwoofers": alignment.subs.iter().map(|s| {
-            let d = sub_distances.get(&s.channel).copied().flatten();
-            serialize_sub_setting(s, crossover_hz, c_mps, d)
-        }).collect::<Vec<_>>(),
-    }))
+    Ok(crate::tools::live_reload::attach_live_reload(
+        json!({
+            "source": "measured",
+            "position_index": pos_idx,
+            "position_name": pos_name,
+            "crossover_hz": crossover_hz,
+            "rms_before_db": round_f64(alignment.rms_before_db, 2),
+            "rms_after_db": round_f64(alignment.rms_after_db, 2),
+            "rms_improvement_db": round_f64(alignment.rms_before_db - alignment.rms_after_db, 2),
+            "efficiency_before_db": round_f64(alignment.efficiency_before_db, 2),
+            "efficiency_after_db": round_f64(alignment.efficiency_after_db, 2),
+            "saved_to_position": saved,
+            "hardware_setup_guide": setup_guide,
+            "subwoofers": alignment.subs.iter().map(|s| {
+                let d = sub_distances.get(&s.channel).copied().flatten();
+                serialize_sub_setting(s, crossover_hz, c_mps, d)
+            }).collect::<Vec<_>>(),
+        }),
+        live,
+    ))
 }

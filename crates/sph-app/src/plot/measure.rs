@@ -210,10 +210,13 @@ pub fn build_time_frequency(
         let px = buf.make_mut_slice();
         let col_max: Vec<f64> =
             (0..nf).map(|fi| (0..nt).map(|ti| map.at(ti, fi)).fold(f64::NEG_INFINITY, f64::max)).collect();
+        let global_max = col_max.iter().copied().filter(|v| v.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+        let floor = if global_max.is_finite() { global_max - 30.0 } else { -300.0 };
         for ti in 0..nt {
             let row = nt - 1 - ti; // time increases upward
             for fi in 0..nf {
-                let v = map.at(ti, fi) - if normalize { col_max[fi] } else { 0.0 };
+                let norm_ref = if normalize { col_max[fi].max(floor) } else { 0.0 };
+                let v = map.at(ti, fi) - norm_ref;
                 let (r, g, b) = colormap(1.0 + v / TF_RANGE_DB);
                 px[row * nf + fi] = Rgba8Pixel { r, g, b, a: 255 };
             }
@@ -237,7 +240,7 @@ pub fn build_time_frequency(
             axes.sample(grid, ms),
         ));
         leg.push(legend_tip(
-            "arrival",
+            "group delay",
             "Group delay: when each frequency first arrives at the microphone",
             Color::from_rgb_u8(255, 255, 255),
             0,
@@ -245,14 +248,14 @@ pub fn build_time_frequency(
     }
     let (hr, hg, hb) = colormap(1.0);
     leg.push(legend_tip(
-        if normalize { "peak per frequency" } else { "peak" },
+        if normalize { "bright = loudest" } else { "loudest (0 dB)" },
         "Loudest energy level (0 dB reference of the spectrogram)",
         Color::from_rgb_u8(hr, hg, hb),
         1,
     ));
     let (lr, lg, lb) = colormap(0.35);
     leg.push(legend_tip(
-        format!("−{:.0} dB", TF_RANGE_DB * 0.65),
+        format!("−{:.0} dB (faded)", TF_RANGE_DB * 0.65),
         "Lower end of the plotted decay color scale",
         Color::from_rgb_u8(lr, lg, lb),
         1,
@@ -435,8 +438,9 @@ pub fn build_system(
         sum_delta,
         delta_ref_label,
     ));
+    let short_lbl = sv.label.replace("Left", "L").replace("Right", "R").replace("Subwoofer", "Sub");
     leg.push(legend_tip(
-        sv.label.clone(),
+        short_lbl,
         format!("{} — coherent summed bass as heard at the listening position", sv.label),
         SYSTEM_COLOR,
         0,

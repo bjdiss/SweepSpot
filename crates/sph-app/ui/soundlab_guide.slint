@@ -10,12 +10,12 @@ import { Learning, LearningKeyItem } from "soundlab_api.slint";
 component KeySwatch inherits Rectangle {
     in property <LearningKeyItem> item;
 
-    height: Math.max(18px, row.preferred-height);
+    height: Math.max(16px, row.preferred-height);
     row := HorizontalLayout {
         spacing: 7px;
         VerticalLayout {
             alignment: start;
-            padding-top: 4px;
+            padding-top: 2px;
             width: 14px;
             // 0 = solid dot
             if root.item.kind == 0: Rectangle {
@@ -79,8 +79,8 @@ export component LearningGuidePanel inherits Card {
 
         body := VerticalLayout {
             width: sv.visible-width;
-            padding: 12px;
-            spacing: 9px;
+            padding: 9px;
+            spacing: 6px;
 
             // Header: analogy title + optional close button (narrow mode)
             HorizontalLayout {
@@ -139,7 +139,7 @@ export component LearningGuidePanel inherits Card {
 
             // Crisp 260×96 napkin-sketch visual ELI5 diagram
             sketch := Rectangle {
-                height: 96px;
+                height: 74px;
                 border-radius: 8px;
                 background: Theme.lab-surface-alt;
                 border-width: 1px;
@@ -252,11 +252,16 @@ export component LearningGuidePanel inherits Card {
             }
 
             // Accurate physics footnote ("as simple as possible, not simpler")
-            if Learning.guide-physics != "": Text {
-                text: "Real physics: " + Learning.guide-physics;
-                font-size: 10.5px;
-                color: Theme.faint;
-                wrap: word-wrap;
+            if Learning.guide-physics != "": VerticalLayout {
+                padding-top: 8px;
+                spacing: 6px;
+                Rectangle { height: 1px; background: Theme.line; }
+                Text {
+                    text: "Real physics: " + Learning.guide-physics;
+                    font-size: 10.5px;
+                    color: Theme.faint;
+                    wrap: word-wrap;
+                }
             }
         }
     }

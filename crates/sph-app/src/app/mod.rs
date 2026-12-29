@@ -25,7 +25,10 @@ mod tests;
 
 pub use devices::default_geometry;
 pub(crate) use devices::geometry_from_planner;
-pub(crate) use live_sync::{live_reload_settings, live_reload_take_delta, live_select_position};
+pub(crate) use live_sync::{
+    live_reload_settings, live_reload_take_delta, live_select_demo_devices, live_select_position, live_set_compare,
+    live_set_graph_tab, resolve_live_position_selector,
+};
 pub(crate) use multi_select::visible_multi_select_count;
 pub(crate) use session_io::{install_session_with_callback, live_reload_calibration, SessionInstallKind};
 pub use setup::{hide_tip, model, set_status, setup};
@@ -469,7 +472,7 @@ impl State {
         role_label(channel, self.output_channels, self.role(channel))
     }
 
-    fn output_id(&self) -> String {
+    pub(crate) fn output_id(&self) -> String {
         self.outputs.get(self.output).map(|d| d.id.clone()).unwrap_or_default()
     }
 

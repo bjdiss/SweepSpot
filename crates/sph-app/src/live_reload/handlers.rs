@@ -1,9 +1,11 @@
 //! Command handlers for live-reload file loading, desktop sync, and window navigation.
 
 use super::nav::mode_name;
+use super::PresenceCtx;
 use crate::app::{self, Shared, INFO, OK};
 use crate::{eq_view, mcp_view, planner_view, session, view, AppWindow};
 use serde_json::{json, Value};
+use slint::ComponentHandle;
 use sph_core::live_reload::{self, DesktopSettingsPatch, LiveReloadAck};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +13,9 @@ use std::sync::Arc;
 
 pub(super) struct DesktopReloadOpts {
     pub(super) planner: bool,
+    pub(super) snapshots: bool,
     pub(super) session: bool,
+    pub(super) session_is_demo: bool,
     pub(super) calibration_path: Option<PathBuf>,
     pub(super) clear_calibration: bool,
     pub(super) hardware_profile: bool,
@@ -97,12 +101,13 @@ pub(super) fn handle_layout_file(
 pub(super) fn handle_session_file(
     ui: &AppWindow,
     shared: &Shared,
-    data_dir: &Path,
+    pctx: &PresenceCtx,
     request_id: String,
     path: &Path,
     switch_tab: bool,
     in_flight: &Arc<AtomicBool>,
 ) {
+    let data_dir = &pctx.data_dir;
     let file = match session::load(path) {
         Ok(f) => f,
         Err(e) => {
@@ -131,6 +136,8 @@ pub(super) fn handle_session_file(
     );
     let flag = in_flight.clone();
     flag.store(true, Ordering::Release);
+    let weak = ui.as_weak();
+    let pctx_cb = pctx.clone();
 
     app::install_session_with_callback(
         ui,
@@ -141,21 +148,26 @@ pub(super) fn handle_session_file(
         Some(Box::new(move |res| {
             flag.store(false, Ordering::Release);
             let ack = match res {
-                Ok((positions, takes)) => LiveReloadAck::ok(
-                    request_id,
-                    format!(
-                        "Live-reloaded {file_name}: {positions} position{}, {takes} take{}.",
-                        if positions == 1 { "" } else { "s" },
-                        if takes == 1 { "" } else { "s" }
-                    ),
-                    vec!["session".into()],
-                    switched,
-                    json!({
-                        "path": display_path,
-                        "position_count": positions,
-                        "take_count": takes,
-                    }),
-                ),
+                Ok((positions, takes)) => {
+                    if let Some(ui) = weak.upgrade() {
+                        pctx_cb.publish_with_state(&ui, is_demo_autosave, positions);
+                    }
+                    LiveReloadAck::ok(
+                        request_id,
+                        format!(
+                            "Live-reloaded {file_name}: {positions} position{}, {takes} take{}.",
+                            if positions == 1 { "" } else { "s" },
+                            if takes == 1 { "" } else { "s" }
+                        ),
+                        vec!["session".into()],
+                        switched,
+                        json!({
+                            "path": display_path,
+                            "position_count": positions,
+                            "take_count": takes,
+                        }),
+                    )
+                }
                 Err(e) => LiveReloadAck::error(request_id, e),
             };
             let _ = live_reload::write_ack(&ack_dir, &ack);
@@ -242,11 +254,12 @@ pub(super) fn handle_hardware_file(ui: &AppWindow, data_dir: &Path, request_id: 
 pub(super) fn handle_reload_desktop_state(
     ui: &AppWindow,
     shared: &Shared,
-    data_dir: &Path,
+    pctx: &PresenceCtx,
     request_id: String,
     opts: DesktopReloadOpts,
     in_flight: &Arc<AtomicBool>,
 ) {
+    let data_dir = &pctx.data_dir;
     let target_mode = if opts.session && !opts.planner {
         Some(1)
     } else if opts.planner && !opts.session {
@@ -342,63 +355,29 @@ pub(super) fn handle_reload_desktop_state(
         app::options_changed(ui, shared);
     }
 
+    if opts.snapshots && !opts.planner {
+        if let Err(e) = reload_desktop_snapshots(ui, &mut reloaded, &mut details) {
+            let _ = live_reload::write_ack(data_dir, &LiveReloadAck::error(&request_id, e));
+            return;
+        }
+    }
+
     if opts.hardware_profile {
         mcp_view::refresh_live(ui);
         reloaded.push("hardware_profile".to_string());
     }
 
     if opts.session {
-        let sess_path = data_dir.join("autosave.sphs");
-        let file = match session::load(&sess_path) {
-            Ok(f) => f,
-            Err(e) => {
-                let ack = LiveReloadAck::error(&request_id, format!("could not load '{}': {e}", sess_path.display()));
-                let _ = live_reload::write_ack(data_dir, &ack);
-                return;
-            }
-        };
-        let take_count = file.take_count();
-        let mut accepted_reloaded = reloaded.clone();
-        accepted_reloaded.push("session".to_string());
-        let mut accepted_details = details.clone();
-        accepted_details.insert("session".into(), json!({ "take_count": take_count, "in_progress": true }));
-        let _ = live_reload::write_accepted_ack(
-            data_dir,
-            &LiveReloadAck::accepted(
-                &request_id,
-                format!("Accepted autosave.sphs ({take_count} takes); re-analysing in background."),
-                accepted_reloaded,
-                switched.clone(),
-                Value::Object(accepted_details),
-            ),
-        );
-        let ack_dir = data_dir.to_path_buf();
-        let flag = in_flight.clone();
-        flag.store(true, Ordering::Release);
-        app::install_session_with_callback(
+        reload_desktop_session(
             ui,
             shared,
-            file,
-            None,
-            app::SessionInstallKind::LiveReload { is_demo_autosave: false },
-            Some(Box::new(move |res| {
-                flag.store(false, Ordering::Release);
-                let ack = match res {
-                    Ok((positions, takes)) => {
-                        reloaded.push("session".to_string());
-                        details.insert("session".into(), json!({ "position_count": positions, "take_count": takes }));
-                        LiveReloadAck::ok(
-                            request_id,
-                            format!("Live-reloaded desktop state ({}).", reloaded.join(", ")),
-                            reloaded,
-                            switched,
-                            Value::Object(details),
-                        )
-                    }
-                    Err(e) => LiveReloadAck::error(request_id, e),
-                };
-                let _ = live_reload::write_ack(&ack_dir, &ack);
-            })),
+            pctx,
+            request_id,
+            opts.session_is_demo,
+            reloaded,
+            details,
+            switched,
+            in_flight,
         );
         return;
     }
@@ -416,14 +395,106 @@ pub(super) fn handle_reload_desktop_state(
     let _ = live_reload::write_ack(data_dir, &ack);
 }
 
+fn reload_desktop_snapshots(
+    ui: &AppWindow,
+    reloaded: &mut Vec<String>,
+    details: &mut serde_json::Map<String, Value>,
+) -> Result<(), String> {
+    let count = planner_view::reload_snapshots_from_disk(ui)?;
+    reloaded.push("snapshots".to_string());
+    details.insert("snapshots".into(), json!({ "count": count }));
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reload_desktop_session(
+    ui: &AppWindow,
+    shared: &Shared,
+    pctx: &PresenceCtx,
+    request_id: String,
+    session_is_demo: bool,
+    mut reloaded: Vec<String>,
+    mut details: serde_json::Map<String, Value>,
+    switched: Option<String>,
+    in_flight: &Arc<AtomicBool>,
+) {
+    let data_dir = &pctx.data_dir;
+    let file_name = if session_is_demo { "autosave-demo.sphs" } else { "autosave.sphs" };
+    let sess_path = data_dir.join(file_name);
+    let file = match session::load(&sess_path) {
+        Ok(f) => f,
+        Err(e) => {
+            let ack = LiveReloadAck::error(&request_id, format!("could not load '{}': {e}", sess_path.display()));
+            let _ = live_reload::write_ack(data_dir, &ack);
+            return;
+        }
+    };
+    let take_count = file.take_count();
+    let mut accepted_reloaded = reloaded.clone();
+    accepted_reloaded.push("session".to_string());
+    let mut accepted_details = details.clone();
+    accepted_details.insert("session".into(), json!({ "take_count": take_count, "in_progress": true }));
+    let _ = live_reload::write_accepted_ack(
+        data_dir,
+        &LiveReloadAck::accepted(
+            &request_id,
+            format!("Accepted {file_name} ({take_count} takes); re-analysing in background."),
+            accepted_reloaded,
+            switched.clone(),
+            Value::Object(accepted_details),
+        ),
+    );
+    let ack_dir = data_dir.to_path_buf();
+    let flag = in_flight.clone();
+    flag.store(true, Ordering::Release);
+    let weak = ui.as_weak();
+    let pctx_cb = pctx.clone();
+    app::install_session_with_callback(
+        ui,
+        shared,
+        file,
+        None,
+        app::SessionInstallKind::LiveReload { is_demo_autosave: session_is_demo },
+        Some(Box::new(move |res| {
+            flag.store(false, Ordering::Release);
+            let ack = match res {
+                Ok((positions, takes)) => {
+                    if let Some(ui) = weak.upgrade() {
+                        pctx_cb.publish_with_state(&ui, session_is_demo, positions);
+                    }
+                    reloaded.push("session".to_string());
+                    details.insert(
+                        "session".into(),
+                        json!({
+                            "position_count": positions,
+                            "take_count": takes,
+                            "demo_session": session_is_demo,
+                        }),
+                    );
+                    LiveReloadAck::ok(
+                        request_id,
+                        format!("Live-reloaded desktop state ({}).", reloaded.join(", ")),
+                        reloaded,
+                        switched,
+                        Value::Object(details),
+                    )
+                }
+                Err(e) => LiveReloadAck::error(request_id, e),
+            };
+            let _ = live_reload::write_ack(&ack_dir, &ack);
+        })),
+    );
+}
+
 pub(super) fn handle_append_take_delta(
     ui: &AppWindow,
     shared: &Shared,
-    data_dir: &Path,
+    pctx: &PresenceCtx,
     request_id: String,
     opts: DeltaReloadOpts,
     in_flight: &Arc<AtomicBool>,
 ) {
+    let data_dir = &pctx.data_dir;
     let delta = match live_reload::read_take_delta_and_remove(&opts.delta_path) {
         Ok(d) => d,
         Err(e) => {
@@ -481,6 +552,9 @@ pub(super) fn handle_append_take_delta(
     let ack_dir = data_dir.to_path_buf();
     let flag = in_flight.clone();
     flag.store(true, Ordering::Release);
+    let weak = ui.as_weak();
+    let demo_now = shared.try_lock().is_ok_and(|st| st.demo_session);
+    let pctx_cb = pctx.clone();
     app::live_reload_take_delta(
         ui,
         shared,
@@ -490,6 +564,9 @@ pub(super) fn handle_append_take_delta(
             flag.store(false, Ordering::Release);
             let ack = match res {
                 Ok((positions, takes, mode)) => {
+                    if let Some(ui) = weak.upgrade() {
+                        pctx_cb.publish_with_state(&ui, demo_now, positions);
+                    }
                     reloaded.push("session_delta".to_string());
                     details.insert(
                         "session_delta".into(),

@@ -275,9 +275,9 @@ export component PositionRow inherits Rectangle {
                 width: root.chip-w;
                 height: 19px;
                 border-radius: 9.5px;
-                background: c.color.with-alpha(Theme.dark ? 0.2 : 0.1);
-                border-width: c.best ? 1px : 0px;
-                border-color: Theme.gold.with-alpha(0.85);
+                background: c.color.with-alpha(Theme.dark ? 0.13 : 0.08);
+                border-width: 1px;
+                border-color: c.best ? Theme.gold.with-alpha(0.85) : c.color.with-alpha(Theme.dark ? 0.30 : 0.24);
                 HorizontalLayout {
                     padding-left: 6px;
                     padding-right: 6px;
@@ -285,9 +285,9 @@ export component PositionRow inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 7px;
-                            height: 7px;
-                            border-radius: 3.5px;
+                            width: 6.5px;
+                            height: 6.5px;
+                            border-radius: 3.25px;
                             background: c.color;
                         }
                     }
@@ -295,8 +295,8 @@ export component PositionRow inherits Rectangle {
                         horizontal-stretch: 1;
                         min-width: 0px;
                         text: c.label + " " + Math.round(c.score);
-                        font-size: 11px;
-                        font-weight: 650;
+                        font-size: 10.5px;
+                        font-weight: 600;
                         color: Theme.text;
                         vertical-alignment: center;
                         overflow: elide;
@@ -333,7 +333,7 @@ export component PositionRow inherits Rectangle {
         drop-shadow-blur: 8px;
         drop-shadow-offset-y: 2px;
         drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
-        opacity: touch.has-hover || cmp-touch.has-hover || stash-touch.has-hover || del-touch.has-hover || root.item.is-compared || root.confirm-delete ? 1 : 0;
+        opacity: touch.has-hover || cmp-touch.has-hover || stash-touch.has-hover || del-touch.has-hover || root.confirm-delete ? 1 : 0;
         animate opacity { duration: 120ms; }
         act-row := HorizontalLayout {
             padding: 2px;

@@ -2,7 +2,6 @@
 // per-component overlay ("All"), and individual component isolation (L, R, Sub 1, Sub 2...)
 // right inside the planning step.
 
-import { ScrollView } from "std-widgets.slint";
 import { Theme, Card, Overline, InfoTip, TipArea } from "widgets.slint";
 import { Planner, PlannerBassComp } from "planner_api.slint";
 import { Learning } from "soundlab_api.slint";
@@ -31,9 +30,9 @@ component ViewChip inherits Rectangle {
     animate background, border-color { duration: 100ms; }
 
     row := HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
-        spacing: 4px;
+        padding-left: 5px;
+        padding-right: 5px;
+        spacing: 3.5px;
         alignment: center;
 
         if root.dot-color != transparent: VerticalLayout {
@@ -47,6 +46,7 @@ component ViewChip inherits Rectangle {
         }
 
         Text {
+            max-width: 68px;
             text: root.label;
             font-size: 10.5px;
             font-weight: root.active ? 750 : 600;
@@ -55,6 +55,7 @@ component ViewChip inherits Rectangle {
                 : Theme.muted;
             vertical-alignment: center;
             horizontal-alignment: center;
+            overflow: elide;
         }
     }
 
@@ -69,8 +70,8 @@ export component PlannerBassCard inherits Card {
     in-out property <bool> collapsed: false;
 
     VerticalLayout {
-        padding: 11px;
-        spacing: 7px;
+        padding: 8px;
+        spacing: 5px;
 
         // Header row (collapsible)
         HorizontalLayout {
@@ -83,25 +84,6 @@ export component PlannerBassCard inherits Card {
                 badge: root.collapsed ? Planner.target-curve-label : "";
                 badge-color: Theme.green;
                 collapsed <=> root.collapsed;
-            }
-            if !root.collapsed && Planner.target-curve-label != "": VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    height: 18px;
-                    width: tc-lbl.preferred-width + 10px;
-                    border-radius: 5px;
-                    background: Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11);
-                    border-width: 1px;
-                    border-color: Theme.green.with-alpha(0.35);
-                    tc-lbl := Text {
-                        text: Planner.target-curve-label;
-                        font-size: Theme.fs-xs;
-                        font-weight: 700;
-                        color: Theme.green;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
             }
             if !root.collapsed: VerticalLayout {
                 alignment: center;
@@ -138,38 +120,110 @@ export component PlannerBassCard inherits Card {
             }
         }
 
-        // Scrollable single-line chip strip (never clips or overflows on 5.2 / 7.2 systems).
-        if !root.collapsed && Planner.bass-components.length >= 2: chip-scroll := ScrollView {
-            height: 26px;
-            content-width: chip-row.preferred-width;
-            content-height: 22px;
+        // Clipped horizontal chip strip with auto-collapsing scroll arrows (flush left when at start, never slices glyphs).
+        if !root.collapsed && Planner.bass-components.length >= 2: chip-strip := Rectangle {
+            height: 24px;
+            clip: true;
 
-            chip-row := HorizontalLayout {
-                height: 22px;
-                spacing: 4px;
-                alignment: start;
+            property <bool> overflows: chip-row.preferred-width > chip-strip.width + 1px;
+            property <length> max-scroll: Math.max(0px, chip-row.preferred-width - (chip-strip.width - (self.overflows ? 42px : 0px)));
+            property <bool> can-left: chip-flick.content-x < -1px;
+            property <bool> can-right: self.overflows && chip-flick.content-x > -(self.max-scroll - 1px);
 
-                ViewChip {
-                    label: "Sum";
-                    active: Planner.bass-view-mode == 0;
-                    tip: "Show combined coherent bass response of all speakers and subwoofers";
-                    clicked => { Planner.bass-view-changed(0); }
+            HorizontalLayout {
+                spacing: 3px;
+
+                if chip-strip.can-left: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 18px;
+                        height: 21px;
+                        border-radius: 5px;
+                        background: left-ta.has-hover ? Theme.line : Theme.sunken;
+                        border-width: 1px;
+                        border-color: left-ta.has-hover ? Theme.line-strong : Theme.line;
+                        Text {
+                            text: "‹";
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        left-ta := TipArea {
+                            tip: "Scroll traces left (or use mouse wheel)";
+                            mouse-cursor: pointer;
+                            clicked => {
+                                chip-flick.content-x = Math.min(0px, chip-flick.content-x + 90px);
+                            }
+                        }
+                    }
                 }
 
-                ViewChip {
-                    label: "All";
-                    active: Planner.bass-view-mode == 1;
-                    tip: "Overlay every individual speaker and subwoofer curve behind the combined Sum";
-                    clicked => { Planner.bass-view-changed(1); }
+                chip-flick := Flickable {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    height: 24px;
+                    interactive: chip-strip.overflows;
+                    content-width: chip-row.preferred-width;
+                    content-height: 24px;
+
+                    chip-row := HorizontalLayout {
+                        height: 22px;
+                        y: 1px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        ViewChip {
+                            label: "Sum";
+                            active: Planner.bass-view-mode == 0;
+                            tip: "Show combined coherent bass response of all speakers and subwoofers";
+                            clicked => { Planner.bass-view-changed(0); }
+                        }
+
+                        ViewChip {
+                            label: "All";
+                            active: Planner.bass-view-mode == 1;
+                            tip: "Overlay every individual speaker and subwoofer curve behind the combined Sum";
+                            clicked => { Planner.bass-view-changed(1); }
+                        }
+
+                        for comp[idx] in Planner.bass-components: ViewChip {
+                            label: comp.short-label;
+                            dot-color: comp.color;
+                            active: Planner.bass-view-mode == idx + 2;
+                            tip: "Inspect " + comp.label + " alone (" + comp.rough-text + ") with combined Sum dashed behind it.";
+                            clicked => {
+                                Planner.bass-view-changed(Planner.bass-view-mode == idx + 2 ? 0 : idx + 2);
+                            }
+                        }
+                    }
                 }
 
-                for comp[idx] in Planner.bass-components: ViewChip {
-                    label: comp.short-label;
-                    dot-color: comp.color;
-                    active: Planner.bass-view-mode == idx + 2;
-                    tip: "Inspect " + comp.label + " alone (" + comp.rough-text + ") with combined Sum dashed behind it.";
-                    clicked => {
-                        Planner.bass-view-changed(Planner.bass-view-mode == idx + 2 ? 0 : idx + 2);
+                if chip-strip.can-right: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 18px;
+                        height: 21px;
+                        border-radius: 5px;
+                        background: right-ta.has-hover ? Theme.line : Theme.sunken;
+                        border-width: 1px;
+                        border-color: right-ta.has-hover ? Theme.line-strong : Theme.line;
+                        Text {
+                            text: "›";
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        right-ta := TipArea {
+                            tip: "Scroll traces right (or use mouse wheel)";
+                            mouse-cursor: pointer;
+                            clicked => {
+                                chip-flick.content-x = Math.max(-chip-strip.max-scroll, chip-flick.content-x - 90px);
+                            }
+                        }
                     }
                 }
             }
@@ -178,7 +232,7 @@ export component PlannerBassCard inherits Card {
         // Live bass-response chart (kept mounted so Y-zoom persists across collapse).
         bass-chart := PlannerBassChart {
             visible: !root.collapsed;
-            height: root.collapsed ? 0px : 132px;
+            height: root.collapsed ? 0px : 92px;
             clip: true;
         }
 
@@ -186,8 +240,8 @@ export component PlannerBassCard inherits Card {
         if !root.collapsed: VerticalLayout {
             spacing: 3px;
 
-            if Planner.curve-caption != "" || Planner.curve-ghost-commands != "" || Planner.compare-active: HorizontalLayout {
-                spacing: 8px;
+            if Planner.curve-caption != "" || Planner.curve-ghost-commands != "" || Planner.compare-active || Planner.bass-view-mode >= 2: HorizontalLayout {
+                spacing: 6px;
 
                 Text {
                     text: Planner.curve-caption;
@@ -195,6 +249,7 @@ export component PlannerBassCard inherits Card {
                     color: Theme.muted;
                     wrap: word-wrap;
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     vertical-alignment: center;
                 }
 
@@ -204,7 +259,7 @@ export component PlannerBassCard inherits Card {
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 12px;
+                            width: 10px;
                             height: 2px;
                             background: Theme.amber.with-alpha(0.85);
                         }
@@ -219,16 +274,18 @@ export component PlannerBassCard inherits Card {
                         font-weight: 650;
                         color: Theme.amber;
                         vertical-alignment: center;
+                        max-width: 84px;
+                        overflow: elide;
                     }
                 }
 
                 if Planner.curve-ghost-commands != "": HorizontalLayout {
-                    spacing: 4px;
+                    spacing: 3px;
                     alignment: end;
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 12px;
+                            width: 10px;
                             height: 1.5px;
                             background: Theme.muted.with-alpha(0.55);
                         }
@@ -240,10 +297,29 @@ export component PlannerBassCard inherits Card {
                         vertical-alignment: center;
                     }
                 }
+
+                if Planner.bass-view-mode >= 2: HorizontalLayout {
+                    spacing: 3px;
+                    alignment: end;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 10px;
+                            height: 1.5px;
+                            background: Theme.accent.with-alpha(0.60);
+                        }
+                    }
+                    Text {
+                        text: "sum";
+                        font-size: Theme.fs-xs;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                    }
+                }
             }
 
-            if Planner.bass-area-badge != "" || Planner.bass-view-mode >= 2 || Planner.rating-limit-label != "": HorizontalLayout {
-                spacing: 6px;
+            if Planner.bass-area-badge != "" || Planner.rating-limit-label != "" || Planner.target-curve-label != "": HorizontalLayout {
+                spacing: 5px;
                 if Planner.bass-area-badge != "": Text {
                     text: Planner.bass-area-badge;
                     font-size: Theme.fs-xs;
@@ -251,15 +327,36 @@ export component PlannerBassCard inherits Card {
                     color: Theme.faint;
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    overflow: elide;
+                    wrap: word-wrap;
                     vertical-alignment: center;
                 }
                 if Planner.bass-area-badge == "": Rectangle { horizontal-stretch: 1; }
+                if Planner.target-curve-label != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 17px;
+                        width: tc-lbl.preferred-width + 9px;
+                        border-radius: 4.5px;
+                        background: Theme.green.with-alpha(Theme.dark ? 0.16 : 0.11);
+                        border-width: 1px;
+                        border-color: Theme.green.with-alpha(0.35);
+                        tc-lbl := Text {
+                            text: Planner.target-curve-label;
+                            font-size: Theme.fs-xs;
+                            font-weight: 700;
+                            color: Theme.green;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
                 if Planner.rating-limit-label != "": Rectangle {
-                    height: 14px;
-                    width: rl-row.preferred-width;
+                    height: 16px;
+                    preferred-width: rl-row.preferred-width;
+                    max-width: 110px;
+                    clip: true;
                     rl-row := HorizontalLayout {
-                        spacing: 4px;
+                        spacing: 3px;
                         alignment: end;
                         VerticalLayout {
                             alignment: center;
@@ -270,33 +367,17 @@ export component PlannerBassCard inherits Card {
                             }
                         }
                         Text {
+                            min-width: 0px;
                             text: "rating " + Planner.rating-limit-label;
                             font-size: Theme.fs-xs;
                             font-weight: 600;
                             color: Theme.amber;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
                     TipArea {
                         tip: "Configured rating frequency limits (" + Planner.rating-limit-label + "); frequencies outside are excluded from scores.";
-                    }
-                }
-                if Planner.bass-view-mode >= 2: HorizontalLayout {
-                    spacing: 4px;
-                    alignment: end;
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 12px;
-                            height: 1.5px;
-                            background: Theme.accent.with-alpha(0.60);
-                        }
-                    }
-                    Text {
-                        text: "sum";
-                        font-size: Theme.fs-xs;
-                        color: Theme.faint;
-                        vertical-alignment: center;
                     }
                 }
             }

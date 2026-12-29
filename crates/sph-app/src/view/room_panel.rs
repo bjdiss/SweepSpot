@@ -103,14 +103,14 @@ pub struct RoomPrediction {
 }
 
 /// Format a suggested horizontal move in the user's current units (cm or inches).
-pub(super) fn format_move_units(dx_m: f64, dy_m: f64) -> String {
+pub(super) fn format_move_units(dx_m: f64, dy_m: f64, mirrored: bool) -> String {
     let mut parts = Vec::new();
     if dy_m.abs() >= 0.03 {
-        let dir = if dy_m > 0.0 { "away from the front wall" } else { "toward the front wall" };
+        let dir = if dy_m > 0.0 { "further from the front wall" } else { "closer to the front wall" };
         parts.push(format!("{} {dir}", sph_core::units::short(dy_m.abs())));
     }
     if dx_m.abs() >= 0.03 {
-        let dir = if dx_m > 0.0 { "right" } else { "left" };
+        let dir = if mirrored { if dx_m > 0.0 { "inward (each)" } else { "outward (each)" } } else if dx_m > 0.0 { "right" } else { "left" };
         parts.push(format!("{} {dir}", sph_core::units::short(dx_m.abs())));
     }
     if parts.is_empty() {
@@ -279,7 +279,7 @@ pub(super) fn run_room_job(job: RoomJob) -> RoomPrediction {
     let map = bass_map(&f, &req);
     let (move_title, move_detail) = match &map.suggestion {
         Some(s) => (
-            format!("Try moving {}: {}", job.label, format_move_units(s.dx_m, s.dy_m)),
+            format!("Try moving {}: {}", job.label, format_move_units(s.dx_m, s.dy_m, job.mirror.is_some())),
             format!(
                 "Predicted bass smoothness: ±{:.1} dB → ±{:.1} dB. Measure to confirm.",
                 map.current_db, s.predicted_db
@@ -413,12 +413,9 @@ pub fn push_room(ui: &AppWindow, st: &State) {
         pts.iter().filter_map(|i| pattern.get(*i)).map(|m| g.offset(m.dx_m, m.dy_m)).collect();
     let markers: Vec<RoomMarker> = targets
         .iter()
-        .filter_map(|(ch, _)| {
-            g.speakers.get(ch).map(|p| RoomMarker {
-                pos: *p,
-                color: channel_color(*ch),
-                ring: map.is_some_and(|m| m.channel == *ch || m.mirror == Some(*ch)),
-            })
+        .filter_map(|(ch, l)| {
+            let ring = map.is_some_and(|m| m.channel == *ch || m.mirror == Some(*ch));
+            g.speakers.get(ch).map(|p| RoomMarker { pos: *p, color: channel_color(*ch), ring, label: l.clone() })
         })
         .collect();
     let dark = match st.settings.theme_mode {
@@ -486,7 +483,7 @@ pub fn push_room(ui: &AppWindow, st: &State) {
                 let lbl =
                     map_opts.get(map_idx as usize).map(|(_, _, l)| l.clone()).unwrap_or_else(|| "speaker".to_string());
                 (
-                    format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m)),
+                    format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m, lbl.contains("mirrored"))),
                     format!(
                         "Predicted bass smoothness: ±{:.1} dB → ±{:.1} dB. Measure to confirm.",
                         m.current_db, s.predicted_db

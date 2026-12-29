@@ -4,11 +4,13 @@
 //! Uses atomic JSON files inside `<data_dir>/.live-reload/` so both processes work across
 //! Windows, macOS, and Linux (including portable installs) without opening network sockets.
 
+mod planner_ui;
 mod types;
 
+pub use planner_ui::PlannerUiPatch;
 pub use types::{
-    AppPresence, AppTab, DesktopSettingsPatch, LiveFileKind, LiveReloadAck, LiveReloadAckStatus, LiveReloadCommand,
-    LiveReloadRequest, PlannerMapOverlay, PlannerViewMode, SessionTakeDelta,
+    AppPresence, AppTab, DesktopSettingsPatch, EqLiveTransfer, LiveFileKind, LiveReloadAck, LiveReloadAckStatus,
+    LiveReloadCommand, LiveReloadRequest, PlannerMapOverlay, PlannerViewMode, SessionTakeDelta,
 };
 
 use crate::calibration::Calibration;
@@ -133,21 +135,37 @@ pub fn enqueue_request(data_dir: &Path, command: LiveReloadCommand, ttl_ms: u64)
     Ok(req)
 }
 
-pub fn write_take_delta(data_dir: &Path, delta: &SessionTakeDelta) -> Result<PathBuf, String> {
+pub fn write_payload_file<T: Serialize>(data_dir: &Path, prefix: &str, value: &T) -> Result<PathBuf, String> {
     let ts = now_unix_ms();
     let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let path = channel_dir(data_dir).join(format!("delta-{ts:016}-{pid}-{seq:04}.json"));
-    atomic_write_json(&path, delta)
-        .map_err(|e| format!("failed to write live-reload take delta '{}': {e}", path.display()))?;
+    let path = channel_dir(data_dir).join(format!("{prefix}-{ts:016}-{pid}-{seq:04}.json"));
+    atomic_write_json(&path, value)
+        .map_err(|e| format!("failed to write live-reload payload '{}': {e}", path.display()))?;
     Ok(path)
 }
 
-pub fn read_take_delta_and_remove(path: &Path) -> Result<SessionTakeDelta, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("could not read delta '{}': {e}", path.display()))?;
+pub fn read_payload_and_remove<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("could not read payload '{}': {e}", path.display()))?;
     let _ = std::fs::remove_file(path);
     serde_json::from_str(raw.trim_start_matches('\u{FEFF}'))
-        .map_err(|e| format!("could not parse delta '{}': {e}", path.display()))
+        .map_err(|e| format!("could not parse payload '{}': {e}", path.display()))
+}
+
+pub fn write_take_delta(data_dir: &Path, delta: &SessionTakeDelta) -> Result<PathBuf, String> {
+    write_payload_file(data_dir, "delta", delta)
+}
+
+pub fn read_take_delta_and_remove(path: &Path) -> Result<SessionTakeDelta, String> {
+    read_payload_and_remove(path)
+}
+
+pub fn write_eq_transfer(data_dir: &Path, transfer: &EqLiveTransfer) -> Result<PathBuf, String> {
+    write_payload_file(data_dir, "eq", transfer)
+}
+
+pub fn read_eq_transfer_and_remove(path: &Path) -> Result<EqLiveTransfer, String> {
+    read_payload_and_remove(path)
 }
 
 pub fn write_accepted_ack(data_dir: &Path, ack: &LiveReloadAck) -> std::io::Result<()> {
@@ -283,7 +301,15 @@ pub fn cleanup_stale_files(data_dir: &Path, now_ms: u64) {
             if stale {
                 let _ = std::fs::remove_file(&path);
             }
-        } else if name.ends_with(".tmp") || (name.starts_with("delta-") && name.ends_with(".json")) {
+        } else if name.ends_with(".tmp")
+            || (name.ends_with(".json")
+                && (name.starts_with("delta-")
+                    || name.starts_with("eq-")
+                    || name.starts_with("demo-scene-")
+                    || name.starts_with("ui-snapshot-")
+                    || name.starts_with("eq-export-")))
+            || (name.starts_with("ui-shot-") && name.ends_with(".png"))
+        {
             let old = entry
                 .metadata()
                 .ok()
@@ -384,6 +410,9 @@ mod tests {
             app_version: "0.4.0".into(),
             data_dir: dir.clone(),
             demo_session: false,
+            active_tab: Some("planner".into()),
+            room_view: Some("2d".into()),
+            position_count: Some(0),
         };
         write_app_presence(&dir, &p).unwrap();
         let loaded = read_live_app(&dir).expect("fresh presence should be live");
@@ -448,7 +477,9 @@ mod tests {
             &dir,
             LiveReloadCommand::ReloadDesktopState {
                 planner: false,
+                snapshots: false,
                 session: true,
+                session_is_demo: false,
                 calibration_path: None,
                 clear_calibration: false,
                 hardware_profile: false,
@@ -526,7 +557,9 @@ mod tests {
 
         let cmd = LiveReloadCommand::ReloadDesktopState {
             planner: false,
+            snapshots: false,
             session: false,
+            session_is_demo: false,
             calibration_path: None,
             clear_calibration: false,
             hardware_profile: false,
@@ -592,10 +625,93 @@ mod tests {
             focus_window: true,
             room_view: Some(PlannerViewMode::View3d),
             map_overlay: Some(PlannerMapOverlay::StandingWaves),
+            map_freq_hz: Some(63.0),
             position: Some("latest".into()),
+            compare_position: Some("best".into()),
+            graph_tab: Some("system".into()),
+            tune_source: Some("measured".into()),
+            soundlab_lab: Some("sbir".into()),
         };
         let encoded = serde_json::to_string(&cmd).unwrap();
         let decoded: LiveReloadCommand = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, cmd);
+
+        // Old Navigate JSON without the new optional fields still deserializes cleanly.
+        let old_nav: LiveReloadCommand =
+            serde_json::from_str(r#"{"type":"navigate","tab":"planner","focus_window":true}"#).unwrap();
+        assert_eq!(
+            old_nav,
+            LiveReloadCommand::Navigate {
+                tab: Some(AppTab::Planner),
+                focus_window: true,
+                room_view: None,
+                map_overlay: None,
+                map_freq_hz: None,
+                position: None,
+                compare_position: None,
+                graph_tab: None,
+                tune_source: None,
+                soundlab_lab: None,
+            }
+        );
+
+        let extra_cmds = [
+            LiveReloadCommand::ApplyEq { eq_path: PathBuf::from("/tmp/eq.json"), switch_tab: true },
+            LiveReloadCommand::SyncDemoRoom {
+                scene_path: Some(PathBuf::from("/tmp/demo.json")),
+                select_demo_devices: true,
+                demo_output_id: Some("demo:simulated-5.1".into()),
+                switch_tab: false,
+            },
+            LiveReloadCommand::CaptureUiState {
+                include_snapshot: true,
+                include_screenshot: true,
+                include_eq_transfer: false,
+                output_path: None,
+            },
+        ];
+        for c in extra_cmds {
+            let enc = serde_json::to_string(&c).unwrap();
+            let dec: LiveReloadCommand = serde_json::from_str(&enc).unwrap();
+            assert_eq!(dec, c);
+        }
+    }
+
+    #[test]
+    fn old_json_without_new_presence_and_reload_fields_deserializes_cleanly() {
+        let old_presence = r#"{
+            "version": 1,
+            "pid": 123,
+            "started_unix_ms": 1000,
+            "heartbeat_unix_ms": 2000,
+            "app_version": "0.4.0",
+            "data_dir": "/tmp/sweepspot"
+        }"#;
+        let parsed_p: AppPresence = serde_json::from_str(old_presence).unwrap();
+        assert!(!parsed_p.demo_session);
+        assert_eq!(parsed_p.active_tab, None);
+        assert_eq!(parsed_p.room_view, None);
+        assert_eq!(parsed_p.position_count, None);
+
+        let old_cmd = r#"{
+            "type": "reload_desktop_state",
+            "planner": true,
+            "session": true
+        }"#;
+        let parsed_cmd: LiveReloadCommand = serde_json::from_str(old_cmd).unwrap();
+        assert_eq!(
+            parsed_cmd,
+            LiveReloadCommand::ReloadDesktopState {
+                planner: true,
+                snapshots: false,
+                session: true,
+                session_is_demo: false,
+                calibration_path: None,
+                clear_calibration: false,
+                hardware_profile: false,
+                settings: None,
+                switch_tab: false,
+            }
+        );
     }
 }

@@ -1,15 +1,192 @@
 // Saved room snapshots & A/B comparison manager overlay popup.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, GhostButton, PrimaryButton, Card, TipArea, ElideText } from "widgets.slint";
+import { Theme, Icons, PrimaryButton, Card, TipArea, ElideText } from "widgets.slint";
 import { Planner, PlannerSnapshot } from "planner_api.slint";
+
+component SnapshotActionButtons inherits HorizontalLayout {
+    in property <PlannerSnapshot> snap;
+    callback start-rename();
+
+    spacing: 3px;
+    alignment: end;
+
+    // Load / Revert / Loaded
+    Rectangle {
+        property <bool> already-clean: root.snap.active && !Planner.snapshot-active-dirty;
+        property <bool> is-revert: root.snap.active && Planner.snapshot-active-dirty;
+        height: 24px;
+        width: ld-txt.preferred-width + 12px;
+        border-radius: 5px;
+        background: self.already-clean
+            ? Theme.sunken
+            : ld-ta.has-hover ? Theme.accent-fill : Theme.card;
+        border-width: 1px;
+        border-color: self.already-clean
+            ? Theme.line
+            : ld-ta.has-hover ? Theme.accent-fill : Theme.line-strong;
+        ld-txt := Text {
+            text: parent.already-clean ? "Loaded" : parent.is-revert ? "Revert" : "Load";
+            font-size: 10.5px;
+            font-weight: 650;
+            color: parent.already-clean
+                ? Theme.faint
+                : ld-ta.has-hover ? white : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ld-ta := TipArea {
+            tip: parent.already-clean
+                ? "This snapshot is currently open with no unsaved changes"
+                : parent.is-revert
+                    ? "Reload this saved snapshot (prompts to save a copy of your edits first)"
+                    : "Switch active room to this snapshot (prompts to save unsaved changes; Ctrl+Z to undo)";
+            mouse-cursor: parent.already-clean ? default : pointer;
+            clicked => {
+                if (!parent.already-clean) {
+                    Planner.snapshot-load(root.snap.id);
+                }
+            }
+        }
+    }
+
+    // Compare toggle
+    Rectangle {
+        height: 24px;
+        width: cp-txt.preferred-width + 12px;
+        border-radius: 5px;
+        background: root.snap.comparing
+            ? Theme.amber
+            : cp-ta.has-hover ? Theme.amber.with-alpha(0.18) : Theme.card;
+        border-width: 1px;
+        border-color: root.snap.comparing || cp-ta.has-hover ? Theme.amber : Theme.line-strong;
+        cp-txt := Text {
+            text: root.snap.comparing ? "Stop" : "Compare";
+            font-size: 10.5px;
+            font-weight: 650;
+            color: root.snap.comparing ? Theme.on-amber : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        cp-ta := TipArea {
+            tip: root.snap.comparing
+                ? "Stop comparing against this snapshot"
+                : "Pin as reference A to show score deltas, overlaid bass curve, and ghost positions";
+            mouse-cursor: pointer;
+            clicked => { Planner.snapshot-compare-toggle(root.snap.id); }
+        }
+    }
+
+    // Update
+    Rectangle {
+        width: 24px;
+        height: 24px;
+        border-radius: 5px;
+        background: up-ta.has-hover ? Theme.card-hover : transparent;
+        border-width: up-ta.has-hover ? 1px : 0px;
+        border-color: Theme.line-strong;
+        Path {
+            width: 12px;
+            height: 12px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: up-ta.has-hover ? Theme.accent : Theme.muted;
+            stroke-width: 1.5px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M 2.5 2.5 L 11.5 2.5 L 13.5 4.5 L 13.5 13.5 L 2.5 13.5 Z M 5 2.5 L 5 6 L 10.5 6 L 10.5 2.5 M 5 13.5 L 5 9.5 L 11 9.5 L 11 13.5";
+        }
+        up-ta := TipArea {
+            tip: "Overwrite this snapshot with the current live plan";
+            mouse-cursor: pointer;
+            clicked => { Planner.snapshot-update(root.snap.id); }
+        }
+    }
+
+    // Rename
+    Rectangle {
+        width: 24px;
+        height: 24px;
+        border-radius: 5px;
+        background: rn-ta.has-hover ? Theme.card-hover : transparent;
+        border-width: rn-ta.has-hover ? 1px : 0px;
+        border-color: Theme.line-strong;
+        Path {
+            width: 12px;
+            height: 12px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: rn-ta.has-hover ? Theme.text : Theme.muted;
+            stroke-width: 1.5px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M 3 13 L 3.8 9.8 L 10.8 2.8 L 13.2 5.2 L 6.2 12.2 Z M 9.5 4.1 L 11.9 6.5";
+        }
+        rn-ta := TipArea {
+            tip: "Rename snapshot";
+            mouse-cursor: pointer;
+            clicked => { root.start-rename(); }
+        }
+    }
+
+    // Duplicate
+    Rectangle {
+        width: 24px;
+        height: 24px;
+        border-radius: 5px;
+        background: dp-ta.has-hover ? Theme.card-hover : transparent;
+        border-width: dp-ta.has-hover ? 1px : 0px;
+        border-color: Theme.line-strong;
+        Path {
+            width: 12px;
+            height: 12px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: dp-ta.has-hover ? Theme.text : Theme.muted;
+            stroke-width: 1.5px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M 5.5 5.5 L 13 5.5 L 13 13 L 5.5 13 Z M 3 10.5 L 3 3 L 10.5 3";
+        }
+        dp-ta := TipArea {
+            tip: "Duplicate snapshot";
+            mouse-cursor: pointer;
+            clicked => { Planner.snapshot-duplicate(root.snap.id); }
+        }
+    }
+
+    // Delete
+    Rectangle {
+        width: 24px;
+        height: 24px;
+        border-radius: 5px;
+        background: dl-ta.has-hover ? Theme.red.with-alpha(0.14) : transparent;
+        Path {
+            width: 12px;
+            height: 12px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: dl-ta.has-hover ? Theme.red : Theme.muted;
+            stroke-width: 1.5px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M 3 4.5 L 13 4.5 M 6 4.5 L 6 2.8 L 10 2.8 L 10 4.5 M 4.5 4.5 L 5.2 13.2 L 10.8 13.2 L 11.5 4.5";
+        }
+        dl-ta := TipArea {
+            tip: "Delete snapshot";
+            mouse-cursor: pointer;
+            clicked => { Planner.snapshot-delete(root.snap.id); }
+        }
+    }
+}
 
 component SnapshotRow inherits Rectangle {
     in property <PlannerSnapshot> snap;
+    in property <bool> compact: false;
     private property <bool> renaming: false;
     private property <string> draft-name: "";
 
-    height: self.renaming ? 62px : 52px;
+    height: self.renaming ? 62px : (root.compact ? 74px : 52px);
     border-radius: 8px;
     background: root.snap.comparing
         ? Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10)
@@ -29,10 +206,10 @@ component SnapshotRow inherits Rectangle {
         padding-right: 8px;
         padding-top: 6px;
         padding-bottom: 6px;
-        spacing: 4px;
+        spacing: 5px;
         alignment: center;
 
-        if !root.renaming: HorizontalLayout {
+        if !root.renaming && !root.compact: HorizontalLayout {
             spacing: 6px;
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -87,179 +264,68 @@ component SnapshotRow inherits Rectangle {
                 }
             }
 
+            SnapshotActionButtons {
+                snap: root.snap;
+                start-rename => {
+                    root.draft-name = root.snap.name;
+                    root.renaming = true;
+                }
+            }
+        }
+
+        if !root.renaming && root.compact: VerticalLayout {
+            spacing: 5px;
             HorizontalLayout {
-                spacing: 3px;
-                alignment: end;
-
-                // Load / Revert / Loaded
-                Rectangle {
-                    property <bool> already-clean: root.snap.active && !Planner.snapshot-active-dirty;
-                    property <bool> is-revert: root.snap.active && Planner.snapshot-active-dirty;
-                    height: 24px;
-                    width: ld-txt.preferred-width + 12px;
-                    border-radius: 5px;
-                    background: self.already-clean
-                        ? Theme.sunken
-                        : ld-ta.has-hover ? Theme.accent-fill : Theme.card;
-                    border-width: 1px;
-                    border-color: self.already-clean
-                        ? Theme.line
-                        : ld-ta.has-hover ? Theme.accent-fill : Theme.line-strong;
-                    ld-txt := Text {
-                        text: parent.already-clean ? "Loaded" : parent.is-revert ? "Revert" : "Load";
-                        font-size: 10.5px;
-                        font-weight: 650;
-                        color: parent.already-clean
-                            ? Theme.faint
-                            : ld-ta.has-hover ? white : Theme.text;
+                spacing: 5px;
+                ElideText {
+                    text: root.snap.name;
+                    font-size: 12px;
+                    font-weight: 700;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+                if root.snap.comparing: Rectangle {
+                    height: 15px;
+                    width: cmp-tag-c.preferred-width + 8px;
+                    border-radius: 4px;
+                    background: Theme.amber.with-alpha(Theme.dark ? 0.25 : 0.18);
+                    cmp-tag-c := Text {
+                        text: "REF A";
+                        font-size: Theme.fs-xs;
+                        font-weight: 800;
+                        color: Theme.amber;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
-                    ld-ta := TipArea {
-                        tip: parent.already-clean
-                            ? "This snapshot is currently open with no unsaved changes"
-                            : parent.is-revert
-                                ? "Reload this saved snapshot (prompts to save a copy of your edits first)"
-                                : "Switch active room to this snapshot (prompts to save unsaved changes; Ctrl+Z to undo)";
-                        mouse-cursor: parent.already-clean ? default : pointer;
-                        clicked => {
-                            if (!parent.already-clean) {
-                                Planner.snapshot-load(root.snap.id);
-                            }
-                        }
-                    }
                 }
-
-                // Compare toggle
-                Rectangle {
-                    height: 24px;
-                    width: cp-txt.preferred-width + 12px;
-                    border-radius: 5px;
-                    background: root.snap.comparing
-                        ? Theme.amber
-                        : cp-ta.has-hover ? Theme.amber.with-alpha(0.18) : Theme.card;
-                    border-width: 1px;
-                    border-color: root.snap.comparing || cp-ta.has-hover ? Theme.amber : Theme.line-strong;
-                    cp-txt := Text {
-                        text: root.snap.comparing ? "Stop" : "Compare";
-                        font-size: 10.5px;
-                        font-weight: 650;
-                        color: root.snap.comparing ? Theme.on-amber : Theme.text;
+                if !root.snap.comparing && root.snap.active: Rectangle {
+                    height: 15px;
+                    width: act-tag-c.preferred-width + 8px;
+                    border-radius: 4px;
+                    background: Planner.snapshot-active-dirty
+                        ? Theme.amber.with-alpha(Theme.dark ? 0.24 : 0.18)
+                        : Theme.accent.with-alpha(0.20);
+                    act-tag-c := Text {
+                        text: Planner.snapshot-active-dirty ? "MODIFIED" : "LOADED";
+                        font-size: Theme.fs-xs;
+                        font-weight: 800;
+                        color: Planner.snapshot-active-dirty ? Theme.amber : Theme.accent;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
-                    cp-ta := TipArea {
-                        tip: root.snap.comparing
-                            ? "Stop comparing against this snapshot"
-                            : "Pin as reference A to show score deltas, overlaid bass curve, and ghost positions";
-                        mouse-cursor: pointer;
-                        clicked => { Planner.snapshot-compare-toggle(root.snap.id); }
-                    }
                 }
-
-                // Update
-                Rectangle {
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 5px;
-                    background: up-ta.has-hover ? Theme.card-hover : transparent;
-                    border-width: up-ta.has-hover ? 1px : 0px;
-                    border-color: Theme.line-strong;
-                    Path {
-                        width: 12px;
-                        height: 12px;
-                        viewbox-width: 16;
-                        viewbox-height: 16;
-                        stroke: up-ta.has-hover ? Theme.accent : Theme.muted;
-                        stroke-width: 1.5px;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                        commands: "M 2.5 2.5 L 11.5 2.5 L 13.5 4.5 L 13.5 13.5 L 2.5 13.5 Z M 5 2.5 L 5 6 L 10.5 6 L 10.5 2.5 M 5 13.5 L 5 9.5 L 11 9.5 L 11 13.5";
-                    }
-                    up-ta := TipArea {
-                        tip: "Overwrite this snapshot with the current live plan";
-                        mouse-cursor: pointer;
-                        clicked => { Planner.snapshot-update(root.snap.id); }
-                    }
-                }
-
-                // Rename
-                Rectangle {
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 5px;
-                    background: rn-ta.has-hover ? Theme.card-hover : transparent;
-                    border-width: rn-ta.has-hover ? 1px : 0px;
-                    border-color: Theme.line-strong;
-                    Path {
-                        width: 12px;
-                        height: 12px;
-                        viewbox-width: 16;
-                        viewbox-height: 16;
-                        stroke: rn-ta.has-hover ? Theme.text : Theme.muted;
-                        stroke-width: 1.5px;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                        commands: "M 3 13 L 3.8 9.8 L 10.8 2.8 L 13.2 5.2 L 6.2 12.2 Z M 9.5 4.1 L 11.9 6.5";
-                    }
-                    rn-ta := TipArea {
-                        tip: "Rename snapshot";
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.draft-name = root.snap.name;
-                            root.renaming = true;
-                        }
-                    }
-                }
-
-                // Duplicate
-                Rectangle {
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 5px;
-                    background: dp-ta.has-hover ? Theme.card-hover : transparent;
-                    border-width: dp-ta.has-hover ? 1px : 0px;
-                    border-color: Theme.line-strong;
-                    Path {
-                        width: 12px;
-                        height: 12px;
-                        viewbox-width: 16;
-                        viewbox-height: 16;
-                        stroke: dp-ta.has-hover ? Theme.text : Theme.muted;
-                        stroke-width: 1.5px;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                        commands: "M 5.5 5.5 L 13 5.5 L 13 13 L 5.5 13 Z M 3 10.5 L 3 3 L 10.5 3";
-                    }
-                    dp-ta := TipArea {
-                        tip: "Duplicate snapshot";
-                        mouse-cursor: pointer;
-                        clicked => { Planner.snapshot-duplicate(root.snap.id); }
-                    }
-                }
-
-                // Delete
-                Rectangle {
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 5px;
-                    background: dl-ta.has-hover ? Theme.red.with-alpha(0.14) : transparent;
-                    Path {
-                        width: 12px;
-                        height: 12px;
-                        viewbox-width: 16;
-                        viewbox-height: 16;
-                        stroke: dl-ta.has-hover ? Theme.red : Theme.muted;
-                        stroke-width: 1.5px;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                        commands: "M 3 4.5 L 13 4.5 M 6 4.5 L 6 2.8 L 10 2.8 L 10 4.5 M 4.5 4.5 L 5.2 13.2 L 10.8 13.2 L 11.5 4.5";
-                    }
-                    dl-ta := TipArea {
-                        tip: "Delete snapshot";
-                        mouse-cursor: pointer;
-                        clicked => { Planner.snapshot-delete(root.snap.id); }
-                    }
+            }
+            Text {
+                text: root.snap.room-summary + (root.snap.has-score ? (" · score " + root.snap.score-text) : "");
+                font-size: 10.5px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+            SnapshotActionButtons {
+                snap: root.snap;
+                start-rename => {
+                    root.draft-name = root.snap.name;
+                    root.renaming = true;
                 }
             }
         }
@@ -304,12 +370,15 @@ component SnapshotRow inherits Rectangle {
                     }
                 }
             }
-            GhostButton {
+            PrimaryButton {
                 text: "Cancel";
+                subtle: true;
+                btn-height: 28px;
                 clicked => { root.renaming = false; }
             }
             PrimaryButton {
                 text: "Save";
+                btn-height: 28px;
                 clicked => {
                     root.renaming = false;
                     Planner.snapshot-rename(root.snap.id, root.draft-name);
@@ -321,6 +390,7 @@ component SnapshotRow inherits Rectangle {
 
 export component SnapshotsPopup inherits Rectangle {
     callback close();
+    private property <string> draft-snap-name: "";
 
     background: Theme.window.with-alpha(Theme.dark ? 0.62 : 0.45);
     init => { keys.focus(); }
@@ -330,11 +400,14 @@ export component SnapshotsPopup inherits Rectangle {
         scroll-event(ev) => { return accept; }
     }
 
-    Card {
-        width: Math.min(580px, parent.width - 48px);
-        height: Math.min(520px, parent.height - 40px);
+    card := Card {
+        property <bool> is-narrow: self.width < 560px;
+
+        width: Math.min(620px, parent.width - 16px);
+        height: Math.min(Planner.snapshots.length == 0 ? 350px : 560px, parent.height - 16px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
+        clip: true;
         drop-shadow-blur: 28px;
         drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.dark ? #00000080 : #0f172a2e;
@@ -357,28 +430,61 @@ export component SnapshotsPopup inherits Rectangle {
         }
 
         VerticalLayout {
-            padding: 18px;
-            spacing: 12px;
+            padding: card.is-narrow ? 14px : 16px;
+            spacing: 11px;
 
-            VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: "Saved snapshots & A/B compare";
-                    font-size: 16px;
-                    font-weight: 750;
-                    color: Theme.text;
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 2px;
+                    Text {
+                        text: "Saved snapshots & A/B compare";
+                        font-size: 16px;
+                        font-weight: 750;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "Save layouts to switch between rooms or revisions, or pin any snapshot as reference A to compare scores, bass curves, and positions. Loading a snapshot replaces the active room — unsaved work is protected first.";
+                        font-size: 10.5px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
                 }
-                Text {
-                    text: "Save layouts to switch between rooms or revisions, or pin any snapshot as reference A to compare scores, bass curves, and positions. Loading a snapshot replaces the active room — unsaved work is protected first.";
-                    font-size: 10.5px;
-                    color: Theme.muted;
-                    wrap: word-wrap;
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: x-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                        border-width: 1px;
+                        border-color: x-ta.has-hover ? Theme.line-strong : Theme.line;
+                        animate background, border-color { duration: 100ms; }
+                        Path {
+                            width: 10px;
+                            height: 10px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: x-ta.has-hover ? Theme.text : Theme.muted;
+                            stroke-width: 1.9px;
+                            stroke-line-cap: round;
+                            commands: Icons.close;
+                        }
+                        x-ta := TipArea {
+                            tip: "Close (Esc)";
+                            mouse-cursor: pointer;
+                            clicked => { root.close(); }
+                        }
+                    }
                 }
             }
 
             // Current working room status strip.
             if Planner.snapshot-room-status-text != "": Rectangle {
-                height: 32px;
+                height: Math.max(32px, status-row.preferred-height);
                 border-radius: 7px;
                 background: Planner.snapshot-room-status == 1
                     ? Theme.green.with-alpha(Theme.dark ? 0.13 : 0.09)
@@ -392,9 +498,11 @@ export component SnapshotsPopup inherits Rectangle {
                         ? Theme.amber.with-alpha(0.45)
                         : Theme.line;
 
-                HorizontalLayout {
+                status-row := HorizontalLayout {
                     padding-left: 10px;
-                    padding-right: 6px;
+                    padding-right: 10px;
+                    padding-top: 7px;
+                    padding-bottom: 7px;
                     spacing: 8px;
                     alignment: center;
 
@@ -415,7 +523,7 @@ export component SnapshotsPopup inherits Rectangle {
                         font-size: 11px;
                         font-weight: 600;
                         color: Theme.text;
-                        overflow: elide;
+                        wrap: word-wrap;
                         horizontal-stretch: 1;
                         min-width: 0px;
                         vertical-alignment: center;
@@ -446,21 +554,24 @@ export component SnapshotsPopup inherits Rectangle {
             }
 
             // Save current plan row.
-            HorizontalLayout {
+            if !card.is-narrow: HorizontalLayout {
                 spacing: 6px;
                 Rectangle {
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     height: 32px;
                     border-radius: 7px;
                     background: Theme.sunken;
                     border-width: 1px;
                     border-color: new-name.has-focus ? Theme.accent : Theme.line-strong;
-                    if new-name.text == "" && !new-name.has-focus: Text {
+                    if root.draft-snap-name == "" && !new-name.has-focus: Text {
                         x: 9px;
+                        width: Math.max(0px, parent.width - 18px);
                         text: "Snapshot name (e.g. Before panels, Desk setup)…";
                         font-size: 11.5px;
                         color: Theme.faint;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                     new-name := TextInput {
                         x: 9px;
@@ -470,39 +581,103 @@ export component SnapshotsPopup inherits Rectangle {
                         color: Theme.text;
                         vertical-alignment: center;
                         single-line: true;
+                        text <=> root.draft-snap-name;
                         accepted => {
-                            Planner.snapshot-save-new(self.text);
-                            self.text = "";
+                            Planner.snapshot-save-new(root.draft-snap-name);
+                            root.draft-snap-name = "";
                         }
                     }
                 }
-                GhostButton {
-                    text: "Save & Compare";
+                PrimaryButton {
+                    text: Planner.snapshots.length == 0 ? "Save & Pin as A" : "Save & Compare";
+                    subtle: true;
+                    btn-height: 30px;
                     tip: "Save the current plan and immediately pin it as reference A";
                     clicked => {
-                        Planner.snapshot-save-and-compare(new-name.text);
-                        new-name.text = "";
+                        Planner.snapshot-save-and-compare(root.draft-snap-name);
+                        root.draft-snap-name = "";
                     }
                 }
                 PrimaryButton {
                     text: "Save";
+                    btn-height: 30px;
                     clicked => {
-                        Planner.snapshot-save-new(new-name.text);
-                        new-name.text = "";
+                        Planner.snapshot-save-new(root.draft-snap-name);
+                        root.draft-snap-name = "";
                     }
                 }
             }
 
+            if card.is-narrow: VerticalLayout {
+                spacing: 6px;
+                Rectangle {
+                    height: 32px;
+                    border-radius: 7px;
+                    background: Theme.sunken;
+                    border-width: 1px;
+                    border-color: new-name-n.has-focus ? Theme.accent : Theme.line-strong;
+                    if root.draft-snap-name == "" && !new-name-n.has-focus: Text {
+                        x: 9px;
+                        width: Math.max(0px, parent.width - 18px);
+                        text: "Snapshot name (e.g. Before panels)…";
+                        font-size: 11.5px;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    new-name-n := TextInput {
+                        x: 9px;
+                        width: Math.max(8px, parent.width - 18px);
+                        height: parent.height;
+                        font-size: 12px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        text <=> root.draft-snap-name;
+                        accepted => {
+                            Planner.snapshot-save-new(root.draft-snap-name);
+                            root.draft-snap-name = "";
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    PrimaryButton {
+                        text: Planner.snapshots.length == 0 ? "Save & Pin as A" : "Save & Compare";
+                        subtle: true;
+                        btn-height: 28px;
+                        tip: "Save the current plan and immediately pin it as reference A";
+                        clicked => {
+                            Planner.snapshot-save-and-compare(root.draft-snap-name);
+                            root.draft-snap-name = "";
+                        }
+                    }
+                    PrimaryButton {
+                        text: "Save";
+                        btn-height: 28px;
+                        clicked => {
+                            Planner.snapshot-save-new(root.draft-snap-name);
+                            root.draft-snap-name = "";
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.line; }
+
             // List of saved snapshots.
             sv := ScrollView {
                 vertical-stretch: 1;
+                min-height: 0px;
                 content-width: self.visible-width;
                 content-height: list-col.preferred-height;
 
                 list-col := VerticalLayout {
                     width: sv.visible-width;
                     spacing: 6px;
-                    padding-right: 4px;
+                    padding-right: Planner.snapshots.length == 0 ? 0px : 12px;
+                    padding-bottom: 4px;
                     alignment: start;
 
                     if Planner.snapshots.length == 0: Rectangle {
@@ -523,7 +698,7 @@ export component SnapshotsPopup inherits Rectangle {
                                 horizontal-alignment: center;
                             }
                             Text {
-                                text: "Try \"Save & Compare\" before adding panels, moving a sub, or running Auto-place to see the exact bass and score delta.";
+                                text: "Try \"Save & Pin as A\" before adding panels, moving a sub, or running Auto-place to compare exact bass and score.";
                                 font-size: 11px;
                                 color: Theme.muted;
                                 wrap: word-wrap;
@@ -534,9 +709,12 @@ export component SnapshotsPopup inherits Rectangle {
 
                     for snap in Planner.snapshots: SnapshotRow {
                         snap: snap;
+                        compact: card.is-narrow;
                     }
                 }
             }
+
+            Rectangle { height: 1px; background: Theme.line; }
 
             HorizontalLayout {
                 spacing: 8px;
@@ -548,18 +726,24 @@ export component SnapshotsPopup inherits Rectangle {
                     horizontal-stretch: 1;
                     vertical-alignment: center;
                 }
-                if Planner.snapshot-note == "": GhostButton {
+                if Planner.snapshot-note == "": PrimaryButton {
                     text: "New blank room";
+                    subtle: true;
+                    btn-height: 28px;
                     tip: "Start from a default empty room (prompts to save unsaved changes; saved snapshots are kept)";
                     clicked => { Planner.snapshot-new-room(); }
                 }
                 if Planner.snapshot-note == "": Rectangle { horizontal-stretch: 1; }
-                if Planner.compare-active: GhostButton {
+                if Planner.compare-active: PrimaryButton {
                     text: "Stop compare";
+                    subtle: true;
+                    btn-height: 28px;
                     clicked => { Planner.snapshot-clear-compare(); }
                 }
                 PrimaryButton {
                     text: "Done";
+                    subtle: true;
+                    btn-height: 28px;
                     clicked => { root.close(); }
                 }
             }

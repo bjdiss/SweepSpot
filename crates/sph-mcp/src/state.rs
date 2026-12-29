@@ -10,6 +10,11 @@ use sph_core::planner::{Layout, LayoutPreset};
 use sph_core::room::{Point3, RoomDims};
 use sph_core::session_file::{self, PositionData, SessionFile};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// Callback receiving `(progress, total, message)` for MCP `notifications/progress`.
+pub type ProgressSink = Arc<dyn Fn(f64, Option<f64>, &str) + Send + Sync>;
 
 /// Expected geometric/acoustic shift from a recent speaker move in the 3D Room Planner,
 /// automatically verified by the next `run_measurement` take against an unmoved anchor speaker.
@@ -67,6 +72,14 @@ pub struct ServerState {
     pub layout_modified_since_desktop_sync: bool,
     /// Most recent unverified speaker move in `state.layout`, ready for acoustic confirmation.
     pub pending_move: Option<PendingSpeakerMove>,
+    /// Undo stack of previous `Layout` states (newest at end, capped at 50).
+    pub layout_undo: Vec<Layout>,
+    /// Redo stack of undone `Layout` states (cleared on new edits).
+    pub layout_redo: Vec<Layout>,
+    /// Cooperative cancellation flag set by `notifications/cancelled` and cleared per tool call.
+    pub cancel_flag: Arc<AtomicBool>,
+    /// Optional sink for real-time MCP `notifications/progress` frames during a tool call.
+    pub progress_sink: Option<ProgressSink>,
 }
 
 impl ServerState {
@@ -129,7 +142,71 @@ impl ServerState {
             desktop_data_dir: None,
             layout_modified_since_desktop_sync: false,
             pending_move: None,
+            layout_undo: Vec::new(),
+            layout_redo: Vec::new(),
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            progress_sink: None,
         })
+    }
+
+    /// Clear the cooperative cancellation flag at the start of a new tool call.
+    pub fn reset_cancel(&self) {
+        self.cancel_flag.store(false, Ordering::Relaxed);
+    }
+
+    /// Request cooperative cancellation of the currently running operation.
+    pub fn request_cancel(&self) {
+        self.cancel_flag.store(true, Ordering::Relaxed);
+    }
+
+    /// Return whether cooperative cancellation has been requested.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel_flag.load(Ordering::Relaxed)
+    }
+
+    /// Install or clear the real-time progress notification sink.
+    pub fn set_progress_sink(&mut self, sink: Option<ProgressSink>) {
+        self.progress_sink = sink;
+    }
+
+    /// Emit a progress update if a sink is installed and `progress` is finite.
+    pub fn report_progress(&self, progress: f64, total: Option<f64>, message: &str) {
+        if !progress.is_finite() {
+            return;
+        }
+        let clean_total = total.filter(|t| t.is_finite() && *t > 0.0);
+        if let Some(ref sink) = self.progress_sink {
+            sink(progress, clean_total, message);
+        }
+    }
+
+    /// Save the current room layout onto the undo stack (capped at 50) and clear redo.
+    pub fn push_layout_undo(&mut self) {
+        if self.layout_undo.len() >= 50 {
+            self.layout_undo.remove(0);
+        }
+        self.layout_undo.push(self.layout.clone());
+        self.layout_redo.clear();
+    }
+
+    /// Revert to the previous room layout on the undo stack. Returns `false` if empty.
+    pub fn undo_layout(&mut self) -> bool {
+        let Some(prev) = self.layout_undo.pop() else {
+            return false;
+        };
+        let cur = std::mem::replace(&mut self.layout, prev);
+        self.layout_redo.push(cur);
+        true
+    }
+
+    /// Re-apply the most recently undone room layout. Returns `false` if redo is empty.
+    pub fn redo_layout(&mut self) -> bool {
+        let Some(next) = self.layout_redo.pop() else {
+            return false;
+        };
+        let cur = std::mem::replace(&mut self.layout, next);
+        self.layout_undo.push(cur);
+        true
     }
 
     /// Stop any running real-time audition playback before taking a measurement or shutting down.

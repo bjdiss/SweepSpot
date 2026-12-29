@@ -12,7 +12,11 @@ publish.workspace = true
 sph-core.workspace = true
 cpal.workspace = true
 rtrb.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 # On Linux, talk to PulseAudio / PipeWire (pipewire-pulse) by default: friendly device names
 # and no "device busy" errors when the desktop sound server already holds the hardware.

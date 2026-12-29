@@ -448,26 +448,41 @@ component PlotZoomBtn inherits Rectangle {
 
 component LegendChip inherits Rectangle {
     in property <LegendItem> item;
-    horizontal-stretch: 1;
-    max-width: leg-row.preferred-width;
-    min-width: Math.min(leg-row.preferred-width, 32px);
+    in property <bool> interactive: true;
+    in property <bool> is-solo: false;
+    in property <bool> is-dimmed: false;
+    callback clicked();
+    horizontal-stretch: 0;
+    height: 19px;
+    preferred-width: Math.min(leg-row.preferred-width + 10px, 146px);
+    max-width: 146px;
+    min-width: Math.min(leg-row.preferred-width + 10px, 44px);
+    border-radius: 5px;
+    background: root.is-solo
+        ? root.item.color.with-alpha(Theme.dark ? 0.22 : 0.14)
+        : (ta.has-hover && root.interactive ? Theme.card-hover : transparent);
+    border-width: root.is-solo ? 1px : 0px;
+    border-color: root.item.color.with-alpha(0.65);
+    opacity: root.is-dimmed ? 0.38 : 1.0;
     clip: true;
     leg-row := HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
         spacing: 4px;
         VerticalLayout {
             alignment: center;
             if root.item.kind != 2: Rectangle {
-                width: 12px;
-                height: root.item.kind == 1 ? 9px : 3px;
+                width: 11px;
+                height: root.item.kind == 1 ? 8px : 3px;
                 border-radius: root.item.kind == 1 ? 2px : 1.5px;
                 background: root.item.color;
             }
             if root.item.kind == 2: HorizontalLayout {
-                width: 14px;
+                width: 13px;
                 height: 3px;
                 spacing: 2px;
-                Rectangle { width: 6px; height: 3px; border-radius: 1.5px; background: root.item.color; }
-                Rectangle { width: 6px; height: 3px; border-radius: 1.5px; background: root.item.color; }
+                Rectangle { width: 5.5px; height: 3px; border-radius: 1.5px; background: root.item.color; }
+                Rectangle { width: 5.5px; height: 3px; border-radius: 1.5px; background: root.item.color; }
             }
         }
         Text {
@@ -476,15 +491,64 @@ component LegendChip inherits Rectangle {
             text: root.item.label;
             vertical-alignment: center;
             font-size: 11.5px;
+            font-weight: root.is-solo ? 700 : 500;
             color: Theme.text;
             overflow: elide;
         }
     }
-    TipArea {
+    ta := TipArea {
         width: 100%;
         height: 100%;
-        tip: root.item.tip != "" ? root.item.tip : root.item.label;
+        tip: (root.item.tip != "" ? root.item.tip : root.item.label)
+            + (root.interactive ? (root.is-solo ? "\nClick to show all curves" : "\nClick to focus/solo this curve") : "");
+        mouse-cursor: root.interactive ? pointer : help;
+        clicked => { if (root.interactive) { root.clicked(); } }
+    }
+}
+
+component LegendAllBtn inherits Rectangle {
+    callback clicked();
+    height: 18px;
+    width: lbl.preferred-width + 10px;
+    border-radius: 4px;
+    background: ta.has-hover ? Theme.accent.with-alpha(Theme.dark ? 0.28 : 0.18) : Theme.accent-soft;
+    border-width: 1px;
+    border-color: Theme.accent.with-alpha(0.45);
+    lbl := Text {
+        text: "All";
+        font-size: Theme.fs-xs;
+        font-weight: 700;
+        color: Theme.accent;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TipArea { tip: "Show all curves"; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component PlotHelpBtn inherits Rectangle {
+    in property <bool> y-zoomable;
+
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: ta.has-hover ? Theme.card-hover : transparent;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.line-strong : Theme.line;
+
+    Text {
+        text: "?";
+        font-size: 10.5px;
+        font-weight: 700;
+        color: ta.has-hover ? Theme.accent : Theme.faint;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TipArea {
         mouse-cursor: help;
+        tip: root.y-zoomable
+            ? "Plot gestures:\n• Click to pin frequency (← / → nudge)\n• Drag horizontally to average a band\n• Scroll or drag Y-axis to zoom/pan dB\n• Double-click Y-axis or Ctrl+0 to reset\n• Right-click to clear"
+            : "Plot gestures:\n• Click to pin frequency (← / → nudge)\n• Drag horizontally to average a band\n• Right-click to clear";
     }
 }
 
@@ -496,6 +560,9 @@ export component PlotHeader inherits Rectangle {
     in property <bool> y-modified;
     in property <float> eff-span;
     in property <string> y-unit;
+    in property <string> solo-label: "";
+    callback legend-clicked(string);
+    callback clear-solo();
     callback zoom-in();
     callback zoom-out();
     callback reset-y();
@@ -505,7 +572,7 @@ export component PlotHeader inherits Rectangle {
     if !root.two-row: HorizontalLayout {
         width: 100%;
         height: 20px;
-        spacing: 8px;
+        spacing: 5px;
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
@@ -516,26 +583,37 @@ export component PlotHeader inherits Rectangle {
                 text-color: Theme.muted;
             }
         }
-        for item in root.legend: LegendChip { item: item; }
-        if root.y-zoomable: HorizontalLayout {
+        for item in root.legend: LegendChip {
+            item: item;
+            interactive: root.legend.length > 1;
+            is-solo: root.solo-label != "" && root.solo-label == item.label;
+            is-dimmed: root.solo-label != "" && root.solo-label != item.label;
+            clicked => { root.legend-clicked(item.label); }
+        }
+        if root.solo-label != "": VerticalLayout {
+            alignment: center;
+            LegendAllBtn { clicked => { root.clear-solo(); } }
+        }
+        HorizontalLayout {
             spacing: 3px;
             alignment: center;
-            PlotZoomBtn {
+            if root.y-zoomable: PlotZoomBtn {
                 text: "−";
                 tip: "Zoom out level scale (− or scroll Y-axis)";
                 clicked => { root.zoom-out(); }
             }
-            PlotZoomBtn {
+            if root.y-zoomable: PlotZoomBtn {
                 text: "+";
                 tip: "Zoom in level scale (+ or scroll Y-axis)";
                 clicked => { root.zoom-in(); }
             }
-            PlotViewReset {
+            if root.y-zoomable: PlotViewReset {
                 modified: root.y-modified;
                 span-db: root.eff-span;
                 y-unit: root.y-unit;
                 clicked => { root.reset-y(); }
             }
+            PlotHelpBtn { y-zoomable: root.y-zoomable; }
         }
     }
 
@@ -556,32 +634,43 @@ export component PlotHeader inherits Rectangle {
                     text-color: Theme.muted;
                 }
             }
-            if root.y-zoomable: HorizontalLayout {
+            HorizontalLayout {
                 spacing: 3px;
                 alignment: center;
-                PlotZoomBtn {
+                if root.y-zoomable: PlotZoomBtn {
                     text: "−";
                     tip: "Zoom out level scale (− or scroll Y-axis)";
                     clicked => { root.zoom-out(); }
                 }
-                PlotZoomBtn {
+                if root.y-zoomable: PlotZoomBtn {
                     text: "+";
                     tip: "Zoom in level scale (+ or scroll Y-axis)";
                     clicked => { root.zoom-in(); }
                 }
-                PlotViewReset {
+                if root.y-zoomable: PlotViewReset {
                     modified: root.y-modified;
                     span-db: root.eff-span;
                     y-unit: root.y-unit;
                     clicked => { root.reset-y(); }
                 }
+                PlotHelpBtn { y-zoomable: root.y-zoomable; }
             }
         }
         HorizontalLayout {
             height: 19px;
-            spacing: 8px;
-            for item in root.legend: LegendChip { item: item; }
-            Rectangle { horizontal-stretch: 0; }
+            spacing: 5px;
+            for item in root.legend: LegendChip {
+                item: item;
+                interactive: root.legend.length > 1;
+                is-solo: root.solo-label != "" && root.solo-label == item.label;
+                is-dimmed: root.solo-label != "" && root.solo-label != item.label;
+                clicked => { root.legend-clicked(item.label); }
+            }
+            if root.solo-label != "": VerticalLayout {
+                alignment: center;
+                LegendAllBtn { clicked => { root.clear-solo(); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
         }
     }
 }

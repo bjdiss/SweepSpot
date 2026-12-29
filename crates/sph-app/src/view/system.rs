@@ -423,6 +423,52 @@ pub(super) fn ringing_notes(map: &TimeFrequencyMap, label: &str, q: f64) -> Vec<
     vec![format!("{label}: longest ringing (time to fade {RINGING_DROP_DB:.0} dB): {}.", list.join(", ")).into()]
 }
 
+/// Unclipped bass-ringing summary for the Ringing tab. On the full-range view (120 ms window),
+/// use the full 400 ms `BASS_TF` analysis below 300 Hz so mid-band edge clamping does not hide
+/// real modal bass ringing.
+pub(super) fn ringing_notes_for_view(
+    map: &TimeFrequencyMap,
+    cap: Option<&sph_core::analysis::SpeakerCapture>,
+    fs: f64,
+    label: &str,
+    view: View,
+) -> Vec<SharedString> {
+    if view == View::Full {
+        if let Some(c) = cap {
+            let mut decays: Vec<sph_core::groupdelay::Ringing> =
+                sph_core::groupdelay::bass_ringing_decays(&c.ir, c.peak_in_ir, fs)
+                    .into_iter()
+                    .filter(|d| d.decay_ms > 0.0)
+                    .collect();
+            decays.sort_by(|a, b| {
+                sph_core::score::fazenda_decay_ratio(b.freq_hz, b.decay_ms)
+                    .total_cmp(&sph_core::score::fazenda_decay_ratio(a.freq_hz, a.decay_ms))
+            });
+            let mut picked: Vec<sph_core::groupdelay::Ringing> = Vec::new();
+            for d in decays {
+                if picked.len() == 3 {
+                    break;
+                }
+                if picked.iter().all(|p| (d.freq_hz / p.freq_hz).log2().abs() > 1.0 / 3.0) {
+                    picked.push(d);
+                }
+            }
+            if !picked.is_empty() {
+                let list: Vec<String> = picked
+                    .iter()
+                    .map(|r| {
+                        let ratio = sph_core::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms);
+                        format!("{:.0} Hz ({}{:.0} ms, {ratio:.1}× aud.)", r.freq_hz, if r.open { "> " } else { "" }, r.decay_ms)
+                    })
+                    .collect();
+                return vec![format!("{label}: worst bass ringing (T20, 400 ms · plot shows 120 ms): {}.", list.join(", ")).into()];
+            }
+        }
+        return ringing_notes(map, label, crate::view::tf_params(view).2);
+    }
+    ringing_notes(map, label, sph_core::groupdelay::BASS_TF.2)
+}
+
 /// One line for the status bar after a measurement.
 pub fn measurement_summary(st: &State, idx: usize, kind: &str, before_best: Option<usize>) -> String {
     let p = &st.positions[idx];
@@ -452,7 +498,7 @@ pub fn measurement_summary(st: &State, idx: usize, kind: &str, before_best: Opti
                 if let Some(r) = &st.ranking.ranked {
                     if r.leader == idx {
                         if r.tied.len() > 1 {
-                            s.push_str(" Highest so far, but tied within the noise.");
+                            s.push_str(" Highest so far (tied within noise).");
                         } else if before_best.is_some_and(|b| b != idx) {
                             s.push_str(" New best.");
                         } else {

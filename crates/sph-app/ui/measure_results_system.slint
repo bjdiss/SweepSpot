@@ -173,12 +173,12 @@ export component ResultsSystemSection inherits VerticalLayout {
     if MeasureUi.receiver-rows.length > 0 && MeasureUi.results-tab != 0: Card {
         vertical-stretch: 0;
         VerticalLayout {
-            padding: 11px;
-            spacing: 5px;
+            padding: 9px;
+            spacing: 3px;
             HorizontalLayout {
                 spacing: 6px;
                 Overline {
-                    text: "AMPLIFIER / RECEIVER SETTINGS";
+                    text: "RAW ARRIVAL & LEVEL (PRE-ALIGNMENT)";
                     vertical-alignment: center;
                 }
                 VerticalLayout {
@@ -189,6 +189,12 @@ export component ResultsSystemSection inherits VerticalLayout {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: "+ms = later · For Sub XO delay/trim use Bass & Subs / Setup Sheet";
+                    font-size: 10px;
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                }
             }
             HorizontalLayout {
                 spacing: 8px;

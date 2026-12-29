@@ -15,18 +15,17 @@ use crate::tools::live_reload::{attach_live_reload, ensure_desktop_layout_handov
 use crate::tools::move_verify::{verify_measurement_move, BaselineRef};
 use crate::tools::planner_moves::{apply_speaker_move_spec, AppliedSpeakerMove};
 use serde_json::{json, Value};
-use sph_audio::{demo, is_demo_id, list_devices, output_format, play_and_record_with, RunOptions, DEMO_ID};
+use sph_audio::{demo, is_demo_id, list_devices, output_format, play_and_record_with, Capture, RunOptions, DEMO_ID};
 use sph_core::analysis::{analyze, AnalysisSettings};
 use sph_core::channels::Role;
 use sph_core::freq_limits::SweepFreqLimits;
 use sph_core::insights::build_report;
 use sph_core::linking::splice_anchored;
-use sph_core::plan::{MeasurementPlan, PlanSettings};
+use sph_core::plan::{MeasurementPlan, PlanSettings, Program};
 use sph_core::planner::Layout;
 use sph_core::room::speed_of_sound;
 use sph_core::session_file::{PositionData, Provenance, TakeData, TakeKind};
 use sph_core::stereo_sub::{extract_stereo_sub, StereoSubKind};
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 struct PrevalidatedMeasurement {
@@ -127,26 +126,13 @@ pub fn run_measurement(state: &mut ServerState, args: &Value) -> Result<Value, S
 
     let program = Arc::new(plan.program());
     let is_demo = is_demo_id(&output_id) && is_demo_id(&input_id);
-    let pause_guard = MediaPauseGuard::engage(opt_bool(args, "pause_media", true), is_demo);
-    let paused_media = pause_guard.paused_names().to_vec();
+    let (cap, paused_media, resumed_media, preflight) =
+        capture_recording(state, &input_id, &output_id, program, is_demo, args)?;
 
-    let in_bg = input_id.clone();
-    let out_bg = output_id.clone();
-    let cap = std::thread::Builder::new()
-        .name("sph-mcp-measure".into())
-        .spawn(move || {
-            let cancel = AtomicBool::new(false);
-            play_and_record_with(&in_bg, &out_bg, program, &mut |_| {}, &cancel, &RunOptions::default())
-        })
-        .map_err(|e| format!("failed to spawn measurement thread: {e}"))?
-        .join()
-        .map_err(|_| "measurement worker thread panicked".to_string())?
-        .map_err(|e| format!("measurement capture failed: {e}"))?;
-
-    let resumed_media = pause_guard.resume_now();
-
-    let meas = analyze(&cap.samples, cap.input_rate, &plan, &AnalysisSettings::default())
-        .map_err(|e| format!("deconvolution / analysis failed: {e}"))?;
+    state.report_progress(85.0, Some(100.0), "Deconvolving & drift-correcting...");
+    let meas = analyze(&cap.samples, cap.input_rate, &plan, &AnalysisSettings::default()).map_err(|e| {
+        crate::tools::measure_diag::diagnose_analysis_failure(&e, &cap.samples, cap.input_rate, &plan, &roles)
+    })?;
 
     let ref_distance_m = opt_f64(args, "ref_distance_m");
     let temperature_c = opt_f64(args, "temperature_c");
@@ -248,6 +234,7 @@ pub fn run_measurement(state: &mut ServerState, args: &Value) -> Result<Value, S
         spliced,
         planner_update,
         move_verification,
+        preflight,
         autosaved_path,
         output_id,
         input_id,
@@ -261,7 +248,62 @@ pub fn run_measurement(state: &mut ServerState, args: &Value) -> Result<Value, S
         report: &report,
         curve_pts,
     });
+    state.report_progress(100.0, Some(100.0), "Complete");
     Ok(attach_live_reload(payload, live_sync))
+}
+
+fn capture_recording(
+    state: &ServerState,
+    input_id: &str,
+    output_id: &str,
+    program: Arc<Program>,
+    is_demo: bool,
+    args: &Value,
+) -> Result<(Capture, Vec<String>, Vec<String>, Value), String> {
+    let preflight = if opt_bool(args, "preflight_check", false) {
+        state.report_progress(5.0, Some(100.0), "Running preflight mic check...");
+        crate::tools::measure_diag::run_preflight_mic_check(input_id, is_demo)?
+    } else {
+        Value::Null
+    };
+    let pause_guard = MediaPauseGuard::engage(opt_bool(args, "pause_media", true), is_demo);
+    let paused_media = pause_guard.paused_names().to_vec();
+
+    let in_bg = input_id.to_string();
+    let out_bg = output_id.to_string();
+    let cancel = state.cancel_flag.clone();
+    let progress_sink = state.progress_sink.clone();
+    let cap = std::thread::Builder::new()
+        .name("sph-mcp-measure".into())
+        .spawn(move || {
+            let mut last_pct = -10.0_f64;
+            let mut last_emit: Option<std::time::Instant> = None;
+            play_and_record_with(
+                &in_bg,
+                &out_bg,
+                program,
+                &mut |p| {
+                    if let Some(ref sink) = progress_sink {
+                        let pct = (p.clamp(0.0, 1.0) as f64) * 75.0;
+                        let elapsed_ok = last_emit.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(120));
+                        if (pct - last_pct).abs() >= 2.0 || p >= 0.999 || elapsed_ok {
+                            last_pct = pct;
+                            last_emit = Some(std::time::Instant::now());
+                            sink(pct, Some(100.0), "Sweeping speakers...");
+                        }
+                    }
+                },
+                &cancel,
+                &RunOptions::default(),
+            )
+        })
+        .map_err(|e| format!("failed to spawn measurement thread: {e}"))?
+        .join()
+        .map_err(|_| "measurement worker thread panicked".to_string())?
+        .map_err(|e| format!("measurement capture failed: {e}"))?;
+
+    let resumed_media = pause_guard.resume_now();
+    Ok((cap, paused_media, resumed_media, preflight))
 }
 
 struct MeasurementPayloadCtx<'a> {
@@ -274,6 +316,7 @@ struct MeasurementPayloadCtx<'a> {
     spliced: bool,
     planner_update: Value,
     move_verification: Value,
+    preflight: Value,
     autosaved_path: Option<std::path::PathBuf>,
     output_id: String,
     input_id: String,
@@ -299,6 +342,7 @@ fn build_measurement_payload(c: MeasurementPayloadCtx<'_>) -> Value {
         "spliced_onto_baseline": c.spliced,
         "planner_update": c.planner_update,
         "move_verification": c.move_verification,
+        "preflight": c.preflight,
         "autosaved_path": c.autosaved_path,
         "capture": {
             "output_id": c.output_id,
@@ -462,10 +506,7 @@ fn verify_and_maybe_splice(
     Ok((verification, spliced))
 }
 
-fn stage_planner_move(
-    state: &mut ServerState,
-    args: &Value,
-) -> Result<Option<(Layout, AppliedSpeakerMove)>, String> {
+fn stage_planner_move(state: &mut ServerState, args: &Value) -> Result<Option<(Layout, AppliedSpeakerMove)>, String> {
     let Some(obj) = args.get("planner_move").and_then(Value::as_object) else {
         return Ok(None);
     };
@@ -566,19 +607,23 @@ pub fn extract_shared_sub(state: &mut ServerState, args: &Value) -> Result<Value
         }
     };
     let autosaved = state.autosave_session()?;
+    let live = crate::tools::session_sync::sync_modified_session_to_desktop(state, args, false)?;
 
-    Ok(json!({
-        "position_index": out_pos_idx,
-        "take_index": out_take_idx,
-        "sub_channel": sub_ch,
-        "estimated_crossover_hz": round_f64(extracted.estimated_crossover_hz, 1),
-        "alignment_shift_ms": round_f64(extracted.alignment_shift_ms, 3),
-        "hf_match_rms_db": round_f64(extracted.hf_match_rms_db, 2),
-        "hf_level_diff_db": round_f64(extracted.hf_level_diff_db, 2),
-        "sub_snr_db": round_f64(extracted.sub_snr_db, 1),
-        "warnings": extracted.warnings,
-        "autosaved_path": autosaved,
-    }))
+    Ok(attach_live_reload(
+        json!({
+            "position_index": out_pos_idx,
+            "take_index": out_take_idx,
+            "sub_channel": sub_ch,
+            "estimated_crossover_hz": round_f64(extracted.estimated_crossover_hz, 1),
+            "alignment_shift_ms": round_f64(extracted.alignment_shift_ms, 3),
+            "hf_match_rms_db": round_f64(extracted.hf_match_rms_db, 2),
+            "hf_level_diff_db": round_f64(extracted.hf_level_diff_db, 2),
+            "sub_snr_db": round_f64(extracted.sub_snr_db, 1),
+            "warnings": extracted.warnings,
+            "autosaved_path": autosaved,
+        }),
+        live,
+    ))
 }
 
 #[cfg(test)]

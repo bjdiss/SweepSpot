@@ -8,9 +8,10 @@ use crate::tools::helpers::{
     parse_target_curve,
 };
 use serde_json::{json, Value};
+use sph_core::assess::{assess, AssessOptions, TakeInput};
 use sph_core::eq::{
-    evaluate_eq, input_from_measured, input_from_planner_layout, optimize_eq, EqAggression, EqConfig, EqFilter, EqMode,
-    EqResult, EqScope, FilterKind, SpatialPoolMode,
+    evaluate_eq, input_from_measured, input_from_planner_layout, optimize_eq, EqAggression, EqConfig, EqFilter,
+    EqInput, EqMode, EqResult, EqScope, FilterKind, SpatialPoolMode,
 };
 
 pub fn solve_eq(state: &mut ServerState, args: &Value) -> Result<Value, String> {
@@ -20,9 +21,18 @@ pub fn solve_eq(state: &mut ServerState, args: &Value) -> Result<Value, String> 
         .unwrap_or(48_000.0)
         .clamp(8_000.0, 384_000.0);
 
+    state.report_progress(10.0, Some(100.0), "Preparing EQ input...");
     let eq_input = match source.as_str() {
-        "planner" => input_from_planner_layout(&state.layout, sample_rate)
-            .ok_or("could not build EQ input from active room layout (ensure at least one active speaker)")?,
+        "planner" => {
+            crate::tools::live_reload::ensure_desktop_layout_handover(state, args);
+            let mut inp = input_from_planner_layout(&state.layout, sample_rate)
+                .ok_or("could not build EQ input from active room layout (ensure at least one active speaker)")?;
+            let mode = parse_eq_mode(opt_str(args, "mode"))?;
+            if matches!(mode, EqMode::AutoPeq | EqMode::MixedPhase) {
+                apply_planner_sub_alignment(&mut inp, &state.layout);
+            }
+            inp
+        }
         "measured" => {
             let pos_idx = state.resolve_position_index(args.get("position"))?;
             let pos = state.position(pos_idx)?;
@@ -35,8 +45,13 @@ pub fn solve_eq(state: &mut ServerState, args: &Value) -> Result<Value, String> 
                 let rt = sph_core::planner::effective_rt60_s(&state.layout);
                 (vol > 1.0 && rt > 0.05).then(|| (2000.0 * (rt / vol).sqrt()).clamp(90.0, 450.0))
             });
-            input_from_measured(&pos.name, &takes, &opts, room_schroeder)
-                .ok_or("could not build EQ input from measured position")?
+            let mut inp = input_from_measured(&pos.name, &takes, &opts, room_schroeder)
+                .ok_or("could not build EQ input from measured position")?;
+            let mode = parse_eq_mode(opt_str(args, "mode"))?;
+            if matches!(mode, EqMode::AutoPeq | EqMode::MixedPhase) {
+                apply_measured_sub_alignment(&mut inp, &takes, &opts);
+            }
+            inp
         }
         other => return Err(format!("unknown source '{other}' (expected measured or planner)")),
     };
@@ -48,6 +63,7 @@ pub fn solve_eq(state: &mut ServerState, args: &Value) -> Result<Value, String> 
     } else {
         Vec::new()
     };
+    state.report_progress(40.0, Some(100.0), "Solving EQ filters...");
     let res = optimize_eq(&eq_input, &cfg);
     let curve_pts = opt_usize(args, "curve_points").unwrap_or(DEFAULT_CURVE_POINTS);
     let mut out = serialize_eq_result(&eq_input.source_name, &res, curve_pts);
@@ -56,9 +72,14 @@ pub fn solve_eq(state: &mut ServerState, args: &Value) -> Result<Value, String> 
             obj.insert("hardware_warnings".into(), json!(hw_warnings));
         }
     }
+    if opt_bool(args, "include_png", false) {
+        crate::tools::chart_helpers::attach_eq_result_png(&mut out, &eq_input.source_name, &res, args)?;
+    }
+    state.report_progress(100.0, Some(100.0), "EQ solve complete");
     state.last_eq_input = Some(eq_input);
     state.last_eq_result = Some(res);
-    Ok(out)
+    let live = crate::tools::eq_sync::sync_eq_to_desktop(state, args, opt_bool(args, "switch_tab", false))?;
+    Ok(crate::tools::live_reload::attach_live_reload(out, live))
 }
 
 pub fn modify_and_evaluate_eq(state: &mut ServerState, args: &Value) -> Result<Value, String> {
@@ -130,17 +151,83 @@ pub fn modify_and_evaluate_eq(state: &mut ServerState, args: &Value) -> Result<V
     let curve_pts = opt_usize(args, "curve_points").unwrap_or(DEFAULT_CURVE_POINTS);
     let out = serialize_eq_result(&input.source_name, &res, curve_pts);
     state.last_eq_result = Some(res);
-    Ok(out)
+    let live = crate::tools::eq_sync::sync_eq_to_desktop(state, args, opt_bool(args, "switch_tab", false))?;
+    Ok(crate::tools::live_reload::attach_live_reload(out, live))
+}
+
+fn parse_eq_mode(s: Option<&str>) -> Result<EqMode, String> {
+    match s.unwrap_or("auto_peq").to_ascii_lowercase().replace('-', "_").as_str() {
+        "auto_peq" | "peq" => Ok(EqMode::AutoPeq),
+        "mso" | "multi_sub_mso" => Ok(EqMode::MultiSubMso),
+        "mimo_art" | "art" | "cabs" => Ok(EqMode::MimoArt),
+        "mixed_phase" | "fir" | "mixed" => Ok(EqMode::MixedPhase),
+        other => Err(format!("unknown EQ mode '{other}' (expected auto_peq, mso, mimo_art, mixed_phase)")),
+    }
+}
+
+fn can_apply_base_sub_alignment(eq_input: &EqInput) -> bool {
+    let has_mains = eq_input.channels.iter().any(|c| !c.is_sub);
+    let has_subs = eq_input.channels.iter().any(|c| c.is_sub);
+    has_mains
+        && has_subs
+        && eq_input
+            .channels
+            .iter()
+            .filter(|c| c.is_sub)
+            .all(|c| c.base_delay_ms == 0.0 && c.base_gain_db == 0.0 && !c.base_invert && c.base_phase_deg == 0.0)
+}
+
+fn normalize_base_phase(eff_phase_deg: f64) -> (bool, f64) {
+    let eff = eff_phase_deg.rem_euclid(360.0);
+    if (eff - 180.0).abs() < 0.5 {
+        (true, 0.0)
+    } else {
+        (false, eff)
+    }
+}
+
+/// Populate base subwoofer alignment settings (delay/gain/polarity/phase) from `assess()` when
+/// `opts.align_subs` is active and `sph_core::eq::input_from_measured` left them at zero.
+fn apply_measured_sub_alignment(eq_input: &mut EqInput, takes: &[TakeInput<'_>], opts: &AssessOptions) {
+    if !opts.align_subs || !can_apply_base_sub_alignment(eq_input) {
+        return;
+    }
+    let Some(sys) = assess(takes, opts).system else {
+        return;
+    };
+    for sub in sys.active_subs {
+        if let Some(ch) = eq_input.channels.iter_mut().find(|c| c.is_sub && c.channel == sub.channel) {
+            let (base_invert, base_phase_deg) =
+                normalize_base_phase(sub.phase_deg + if sub.invert { 180.0 } else { 0.0 });
+            ch.base_delay_ms = sub.delay_ms;
+            ch.base_gain_db = sub.gain_db;
+            ch.base_invert = base_invert;
+            ch.base_phase_deg = base_phase_deg;
+        }
+    }
+}
+
+/// Populate base subwoofer alignment settings (delay/gain/polarity/phase) from planner
+/// `analyze()` when `layout.auto_align_subs` is active and `input_from_planner_layout` left
+/// them at zero.
+fn apply_planner_sub_alignment(eq_input: &mut EqInput, layout: &sph_core::planner::Layout) {
+    if !layout.auto_align_subs || !can_apply_base_sub_alignment(eq_input) {
+        return;
+    }
+    let an = sph_core::planner::analyze(layout);
+    for sub in an.sub_alignments {
+        if let Some(ch) = eq_input.channels.iter_mut().find(|c| c.is_sub && c.channel == sub.speaker_index) {
+            let (base_invert, base_phase_deg) = normalize_base_phase(sub.tune_phase_deg);
+            ch.base_delay_ms = sub.delay_ms;
+            ch.base_gain_db = sub.gain_db;
+            ch.base_invert = base_invert;
+            ch.base_phase_deg = base_phase_deg;
+        }
+    }
 }
 
 fn parse_eq_config(args: &Value, fs: f64) -> Result<EqConfig, String> {
-    let mode = match opt_str(args, "mode").unwrap_or("auto_peq").to_ascii_lowercase().replace('-', "_").as_str() {
-        "auto_peq" | "peq" => EqMode::AutoPeq,
-        "mso" | "multi_sub_mso" => EqMode::MultiSubMso,
-        "mimo_art" | "art" | "cabs" => EqMode::MimoArt,
-        "mixed_phase" | "fir" | "mixed" => EqMode::MixedPhase,
-        other => return Err(format!("unknown EQ mode '{other}' (expected auto_peq, mso, mimo_art, mixed_phase)")),
-    };
+    let mode = parse_eq_mode(opt_str(args, "mode"))?;
     let scope = parse_eq_scope(opt_str(args, "scope"))?;
     let aggression =
         match opt_str(args, "aggression").unwrap_or("balanced").to_ascii_lowercase().replace('-', "_").as_str() {
@@ -318,4 +405,107 @@ fn serialize_eq_result(source_name: &str, res: &EqResult, curve_pts: usize) -> V
             "filter_transfer_db": curves[3],
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ServerConfig;
+
+    #[test]
+    fn auto_peq_with_point_limit_applies_measured_sub_alignment_on_2_1() {
+        let mut state = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
+        crate::tools::measure::run_measurement(
+            &mut state,
+            &json!({
+                "output_id": "demo:simulated-5.1",
+                "input_id": "demo:simulated",
+                "channels": [0, 1, 3],
+                "roles": { "0": "left", "1": "right", "3": "sub" },
+                "mode": "fast_tail",
+                "sweep_duration_s": 1.0,
+                "position_name": "Aligned21",
+                "live_reload": false
+            }),
+        )
+        .unwrap();
+
+        let eq_args = json!({
+            "source": "measured",
+            "position": "Aligned21",
+            "mode": "auto_peq",
+            "peq_point_limit": 3,
+            "crossover_hz": 80.0
+        });
+        let pos_idx = state.resolve_position_index(eq_args.get("position")).unwrap();
+        let pos = state.position(pos_idx).unwrap();
+        let cal = state.active_calibration();
+        let reports = build_position_reports(pos, cal, &eq_args).unwrap();
+        let takes = make_take_inputs(pos, &reports, cal);
+        let opts = assess_options_for_position(&state, pos, &eq_args).unwrap();
+        assert!(opts.align_subs);
+        let expected_sub = sph_core::assess::assess(&takes, &opts)
+            .system
+            .unwrap()
+            .active_subs
+            .into_iter()
+            .find(|s| s.channel == 3)
+            .unwrap();
+
+        let out = solve_eq(&mut state, &eq_args).unwrap();
+        assert_eq!(out["peq_point_limit"], 3);
+        assert!(out["metrics"]["active_filter_count"].as_u64().unwrap() <= 3);
+
+        let inp_sub =
+            state.last_eq_input.as_ref().unwrap().channels.iter().find(|c| c.is_sub && c.channel == 3).unwrap();
+        assert!((inp_sub.base_delay_ms - expected_sub.delay_ms).abs() < 1e-6);
+        assert!((inp_sub.base_gain_db - expected_sub.gain_db).abs() < 1e-6);
+        let out_sub = out["channels"].as_array().unwrap().iter().find(|c| c["channel"].as_u64() == Some(3)).unwrap();
+        assert!((out_sub["delay_ms"].as_f64().unwrap() - expected_sub.delay_ms).abs() < 1e-6);
+        assert!((out_sub["gain_db"].as_f64().unwrap() - expected_sub.gain_db).abs() < 1e-6);
+    }
+
+    #[test]
+    fn auto_peq_with_point_limit_applies_planner_sub_alignment_on_2_1() {
+        let mut state = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
+        state.layout = sph_core::planner::Layout::preset(
+            sph_core::room::RoomDims::new(4.5, 6.0, 2.6),
+            sph_core::planner::LayoutPreset::StereoSub,
+        );
+        state.layout_path = None;
+        assert!(state.layout.auto_align_subs);
+
+        let expected_an = sph_core::planner::analyze(&state.layout);
+        assert!(!expected_an.sub_alignments.is_empty());
+
+        let out = solve_eq(
+            &mut state,
+            &json!({
+                "source": "planner",
+                "mode": "auto_peq",
+                "peq_point_limit": 3,
+                "sync_desktop": false
+            }),
+        )
+        .unwrap();
+        assert_eq!(out["peq_point_limit"], 3);
+        assert!(out["metrics"]["active_filter_count"].as_u64().unwrap() <= 3);
+
+        let eq_input = state.last_eq_input.as_ref().unwrap();
+        let out_channels = out["channels"].as_array().unwrap();
+        for expected_sub in &expected_an.sub_alignments {
+            let (exp_inv, exp_phase) = normalize_base_phase(expected_sub.tune_phase_deg);
+            let inp_sub =
+                eq_input.channels.iter().find(|c| c.is_sub && c.channel == expected_sub.speaker_index).unwrap();
+            assert!((inp_sub.base_delay_ms - expected_sub.delay_ms).abs() < 1e-6);
+            assert!((inp_sub.base_gain_db - expected_sub.gain_db).abs() < 1e-6);
+            assert_eq!(inp_sub.base_invert, exp_inv);
+            assert!((inp_sub.base_phase_deg - exp_phase).abs() < 1e-6);
+
+            let out_sub =
+                out_channels.iter().find(|c| c["channel"].as_u64() == Some(expected_sub.speaker_index as u64)).unwrap();
+            assert!((out_sub["delay_ms"].as_f64().unwrap() - expected_sub.delay_ms).abs() < 1e-6);
+            assert!((out_sub["gain_db"].as_f64().unwrap() - expected_sub.gain_db).abs() < 1e-6);
+        }
+    }
 }

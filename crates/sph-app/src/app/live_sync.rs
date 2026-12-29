@@ -489,6 +489,115 @@ pub(crate) fn live_select_position(ui: &AppWindow, shared: &Shared, selector: &s
     Ok(chosen)
 }
 
+/// Set the Measure A/B comparison target (`"none"`, `"best"`, 0-based index, or position name).
+pub(crate) fn live_set_compare(
+    ui: &AppWindow,
+    shared: &Shared,
+    selector: &str,
+) -> Result<Option<(usize, String)>, String> {
+    let trimmed = selector.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let out = {
+        let mut st = shared.lock().unwrap();
+        if lower.is_empty() || matches!(lower.as_str(), "none" | "off" | "clear") {
+            st.compare = None;
+            st.settings.compare_best = false;
+            st.settings.save();
+            view::push_positions(ui, &st);
+            view::push_results(ui, &st);
+            Ok(None)
+        } else if matches!(lower.as_str(), "best" | "leader") {
+            st.compare = None;
+            st.settings.compare_best = true;
+            st.settings.save();
+            let resolved = view::best_index(&st).map(|idx| (idx, st.positions[idx].name.clone()));
+            view::push_positions(ui, &st);
+            view::push_results(ui, &st);
+            Ok(resolved)
+        } else {
+            let active = view::active_indices(&st);
+            let idx = resolve_live_position_selector(&st.positions, &active, trimmed)
+                .ok_or_else(|| format!("no compare position matching '{trimmed}' in the current session"))?;
+            st.compare = Some(idx);
+            st.settings.compare_best = false;
+            st.settings.save();
+            let name = st.positions[idx].name.clone();
+            view::push_positions(ui, &st);
+            view::push_results(ui, &st);
+            Ok(Some((idx, name)))
+        }
+    };
+    view::maybe_compute_room(ui, shared);
+    out
+}
+
+/// Switch the Measure results graph tab (`0`=response, `1`=system, `2`=time_frequency, `3`=room).
+pub(crate) fn live_set_graph_tab(ui: &AppWindow, shared: &Shared, tab_index: i32) {
+    let idx = tab_index.clamp(0, 3);
+    {
+        let mut st = shared.lock().unwrap();
+        ui.set_graph_tab(idx);
+        st.settings.graph_tab = idx;
+        st.settings.save();
+        if !st.reanalysing {
+            view::push_positions(ui, &st);
+            view::push_results(ui, &st);
+        }
+    }
+    view::maybe_compute_room(ui, shared);
+}
+
+/// Switch an already-running SweepSpot window into Demo Mode using the requested demo output device.
+pub(crate) fn live_select_demo_devices(
+    ui: &AppWindow,
+    shared: &Shared,
+    output_id: Option<&str>,
+) -> Result<String, String> {
+    let chosen_out = {
+        let mut st = shared.lock().unwrap();
+        if st.busy || st.reanalysing {
+            return Err("SweepSpot is busy with a measurement or re-analysis.".into());
+        }
+        if st.inputs.is_empty() || st.outputs.is_empty() {
+            super::refresh_devices(ui, &mut st);
+        }
+        let in_idx = st
+            .inputs
+            .iter()
+            .position(|d| d.id == sph_audio::DEMO_ID)
+            .or_else(|| st.inputs.iter().position(|d| d.is_demo()))
+            .ok_or("no simulated demo input device available")?;
+        let wanted_out = output_id.unwrap_or(sph_audio::DEMO_SURROUND_ID);
+        let out_idx = st
+            .outputs
+            .iter()
+            .position(|d| d.id == wanted_out)
+            .or_else(|| st.outputs.iter().position(|d| d.is_demo()))
+            .ok_or("no simulated demo output device available")?;
+        st.input = in_idx;
+        st.output = out_idx;
+        let out_id = st.outputs[out_idx].id.clone();
+        st.demo_session = true;
+        st.settings.input_id = Some(st.inputs[in_idx].id.clone());
+        st.settings.output_id = Some(out_id.clone());
+        ui.set_input_index(in_idx as i32);
+        ui.set_output_index(out_idx as i32);
+        output_changed(ui, &mut st);
+        st.geometry = Some(sph_audio::demo::geometry_for(&out_id));
+        st.room.invalidate();
+        reset_level_check(ui, &mut st);
+        reset_meter(&mut st);
+        restart_monitor(&mut st);
+        push_setup_warnings(ui, &st);
+        view::push_room(ui, &st);
+        st.settings.save();
+        set_status(ui, OK, "Demo room synced — ready to measure simulated speakers.");
+        out_id
+    };
+    view::maybe_compute_room(ui, shared);
+    Ok(chosen_out)
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(ca), Ok(cb)) => ca == cb,

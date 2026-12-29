@@ -10,7 +10,7 @@ import { Learning } from "soundlab_api.slint";
 
 export component WhyScore inherits VerticalLayout {
     in property <[PartItem]> parts;
-    spacing: 6px;
+    spacing: 4px;
     alignment: start;
     vertical-stretch: 0;
     HorizontalLayout {
@@ -45,18 +45,18 @@ export component GraphViewControls inherits HorizontalLayout {
     in-out property <int> smoothing-index;
     in property <bool> busy: false;
     callback view-changed();
-    spacing: 6px;
+    spacing: 5px;
     if root.graph-tab == 0 || root.graph-tab == 2: ComboBox {
-        width: 136px;
+        width: 102px;
         enabled: !root.busy;
-        model: ["Full range", "Bass (20–500 Hz)"];
+        model: ["Full range", "Bass (20–500)"];
         current-index <=> root.view-index;
         selected => { root.view-changed(); }
     }
     if root.graph-tab <= 1: ComboBox {
-        width: 104px;
+        width: 88px;
         enabled: !root.busy;
-        model: ["1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave"];
+        model: ["1/3 oct", "1/6 oct", "1/12 oct", "1/24 oct"];
         current-index <=> root.smoothing-index;
         selected => { root.view-changed(); }
     }
@@ -86,17 +86,17 @@ export component GraphOptions inherits HorizontalLayout {
     in property <bool> busy: false;
     callback compare-selected(int);
     callback view-changed();
-    spacing: 6px;
+    spacing: 5px;
     alignment: start;
     if root.graph-tab <= 1: ComboBox {
-        width: 136px;
+        width: 120px;
         enabled: !root.busy;
-        model: ["No target", "Preference curve", "Preferred range"];
+        model: ["No target", "Target curve", "Target range"];
         current-index <=> root.target-mode;
         selected => { root.view-changed(); }
     }
     if root.graph-tab <= 1 && !root.compare-active && root.compare-options.length > 1: ComboBox {
-        width: 168px;
+        width: 122px;
         enabled: !root.busy;
         model: root.compare-options;
         current-index <=> root.compare-index;
@@ -119,7 +119,7 @@ export component GraphOptions inherits HorizontalLayout {
         }
     }
     if root.graph-tab == 0 && root.compare-active && root.compare-channels.length > 2: ComboBox {
-        width: 98px;
+        width: 90px;
         enabled: !root.busy;
         model: root.compare-channels;
         current-index <=> root.compare-channel;
@@ -150,7 +150,7 @@ export component GraphOptions inherits HorizontalLayout {
     if root.graph-tab == 2: VerticalLayout {
         alignment: center;
         CheckToggle {
-            text: "Arrival line";
+            text: "Group delay";
             enabled: !root.busy;
             checked <=> root.tf-gd-line;
             toggled => { root.view-changed(); }
@@ -159,7 +159,7 @@ export component GraphOptions inherits HorizontalLayout {
     if root.graph-tab == 2: VerticalLayout {
         alignment: center;
         InfoTip {
-            text: "Normalize each frequency: scales every frequency to its own peak, so decay is comparable across the spectrum.\n\nArrival line: the group delay, when each frequency first arrives.";
+            text: "Normalize each frequency: scales every frequency to its own peak, so decay is comparable across the spectrum.\n\nGroup delay: when each frequency first arrives at the microphone.";
         }
     }
 }
@@ -258,9 +258,10 @@ export component GraphCard inherits Card {
         padding: 10px;
         padding-left: 12px;
         padding-right: 12px;
+        padding-bottom: 14px;
         spacing: 6px;
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 6px;
             VerticalLayout {
                 alignment: center;
                 Segmented {
@@ -355,9 +356,9 @@ export component GraphCard inherits Card {
             cmp-col := VerticalLayout {
                 padding-left: 10px;
                 padding-right: 6px;
-                padding-top: 4px;
-                padding-bottom: 4px;
-                spacing: 4px;
+                padding-top: 3px;
+                padding-bottom: 3px;
+                spacing: 3px;
                 HorizontalLayout {
                     spacing: 7px;
                     min-width: 0px;

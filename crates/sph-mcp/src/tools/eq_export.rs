@@ -91,9 +91,8 @@ fn export_pipewire_tool(
     if let Some(xo) = opt_f64(args, "crossover_hz") {
         opts.crossover_hz = Some(xo);
     } else if opts.crossover_hz.is_none() {
-        opts.crossover_hz = input
-            .and_then(|i| i.crossover_hz)
-            .or_else(|| hardware.and_then(|h| h.default_crossover_hz));
+        opts.crossover_hz =
+            input.and_then(|i| i.crossover_hz).or_else(|| hardware.and_then(|h| h.default_crossover_hz));
     }
     if let Some(cm) = opt_str(args, "crossover_mode") {
         opts.crossover_mode = parse_crossover_mode(Some(cm))?;
@@ -289,7 +288,9 @@ fn export_wav_tool(res: &EqResult, input: Option<&EqInput>, stem: &str, out_dir:
 }
 
 pub(crate) fn has_mimo_cross_feeds(mat: &MimoFirMatrix) -> bool {
-    mat.entries.iter().any(|e| e.from_channel != e.to_channel && e.taps.iter().any(|&v| v.is_finite() && v.abs() > 1e-12))
+    mat.entries
+        .iter()
+        .any(|e| e.from_channel != e.to_channel && e.taps.iter().any(|&v| v.is_finite() && v.abs() > 1e-12))
 }
 
 /// Build a diagonal per-channel FIR WAV buffer indexed strictly by hardware channel numbers.
@@ -438,7 +439,11 @@ mod tests {
             assert!(!out_dir.join(fname).exists());
         }
         let conf = exported["content"].as_str().unwrap();
-        assert!(conf.contains(&fir_dir.to_string_lossy().into_owned()));
+        let expected_fir_dir = fir_dir.to_string_lossy().replace('\\', "\\\\");
+        assert!(
+            conf.contains(&expected_fir_dir),
+            "expected PipeWire conf to contain escaped fir_dir '{expected_fir_dir}', got:\n{conf}"
+        );
         assert!(conf.contains("75.0000"));
 
         let apo = export_eq(&state, &json!({ "format": "equalizer_apo", "output_dir": out_dir, "write_files": true }))

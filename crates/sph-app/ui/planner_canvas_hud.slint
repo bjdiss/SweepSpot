@@ -14,6 +14,7 @@ component HudPillBtn inherits Rectangle {
     in property <bool> active: false;
     in property <bool> enabled: true;
     in property <bool> compact;
+    in property <bool> danger: false;
     in property <color> active-color: Theme.accent;
     callback clicked();
 
@@ -23,37 +24,45 @@ component HudPillBtn inherits Rectangle {
     opacity: root.enabled ? 1.0 : 0.45;
     background: root.active && root.enabled
         ? root.active-color.with-alpha(Theme.dark ? 0.24 : 0.14)
-        : (ta.has-hover && root.enabled ? Theme.card-hover : Theme.sunken);
+        : (ta.has-hover && root.enabled
+            ? (root.danger ? Theme.red.with-alpha(Theme.dark ? 0.24 : 0.14) : Theme.card-hover)
+            : Theme.sunken);
     border-width: 1px;
-    border-color: root.active && root.enabled ? root.active-color.with-alpha(0.65) : Theme.line;
+    border-color: root.active && root.enabled
+        ? root.active-color.with-alpha(0.65)
+        : (root.danger && ta.has-hover && root.enabled ? Theme.red.with-alpha(0.6) : Theme.line);
     animate background, border-color { duration: 100ms; }
 
     content-row := HorizontalLayout {
-        padding-left: root.compact ? 4.5px : 7px;
-        padding-right: root.compact ? 4.5px : 7px;
+        padding-left: root.text == "" ? 6px : (root.compact ? 4.5px : 7px);
+        padding-right: root.text == "" ? 6px : (root.compact ? 4.5px : 7px);
         spacing: 4px;
         alignment: center;
 
         if root.leading-icon != "": VerticalLayout {
             alignment: center;
             Path {
-                width: 10px;
-                height: 10px;
+                width: 11px;
+                height: 11px;
                 viewbox-width: 16;
                 viewbox-height: 16;
-                stroke: root.active && root.enabled ? root.active-color : Theme.muted;
-                stroke-width: 1.7px;
+                stroke: root.active && root.enabled
+                    ? root.active-color
+                    : (root.danger && ta.has-hover && root.enabled ? Theme.red : Theme.muted);
+                stroke-width: 1.65px;
                 stroke-line-cap: round;
                 stroke-line-join: round;
                 commands: root.leading-icon;
             }
         }
 
-        Text {
+        if root.text != "": Text {
             text: root.text;
             font-size: 11px;
             font-weight: root.active && root.enabled ? 700 : 550;
-            color: root.active && root.enabled ? root.active-color : Theme.muted;
+            color: root.active && root.enabled
+                ? root.active-color
+                : (root.danger && ta.has-hover && root.enabled ? Theme.red : Theme.muted);
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -70,12 +79,12 @@ component HudPillBtn inherits Rectangle {
 export component CanvasFloat inherits Rectangle {
     height: 32px;
     border-radius: 9px;
-    background: Theme.card.with-alpha(0.94);
+    background: Theme.card.with-alpha(Theme.dark ? 0.92 : 0.96);
     border-width: 1px;
     border-color: Theme.line-strong;
-    drop-shadow-blur: 10px;
-    drop-shadow-offset-y: 2px;
-    drop-shadow-color: Theme.dark ? #00000050 : #0f172a18;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.dark ? #00000066 : #0f172a20;
 }
 
 export component CanvasViewBar inherits CanvasFloat {
@@ -176,6 +185,7 @@ export component TapeMeasureBanner inherits Rectangle {
 export component CanvasZoomBar inherits CanvasFloat {
     in property <float> zoom: 1.0;
     in property <bool> show-layers: false;
+    in property <bool> compact: false;
     callback zoom-in();
     callback zoom-out();
     callback reset-view();
@@ -183,16 +193,18 @@ export component CanvasZoomBar inherits CanvasFloat {
     width: row.preferred-width;
     row := HorizontalLayout {
         padding: 4px;
-        spacing: 4px;
+        spacing: root.compact ? 2px : 4px;
         alignment: center;
         HudPillBtn {
             text: "−";
+            compact: root.compact;
             tip: "Zoom out (or scroll wheel)";
             clicked => { root.zoom-out(); }
         }
 
         HudPillBtn {
             text: Math.round(root.zoom * 100) + "%";
+            compact: root.compact;
             active: Math.abs(root.zoom - 1.0) > 0.02;
             tip: "Click (or press 0) to fit room to canvas";
             clicked => { root.reset-view(); }
@@ -200,6 +212,7 @@ export component CanvasZoomBar inherits CanvasFloat {
 
         HudPillBtn {
             text: "+";
+            compact: root.compact;
             tip: "Zoom in (or scroll wheel · Right-drag to pan)";
             clicked => { root.zoom-in(); }
         }
@@ -208,42 +221,46 @@ export component CanvasZoomBar inherits CanvasFloat {
 
 export component CanvasQuickSelectionBar inherits Rectangle {
     in property <bool> compact;
+    in property <bool> show-title: !self.compact;
     in property <bool> props-pinned: false;
-    width: row.preferred-width;
+    in property <length> max-w: 640px;
+    width: Math.min(root.max-w, row.preferred-width);
     height: 32px;
     border-radius: 9px;
-    background: Theme.card.with-alpha(0.95);
+    background: Theme.card.with-alpha(0.96);
     border-width: 1px;
     border-color: Theme.accent.with-alpha(0.45);
     drop-shadow-blur: 12px;
     drop-shadow-offset-y: 3px;
     drop-shadow-color: Theme.dark ? #00000055 : #0f172a1a;
+    clip: true;
 
     row := HorizontalLayout {
-        padding-left: root.compact ? 5px : 10px;
+        padding-left: root.show-title ? (root.compact ? 8px : 10px) : 4px;
         padding-right: 4px;
         padding-top: 4px;
         padding-bottom: 4px;
-        spacing: 5px;
+        spacing: root.compact ? 3px : 5px;
         alignment: center;
 
-        if !root.compact: Text {
+        if root.show-title: Text {
+            max-width: root.compact ? 96px : 160px;
             text: Planner.selected-count > 1
                 ? (Planner.selected-count + " selected")
                 : (Planner.selected-title != "" ? Planner.selected-title : "Selected");
-            font-size: 11.5px;
+            font-size: root.compact ? 11px : 11.5px;
             font-weight: 700;
             color: Theme.text;
             vertical-alignment: center;
+            overflow: elide;
         }
 
-        if Planner.selected-rotatable: VerticalLayout {
+        if root.show-title: VerticalLayout {
             alignment: center;
-            HudPillBtn {
-                text: "Rotate";
-                compact: root.compact;
-                tip: Planner.selected-count > 1 ? "Rotate group 90° clockwise (R)" : "Rotate 90° (R)";
-                clicked => { Planner.rotate-selected(); }
+            Rectangle {
+                width: 1px;
+                height: 14px;
+                background: Theme.line-strong;
             }
         }
 
@@ -261,16 +278,36 @@ export component CanvasQuickSelectionBar inherits Rectangle {
             }
         }
 
+        if Planner.selected-rotatable: VerticalLayout {
+            alignment: center;
+            HudPillBtn {
+                text: "Rotate";
+                compact: root.compact;
+                tip: Planner.selected-count > 1 ? "Rotate group 90° clockwise (R)" : "Rotate 90° (R)";
+                clicked => { Planner.rotate-selected(); }
+            }
+        }
+
+        if Planner.selected-any-removable: VerticalLayout {
+            alignment: center;
+            HudPillBtn {
+                text: root.compact ? "Dup" : "Duplicate";
+                compact: root.compact;
+                tip: "Duplicate selected item(s) (Ctrl+D)";
+                clicked => { Planner.duplicate-selected(); }
+            }
+        }
+
         if Planner.selected-any-disableable: VerticalLayout {
             alignment: center;
             HudPillBtn {
-                text: Planner.selected-all-disabled ? "Off" : "Mute";
+                text: Planner.selected-all-disabled ? "Enable" : "Mute";
                 active: Planner.selected-all-disabled;
                 active-color: Theme.amber;
                 compact: root.compact;
                 tip: Planner.selected-all-disabled
                     ? "Re-enable selected item(s) (D)"
-                    : "Temporarily disable selected item(s) from acoustics & maps (D)";
+                    : "Temporarily mute selected item(s) from acoustics & maps (D)";
                 clicked => { Planner.toggle-disable-selected(); }
             }
         }
@@ -278,10 +315,10 @@ export component CanvasQuickSelectionBar inherits Rectangle {
         VerticalLayout {
             alignment: center;
             HudPillBtn {
-                text: "Props ↗";
+                text: "Edit →";
                 active: true;
                 compact: root.compact;
-                tip: "Open Properties inspector for the selected item(s) (or double-click item)";
+                tip: "Open Selected inspector to edit dimensions, aim & placement (or double-click item)";
                 clicked => {
                     Planner.inspector-open = true;
                     if (!root.props-pinned) {
@@ -294,10 +331,11 @@ export component CanvasQuickSelectionBar inherits Rectangle {
         if Planner.selected-any-removable: VerticalLayout {
             alignment: center;
             HudPillBtn {
-                text: "×";
-                active-color: Theme.red;
-                compact: true;
-                tip: "Remove selected item(s) (Del · Ctrl+Z to undo)";
+                leading-icon: "M 2.5 4.5 L 13.5 4.5 M 6 4.5 L 6 2.8 L 10 2.8 L 10 4.5 M 4 4.5 L 4.7 13.2 L 11.3 13.2 L 12 4.5 M 6.8 7 L 6.8 10.8 M 9.2 7 L 9.2 10.8";
+                text: root.compact ? "" : "Delete";
+                danger: true;
+                compact: root.compact;
+                tip: "Delete selected item(s) (Del · Ctrl+Z to undo)";
                 clicked => { Planner.remove-selected(); }
             }
         }
@@ -357,8 +395,8 @@ export component CanvasContextMenu inherits Rectangle {
     property <string> header-text: root.group-mode
         ? (Planner.group.count >= 2 ? Planner.group.title : (Planner.selected-count + " selected items"))
         : (root.item.name != "" ? root.item.name : "Item");
-    property <length> menu-w: 196px;
-    property <length> menu-h: col.preferred-height;
+    property <length> menu-w: Math.min(196px, Math.max(160px, root.canvas-w - 16px));
+    property <length> menu-h: Math.min(col.preferred-height, Math.max(120px, root.canvas-h - 16px));
     x: Math.max(8px, Math.min(root.anchor-x, root.canvas-w - self.menu-w - 8px));
     y: Math.max(8px, Math.min(root.anchor-y, root.canvas-h - self.menu-h - 8px));
     width: self.menu-w;
@@ -370,12 +408,20 @@ export component CanvasContextMenu inherits Rectangle {
     drop-shadow-blur: 18px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+    clip: true;
 
     TouchArea {}
 
-    col := VerticalLayout {
-        padding: 5px;
-        spacing: 2px;
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: parent.width;
+        content-height: col.preferred-height;
+
+        col := VerticalLayout {
+            width: parent.width;
+            padding: 5px;
+            spacing: 2px;
 
         HorizontalLayout {
             padding-left: 8px;
@@ -541,6 +587,7 @@ export component CanvasContextMenu inherits Rectangle {
                 root.close();
             }
         }
+        }
     }
 }
 
@@ -581,8 +628,8 @@ export component ConfirmPopup inherits Rectangle {
     }
 
     card := Rectangle {
-        width: Math.min(root.alt-label != "" ? 468px : 400px, root.width - 40px);
-        height: col.preferred-height;
+        width: Math.min(root.alt-label != "" ? 468px : 400px, root.width - 24px);
+        height: Math.min(col.preferred-height, Math.max(120px, root.height - 24px));
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         border-radius: 10px;

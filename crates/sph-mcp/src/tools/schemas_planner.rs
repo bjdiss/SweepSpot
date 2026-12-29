@@ -7,6 +7,7 @@ pub fn planner_and_pipewire_schemas() -> Vec<Value> {
     let mut out = vec![room_layout_schema()];
     out.extend(planner_sim_schemas());
     out.push(pipewire_schema());
+    out.extend(crate::tools::schemas_extra::extra_tool_schemas());
     out
 }
 
@@ -15,7 +16,13 @@ fn room_layout_schema() -> Value {
     let base = json!({
         "action": {
             "type": "string",
-            "enum": ["get", "load", "save", "set", "preset", "update_room", "move_speaker", "move_seat", "upsert_speaker", "remove_speaker", "upsert_object", "remove_object", "arrange"]
+            "enum": [
+                "get", "load", "save", "set", "preset", "update_room",
+                "move_speaker", "move_seat", "upsert_speaker", "remove_speaker",
+                "upsert_object", "remove_object", "duplicate_object",
+                "set_seat_name", "restore_stashed_speaker", "edit_polygon",
+                "switch_speaker_preset", "arrange", "undo", "redo"
+            ]
         },
         "path": { "type": "string", "description": "Path to .sphroom or planner.json file for load/save." },
         "sync_desktop": { "type": "boolean", "description": "Automatically pull the live room from a running SweepSpot app before editing if MCP is still on its default room (default true)." },
@@ -111,6 +118,7 @@ fn room_layout_schema() -> Value {
     if let Value::Object(m) = details {
         props.extend(m);
     }
+    props.extend(crate::tools::schemas_extra::extra_room_layout_properties());
     tool_def(
         "room_layout_manage",
         "Load/save .sphroom or planner.json layouts, inspect/replace full Layout JSON, load presets, edit room dimensions (accepts meters or unit strings like '236cm', '2.3 meters', '7 ft 9 in'), move speakers/seat by absolute wall distance or relative direction ('away_from_front_wall', 'away_from_side_wall', 'away_from_nearest_wall', 'toward_room_center', 'toward_seat') with geometric distance/delay expectations for acoustic confirmation, upsert/remove speakers and furniture/treatment objects, or re-arrange facing a wall/corner. Auto-hands over the live room from a running SweepSpot window and live-reloads edits straight back to the GUI.",
@@ -194,18 +202,24 @@ fn planner_sim_schemas() -> Vec<Value> {
         ),
         tool_def(
             "compute_room_heatmap",
-            "Compute a 2D spatial heatmap over the room floor (seat quality, speaker/sub placement quality, standing-wave pressure at freq_hz, or 3D clarity C50) and return the best valid spot and top distinct high-scoring spots.",
+            "Compute a 2D spatial heatmap over the room floor (view='top') or vertical cross-section (view='side') for seat quality, speaker/sub placement quality, standing-wave pressure at freq_hz, or 3D clarity C50, and return the best valid spot and top distinct high-scoring spots.",
             json!({
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "enum": ["seat", "speaker", "frequency", "clarity"], "description": "Heatmap type (default seat)." },
+                    "view": { "type": "string", "enum": ["top", "side"], "description": "Slice orientation: horizontal floor plan ('top', default) or vertical cross-section ('side')." },
+                    "axis": { "type": "string", "enum": ["x", "y"], "description": "Fixed axis for view='side': 'x' cuts along room length at x=slice_pos_m (default), 'y' cuts across room width at y=slice_pos_m." },
+                    "slice_pos_m": { "type": ["number", "string"], "description": "Cut coordinate along axis for view='side' (meters or unit string; alias: 'slice_pos')." },
                     "speaker_index": { "type": "integer", "minimum": 0, "description": "Required for kind='speaker'." },
                     "mirror": { "type": "boolean", "description": "Move mirror partner symmetrically for kind='speaker'." },
                     "freq_hz": { "type": "number", "description": "Standing-wave frequency in Hz for kind='frequency' (default 45)." },
                     "slice_z_m": { "type": "number", "description": "Optional horizontal cutting plane height in meters." },
                     "cells_per_m": { "type": "number", "description": "Grid resolution in cells/meter (1-8, default 3)." },
                     "top_spots": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Number of distinct top spots to return (default 5)." },
-                    "include_grid": { "type": "boolean", "description": "Include full row-major grid values array (default false)." }
+                    "include_grid": { "type": "boolean", "description": "Include full row-major grid values array (default false)." },
+                    "include_png": { "type": "boolean", "description": "Attach a rendered turbo-colormap PNG image block with colorbar and best-spot crosshair (default false)." },
+                    "width_px": { "type": "integer", "minimum": 320, "maximum": 2000, "description": "Optional PNG width in pixels (default 640)." },
+                    "theme": { "type": "string", "enum": ["light", "dark"], "description": "Color theme for optional PNG output (default 'light')." }
                 }
             }),
             true, false, true,

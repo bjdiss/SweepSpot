@@ -1,6 +1,7 @@
 // Several ceiling panels at once: the Arrange as grid pop-up of the group card.
 
-import { Theme, Segmented, GhostButton, PrimaryButton, Card } from "widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Segmented, PrimaryButton, Card, TipArea } from "widgets.slint";
 import { Planner, PlannerGroup } from "planner_api.slint";
 import { PropField } from "planner_item_card_parts.slint";
 
@@ -48,11 +49,18 @@ export component CeilingGridPopup inherits Rectangle {
         scroll-event(ev) => { return accept; }
     }
 
-    Card {
-        width: Math.min(380px, parent.width - 48px);
-        height: body.preferred-height;
+    card := Card {
+        property <bool> is-narrow: self.width < 340px;
+
+        width: Math.min(420px, parent.width - 16px);
+        height: Math.min(
+            head.preferred-height + body-col.preferred-height + foot.preferred-height
+                + (self.is-narrow ? 28px : 32px) + 11px * 4 + 2px,
+            parent.height - 16px
+        );
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
+        clip: true;
         drop-shadow-blur: 28px;
         drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.dark ? #00000080 : #0f172a2e;
@@ -79,115 +87,196 @@ export component CeilingGridPopup inherits Rectangle {
             }
         }
 
-        body := VerticalLayout {
-            padding: 18px;
-            spacing: 12px;
+        VerticalLayout {
+            padding: card.is-narrow ? 14px : 16px;
+            spacing: 11px;
 
-            VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: "Arrange as grid";
-                    font-size: 16px;
-                    font-weight: 750;
-                    color: Theme.text;
-                }
-                Text {
-                    text: root.g.count + " ceiling panels, each the size of the first one selected, in rows across the room's width";
-                    font-size: 10.5px;
-                    color: Theme.muted;
-                    wrap: word-wrap;
-                }
-            }
-
-            HorizontalLayout {
+            head := HorizontalLayout {
                 spacing: 8px;
-                PropField {
-                    width: (parent.width - parent.spacing) / 2;
-                    label: "ROWS";
-                    unit: "";
-                    scrubbable: false;
-                    tip: "How many rows; the panels in a row follow from the count. A last row that is not full is centred";
-                    value: root.rows-text;
-                    commit => { root.rows-text = self.text; }
-                    done => { keys.focus(); }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 2px;
+                    Text {
+                        text: "Arrange as grid";
+                        font-size: 16px;
+                        font-weight: 750;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.g.count + " ceiling panels, each the size of the first one selected, in rows across the room's width";
+                        font-size: 10.5px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
                 }
-                PropField {
-                    width: (parent.width - parent.spacing) / 2;
-                    label: "SPACING";
-                    unit: "";
-                    scrubbable: false;
-                    tip: Planner.imperial
-                        ? "Space between neighbouring panels; 0 puts them edge to edge (a number alone is inches)"
-                        : "Space between neighbouring panels; 0 puts them edge to edge (a number alone is centimetres)";
-                    value: root.spacing-text;
-                    commit => { root.spacing-text = self.text; }
-                    done => { keys.focus(); }
-                }
-            }
-
-            VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: "LONG SIDE";
-                    font-size: Theme.fs-xs;
-                    font-weight: 700;
-                    letter-spacing: 0.3px;
-                    color: Theme.faint;
-                }
-                Segmented {
-                    small: true;
-                    controlled: true;
-                    height: 24px;
-                    items: ["Along room length", "Along room width"];
-                    tips: [
-                        "Every panel's long side runs front to back",
-                        "Every panel's long side runs left to right"
-                    ];
-                    current: root.long-side;
-                    changed(i) => { root.long-side = i; }
-                }
-            }
-
-            VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: "CENTRE ON";
-                    font-size: Theme.fs-xs;
-                    font-weight: 700;
-                    letter-spacing: 0.3px;
-                    color: Theme.faint;
-                }
-                Segmented {
-                    small: true;
-                    controlled: true;
-                    height: 24px;
-                    items: ["Where they are now", "Listening area"];
-                    tips: [
-                        "The middle of the grid goes where the middle of the selected panels is now",
-                        "The middle of the grid goes halfway between the main speakers and the seat, where a new ceiling panel is put"
-                    ];
-                    current: root.centre-on;
-                    changed(i) => { root.centre-on = i; }
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: x-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                        border-width: 1px;
+                        border-color: x-ta.has-hover ? Theme.line-strong : Theme.line;
+                        animate background, border-color { duration: 100ms; }
+                        Path {
+                            width: 10px;
+                            height: 10px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: x-ta.has-hover ? Theme.text : Theme.muted;
+                            stroke-width: 1.9px;
+                            stroke-line-cap: round;
+                            commands: Icons.close;
+                        }
+                        x-ta := TipArea {
+                            tip: "Close (Esc)";
+                            mouse-cursor: pointer;
+                            clicked => { root.close(); }
+                        }
+                    }
                 }
             }
 
-            if root.note != "": Text {
-                text: root.note;
-                font-size: 10.5px;
-                color: Theme.amber;
-                wrap: word-wrap;
+            Rectangle { height: 1px; background: Theme.line; }
+
+            sv := ScrollView {
+                vertical-stretch: 1;
+                min-height: 0px;
+                content-width: self.visible-width;
+                content-height: body-col.preferred-height;
+
+                body-col := VerticalLayout {
+                    width: sv.visible-width;
+                    spacing: 12px;
+                    padding-right: 10px;
+                    padding-bottom: 4px;
+
+                    if !card.is-narrow: HorizontalLayout {
+                        spacing: 8px;
+                        PropField {
+                            width: (parent.width - parent.spacing) / 2;
+                            label: "ROWS";
+                            unit: "";
+                            scrubbable: false;
+                            tip: "How many rows; the panels in a row follow from the count. A last row that is not full is centred";
+                            value: root.rows-text;
+                            commit => { root.rows-text = self.text; }
+                            done => { keys.focus(); }
+                        }
+                        PropField {
+                            width: (parent.width - parent.spacing) / 2;
+                            label: "SPACING";
+                            unit: "";
+                            scrubbable: false;
+                            tip: Planner.imperial
+                                ? "Space between neighbouring panels; 0 puts them edge to edge (a number alone is inches)"
+                                : "Space between neighbouring panels; 0 puts them edge to edge (a number alone is centimetres)";
+                            value: root.spacing-text;
+                            commit => { root.spacing-text = self.text; }
+                            done => { keys.focus(); }
+                        }
+                    }
+
+                    if card.is-narrow: VerticalLayout {
+                        spacing: 8px;
+                        PropField {
+                            label: "ROWS";
+                            unit: "";
+                            scrubbable: false;
+                            tip: "How many rows; the panels in a row follow from the count. A last row that is not full is centred";
+                            value: root.rows-text;
+                            commit => { root.rows-text = self.text; }
+                            done => { keys.focus(); }
+                        }
+                        PropField {
+                            label: "SPACING";
+                            unit: "";
+                            scrubbable: false;
+                            tip: Planner.imperial
+                                ? "Space between neighbouring panels; 0 puts them edge to edge (a number alone is inches)"
+                                : "Space between neighbouring panels; 0 puts them edge to edge (a number alone is centimetres)";
+                            value: root.spacing-text;
+                            commit => { root.spacing-text = self.text; }
+                            done => { keys.focus(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text {
+                            text: "LONG SIDE";
+                            font-size: Theme.fs-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.3px;
+                            color: Theme.faint;
+                        }
+                        Segmented {
+                            small: true;
+                            controlled: true;
+                            height: 26px;
+                            items: card.is-narrow
+                                ? ["Room length", "Room width"]
+                                : ["Along room length", "Along room width"];
+                            tips: [
+                                "Every panel's long side runs front to back",
+                                "Every panel's long side runs left to right"
+                            ];
+                            current: root.long-side;
+                            changed(i) => { root.long-side = i; }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text {
+                            text: "CENTRE ON";
+                            font-size: Theme.fs-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.3px;
+                            color: Theme.faint;
+                        }
+                        Segmented {
+                            small: true;
+                            controlled: true;
+                            height: 26px;
+                            items: card.is-narrow
+                                ? ["Current spot", "Listening area"]
+                                : ["Where they are now", "Listening area"];
+                            tips: [
+                                "The middle of the grid goes where the middle of the selected panels is now",
+                                "The middle of the grid goes halfway between the main speakers and the seat, where a new ceiling panel is put"
+                            ];
+                            current: root.centre-on;
+                            changed(i) => { root.centre-on = i; }
+                        }
+                    }
+
+                    if root.note != "": Text {
+                        text: root.note;
+                        font-size: 10.5px;
+                        color: Theme.amber;
+                        wrap: word-wrap;
+                    }
+                }
             }
 
-            HorizontalLayout {
+            Rectangle { height: 1px; background: Theme.line; }
+
+            foot := HorizontalLayout {
                 spacing: 8px;
                 alignment: end;
-                GhostButton {
+                PrimaryButton {
                     text: "Cancel";
-                    tint: Theme.muted;
+                    subtle: true;
+                    btn-height: 28px;
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
                     text: "Apply";
+                    btn-height: 28px;
                     tip: "Lay the panels out; where the grid would leave the room it is moved the least distance that makes it fit";
                     clicked => { root.apply(); }
                 }

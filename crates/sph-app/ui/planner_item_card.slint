@@ -6,7 +6,7 @@ import { Theme, Icons, TipArea, InfoTip, ElideText, Segmented } from "widgets.sl
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
 import { PlannerToggle, ToggleRow, GlazingDrapes } from "planner_utils.slint";
 import { SubTunePanel } from "sub_controls.slint";
-import { PropField, PropChip, SpeakerOrientSection } from "planner_item_card_parts.slint";
+import { PropField, PropChip, QuickActBtn, SpeakerOrientSection } from "planner_item_card_parts.slint";
 import { PanelTypeChooser } from "planner_panel_types.slint";
 import { SpeakerMountSection } from "planner_mount_section.slint";
 import { SpeakerSpecsSection } from "planner_speaker_specs.slint";
@@ -47,13 +47,11 @@ export component PlannerItemCard inherits Rectangle {
 
     col := VerticalLayout {
         padding: 9px;
-        padding-left: 10px;
-        padding-right: 10px;
         spacing: 7px;
 
         // ---- Card header: manual collapse chevron, color dot, title, badges, info, deselect ----
         HorizontalLayout {
-            spacing: 5px;
+            spacing: 4px;
 
             // Manual collapse/expand chevron (never triggered automatically).
             VerticalLayout {
@@ -139,6 +137,7 @@ export component PlannerItemCard inherits Rectangle {
                         font-weight: 800;
                         letter-spacing: 0.4px;
                         color: Theme.amber;
+                        horizontal-alignment: center;
                         vertical-alignment: center;
                     }
                 }
@@ -157,6 +156,7 @@ export component PlannerItemCard inherits Rectangle {
                         font-weight: 800;
                         letter-spacing: 0.3px;
                         color: Theme.amber;
+                        horizontal-alignment: center;
                         vertical-alignment: center;
                     }
                 }
@@ -252,6 +252,52 @@ export component PlannerItemCard inherits Rectangle {
             Rectangle {
                 height: 1px;
                 background: Theme.line;
+            }
+
+            // Crisp 1-click Quick Action Strip (Pin / Rotate / Copy / Mute / Delete).
+            if root.card.pinnable || root.card.rotatable || root.card.disableable || root.card.removable: HorizontalLayout {
+                spacing: 4px;
+                if root.card.pinnable: QuickActBtn {
+                    label: root.card.pinned ? "Pinned" : "Pin";
+                    icon: "M 5 2 L 11 2 L 10.2 6.2 L 12 8.2 L 8.8 8.2 L 8 14 L 7.2 8.2 L 4 8.2 L 5.8 6.2 Z";
+                    active: root.card.pinned;
+                    active-color: Theme.amber;
+                    tip: root.card.pinned
+                        ? "Pinned in place — Auto-place won't move it. Click to unpin."
+                        : "Pin in place so Auto-place leaves it where it is (a mirrored pair is pinned together).";
+                    clicked => { Planner.item-toggle-pin(root.card.item-index); }
+                }
+                if root.card.rotatable: QuickActBtn {
+                    label: "Rotate";
+                    icon: "M 12.5 5.5 A 5 5 0 1 0 13 8.8 M 12.5 2.5 L 12.5 5.5 L 9.5 5.5";
+                    tip: root.card.openable
+                        ? "Move the door to the other wall of its corner (Hotkey: R)"
+                        : "Rotate 90° clockwise around this item's centre (Hotkey: R)";
+                    clicked => { Planner.item-rotate(root.card.item-index); }
+                }
+                if root.card.removable: QuickActBtn {
+                    label: "Copy";
+                    icon: "M 5.5 5.5 L 13 5.5 L 13 13 L 5.5 13 Z M 3 10.5 L 3 3 L 10.5 3";
+                    tip: "Duplicate " + root.card.title + " with its current dimensions (Ctrl+D)";
+                    clicked => { Planner.item-duplicate(root.card.item-index); }
+                }
+                if root.card.disableable: QuickActBtn {
+                    label: root.card.disabled ? "Muted" : "Mute";
+                    icon: "M 2.5 6 L 5.5 6 L 9 3 L 9 13 L 5.5 10 L 2.5 10 Z M 11.2 6 L 14 10 M 14 6 L 11.2 10";
+                    active: root.card.disabled;
+                    active-color: Theme.amber;
+                    tip: root.card.disabled
+                        ? "Muted — ignored by acoustics, maps & Auto-place. Click to re-enable (Hotkey: D)."
+                        : "Temporarily mute this item to A/B test its effect without deleting it (Hotkey: D).";
+                    clicked => { Planner.item-toggle-disable(root.card.item-index); }
+                }
+                if root.card.removable: QuickActBtn {
+                    label: "Delete";
+                    icon: "M 3 4.5 L 13 4.5 M 6 4.5 L 6 2.8 L 10 2.8 L 10 4.5 M 4.4 4.5 L 4.9 13 L 11.1 13 L 11.6 4.5";
+                    danger: true;
+                    tip: "Remove " + root.card.title + " from the room (Hotkey: Del)";
+                    clicked => { Planner.item-remove(root.card.item-index); }
+                }
             }
 
             // Inline custom name editor (toggled from the pencil icon in the card header).
@@ -413,7 +459,8 @@ export component PlannerItemCard inherits Rectangle {
                 spacing: 5px;
                 VerticalLayout {
                     spacing: 2px;
-                    horizontal-stretch: 3;
+                    horizontal-stretch: 16;
+                    min-width: 0px;
                     Text {
                         text: "TYPE";
                         font-size: Theme.fs-xs;
@@ -431,7 +478,7 @@ export component PlannerItemCard inherits Rectangle {
                     }
                 }
                 if root.card.kind-index == 1: PropField {
-                    horizontal-stretch: 2;
+                    horizontal-stretch: 9;
                     label: "WOOFERS";
                     tip: "Height of the woofers above the floor (bass comes from there; height field is the tweeter)";
                     value: root.card.woofer-text;
@@ -659,9 +706,9 @@ export component PlannerItemCard inherits Rectangle {
                 opacity: root.card.disabled ? 0.62 : 1.0;
                 HorizontalLayout {
                     spacing: 5px;
-                    // Fixed halves: the two boxes line up whatever their labels measure.
+                    // Equal halves without overriding PropField's internal min-width.
                     PropField {
-                        width: (parent.width - parent.spacing) / 2;
+                        horizontal-stretch: 1;
                         label: "PANEL HEIGHT";
                         tip: "Height of the panel itself, bottom edge to top edge (Enter to apply; supports math like 120cm or 48in)";
                         value: root.card.height-text;
@@ -674,7 +721,7 @@ export component PlannerItemCard inherits Rectangle {
                         commit => { Planner.item-height-entered(root.card.item-index, self.text); }
                     }
                     PropField {
-                        width: (parent.width - parent.spacing) / 2;
+                        horizontal-stretch: 1;
                         label: "ABOVE FLOOR";
                         tip: "Height of the panel's bottom edge above the floor (Enter to apply; supports math like 50cm or 20in)";
                         value: root.card.panel-bottom-text;
@@ -690,7 +737,7 @@ export component PlannerItemCard inherits Rectangle {
                 HorizontalLayout {
                     spacing: 5px;
                     PropField {
-                        width: (parent.width - parent.spacing) / 2;
+                        horizontal-stretch: 1;
                         label: "AIR GAP";
                         unit: "";
                         scrubbable: false;
@@ -709,6 +756,8 @@ export component PlannerItemCard inherits Rectangle {
                     }
                     // Beside the box of the field, under where its label is.
                     VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
                         alignment: end;
                         Text {
                             height: 24px;
@@ -734,7 +783,7 @@ export component PlannerItemCard inherits Rectangle {
                         horizontal-stretch: 1;
                         preferred-width: 0px;
                         height: 24px;
-                        label: "Centre on ear height";
+                        label: "Center on ear";
                         tip: "Centre the panel on the listening seat's ear height";
                         clicked => { Planner.item-panel-centre-on-ear(root.card.item-index); }
                     }
@@ -755,7 +804,7 @@ export component PlannerItemCard inherits Rectangle {
                 HorizontalLayout {
                     spacing: 5px;
                     PropField {
-                        width: (parent.width - parent.spacing) / 2;
+                        horizontal-stretch: 1;
                         label: "THICKNESS";
                         unit: "";
                         scrubbable: false;
@@ -767,7 +816,7 @@ export component PlannerItemCard inherits Rectangle {
                         commit => { Planner.item-thickness-entered(root.card.item-index, self.text); }
                     }
                     PropField {
-                        width: (parent.width - parent.spacing) / 2;
+                        horizontal-stretch: 1;
                         label: "AIR GAP";
                         unit: "";
                         scrubbable: false;
@@ -819,7 +868,7 @@ export component PlannerItemCard inherits Rectangle {
                 HorizontalLayout {
                     spacing: 5px;
                     PropField {
-                        width: (parent.width - parent.spacing) / 2;
+                        horizontal-stretch: 1;
                         label: "TRAP HEIGHT";
                         tip: "Height of the soffit bass trap itself, bottom edge to top edge (Enter to apply)";
                         value: root.card.height-text;
@@ -832,7 +881,7 @@ export component PlannerItemCard inherits Rectangle {
                         commit => { Planner.item-height-entered(root.card.item-index, self.text); }
                     }
                     PropField {
-                        width: (parent.width - parent.spacing) / 2;
+                        horizontal-stretch: 1;
                         label: "ABOVE FLOOR";
                         tip: Planner.imperial
                             ? "Mounting height of the soffit trap's bottom edge above the floor (0 = floor; e.g. 48″ to mount in upper half of corner)"
@@ -912,14 +961,14 @@ export component PlannerItemCard inherits Rectangle {
                     spacing: 4px;
                     if root.card.can-center-x: PropChip {
                         horizontal-stretch: 1;
-                        label: "Ctr";
+                        label: "Center";
                         trailing-icon: Icons.arrows-h;
                         tip: "Center horizontally on the room's left–right centre line";
                         clicked => { Planner.item-center(root.card.item-index, 0); }
                     }
                     if root.card.can-center-y: PropChip {
                         horizontal-stretch: 1;
-                        label: "Ctr";
+                        label: "Center";
                         trailing-icon: Icons.arrows-v;
                         tip: "Center front-to-back on the room's centre line";
                         clicked => { Planner.item-center(root.card.item-index, 1); }
@@ -981,38 +1030,6 @@ export component PlannerItemCard inherits Rectangle {
                         active: root.card.lock-y;
                         tip: "Lock front–back (Y) position while dragging or nudging (Hotkey: Y)";
                         clicked => { Planner.item-toggle-axis-lock(root.card.item-index, 1); }
-                    }
-                }
-            }
-
-            // Disable toggle (never collapses this card; stays at full opacity & exact position).
-            if root.card.disableable: HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    text: "Disable";
-                    font-size: 11px;
-                    font-weight: 600;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    ElideText {
-                        text: root.card.disabled ? "Ignored by acoustics & Auto-place" : "Ignore without deleting";
-                        tip: "Temporarily disable this item to A/B test its effect without deleting or collapsing its properties (Hotkey: D).";
-                        font-size: Theme.fs-xs;
-                        text-color: root.card.disabled ? Theme.amber : Theme.faint;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    PlannerToggle {
-                        checked: root.card.disabled;
-                        self-toggle: false;
-                        tip: "Temporarily disable this item without deleting or collapsing its properties (Hotkey: D).";
-                        toggled => { Planner.item-toggle-disable(root.card.item-index); }
                     }
                 }
             }
@@ -1125,8 +1142,10 @@ export component PlannerItemCard inherits Rectangle {
                 HorizontalLayout {
                     spacing: 5px;
                     PropField {
-                        width: 72px;
-                        label: "ANGLE (°)";
+                        horizontal-stretch: 0;
+                        preferred-width: 66px;
+                        max-width: 72px;
+                        label: "ANGLE";
                         unit: "°";
                         scrubbable: false;
                         tip: "Clockwise plan rotation angle in degrees (0°, 45°, 90°, 135°, or any angle; Enter to apply)";
@@ -1137,11 +1156,14 @@ export component PlannerItemCard inherits Rectangle {
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         alignment: end;
                         HorizontalLayout {
                             spacing: 3px;
                             for deg in [0, 45, 90, 135]: PropChip {
-                                height: 24px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 25px;
                                 label: deg + "°";
                                 active: Math.abs(root.card.angle-deg - deg) < 1.5;
                                 tip: "Rotate to " + deg + "°";
@@ -1159,99 +1181,6 @@ export component PlannerItemCard inherits Rectangle {
                 }
             }
 
-            // Pin toggle (seat, speakers and acoustic panels).
-            if root.card.pinnable: HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    text: "Pin in place";
-                    font-size: 11px;
-                    font-weight: 600;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    ElideText {
-                        text: "Auto-place won't move it";
-                        tip: "Pin it so Auto-place moves only the other items (a mirrored pair is pinned together).";
-                        font-size: Theme.fs-xs;
-                        text-color: Theme.faint;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    PlannerToggle {
-                        checked: root.card.pinned;
-                        self-toggle: false;
-                        tip: "Pin it so Auto-place leaves it where it is.";
-                        toggled => { Planner.item-toggle-pin(root.card.item-index); }
-                    }
-                }
-            }
-
-            // Remove footer (removable items only).
-            if root.card.removable: Rectangle {
-                height: 1px;
-                background: Theme.line;
-            }
-            if root.card.removable: HorizontalLayout {
-                spacing: 6px;
-                PropChip {
-                    height: 24px;
-                    horizontal-stretch: 0;
-                    width: 78px;
-                    label: "Duplicate";
-                    tip: "Duplicate " + root.card.title + " with its current dimensions (Ctrl+D)";
-                    clicked => { Planner.item-duplicate(root.card.item-index); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                rem-btn := Rectangle {
-                    height: 24px;
-                    width: rem-row.preferred-width;
-                    border-radius: 6px;
-                    background: rem-touch.pressed
-                        ? Theme.red.with-alpha(0.24)
-                        : rem-touch.has-hover ? Theme.red.with-alpha(0.15) : Theme.red.with-alpha(0.08);
-                    border-width: 1px;
-                    border-color: Theme.red.with-alpha(rem-touch.has-hover ? 0.55 : 0.28);
-                    animate background, border-color { duration: 110ms; }
-
-                    rem-row := HorizontalLayout {
-                        padding-left: 7px;
-                        padding-right: 8px;
-                        spacing: 5px;
-                        VerticalLayout {
-                            alignment: center;
-                            Path {
-                                width: 10px;
-                                height: 10px;
-                                viewbox-width: 14;
-                                viewbox-height: 14;
-                                stroke: Theme.red;
-                                stroke-width: 1.4px;
-                                stroke-line-cap: round;
-                                stroke-line-join: round;
-                                commands: "M 2.5 4 L 11.5 4 M 5 4 L 5 2.5 L 9 2.5 L 9 4 M 3.8 4 L 4.3 11.5 L 9.7 11.5 L 10.2 4";
-                            }
-                        }
-                        Text {
-                            text: "Remove";
-                            font-size: 10.5px;
-                            font-weight: 650;
-                            color: Theme.red;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    rem-touch := TipArea {
-                        tip: "Remove " + root.card.title + " from the room";
-                        mouse-cursor: pointer;
-                        clicked => { Planner.item-remove(root.card.item-index); }
-                    }
-                }
-            }
         }
     }
 }

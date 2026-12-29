@@ -134,7 +134,7 @@ impl Default for Settings {
             bass_shelf_db: 4,
             tf_normalize: true,
             tf_gd_line: true,
-            results_split: 0.5,
+            results_split: 0.53,
             roles: BTreeMap::new(),
             reference: BTreeMap::new(),
             stereo_sub: BTreeMap::new(),

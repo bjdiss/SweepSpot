@@ -146,3 +146,72 @@ pub const LABS: [LabMeta; LAB_COUNT] = [
     LabMeta { id: 38, group: "", title: "Smoothing & Raw Sweeps", short_sub: "Why not to EQ raw grass", subtitle: "Ears blur razor-thin room cancellations. Smoothing shows real tonal balance so EQ trims bumps instead of noise.", icon: "M 2 10 L 4 5 L 6 12 L 8 4 L 10 11 L 12 6 L 14 9 M 2 8 Q 8 6 14 8", drag_hint: "Compare smoothing widths", accent_kind: 3 },
     LabMeta { id: 39, group: "", title: "Pink vs. White Noise", short_sub: "Why pink noise matches ears", subtitle: "Each higher octave holds 2× as many Hz, so white noise tilts +3 dB/oct bright while pink noise sounds flat and even.", icon: "M 2 11 L 14 5 M 2 8 L 14 8 M 2 5 L 14 11", drag_hint: "Flip RTA vs. FFT view", accent_kind: 0 },
 ];
+
+/// Resolve a Sound Lab lesson selector by index (`"0"`..`"39"`), acoustic alias (`"sbir"`,
+/// `"dual_sub"`, `"phase"`), or case-insensitive title/description substring.
+pub fn resolve_lab_query(query: &str) -> Option<(i32, &'static str)> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(idx) = trimmed.parse::<usize>() {
+        return LABS.get(idx).map(|m| (m.id, m.title));
+    }
+    let norm = trimmed.to_ascii_lowercase().replace(['-', ' '], "_");
+    let alias: Option<usize> = match norm.as_str() {
+        "sbir" | "ghost" | "ghost_speakers" | "boundary" => Some(0),
+        "modes" | "room_modes" | "standing_waves" | "standing_wave" => Some(1),
+        "dual_sub" | "dual_subs" | "two_subs" | "multi_sub" => Some(2),
+        "sofa" | "couch" | "back_wall" | "back_wall_trap" => Some(3),
+        "ratios" | "room_ratios" => Some(4),
+        "port" | "rear_port" | "wall_gap" => Some(5),
+        "corner" | "corner_loading" => Some(6),
+        "sub_crawl" | "crawl" | "subwoofer_crawl" => Some(7),
+        "floor_bounce" | "floor" => Some(8),
+        "schroeder" | "flip_point" | "transition" => Some(9),
+        "tweeter" | "ear_level" => Some(10),
+        "rugs" | "bass_traps" | "traps" => Some(11),
+        "excursion" | "cone_excursion" => Some(12),
+        "phase" | "sub_timing" | "timing" => Some(13),
+        "imaging" | "arrival" | "arrival_race" => Some(14),
+        "triangle" | "sweet_spot" | "60_deg" => Some(15),
+        "toe_in" | "beaming" => Some(16),
+        "reflections" | "early_reflections" => Some(17),
+        "clarity" | "echo" | "c50" => Some(18),
+        "couch_eq" | "multi_seat" => Some(20),
+        "cut_boost" | "cut_vs_boost" => Some(21),
+        "air_gap" | "panel_air_gap" => Some(22),
+        "desk_bounce" | "desk" | "console_bounce" => Some(23),
+        "crossover" | "xo" | "slopes" | "lr24" => Some(29),
+        "baffle_step" | "baffle" => Some(34),
+        "diffusion" | "diffuser" | "qrd" => Some(35),
+        "smoothing" | "raw_sweeps" => Some(38),
+        "pink_noise" | "white_noise" | "pink" => Some(39),
+        _ => None,
+    };
+    if let Some(i) = alias {
+        return LABS.get(i).map(|m| (m.id, m.title));
+    }
+    let needle = trimmed.to_ascii_lowercase();
+    let mut best: Option<(u32, &LabMeta)> = None;
+    for lab in &LABS {
+        let t = lab.title.to_ascii_lowercase();
+        let s = lab.short_sub.to_ascii_lowercase();
+        let d = lab.subtitle.to_ascii_lowercase();
+        let score = if t == needle {
+            100
+        } else if t.contains(&needle) {
+            60
+        } else if s.contains(&needle) {
+            30
+        } else if d.contains(&needle) {
+            10
+        } else {
+            0
+        };
+        if score > 0 && best.is_none_or(|(b, _)| score > b) {
+            best = Some((score, lab));
+        }
+    }
+    best.map(|(_, m)| (m.id, m.title))
+}

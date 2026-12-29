@@ -189,6 +189,8 @@ export component ShortcutsOverlay inherits Rectangle {
                                 title: "TUNE · BASS & SUBS";
                                 active: root.app-mode == 2;
                                 items: [
+                                    { keys: "Space", desc: "Toggle Auto-align subs A/B" },
+                                    { keys: "M / S / I / R", desc: "Mute / Solo / Invert polarity / Reset expanded speaker" },
                                     { keys: "↑ / ↓ (or J / K)", desc: "Step measured positions" },
                                     { keys: "[", desc: "Toggle left controls rail" },
                                     { keys: "Esc", desc: "Close speaker tuning card" },
@@ -202,6 +204,9 @@ export component ShortcutsOverlay inherits Rectangle {
                                 items: [
                                     { keys: "Space", desc: "Instant A/B Bypass (Before vs After EQ)" },
                                     { keys: "A", desc: "Start / stop live EQ audition (pink noise)" },
+                                    { keys: "← / → · ↑ / ↓", desc: "Nudge highlighted band Freq / Gain (Shift = larger step)" },
+                                    { keys: "Alt + ← / → · Del", desc: "Nudge highlighted band Q / Remove band" },
+                                    { keys: "Drag · Shift+Drag · Scroll", desc: "Move PEQ Freq/Gain · Lock axis · Adjust Q" },
                                     { keys: "[ / ]", desc: "Toggle left controls / right PEQ rail" },
                                     { keys: "Esc", desc: "Stop audition / clear highlighted PEQ band" },
                                 ];
@@ -257,6 +262,7 @@ export component ShortcutsOverlay inherits Rectangle {
                             ShortcutGroup {
                                 title: "INTERACTIVE PLOTS";
                                 items: [
+                                    { keys: "Click legend", desc: "Focus / solo one curve (click again for all)" },
                                     { keys: "Click / Right-click", desc: "Pin frequency / Clear pin" },
                                     { keys: "Drag horizontally", desc: "Average frequency band" },
                                     { keys: "← / →", desc: "Nudge pinned frequency" },

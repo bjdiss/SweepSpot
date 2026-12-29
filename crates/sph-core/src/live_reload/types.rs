@@ -56,6 +56,12 @@ pub struct AppPresence {
     pub data_dir: PathBuf,
     #[serde(default)]
     pub demo_session: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tab: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_view: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_count: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,7 +283,24 @@ pub struct SessionTakeDelta {
     pub fallback_session_path: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Complete solved EQ transfer payload pushed live between `sph-mcp` and `sph-app`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EqLiveTransfer {
+    pub version: u32,
+    /// `"planner"` or `"measured"`.
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_name: Option<String>,
+    pub config: crate::eq::EqConfig,
+    pub channels: Vec<crate::eq::ChannelEq>,
+    pub shared_filters: Vec<crate::eq::EqFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mimo_fir: Option<crate::eq::MimoFirMatrix>,
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LiveReloadCommand {
     LoadFile {
@@ -294,7 +317,11 @@ pub enum LiveReloadCommand {
         #[serde(default)]
         planner: bool,
         #[serde(default)]
+        snapshots: bool,
+        #[serde(default)]
         session: bool,
+        #[serde(default)]
+        session_is_demo: bool,
         #[serde(default)]
         calibration_path: Option<PathBuf>,
         #[serde(default)]
@@ -324,10 +351,51 @@ pub enum LiveReloadCommand {
         room_view: Option<PlannerViewMode>,
         #[serde(default)]
         map_overlay: Option<PlannerMapOverlay>,
+        /// Optional Room Planner standing-wave overlay frequency (Hz, clamped 20..=200).
+        #[serde(default)]
+        map_freq_hz: Option<f64>,
         /// Optional Measure position selector (`"latest"`, `"best"`, 0-based index, or position name).
         #[serde(default)]
         position: Option<String>,
+        /// Optional Measure A/B compare selector (`"none"`, `"best"`, 0-based index, or position name).
+        #[serde(default)]
+        compare_position: Option<String>,
+        /// Optional Measure graph tab (`"response"`, `"system"`, `"time_frequency"`, `"room"`).
+        #[serde(default)]
+        graph_tab: Option<String>,
+        /// Optional Tune (Bass & Subs / EQ & DSP) source (`"planner"` or `"measured"`).
+        #[serde(default)]
+        tune_source: Option<String>,
+        /// Optional Sound Lab lesson index (0..39), alias, or search phrase.
+        #[serde(default)]
+        soundlab_lab: Option<String>,
     },
+    ApplyEq {
+        eq_path: PathBuf,
+        #[serde(default)]
+        switch_tab: bool,
+    },
+    SyncDemoRoom {
+        #[serde(default)]
+        scene_path: Option<PathBuf>,
+        #[serde(default)]
+        select_demo_devices: bool,
+        #[serde(default)]
+        demo_output_id: Option<String>,
+        #[serde(default)]
+        switch_tab: bool,
+    },
+    CaptureUiState {
+        #[serde(default)]
+        include_snapshot: bool,
+        #[serde(default)]
+        include_screenshot: bool,
+        #[serde(default)]
+        include_eq_transfer: bool,
+        #[serde(default)]
+        output_path: Option<PathBuf>,
+    },
+    PlannerUi(super::PlannerUiPatch),
 }
 
 fn default_true() -> bool {
@@ -369,7 +437,7 @@ mod nested_role_map_serde {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LiveReloadRequest {
     pub version: u32,
     pub id: String,
@@ -477,10 +545,7 @@ mod tests {
     #[test]
     fn merge_from_preserves_other_channel_roles_on_same_output() {
         let mut base = DesktopSettingsPatch {
-            roles: Some(BTreeMap::from([(
-                "out0".to_string(),
-                BTreeMap::from([(0, Role::Left), (1, Role::Right)]),
-            )])),
+            roles: Some(BTreeMap::from([("out0".to_string(), BTreeMap::from([(0, Role::Left), (1, Role::Right)]))])),
             ..Default::default()
         };
         let patch = DesktopSettingsPatch {

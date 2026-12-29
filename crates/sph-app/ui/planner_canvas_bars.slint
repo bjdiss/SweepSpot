@@ -81,6 +81,7 @@ export component TopDownSlopeArrow inherits Rectangle {
 export component FloatingMapBar inherits Rectangle {
     in property <bool> spatial;
     in property <length> max-w;
+    in property <bool> compact: self.max-w < 460px;
 
     width: Math.min(root.max-w, col.preferred-width);
     height: col.preferred-height;
@@ -93,15 +94,15 @@ export component FloatingMapBar inherits Rectangle {
     drop-shadow-color: Theme.dark ? #00000060 : #0f172a1c;
 
     col := VerticalLayout {
-        padding: 5px;
-        spacing: 5px;
+        padding: 4px;
+        spacing: 4px;
 
         HorizontalLayout {
             spacing: 6px;
 
             Segmented {
                 small: true;
-                items: root.max-w < 460px
+                items: root.compact
                     ? ["Seat", "Speaker", "Waves", "Clarity", "Off"]
                     : ["Best seat", "Speaker spot", "Standing waves", "Clarity", "Off"];
                 tips: [
@@ -113,6 +114,46 @@ export component FloatingMapBar inherits Rectangle {
                 ];
                 current <=> Planner.map-mode;
                 changed(i) => { Planner.map-mode-changed(i); }
+            }
+        }
+
+        if root.max-w >= 440px: HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 2px;
+            spacing: 5px;
+            alignment: center;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: Planner.map-mode == 0 ? Theme.green
+                        : Planner.map-mode == 1 ? Theme.accent
+                        : Planner.map-mode == 2 ? Theme.violet
+                        : Planner.map-mode == 3 ? Theme.green
+                        : Theme.faint;
+                }
+            }
+
+            Text {
+                max-width: Math.max(120px, root.max-w - 36px);
+                text: Planner.map-mode == 0
+                    ? "Green = smoother bass for your seat · drag seat or click + to move"
+                    : Planner.map-mode == 1
+                        ? "Green = best spot for the selected speaker (partner mirrors)"
+                        : Planner.map-mode == 2
+                            ? "Red = loud bass peak · blue = quiet dip · drag slider or press Play"
+                            : Planner.map-mode == 3
+                                ? "Green = clear speech & detail (C50) · add a rug or panels to improve"
+                                : "Map hidden · drag speakers, seat, or walls · press T for tape distances";
+                font-size: 10.5px;
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
 
@@ -166,7 +207,7 @@ export component FloatingMapBar inherits Rectangle {
             }
 
             Text {
-                text: "Frequency";
+                text: root.max-w < 340px ? "Freq" : "Frequency";
                 font-size: 11px;
                 font-weight: 600;
                 color: Theme.muted;
@@ -175,7 +216,7 @@ export component FloatingMapBar inherits Rectangle {
 
             ProSlider {
                 horizontal-stretch: 1;
-                min-width: 80px;
+                min-width: 64px;
                 minimum: 20;
                 maximum: 200;
                 step: 1;
@@ -187,7 +228,7 @@ export component FloatingMapBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    min-width: 52px;
+                    min-width: root.max-w < 340px ? 46px : 52px;
                     height: 22px;
                     border-radius: 6px;
                     background: Theme.accent-soft;
@@ -209,14 +250,27 @@ export component FloatingMapBar inherits Rectangle {
 export component FloatingLegend inherits Rectangle {
     in property <length> max-w: 640px;
     in property <length> bar-w: 108px;
-    in property <string> caption: Planner.map-mode <= 1 ? "Relative map" : Planner.map-caption;
-    in property <string> tip-caption: (Planner.map-mode <= 1 ? "Relative map (5th–95th percentile range across the room).\n" : "") + Planner.map-caption;
+    in property <bool> compact-cb: false;
+    in property <string> caption: Planner.map-mode == 0
+        ? "Best seat"
+        : Planner.map-mode == 1
+            ? "Speaker spot"
+            : Planner.map-mode == 3
+                ? "Clarity (C50)"
+                : Planner.map-caption;
+    in property <string> tip-caption: (Planner.map-mode == 0
+        ? "Best seat map (5th–95th percentile range across the room).\n"
+        : Planner.map-mode == 1
+            ? "Speaker spot map (5th–95th percentile range across the room).\n"
+            : "") + Planner.map-caption;
     in property <string> lo-label: Planner.map-mode <= 1 ? "Worse" : Planner.map-lo-label;
     in property <string> hi-label: Planner.map-mode <= 1 ? "Better" : Planner.map-hi-label;
     in property <string> raw-lo-label: Planner.map-lo-label;
     in property <string> raw-hi-label: Planner.map-hi-label;
-    property <string> eff-caption: root.caption == "Relative map" && root.max-w < 340px ? "Relative" : root.caption;
-    property <bool> show-caption: self.eff-caption != "" && (root.caption == "Relative map" ? root.max-w >= 278px : root.max-w >= 235px);
+    property <string> eff-caption: root.caption == "Speaker spot" && root.max-w < 310px
+        ? "Speaker"
+        : root.caption;
+    property <bool> show-caption: self.eff-caption != "" && root.max-w >= 235px;
     width: Math.min(root.max-w, row.preferred-width);
     height: Math.max(32px, row.preferred-height);
     border-radius: 9px;
@@ -239,7 +293,7 @@ export component FloatingLegend inherits Rectangle {
       padding-top: 5px;
       padding-bottom: 5px;
       padding-left: 10px;
-      padding-right: 9px;
+      padding-right: 10px;
       spacing: 4px;
       alignment: center;
 
@@ -305,9 +359,17 @@ export component FloatingLegend inherits Rectangle {
         // Quick 1-click switch between Red–Green and Perceptual Colorblind-safe (Indigo→Gold) ramps.
         if Planner.map-mode != 2 && root.max-w >= 260px: VerticalLayout {
             alignment: center;
+            Rectangle {
+                width: 1px;
+                height: 12px;
+                background: Theme.line-strong;
+            }
+        }
+        if Planner.map-mode != 2 && root.max-w >= 260px: VerticalLayout {
+            alignment: center;
             cvd-pill := Rectangle {
                 height: 20px;
-                width: cvd-lbl.preferred-width + 10px;
+                width: cvd-row.preferred-width;
                 border-radius: 5px;
                 background: Planner.cvd-palette
                     ? Theme.accent-soft
@@ -317,19 +379,38 @@ export component FloatingLegend inherits Rectangle {
                     ? Theme.accent.with-alpha(0.55)
                     : (cvd-ta.has-hover ? Theme.line-strong : Theme.line);
                 animate background, border-color { duration: 100ms; }
-                cvd-lbl := Text {
-                    text: "CVD";
-                    font-size: Theme.fs-xs;
-                    font-weight: 800;
-                    letter-spacing: 0.3px;
-                    color: Planner.cvd-palette ? Theme.accent : Theme.muted;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                cvd-row := HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        Path {
+                            width: 11px;
+                            height: 11px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: Planner.cvd-palette ? Theme.accent : Theme.muted;
+                            stroke-width: 1.55px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            commands: "M 8 2 A 6 6 0 1 0 10.8 13.3 C 11.8 12.8 11.6 11.2 10.6 10.8 C 9.8 10.5 10.1 9.3 11 9.3 L 12.5 9.3 A 1.5 1.5 0 0 0 14 7.8 A 6 6 0 0 0 8 2 Z M 5.2 6.8 L 5.3 6.8 M 8 5.1 L 8.1 5.1 M 10.8 6.8 L 10.9 6.8";
+                        }
+                    }
+                    Text {
+                        text: (root.compact-cb || root.max-w < 340px) ? "CB" : "Colorblind";
+                        font-size: Theme.fs-xs;
+                        font-weight: 750;
+                        color: Planner.cvd-palette ? Theme.accent : Theme.muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
                 cvd-ta := TipArea {
                     tip: Planner.cvd-palette
-                        ? "Colorblind-safe perceptual palette (Indigo → Teal → Gold) is ON — click for Red → Green"
-                        : "Switch to colorblind-safe perceptual palette (Indigo → Teal → Gold)";
+                        ? "Colorblind-safe map palette (Indigo → Teal → Gold) is ON — click for Red → Green"
+                        : "Colorblind-safe map palette — switch to perceptual Indigo → Teal → Gold";
                     mouse-cursor: pointer;
                     clicked => { Planner.cvd-palette-toggled(!Planner.cvd-palette); }
                 }

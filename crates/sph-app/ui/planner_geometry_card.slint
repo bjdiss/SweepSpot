@@ -13,7 +13,7 @@ component LockToggleBtn inherits Rectangle {
     callback clicked();
 
     width: 28px;
-    height: 24px;
+    height: 25px;
     border-radius: 6px;
     background: root.locked
         ? Theme.accent-soft
@@ -47,6 +47,11 @@ component LockToggleBtn inherits Rectangle {
 }
 
 export component PlannerGeometryCard inherits Rectangle {
+    pure function angle-in-ideal(t: string) -> bool {
+        return t == "55°" || t == "56°" || t == "57°" || t == "58°" || t == "59°"
+            || t == "60°" || t == "61°" || t == "62°" || t == "63°" || t == "64°" || t == "65°";
+    }
+    property <bool> angle-ideal: root.angle-in-ideal(Planner.stereo-angle-text);
     property <bool> any-locked: Planner.lr-distance-lock || Planner.head-distance-lock;
     property <bool> group-locked: Planner.has-lr-pair
         ? (Planner.lr-distance-lock && Planner.head-distance-lock)
@@ -106,6 +111,8 @@ export component PlannerGeometryCard inherits Rectangle {
                 letter-spacing: 0.55px;
                 color: root.any-locked ? Theme.accent : Theme.muted;
                 vertical-alignment: center;
+                min-width: 0px;
+                overflow: elide;
             }
 
             Rectangle { horizontal-stretch: 1; }
@@ -116,20 +123,20 @@ export component PlannerGeometryCard inherits Rectangle {
                     height: 18px;
                     width: ang-lbl.preferred-width + 10px;
                     border-radius: 6px;
-                    background: (Planner.stereo-angle-good ? Theme.green : Theme.amber)
+                    background: (root.angle-ideal ? Theme.green : Theme.amber)
                         .with-alpha(Theme.dark ? 0.20 : 0.13);
                     border-width: 1px;
-                    border-color: (Planner.stereo-angle-good ? Theme.green : Theme.amber).with-alpha(0.45);
+                    border-color: (root.angle-ideal ? Theme.green : Theme.amber).with-alpha(0.45);
                     ang-lbl := Text {
-                        text: Planner.stereo-angle-text;
+                        text: Planner.stereo-angle-text + (root.angle-ideal ? " · Ideal 60°" : " · Aim 60°");
                         font-size: Theme.fs-xs;
                         font-weight: 750;
-                        color: Planner.stereo-angle-good ? Theme.green : Theme.amber;
+                        color: root.angle-ideal ? Theme.green : Theme.amber;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
                     TipArea {
-                        tip: "Stereo angle at the listening seat (60° equilateral triangle is ideal)";
+                        tip: "Stereo angle at the listening seat (55°–65° around a 60° equilateral triangle is ideal)";
                         mouse-cursor: help;
                     }
                 }

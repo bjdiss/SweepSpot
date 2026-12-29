@@ -38,8 +38,8 @@ component PlacementCardRow inherits Rectangle {
     border-color: Theme.line;
 
     col := VerticalLayout {
-        padding: 10px;
-        spacing: 5px;
+        padding: 8px;
+        spacing: 4px;
 
         HorizontalLayout {
             spacing: 8px;
@@ -93,8 +93,8 @@ component PlacementCardRow inherits Rectangle {
                 tape-row := HorizontalLayout {
                     padding-left: 9px;
                     padding-right: 9px;
-                    padding-top: 5px;
-                    padding-bottom: 5px;
+                    padding-top: 3px;
+                    padding-bottom: 3px;
                     spacing: 14px;
                     Text {
                         text: root.item.wall-side;
@@ -222,7 +222,7 @@ export component SetupSheetOverlay inherits Rectangle {
 
     Card {
         width: Math.min(820px, parent.width - 40px);
-        height: Math.min(680px, parent.height - 48px);
+        height: Math.min(756px, parent.height - 20px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         drop-shadow-blur: 30px;
@@ -234,8 +234,8 @@ export component SetupSheetOverlay inherits Rectangle {
         }
 
         VerticalLayout {
-            padding: 18px;
-            spacing: 12px;
+            padding: 15px;
+            spacing: 9px;
 
             // ---- Header: Score Ring + Room Title + Close ----
             HorizontalLayout {
@@ -244,8 +244,8 @@ export component SetupSheetOverlay inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     ScoreRing {
-                        size: 54px;
-                        thickness: 6px;
+                        size: 48px;
+                        thickness: 5px;
                         value: SetupSheetUi.score;
                         caption: "";
                     }
@@ -281,10 +281,39 @@ export component SetupSheetOverlay inherits Rectangle {
 
                 VerticalLayout {
                     alignment: start;
-                    GhostButton {
-                        text: "Close (Esc)";
-                        tint: Theme.muted;
-                        clicked => { root.close(); }
+                    Rectangle {
+                        height: 26px;
+                        width: close-row.preferred-width;
+                        border-radius: 7px;
+                        background: close-ta.has-hover ? Theme.line : Theme.sunken;
+                        border-width: 1px;
+                        border-color: close-ta.has-hover ? Theme.line-strong : Theme.line;
+                        animate background, border-color { duration: 100ms; }
+                        close-row := HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            spacing: 5px;
+                            alignment: center;
+                            Text {
+                                text: "Close";
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: "Esc";
+                                font-size: 10px;
+                                font-weight: 650;
+                                color: Theme.faint;
+                                vertical-alignment: center;
+                            }
+                        }
+                        close-ta := TipArea {
+                            tip: "Close Room Setup Sheet (Esc)";
+                            mouse-cursor: pointer;
+                            clicked => { root.close(); }
+                        }
                     }
                 }
             }
@@ -323,11 +352,29 @@ export component SetupSheetOverlay inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
                     alignment: center;
-                    GhostButton {
-                        text: "Tape Mode on Plan";
-                        tint: Theme.green;
-                        tip: "View all nearest-wall tape measurements live on the Room Planner floor plan (Hotkey: T)";
-                        clicked => { SetupSheetUi.show-tape-mode(); }
+                    Rectangle {
+                        height: 32px;
+                        width: tape-lbl.preferred-width + 20px;
+                        border-radius: 8px;
+                        background: tape-ta.has-hover
+                            ? Theme.green.with-alpha(Theme.dark ? 0.24 : 0.16)
+                            : Theme.green.with-alpha(Theme.dark ? 0.14 : 0.09);
+                        border-width: 1px;
+                        border-color: Theme.green.with-alpha(tape-ta.has-hover ? 0.72 : 0.42);
+                        animate background, border-color { duration: 110ms; }
+                        tape-lbl := Text {
+                            text: "Show Tape Mode →";
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            color: Theme.green;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        tape-ta := TipArea {
+                            tip: "View all nearest-wall tape measurements live on the Room Planner floor plan (Hotkey: T)";
+                            mouse-cursor: pointer;
+                            clicked => { SetupSheetUi.show-tape-mode(); }
+                        }
                     }
                 }
             }
@@ -362,17 +409,23 @@ export component SetupSheetOverlay inherits Rectangle {
 
             Rectangle { height: 1px; background: Theme.line; }
 
-            // ---- Scrollable Setup Details ----
-            sv := ScrollView {
+            // ---- Scrollable Setup Details with smooth bottom fade ----
+            Rectangle {
                 vertical-stretch: 1;
-                content-width: self.visible-width;
-                content-height: body.preferred-height;
+                clip: true;
 
-                body := VerticalLayout {
-                    width: sv.visible-width;
-                    padding-right: 6px;
-                    spacing: 14px;
-                    alignment: start;
+                sv := ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.visible-width;
+                    content-height: body.preferred-height;
+
+                    body := VerticalLayout {
+                        width: sv.visible-width;
+                        padding-right: 6px;
+                        padding-bottom: 32px;
+                        spacing: 8px;
+                        alignment: start;
 
                     // Quick summary facts.
                     if SetupSheetUi.triangle-summary != "" || SetupSheetUi.acoustics-summary != "": VerticalLayout {
@@ -572,6 +625,14 @@ export component SetupSheetOverlay inherits Rectangle {
                             }
                         }
                     }
+                }
+                }
+                if sv.content-height + sv.content-y > sv.visible-height + 4px: Rectangle {
+                    x: 0px;
+                    y: parent.height - 30px;
+                    width: parent.width;
+                    height: 30px;
+                    background: @linear-gradient(180deg, Theme.card.with-alpha(0.0) 0%, Theme.card.with-alpha(0.85) 65%, Theme.card 100%);
                 }
             }
         }

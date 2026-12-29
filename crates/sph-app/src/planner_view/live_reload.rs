@@ -73,7 +73,6 @@ pub fn reload_layout_from_path(ui: &AppWindow, path: &Path, persist: bool) -> Re
         c.wall_edit.clear_drag();
         c.wall_edit.selected_vert = None;
         c.wall_edit.selected_edge = None;
-        c.snapshot_index.active_id = None;
 
         let changed = apply_edit(&mut c, move |c| {
             c.selection.clear();
@@ -94,9 +93,13 @@ pub fn reload_layout_from_path(ui: &AppWindow, path: &Path, persist: bool) -> Re
             c.save_timer.stop();
         }
         c.banner_tip = Some(tip);
+        let dismissed_intro = std::mem::replace(&mut c.show_intro, false);
         let n = item_count(&c.layout);
         c.selection.clamp_to_count(n);
         let mut patch = prepare_full_patch(&mut c, true);
+        if dismissed_intro {
+            patch.sync_intro = Some(false);
+        }
         if changed {
             patch.sync_options = Some((
                 c.layout.area as i32,
@@ -113,10 +116,7 @@ pub fn reload_layout_from_path(ui: &AppWindow, path: &Path, persist: bool) -> Re
     };
 
     patch.apply(ui);
-    if let Some(store) = snapshots_store::SnapshotStore::default_store() {
-        let _ = store.save_index(&ctrl.borrow().snapshot_index);
-    }
-    snapshots::push_list_and_compare(&ctrl, ui);
+    let _ = sync_snapshots_after_reload(&ctrl, ui, true);
     if changed {
         if ctrl.borrow().map_is_current() {
             request_acoustics(&ctrl);
@@ -142,4 +142,93 @@ pub fn reload_layout_from_path(ui: &AppWindow, path: &Path, persist: bool) -> Re
         summary,
         changed,
     })
+}
+
+/// Reload `snapshots.json` and pinned A/B comparison state from disk into the live Room Planner.
+pub fn reload_snapshots_from_disk(ui: &AppWindow) -> Result<usize, String> {
+    let Some(ctrl) = ACTIVE.with(|slot| slot.borrow().upgrade()) else {
+        return Err("Room Planner is not active in this window".into());
+    };
+    let count = sync_snapshots_after_reload(&ctrl, ui, false)?;
+    Ok(count)
+}
+
+fn sync_snapshots_after_reload(
+    ctrl: &Rc<RefCell<Controller>>,
+    ui: &AppWindow,
+    check_active_match: bool,
+) -> Result<usize, String> {
+    let Some(store) = snapshots_store::SnapshotStore::default_store() else {
+        snapshots::push_list_and_compare(ctrl, ui);
+        return Ok(ctrl.borrow().snapshot_index.snapshots.len());
+    };
+    let (mut idx, unreadable) = store.load_index();
+    let count = if unreadable {
+        ctrl.borrow().snapshot_index.snapshots.len()
+    } else {
+        let mut c = ctrl.borrow_mut();
+        let mut index_dirty = false;
+        if check_active_match {
+            if let Some(active_id) = idx.active_id.clone() {
+                let matches = store
+                    .load_item(&active_id)
+                    .is_ok_and(|saved| snapshots_guard::same_room_layout(&c.layout, &saved.layout));
+                if !matches {
+                    idx.active_id = None;
+                    index_dirty = true;
+                }
+            }
+        }
+        reconcile_compare(&mut c, &store, &mut idx);
+        c.snapshot_index = idx;
+        if index_dirty {
+            let _ = store.save_index(&c.snapshot_index);
+        }
+        c.snapshot_index.snapshots.len()
+    };
+    snapshots::push_list_and_compare(ctrl, ui);
+    Ok(count)
+}
+
+fn reconcile_compare(
+    c: &mut Controller,
+    store: &snapshots_store::SnapshotStore,
+    idx: &mut snapshots_store::SnapshotIndex,
+) {
+    let pinned_id = idx.pinned_compare_id.clone();
+    match pinned_id.as_deref() {
+        Some(id) => {
+            if c.compare.as_ref().is_some_and(|cmp| cmp.id == id) {
+                if let Some(meta) = idx.snapshots.iter().find(|m| m.id == id) {
+                    if let Ok(saved) = store.load_item(id) {
+                        let shelf = c.layout.bass_shelf_db;
+                        let limits = c.layout.rating_limits;
+                        c.compare = Some(snapshots_compare::build_compare(
+                            id.to_string(),
+                            meta.name.clone(),
+                            saved,
+                            shelf,
+                            limits,
+                        ));
+                    }
+                }
+                return;
+            }
+            if let Ok(saved) = store.load_item(id) {
+                let name =
+                    idx.snapshots.iter().find(|m| m.id == id).map_or_else(|| "Snapshot".into(), |m| m.name.clone());
+                let shelf = c.layout.bass_shelf_db;
+                let limits = c.layout.rating_limits;
+                c.compare = Some(snapshots_compare::build_compare(id.to_string(), name, saved, shelf, limits));
+            } else {
+                idx.pinned_compare_id = None;
+                c.compare = None;
+            }
+        }
+        None => {
+            if c.compare.as_ref().is_some_and(|cmp| cmp.id != "__auto_before__") {
+                c.compare = None;
+            }
+        }
+    }
 }

@@ -35,6 +35,9 @@ export component PlannerCanvas inherits Rectangle {
     // Right edge of CanvasViewBar (rendered by RoomPlanner) so the bottom legend centers cleanly between it and layers-bar.
     in property <length> view-bar-right: 132px;
     in property <bool> props-pinned: false;
+    // Reserved horizontal margins along the top edge for Narrow-mode floating drawer pills.
+    in property <length> top-inset-left: 0px;
+    in property <length> top-inset-right: 0px;
     // Mid-drag axis override toggled by X/Y hotkeys: 0 none, 1 horizontal (X only), 2 vertical (Y only).
     in-out property <int> drag-axis-override: 0;
     out property <bool> is-dragging: CanvasState.drag-pressed;
@@ -44,6 +47,20 @@ export component PlannerCanvas inherits Rectangle {
     out property <bool> layer-menu-open: CanvasState.display-menu-open;
 
     private property <float> zoom: 1.0;
+
+    // Two-way sync so live-reload and Rust hooks can open/close the Layers menu via Planner.display-menu-open.
+    private property <bool> track-planner-display-menu: Planner.display-menu-open;
+    private property <bool> track-canvas-display-menu: CanvasState.display-menu-open;
+    changed track-planner-display-menu => {
+        if (CanvasState.display-menu-open != self.track-planner-display-menu) {
+            CanvasState.display-menu-open = self.track-planner-display-menu;
+        }
+    }
+    changed track-canvas-display-menu => {
+        if (Planner.display-menu-open != self.track-canvas-display-menu) {
+            Planner.display-menu-open = self.track-canvas-display-menu;
+        }
+    }
 
     public function reset-view() {
         root.zoom = 1.0;
@@ -85,7 +102,7 @@ export component PlannerCanvas inherits Rectangle {
         && !CanvasState.drag-moved
         && !Planner.wall-edit-mode
         && (!Planner.inspector-open || (Planner.inspector-tab != 1 && !root.props-pinned));
-    property <bool> quick-sel-below: self.quick-sel-shown && (14px + quick-sel.width + 10px > map-bar.x);
+    property <bool> quick-sel-below: self.quick-sel-shown && (root.top-inset-left + 14px + quick-sel.width + 10px > map-bar.x);
     property <bool> tape-banner-shown: Planner.tape-measure-mode && !Planner.wall-edit-mode && !CanvasState.drag-moved;
     property <length> top-banner-extra: (self.quick-sel-below ? quick-sel.height + 8px : 0px)
         + (self.tape-banner-shown ? 38px : 0px);
@@ -93,14 +110,14 @@ export component PlannerCanvas inherits Rectangle {
         ? map-bar.y + map-bar.height + self.wall-t + 88px
         : map-bar.y + map-bar.height + self.wall-t + 41px + self.top-banner-extra;
     property <bool> compact-layers: root.width < 780px;
-    property <bool> split-layers: root.width < 520px;
+    property <bool> split-layers: root.width < 390px;
     property <bool> stack-legend: self.split-layers && (root.width - layers-bar.width - 36px < 210px);
     property <length> legend-slot-x: root.view-bar-right;
-    property <length> legend-slot-w: Math.max(0px, zoom-bar.x - layers-bar.width - 8px - root.view-bar-right);
-    property <bool> raised-legend: self.split-layers || self.legend-slot-w < 210px;
+    property <length> legend-slot-w: Math.max(0px, zoom-bar.x - layers-bar.width - (root.width < 540px ? 6px : 8px) - root.view-bar-right);
+    property <bool> raised-legend: self.split-layers || root.width < 700px || self.legend-slot-w < 365px;
     property <length> base-pad-bottom: self.stack-legend && Planner.map-mode != 4
-        ? 136px
-        : (self.split-layers || (self.raised-legend && Planner.map-mode != 4) ? 98px : 62px);
+        ? 146px
+        : (self.split-layers || (self.raised-legend && Planner.map-mode != 4) ? 108px : 74px);
     property <length> pad-bottom: self.base-pad-bottom + (Planner.wall-edit-mode ? 34px : 0px);
     property <length> pad-left: Planner.wall-edit-mode ? Math.min(118px, Math.max(76px, root.width * 0.14)) : 58px;
     property <length> pad-right: Planner.wall-edit-mode ? Math.min(118px, Math.max(76px, root.width * 0.14)) : 40px;
@@ -588,20 +605,31 @@ export component PlannerCanvas inherits Rectangle {
         ppm: root.ppm;
         pad-bottom: root.pad-bottom;
         map-bar-right: map-bar.x + map-bar.width;
+        top-inset-right: root.top-inset-right;
     }
 
-    // ---- Floating Map Bar (top center) ----
+    // ---- Floating Map Bar (top center, clamped clear of narrow-mode drawer pills) ----
     map-bar := FloatingMapBar {
-        max-w: Math.max(240px, root.width - 28px);
-        x: (root.width - self.width) / 2;
-        y: 12px;
+        compact: root.width < 660px;
+        max-w: Math.max(220px, root.width - root.top-inset-left - root.top-inset-right - 16px);
+        x: Math.max(
+            root.top-inset-left + 6px,
+            Math.min(
+                root.width - root.top-inset-right - self.width - 6px,
+                (root.width - self.width) / 2
+            )
+        );
+        y: 10px;
     }
 
     if Planner.map-mode != 4
         && (Planner.map-caption != "" || Planner.map-lo-label != "" || Planner.map-hi-label != ""): FloatingLegend {
         opacity: CanvasState.drag-moved ? 0.25 : 1.0;
         animate opacity { duration: 140ms; }
-        bar-w: (root.stack-legend || root.raised-legend) ? 104px : Math.max(64px, Math.min(100px, root.legend-slot-w - 196px));
+        compact-cb: root.width < 490px;
+        bar-w: (root.stack-legend || root.raised-legend)
+            ? (root.width < 560px ? 88px : 104px)
+            : Math.max(64px, Math.min(100px, root.legend-slot-w - 220px));
         max-w: root.stack-legend
             ? Math.max(120px, root.width - 24px)
             : root.split-layers
@@ -622,15 +650,18 @@ export component PlannerCanvas inherits Rectangle {
     quick-sel := CanvasQuickSelectionBar {
         visible: root.quick-sel-shown;
         compact: root.width < 680px;
+        show-title: root.width >= 520px;
+        max-w: Math.max(200px, root.width - 16px);
         props-pinned: root.props-pinned;
-        property <bool> fits-beside: 14px + self.width + 10px <= map-bar.x;
-        x: self.fits-beside ? 14px : (root.width - self.width) / 2;
-        y: self.fits-beside ? 12px : map-bar.y + map-bar.height + 8px;
+        property <bool> fits-beside: root.top-inset-left + 14px + self.width + 10px <= map-bar.x;
+        x: self.fits-beside ? (root.top-inset-left + 14px) : (root.width - self.width) / 2;
+        y: self.fits-beside ? 10px : map-bar.y + map-bar.height + 8px;
     }
 
     // ---- Wall Editor banner ----
     if Planner.wall-edit-mode: WallEditBanner {
         compact: root.width < 640px;
+        max-w: Math.max(180px, root.width - 16px);
         x: (root.width - self.width) / 2;
         y: map-bar.y + map-bar.height + 8px;
         request-focus => { root.request-focus(); }
@@ -675,13 +706,14 @@ export component PlannerCanvas inherits Rectangle {
         opacity: CanvasState.drag-moved ? 0.25 : 1.0;
         animate opacity { duration: 140ms; }
         compact: root.compact-layers;
-        x: root.split-layers ? (root.width - self.width - 12px) : (zoom-bar.x - self.width - 8px);
+        x: root.split-layers ? (root.width - self.width - 12px) : (zoom-bar.x - self.width - (root.width < 540px ? 6px : 8px));
         y: root.height - self.height - (root.split-layers ? 52px : 12px);
         request-focus => { root.request-focus(); }
     }
     zoom-bar := CanvasZoomBar {
         opacity: CanvasState.drag-moved ? 0.25 : 1.0;
         animate opacity { duration: 140ms; }
+        compact: root.width < 540px;
         show-layers: false;
         x: root.width - self.width - 12px;
         y: root.height - self.height - 12px;

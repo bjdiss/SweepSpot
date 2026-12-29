@@ -34,25 +34,38 @@ impl ImpactPlotMode {
     }
 }
 
-/// 0 dB-centered impact or interference plot for the Bass Graphs tab, plus a concise summary caption.
-pub fn build_bass_impact(
+fn impact_y_bounds(max_abs: f64) -> (f64, f64) {
+    if max_abs <= 6.0 {
+        (8.0, 2.0)
+    } else if max_abs <= 11.0 {
+        (12.0, 3.0)
+    } else if max_abs <= 16.0 {
+        (18.0, 6.0)
+    } else if max_abs <= 22.0 {
+        (24.0, 6.0)
+    } else if max_abs <= 32.0 {
+        (36.0, 12.0)
+    } else if max_abs <= 46.0 {
+        (48.0, 12.0)
+    } else if max_abs <= 58.0 {
+        (60.0, 15.0)
+    } else {
+        (72.0, 18.0)
+    }
+}
+
+fn impact_scale(
     bd: &BassBreakdown,
     mode: ImpactPlotMode,
-    focused: Option<usize>,
-    f_max_hz: f64,
-) -> (PlotData, String) {
-    let f0 = 20.0;
-    let f1 = f_max_hz.max(200.0);
-    let ticks = bass_ticks_for(f1);
-
-    let focused_comp = focused.and_then(|i| bd.components.get(i));
-
-    // Determine Y-axis span from the series we are going to draw.
-    let mut max_abs = 4.0_f64;
+    focused_comp: Option<&sph_core::bass_breakdown::BassComponent>,
+    f0: f64,
+    f1: f64,
+) -> (f64, f64, bool) {
+    let mut raw_max_abs = 4.0_f64;
     let mut scan_abs = |vals: &[f64]| {
         for (&f, &v) in bd.grid.iter().zip(vals) {
             if f >= f0 && f <= f1 && v.is_finite() {
-                max_abs = max_abs.max(v.abs().min(28.0));
+                raw_max_abs = raw_max_abs.max(v.abs().min(68.0));
             }
         }
     };
@@ -68,24 +81,92 @@ pub fn build_bass_impact(
             }
         }
     }
-    let (half, step) = if max_abs <= 6.0 {
-        (8.0, 2.0)
-    } else if max_abs <= 11.0 {
-        (12.0, 3.0)
-    } else if max_abs <= 16.0 {
-        (18.0, 6.0)
+    let (half, step) = if mode == ImpactPlotMode::ComponentImpact {
+        impact_y_bounds(raw_max_abs.min(22.0))
     } else {
-        (24.0, 6.0)
+        impact_y_bounds(raw_max_abs)
     };
+    let clipped = mode == ImpactPlotMode::ComponentImpact && raw_max_abs > half;
+    (half, step, clipped)
+}
+
+fn push_interference_curves(
+    bd: &BassBreakdown,
+    axes: &Axes,
+    curves: &mut Vec<crate::Curve>,
+    leg: &mut Vec<crate::LegendItem>,
+) -> String {
+    if bd.active_count < 2 {
+        return "Enable at least two components to measure coherent phase interference.".to_string();
+    }
+    let (pos, neg) = axes.zero_fills(&bd.grid, &bd.interference_db);
+    if !pos.is_empty() {
+        curves.push(fill_band(pos, IMPACT_POS_FILL));
+    }
+    if !neg.is_empty() {
+        curves.push(fill_band(neg, IMPACT_NEG_FILL));
+    }
+    curves.push(data_line(
+        axes.path(&bd.grid, &bd.interference_db),
+        SYSTEM_COLOR,
+        2.3,
+        false,
+        "Coherent − Power",
+        ROLE_PRIMARY,
+        axes.sample(&bd.grid, &bd.interference_db),
+    ));
+    leg.push(legend_tip(
+        "+ in-phase boost",
+        "Above 0 dB: speakers sum constructively above their power sum",
+        IMPACT_POS_FILL.with_alpha(0.8),
+        1,
+    ));
+    leg.push(legend_tip(
+        "− cancellation",
+        "Below 0 dB: speakers fight out of phase and cancel output",
+        IMPACT_NEG_FILL.with_alpha(0.8),
+        1,
+    ));
+    leg.push(legend_tip(
+        "Coherent − Power",
+        "Actual coherent sum minus incoherent power sum (dB)",
+        SYSTEM_COLOR,
+        0,
+    ));
+    match bd.worst_cancellation {
+        Some((f, d)) => format!(
+            "Phase interference (Coherent − Power): mean {:+.1} dB · worst cancellation {:.1} dB @ {:.0} Hz",
+            bd.mean_interference_db, d, f
+        ),
+        None => format!(
+            "Phase interference (Coherent − Power): mean {:+.1} dB · no significant cancellations in band",
+            bd.mean_interference_db
+        ),
+    }
+}
+
+/// 0 dB-centered impact or interference plot for the Bass Graphs tab, plus a concise summary caption.
+pub fn build_bass_impact(
+    bd: &BassBreakdown,
+    mode: ImpactPlotMode,
+    focused: Option<usize>,
+    f_max_hz: f64,
+) -> (PlotData, String) {
+    let f0 = 20.0;
+    let f1 = f_max_hz.max(200.0);
+    let ticks = bass_ticks_for(f1);
+
+    let focused_comp = focused.and_then(|i| bd.components.get(i));
+    let (half, step, clipped) = impact_scale(bd, mode, focused_comp, f0, f1);
     let axes = Axes { f0, f1, top: half, bottom: -half };
 
     let mut curves = Vec::new();
     let mut leg = Vec::new();
 
-    // Evaluation band strip at top, subtle ±1.5 dB band, 0 dB line, crossover marker.
+    // Evaluation band strip at top (neutral slate matching Overlay), subtle ±1.5 dB band, 0 dB line, crossover marker.
     let (ba, bb) = (axes.x(bd.band.0.max(f0)), axes.x(bd.band.1.min(f1)));
-    curves
-        .push(fill_band(format!("M {ba:.1} 0 L {bb:.1} 0 L {bb:.1} 10 L {ba:.1} 10 Z"), SYSTEM_COLOR.with_alpha(0.30)));
+    let band_col = Color::from_argb_u8(70, 148, 163, 184);
+    curves.push(fill_band(format!("M {ba:.1} 0 L {bb:.1} 0 L {bb:.1} 6 L {ba:.1} 6 Z"), band_col));
     let y_hi = axes.y(1.5);
     let y_lo = axes.y(-1.5);
     curves
@@ -95,56 +176,7 @@ pub fn build_bass_impact(
     push_crossover_marker(&axes, &mut curves, &mut leg, bd.crossover_hz, false);
 
     let caption = match mode {
-        ImpactPlotMode::Interference => {
-            if bd.active_count < 2 {
-                "Enable at least two components to measure coherent phase interference.".to_string()
-            } else {
-                let (pos, neg) = axes.zero_fills(&bd.grid, &bd.interference_db);
-                if !pos.is_empty() {
-                    curves.push(fill_band(pos, IMPACT_POS_FILL));
-                }
-                if !neg.is_empty() {
-                    curves.push(fill_band(neg, IMPACT_NEG_FILL));
-                }
-                curves.push(data_line(
-                    axes.path(&bd.grid, &bd.interference_db),
-                    SYSTEM_COLOR,
-                    2.3,
-                    false,
-                    "Coherent − Power",
-                    ROLE_PRIMARY,
-                    axes.sample(&bd.grid, &bd.interference_db),
-                ));
-                leg.push(legend_tip(
-                    "+ in-phase boost",
-                    "Above 0 dB: speakers sum constructively above their power sum",
-                    IMPACT_POS_FILL.with_alpha(0.8),
-                    1,
-                ));
-                leg.push(legend_tip(
-                    "− cancellation",
-                    "Below 0 dB: speakers fight out of phase and cancel output",
-                    IMPACT_NEG_FILL.with_alpha(0.8),
-                    1,
-                ));
-                leg.push(legend_tip(
-                    "Coherent − Power",
-                    "Actual coherent sum minus incoherent power sum (dB)",
-                    SYSTEM_COLOR,
-                    0,
-                ));
-                match bd.worst_cancellation {
-                    Some((f, d)) => format!(
-                        "Phase interference (Coherent − Power): mean {:+.1} dB · worst cancellation {:.1} dB @ {:.0} Hz",
-                        bd.mean_interference_db, d, f
-                    ),
-                    None => format!(
-                        "Phase interference (Coherent − Power): mean {:+.1} dB · no significant cancellations in band",
-                        bd.mean_interference_db
-                    ),
-                }
-            }
-        }
+        ImpactPlotMode::Interference => push_interference_curves(bd, &axes, &mut curves, &mut leg),
         ImpactPlotMode::ComponentImpact => {
             if let Some(fi) = focused.filter(|&i| i < bd.components.len()) {
                 let c = &bd.components[fi];
@@ -221,6 +253,9 @@ pub fn build_bass_impact(
                     if let Some((f, d)) = c.best_boost {
                         parts.push(format!("boosts +{:.1} dB @ {:.0} Hz", d, f));
                     }
+                    if clipped {
+                        parts.push("±24 dB scale (Y − zooms out)".to_string());
+                    }
                     if parts.is_empty() {
                         prefix
                     } else {
@@ -256,10 +291,19 @@ pub fn build_bass_impact(
                     }
                 }
                 if hurting.is_empty() {
-                    "Component impact (Final sum − Without speaker) · click any speaker card above to isolate its shaded +/- impact".to_string()
+                    if clipped {
+                        "Speaker impact (±24 dB scale) · click a card to focus".to_string()
+                    } else {
+                        "Speaker impact (with vs without) · click a speaker card on the left to highlight (+/-) · Solo isolates it".to_string()
+                    }
+                } else if clipped {
+                    format!(
+                        "Speaker impact (±24 dB) · watch {} — click to isolate",
+                        hurting.join(", ")
+                    )
                 } else {
                     format!(
-                        "Component impact (Final sum − Without speaker) · watch {} for roughness/cancellations — click a card to isolate",
+                        "Speaker impact · watch {} — click to isolate",
                         hurting.join(", ")
                     )
                 }

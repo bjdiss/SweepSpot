@@ -2,7 +2,7 @@
 // compass, plus subtle edge orientation labels showing which walls sit left and right on screen.
 
 import { Theme, Segmented, TipArea } from "widgets.slint";
-import { RoomView } from "planner_api.slint";
+import { Planner, RoomView } from "planner_api.slint";
 import { CanvasFloat } from "planner_canvas_hud.slint";
 
 component RoomCompass inherits Rectangle {
@@ -166,7 +166,7 @@ export component SideWallControls inherits HorizontalLayout {
     }
 
     if root.show-label: Text {
-        text: "Wall";
+        text: "View wall";
         font-size: 11px;
         font-weight: 600;
         color: Theme.muted;
@@ -227,16 +227,128 @@ export component SideOrientationChips inherits Rectangle {
         : RoomView.side-wall == 1 ? "Back →"
         : RoomView.side-wall == 2 ? "Right →"
         : "Left →";
+    // Anchor gently above the vertically centered elevation so tall narrow stages don't leave a large void.
+    property <length> chip-y: Math.max(8px, Math.min(root.height * 0.16, (root.height - root.width * 0.44) / 2 - 22px));
+    property <string> ceil-label: "Ceiling · " + Math.round(Planner.room-h * 100) + " cm";
+    property <string> span-label: "Floor · 0 cm  ·  "
+        + Math.round((RoomView.side-wall <= 1 ? Planner.room-l : Planner.room-w) * 100) + " cm span";
+
+    if root.width >= 380px: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.chip-y;
+        width: ct.preferred-width + 14px;
+        height: 20px;
+        border-radius: 6px;
+        background: Theme.card.with-alpha(Theme.dark ? 0.68 : 0.78);
+        border-width: 1px;
+        border-color: Theme.line.with-alpha(0.75);
+        ct := Text {
+            text: root.ceil-label;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.width >= 380px: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: Math.min(root.height - 26px, root.height - root.chip-y - 20px);
+        width: st.preferred-width + 14px;
+        height: 20px;
+        border-radius: 6px;
+        background: Theme.card.with-alpha(Theme.dark ? 0.68 : 0.78);
+        border-width: 1px;
+        border-color: Theme.line.with-alpha(0.75);
+        st := Text {
+            text: root.span-label;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.width >= 420px: Rectangle {
+        x: 10px;
+        y: root.chip-y + 30px;
+        width: 48px;
+        height: Math.max(60px, root.height - (root.chip-y + 30px) * 2);
+
+        Rectangle {
+            x: 20px;
+            y: 10px;
+            width: 1px;
+            height: Math.max(1px, parent.height - 20px);
+            background: Theme.line-strong.with-alpha(0.75);
+        }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: top-h.preferred-width + 10px;
+            height: 17px;
+            border-radius: 4.5px;
+            background: Theme.card.with-alpha(Theme.dark ? 0.82 : 0.88);
+            border-width: 1px;
+            border-color: Theme.line;
+            top-h := Text {
+                text: Math.round(Planner.room-h * 100) + " cm";
+                font-size: Theme.fs-xs;
+                font-weight: 650;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if parent.height >= 120px: Rectangle {
+            x: 0px;
+            y: (parent.height - 17px) / 2;
+            width: mid-h.preferred-width + 10px;
+            height: 17px;
+            border-radius: 4.5px;
+            background: Theme.card.with-alpha(Theme.dark ? 0.78 : 0.85);
+            border-width: 1px;
+            border-color: Theme.line;
+            mid-h := Text {
+                text: Math.round(Planner.room-h * 50) + " cm";
+                font-size: Theme.fs-xs;
+                font-weight: 600;
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            x: 0px;
+            y: parent.height - 17px;
+            width: bot-h.preferred-width + 10px;
+            height: 17px;
+            border-radius: 4.5px;
+            background: Theme.card.with-alpha(Theme.dark ? 0.82 : 0.88);
+            border-width: 1px;
+            border-color: Theme.line;
+            bot-h := Text {
+                text: "0 cm";
+                font-size: Theme.fs-xs;
+                font-weight: 650;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
 
     if root.width >= 220px: Rectangle {
         x: 10px;
-        y: 4px;
-        width: lt.preferred-width + 12px;
-        height: 18px;
-        border-radius: 5px;
-        background: Theme.card.with-alpha(Theme.dark ? 0.62 : 0.72);
+        y: root.chip-y;
+        width: lt.preferred-width + 14px;
+        height: 20px;
+        border-radius: 6px;
+        background: Theme.card.with-alpha(Theme.dark ? 0.68 : 0.78);
         border-width: 1px;
-        border-color: Theme.line.with-alpha(0.7);
+        border-color: Theme.line.with-alpha(0.75);
         lt := Text {
             text: root.left-label;
             font-size: Theme.fs-xs;
@@ -249,13 +361,13 @@ export component SideOrientationChips inherits Rectangle {
 
     if root.width >= 220px: Rectangle {
         x: parent.width - self.width - 10px;
-        y: 4px;
-        width: rt.preferred-width + 12px;
-        height: 18px;
-        border-radius: 5px;
-        background: Theme.card.with-alpha(Theme.dark ? 0.62 : 0.72);
+        y: root.chip-y;
+        width: rt.preferred-width + 14px;
+        height: 20px;
+        border-radius: 6px;
+        background: Theme.card.with-alpha(Theme.dark ? 0.68 : 0.78);
         border-width: 1px;
-        border-color: Theme.line.with-alpha(0.7);
+        border-color: Theme.line.with-alpha(0.75);
         rt := Text {
             text: root.right-label;
             font-size: Theme.fs-xs;

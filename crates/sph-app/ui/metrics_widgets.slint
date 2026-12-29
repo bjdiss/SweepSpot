@@ -107,14 +107,15 @@ export component ScoreBar inherits VerticalLayout {
     in property <bool> compact;
     property <float> shown: root.available ? root.value : 0;
     animate shown { duration: 500ms; easing: ease-out; }
-    spacing: root.compact ? 2.5px : 3px;
+    spacing: 1.5px;
     vertical-stretch: 0;
     HorizontalLayout {
         spacing: 6px;
         ElideText {
+            horizontal-stretch: 0;
             text: root.label;
             tip: root.tip != "" ? root.label + ": " + root.tip : root.label;
-            font-size: root.compact ? 11px : 12px;
+            font-size: root.compact ? 11px : 11.5px;
             font-weight: 600;
             text-color: Theme.text;
         }
@@ -131,7 +132,7 @@ export component ScoreBar inherits VerticalLayout {
         }
         Text {
             text: root.available ? "" + Math.round(root.value * 100) : "n/a";
-            font-size: root.compact ? 11px : 12px;
+            font-size: root.compact ? 11px : 11.5px;
             font-weight: 700;
             color: root.available ? Theme.score-color(root.value * 100) : Theme.faint;
             vertical-alignment: center;
@@ -140,7 +141,7 @@ export component ScoreBar inherits VerticalLayout {
         }
     }
     Rectangle {
-        height: root.compact ? 5px : 6px;
+        height: root.compact ? 4.5px : 5.5px;
         border-radius: self.height / 2;
         background: Theme.line;
         Rectangle {
@@ -152,7 +153,8 @@ export component ScoreBar inherits VerticalLayout {
     }
     if root.detail != "": ElideText {
         text: root.detail;
-        font-size: 11px;
+        tip: root.detail;
+        font-size: 10.5px;
         text-color: Theme.muted;
     }
 }

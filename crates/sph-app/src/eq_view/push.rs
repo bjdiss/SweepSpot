@@ -129,28 +129,53 @@ fn push_kpis(studio: &EqStudio<'_>, res: &EqResult, bypass: bool) {
         }
         _ => {
             studio.set_kpi_msv_val(SharedString::from("Single seat"));
-            studio.set_kpi_msv_delta(SharedString::from("1 pt"));
+            studio.set_kpi_msv_delta(SharedString::from("N/A"));
             studio.set_kpi_msv_kind(0);
         }
     }
 
-    let fb = m.fazenda_ratio_before;
-    let fa = if bypass { fb } else { m.fazenda_ratio_after };
-    studio.set_kpi_decay_val(SharedString::from(format!("{fb:.1}× → {fa:.1}×")));
+    let worst_in_band = |decays: &[sph_core::groupdelay::Ringing]| {
+        decays
+            .iter()
+            .copied()
+            .filter(|d| d.freq_hz >= 20.0 && d.freq_hz <= m.schroeder_hz && d.decay_ms > 0.0)
+            .max_by(|a, b| {
+                sph_core::score::fazenda_decay_ratio(a.freq_hz, a.decay_ms)
+                    .total_cmp(&sph_core::score::fazenda_decay_ratio(b.freq_hz, b.decay_ms))
+            })
+    };
+    let ring_before = worst_in_band(&res.before_decay).or(m.worst_ring_before);
+    let ring_after = worst_in_band(&res.after_decay).or(m.worst_ring_after);
+    let fb = ring_before.map_or(m.fazenda_ratio_before, |r| sph_core::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms));
+    let fa = if bypass {
+        fb
+    } else {
+        ring_after.map_or(m.fazenda_ratio_after, |r| sph_core::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms))
+    };
+    let ms_str = ring_after.map_or_else(String::new, |r| format!(" ({:.0} ms)", r.decay_ms));
     if bypass {
+        studio.set_kpi_decay_val(SharedString::from(format!("{fb:.1}× aud. limit{ms_str}")));
         studio.set_kpi_decay_delta(SharedString::from("Bypassed"));
         studio.set_kpi_decay_kind(2);
     } else if fa <= 1.05 {
+        studio.set_kpi_decay_val(SharedString::from(format!("{fb:.1}× → {fa:.1}×{ms_str}")));
         studio.set_kpi_decay_delta(SharedString::from("Below audible"));
         studio.set_kpi_decay_kind(1);
     } else if fa < fb - 0.15 {
+        studio.set_kpi_decay_val(SharedString::from(format!("{fb:.1}× → {fa:.1}×{ms_str}")));
         studio.set_kpi_decay_delta(SharedString::from(format!("{:+.1}×", fa - fb)));
         studio.set_kpi_decay_kind(1);
     } else {
-        studio.set_kpi_decay_delta(SharedString::from(
-            m.worst_ring_after.map_or_else(String::new, |r| format!("{:.0} Hz", r.freq_hz)),
-        ));
-        studio.set_kpi_decay_kind(if fa > 2.2 { 3 } else { 2 });
+        let out_of_band = ring_after.is_some_and(|r| r.freq_hz > m.schroeder_hz);
+        studio.set_kpi_decay_val(SharedString::from(format!("{fa:.1}× aud. limit{ms_str}")));
+        studio.set_kpi_decay_delta(SharedString::from(ring_after.map_or_else(String::new, |r| {
+            if out_of_band {
+                format!("{:.0} Hz · above {:.0} Hz", r.freq_hz, m.schroeder_hz)
+            } else {
+                format!("{:.0} Hz · room-limited", r.freq_hz)
+            }
+        })));
+        studio.set_kpi_decay_kind(if out_of_band { 0 } else { 2 });
     }
 
     studio.set_kpi_headroom_val(SharedString::from(format!("Preamp {:.1} dB", m.preamp_db)));
@@ -283,7 +308,7 @@ fn push_plots(
 
     let main_cap = if opts.bypass {
         format!(
-            "{} · {} (Bypassed) · Roughness ±{:.1} dB ({:.0}–{:.0} Hz)",
+            "{} · {} (Bypassed) · Evenness ±{:.1} dB ({:.0}–{:.0} Hz)",
             input.source_name,
             res.config.mode.label(),
             m.roughness_before_db,
@@ -292,7 +317,7 @@ fn push_plots(
         )
     } else {
         format!(
-            "{} · {} · Roughness ±{:.1} → ±{:.1} dB ({:.0}–{:.0} Hz) · Preamp {:.1} dB",
+            "{} · {} · Evenness ±{:.1} → ±{:.1} dB ({:.0}–{:.0} Hz) · Preamp {:.1} dB",
             input.source_name,
             res.config.mode.label(),
             m.roughness_before_db,
@@ -307,14 +332,32 @@ fn push_plots(
     match opts.bottom_tab {
         0 => {
             let p = build_eq_decay_plot(res, opts.bypass, opts.dark);
-            let cap = match (opts.bypass, m.worst_ring_before, m.worst_ring_after) {
+            let worst_in_band = |decays: &[sph_core::groupdelay::Ringing]| {
+                decays
+                    .iter()
+                    .copied()
+                    .filter(|d| d.freq_hz >= 20.0 && d.freq_hz <= m.schroeder_hz && d.decay_ms > 0.5)
+                    .max_by(|a, b| {
+                        sph_core::score::fazenda_decay_ratio(a.freq_hz, a.decay_ms)
+                            .total_cmp(&sph_core::score::fazenda_decay_ratio(b.freq_hz, b.decay_ms))
+                    })
+            };
+            let rb = worst_in_band(&res.before_decay).or(m.worst_ring_before);
+            let ra = worst_in_band(&res.after_decay).or(m.worst_ring_after);
+            let fb = rb.map_or(m.fazenda_ratio_before, |r| sph_core::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms));
+            let fa = ra.map_or(m.fazenda_ratio_after, |r| sph_core::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms));
+            let cap = match (opts.bypass, rb, ra) {
                 (true, Some(b), _) => format!(
-                    "Bass ringing (T20) vs audibility threshold (Bypassed) · Worst: {:.0} ms @ {:.0} Hz ({:.1}×)",
-                    b.decay_ms, b.freq_hz, m.fazenda_ratio_before
+                    "Bass ringing (T20) · Worst ≤ {:.0} Hz: {:.0} ms @ {:.0} Hz ({:.1}× · bypassed)",
+                    m.schroeder_hz, b.decay_ms, b.freq_hz, fb
                 ),
-                (false, Some(b), Some(a)) => format!(
-                    "Bass ringing (T20) vs audibility threshold · Worst: {:.0} ms @ {:.0} Hz ({:.1}×) → {:.0} ms @ {:.0} Hz ({:.1}×)",
-                    b.decay_ms, b.freq_hz, m.fazenda_ratio_before, a.decay_ms, a.freq_hz, m.fazenda_ratio_after
+                (false, Some(b), Some(a)) if fa < fb - 0.15 => format!(
+                    "Bass ringing (T20) · Worst ≤ {:.0} Hz: {:.0} → {:.0} ms @ {:.0} Hz ({:.1}× → {:.1}×)",
+                    m.schroeder_hz, b.decay_ms, a.decay_ms, a.freq_hz, fb, fa
+                ),
+                (false, _, Some(a)) => format!(
+                    "Bass ringing (T20) · Worst ≤ {:.0} Hz: {:.0} ms @ {:.0} Hz ({:.1}×) · green zone = safe",
+                    m.schroeder_hz, a.decay_ms, a.freq_hz, fa
                 ),
                 _ => "Bass ringing (T20 ms) vs audibility threshold".into(),
             };
@@ -422,7 +465,7 @@ fn build_peq_band_markers(
             )
         } else {
             format!(
-                "Band {} ({}) · {} · Q {:.2} — click to highlight",
+                "Band {} ({}) · {} · Q {:.2} — drag to move, scroll for Q, click to edit",
                 entry.band_num,
                 filter_kind_name(flt.kind),
                 freq_txt,

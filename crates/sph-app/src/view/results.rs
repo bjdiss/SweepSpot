@@ -189,13 +189,20 @@ fn push_result_graph(
                     }
                 }
                 if let Some(a) = &sv.alignment {
-                    timing_notes.push(
-                        format!(
-                            "Orange: the subwoofer as measured. Blue: with the suggested settings (crossover band ±{:.1} → ±{:.1} dB).",
-                            a.rms_before_db, a.rms_after_db
-                        )
-                        .into(),
-                    );
+                    let (b_str, a_str) = (format!("{:.1}", a.rms_before_db), format!("{:.1}", a.rms_after_db));
+                    let xo_str = if b_str == a_str {
+                        format!("crossover ±{a_str} dB")
+                    } else {
+                        format!("crossover ±{b_str} → ±{a_str} dB")
+                    };
+                    let (eb, ea) = (format!("{:+.1}", a.efficiency_before_db), format!("{:+.1}", a.efficiency_after_db));
+                    let sum_str = if eb == ea {
+                        format!("summation {ea} dB")
+                    } else {
+                        format!("summation {eb} → {ea} dB")
+                    };
+                    timing_notes
+                        .push(format!("Orange: sub as measured. Blue: aligned ({xo_str}, {sum_str}).").into());
                 }
             }
             None => {
@@ -218,11 +225,17 @@ fn push_result_graph(
                 ui,
                 plot,
                 format!(
-                    "{label}: energy over time (ms) and frequency · wavelet-like, {:.0} dB range",
+                    "{label}: energy over time (ms) and frequency · {:.0} dB decay range",
                     plot::TF_RANGE_DB
                 ),
             );
-            timing_notes = ringing_notes(&map, label, tf_params(view).2);
+            timing_notes = ringing_notes_for_view(
+                &map,
+                main.data.measurement.speakers.get(tf_index),
+                main.data.measurement.fs,
+                label,
+                view,
+            );
         }
         3 => {
             // The room view is an image; the plot stays empty.
@@ -299,7 +312,8 @@ fn push_result_hero_and_system(
                     let mut detail = cp.detail.clone();
                     if cp.kind == ComponentKind::Image && cp.value.is_some() {
                         if let Some(who) = &single_moved_main {
-                            let _ = write!(detail, " · only {who} moved");
+                            let short_who = who.split(" · ").next().unwrap_or(who.as_str());
+                            let _ = write!(detail, " · only {short_who} moved");
                         }
                     }
                     part(cp.kind.label(), cp.value, detail, &component_tip(cp.kind), cp.kind.weight())
@@ -318,12 +332,13 @@ fn push_result_hero_and_system(
         .iter()
         .map(|cs| {
             let d = main.distances.get(&cs.channel).copied().or(cs.distance_m);
+            let trim_v = if cs.trim_db.abs() < 0.05 { 0.0 } else { cs.trim_db };
             SettingRow {
                 label: cs.label.clone().into(),
                 color: channel_color(cs.channel),
                 distance: d.map_or_else(|| "—".to_string(), sph_core::units::len).into(),
                 delay: format!("{:.2} ms", cs.delay_ms).into(),
-                trim: format!("{:+.1} dB", cs.trim_db).into(),
+                trim: format!("{trim_v:+.1} dB").into(),
             }
         })
         .collect();

@@ -346,16 +346,26 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
             .and_then(|t| t.report.front_pair())
             .or_else(|| takes.first().and_then(|t| t.report.front_pair()));
         let mut d = match fp {
-            Some(p) => format!(
-                "Δ {:.1} cm · Δ {:.1} dB · response Δ {:.1} dB",
-                p.distance_diff_cm.abs(),
-                p.level_diff_db.abs(),
-                p.response_diff_db
-            ),
+            Some(p) => {
+                if p.distance_diff_cm.abs() >= 1.0 {
+                    format!(
+                        "L/R offset {:.0} cm · level ±{:.1} dB · match ±{:.1} dB",
+                        p.distance_diff_cm.abs(),
+                        p.level_diff_db.abs(),
+                        p.response_diff_db
+                    )
+                } else {
+                    format!(
+                        "Distance matched · level ±{:.1} dB · match ±{:.1} dB",
+                        p.level_diff_db.abs(),
+                        p.response_diff_db
+                    )
+                }
+            }
             None => "needs a mirror pair (left + right)".to_string(),
         };
         if let Some(a) = opts.stereo_angle_deg {
-            d.push_str(&format!(" · angle {a:.0}°"));
+            d.push_str(&format!(" · {a:.0}° stereo"));
         }
         if !opts.include_image && fp.is_some() {
             d = format!("excluded from score · {d}");
@@ -388,7 +398,7 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
                     |r| {
                         let ratio = crate::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms);
                         format!(
-                            "{:.0} Hz rings {}{:.0} ms ({:.1}× Fazenda threshold)",
+                            "{:.0} Hz rings {}{:.0} ms ({:.1}× audible limit)",
                             r.freq_hz,
                             if r.open { "> " } else { "" },
                             r.decay_ms,
@@ -423,7 +433,7 @@ pub fn assess(takes: &[TakeInput], opts: &AssessOptions) -> Assessment {
         kind: ComponentKind::Reflections,
         value: refl,
         detail: if strongest.is_finite() {
-            format!("strongest {strongest:.0} dB re direct sound")
+            format!("strongest bounce {strongest:.0} dB vs direct")
         } else if has_mains && !opts.freq_limits.is_auto() {
             "outside rating band".to_string()
         } else {

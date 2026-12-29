@@ -7,6 +7,7 @@
 pub mod cli;
 pub mod compact;
 pub mod hardware;
+pub mod image_blocks;
 pub mod prompts;
 pub mod protocol;
 pub mod resources;

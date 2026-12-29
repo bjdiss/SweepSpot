@@ -14,8 +14,9 @@ import { BassAnalysisWorkspace } from "bass_analysis_workspace.slint";
 export component BassAnalysis inherits Rectangle {
     background: Theme.window;
     in property <int> focus-request: 0;
+    callback open-eq();
     property <bool> compact: root.width < 1220px;
-    private property <length> eff-rail-w: Math.max(268px, Math.min(440px, root.compact ? Math.min(BassStudio.rail-width, 304px) : BassStudio.rail-width));
+    private property <length> eff-rail-w: Math.max(252px, Math.min(440px, root.compact ? Math.min(BassStudio.rail-width, 286px) : BassStudio.rail-width));
 
     init => { bass-focus.focus(); }
     changed focus-request => {
@@ -32,6 +33,25 @@ export component BassAnalysis inherits Rectangle {
                 if (ev.text == "[") {
                     BassStudio.rail-open = !BassStudio.rail-open;
                     return accept;
+                }
+                if (ev.text == " " && BassStudio.has-data && BassStudio.can-align) {
+                    BassStudio.align-toggled(!BassStudio.use-aligned);
+                    return accept;
+                }
+                if (BassStudio.focused-index >= 0) {
+                    if (ev.text == "m" || ev.text == "M") {
+                        BassStudio.toggle-component(BassStudio.focused-index);
+                        return accept;
+                    } else if (ev.text == "s" || ev.text == "S") {
+                        BassStudio.solo-component(BassStudio.focused-index);
+                        return accept;
+                    } else if (ev.text == "i" || ev.text == "I") {
+                        BassStudio.toggle-focused-invert();
+                        return accept;
+                    } else if (ev.text == "r" || ev.text == "R") {
+                        BassStudio.reset-focused();
+                        return accept;
+                    }
                 }
                 if (ev.text == Key.Escape && BassStudio.focused-index >= 0) {
                     BassStudio.focus-component(-1);
@@ -110,9 +130,9 @@ export component BassAnalysis inherits Rectangle {
 
                 rail-col := VerticalLayout {
                     width: rail-scroll.visible-width;
-                    padding: 14px;
-                    padding-bottom: 16px;
-                    spacing: 12px;
+                    padding: 12px;
+                    padding-bottom: 14px;
+                    spacing: 9px;
                     alignment: start;
 
                     // ---- RAIL HEADER & CROSSOVER / ALIGNMENT ----
@@ -228,7 +248,7 @@ export component BassAnalysis inherits Rectangle {
                             if BassStudio.interference-badge != "": HorizontalLayout {
                                 spacing: 6px;
                                 Text {
-                                    text: "Summation";
+                                    text: "Sub + speaker blend";
                                     font-size: 11.5px;
                                     color: Theme.muted;
                                     vertical-alignment: center;
@@ -257,6 +277,43 @@ export component BassAnalysis inherits Rectangle {
                                     }
                                 }
                             }
+
+                            Text {
+                                text: BassStudio.interference-badge-kind == 2
+                                    ? (BassStudio.use-aligned
+                                        ? "Best Auto blend — try another crossover or click Sub card to override."
+                                        : "Phase cancellation detected — click the Sub card below to test polarity or delay.")
+                                    : BassStudio.interference-badge-kind == 1
+                                        ? "Speakers & sub blend cleanly — try 80 vs 100 Hz crossover or click a card to fine-tune."
+                                        : "Click any speaker card below to test gain, delay, or polarity live.";
+                                font-size: 10.5px;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+
+                            Rectangle {
+                                height: 28px;
+                                border-radius: 7px;
+                                background: next-eq-ta.has-hover
+                                    ? Theme.accent.with-alpha(Theme.dark ? 0.24 : 0.16)
+                                    : Theme.accent.with-alpha(Theme.dark ? 0.14 : 0.09);
+                                border-width: 1px;
+                                border-color: Theme.accent.with-alpha(next-eq-ta.has-hover ? 0.72 : 0.42);
+                                animate background, border-color { duration: 110ms; }
+                                Text {
+                                    text: "Next: Refine with EQ & DSP →";
+                                    font-size: 11.5px;
+                                    font-weight: 700;
+                                    color: Theme.accent;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                next-eq-ta := TipArea {
+                                    tip: "Keep your crossover & sub alignment and polish remaining room peaks in EQ & DSP";
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-eq(); }
+                                }
+                            }
                         }
                     }
 
@@ -279,7 +336,7 @@ export component BassAnalysis inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 InfoTip {
-                                    text: "Click the colored dot to mute/unmute, S to solo, or click any card to expand its live gain, delay, and phase controls right underneath.";
+                                    text: "Click the colored dot to mute/unmute, Solo to isolate, or click any card to expand live gain, delay, and phase controls.\n\nHotkeys with a card expanded: M mute · S solo · I invert polarity · R reset · Space toggle Auto-align.";
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }
@@ -370,132 +427,7 @@ export component BassAnalysis inherits Rectangle {
                         }
                     }
 
-                    // ---- GRAPHS DISPLAY OPTIONS ----
-                    if BassStudio.has-data: Rectangle {
-                        height: 1px;
-                        background: Theme.line;
-                    }
-
-                    if BassStudio.has-data: VerticalLayout {
-                        spacing: 9px;
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Overline {
-                                text: "GRAPHS";
-                                vertical-alignment: center;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                InfoTip {
-                                    text: "Crosshairs, pinned frequencies, and drag-averaged bands stay synchronized across all plots.\n\n• Impact: Δ dB each speaker adds.\n• Interference: Coherent sum minus Power sum.\n• Phase: Relative angle vs the rest of the system.";
-                                    lab-id: Learning.lab-sub-timing-phase;
-                                }
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "Layout";
-                                font-size: 11.5px;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            Segmented {
-                                small: true;
-                                horizontal-stretch: 0;
-                                items: ["2 Plots", "3 Plots"];
-                                tips: [
-                                    "Two large stacked plots: Component Overlay on top, Impact / Interference / Phase below.",
-                                    "Three-plot dashboard: Overlay on top, Impact/Interference and Relative Phase side by side below."
-                                ];
-                                current <=> BassStudio.layout-mode;
-                                changed(i) => { BassStudio.layout-mode-changed(i); }
-                            }
-                        }
-
-                        VerticalLayout {
-                            spacing: 4px;
-                            Text {
-                                text: BassStudio.layout-mode == 0 ? "Lower plot" : "Lower-left plot";
-                                font-size: 11px;
-                                color: Theme.muted;
-                            }
-                            if BassStudio.layout-mode == 0: Segmented {
-                                small: true;
-                                items: ["Impact", "Interference", "Phase"];
-                                tips: [
-                                    "Δ dB change each component makes when added to the rest of the system.",
-                                    "Coherent sum minus Power sum: green reinforces, red cancels.",
-                                    "Relative phase (−180°..+180°) between each component and the rest at the seat."
-                                ];
-                                current <=> BassStudio.bottom-mode;
-                                changed(i) => { BassStudio.bottom-mode-changed(i); }
-                            }
-                            if BassStudio.layout-mode == 1: Segmented {
-                                small: true;
-                                controlled: true;
-                                items: ["Impact", "Interference"];
-                                tips: [
-                                    "Δ dB change each component makes when added to the rest of the system.",
-                                    "Coherent sum minus Power sum (green = reinforces, red = cancels)."
-                                ];
-                                current: BassStudio.bottom-mode == 1 ? 1 : 0;
-                                changed(i) => { BassStudio.bottom-mode-changed(i); }
-                            }
-                        }
-
-                        VerticalLayout {
-                            spacing: 4px;
-                            Text {
-                                text: "Overlays";
-                                font-size: 11px;
-                                color: Theme.muted;
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                BassTogglePill {
-                                    horizontal-stretch: 1;
-                                    text: "Target curve";
-                                    checked <=> BassStudio.show-target;
-                                    tip: "Overlay your preference target curve on the bass plot.";
-                                    toggled => { BassStudio.display-changed(); }
-                                }
-                                BassTogglePill {
-                                    horizontal-stretch: 1;
-                                    text: "No interference";
-                                    checked <=> BassStudio.show-power-sum;
-                                    tip: "Show incoherent power sum — what you would get if components never cancelled or boosted in phase.";
-                                    toggled => { BassStudio.display-changed(); }
-                                }
-                            }
-                        }
-
-                        if BassStudio.can-zoom-500: HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "Range";
-                                font-size: 11.5px;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            Segmented {
-                                small: true;
-                                horizontal-stretch: 0;
-                                items: ["250 Hz", "500 Hz"];
-                                tips: [
-                                    "Zoom into 20–250 Hz room-mode bass.",
-                                    "Show 20–500 Hz including upper bass."
-                                ];
-                                current <=> BassStudio.range-index;
-                                changed(i) => { BassStudio.range-changed(i); }
-                            }
-                        }
-                    }
+                    // Plot layout & overlay controls live in the workspace toolbar directly above the plots.
                 }
             }
         }

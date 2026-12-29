@@ -7,22 +7,23 @@ import { Planner } from "planner_api.slint";
 export component PlannerLiveStrip inherits Rectangle {
     callback open-analysis();
 
-    height: 60px;
+    height: 58px;
     background: strip-ta.has-hover ? Theme.card-hover : Theme.sunken;
+    clip: true;
     animate background { duration: 100ms; }
 
     HorizontalLayout {
-        padding-left: 11px;
-        padding-right: 11px;
+        padding-left: 10px;
+        padding-right: 10px;
         padding-top: 7px;
         padding-bottom: 7px;
-        spacing: 9px;
+        spacing: 8px;
 
         // Compact animated score ring.
         VerticalLayout {
             alignment: center;
             ScoreRing {
-                size: 40px;
+                size: 38px;
                 thickness: 4.5px;
                 anim-duration: 180ms;
                 value: Planner.overall;
@@ -74,7 +75,10 @@ export component PlannerLiveStrip inherits Rectangle {
             }
 
             ElideText {
-                text: Planner.curve-caption != "" ? Planner.curve-caption : "Live bass & score";
+                text: Planner.scores.length > 0 && Planner.scores[0].detail != ""
+                    ? Planner.scores[0].detail
+                    : (Planner.curve-caption != "" ? Planner.curve-caption : "Live bass & score");
+                tip: Planner.curve-caption;
                 font-size: Theme.fs-xs;
                 text-color: Theme.muted;
             }
@@ -84,8 +88,8 @@ export component PlannerLiveStrip inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 96px;
-                height: 40px;
+                width: Math.max(68px, Math.min(84px, root.width * 0.27));
+                height: 38px;
                 border-radius: 6px;
                 background: Theme.card;
                 border-width: 1px;

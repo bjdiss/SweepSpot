@@ -281,6 +281,7 @@ export component CollapsibleHeader inherits Rectangle {
 
     height: 22px;
     min-width: 0px;
+    clip: true;
     border-radius: 6px;
     background: hdr-touch.pressed ? Theme.line-strong : hdr-touch.has-hover ? Theme.line : transparent;
     animate background { duration: 100ms; }
@@ -322,9 +323,11 @@ export component CollapsibleHeader inherits Rectangle {
         }
 
         Overline {
+            min-width: 0px;
             text: root.title;
             color: hdr-touch.has-hover ? Theme.text : Theme.muted;
             vertical-alignment: center;
+            overflow: elide;
         }
 
         if root.info-tip != "": VerticalLayout {

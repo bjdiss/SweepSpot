@@ -115,6 +115,9 @@ impl MockDesktopApp {
                 app_version: "0.4.0-test".into(),
                 data_dir: dir.clone(),
                 demo_session: false,
+                active_tab: Some("planner".into()),
+                room_view: Some("2d".into()),
+                position_count: Some(0),
             },
         )
         .unwrap();
@@ -159,10 +162,13 @@ impl MockDesktopApp {
                             LiveReloadCommand::ClearCalibration { switch_tab } => {
                                 (vec!["calibration_cleared".to_string()], switch_tab.then(|| "measure".to_string()))
                             }
-                            LiveReloadCommand::ReloadDesktopState { planner, session, settings, .. } => {
+                            LiveReloadCommand::ReloadDesktopState { planner, snapshots, session, settings, .. } => {
                                 let mut r = Vec::new();
                                 if *planner {
                                     r.push("planner".to_string());
+                                }
+                                if *snapshots {
+                                    r.push("snapshots".to_string());
                                 }
                                 if settings.is_some() {
                                     r.push("settings".to_string());
@@ -185,6 +191,13 @@ impl MockDesktopApp {
                             LiveReloadCommand::Navigate { tab, .. } => {
                                 (vec!["navigate".to_string()], tab.map(|t| t.as_str().to_string()))
                             }
+                            LiveReloadCommand::ApplyEq { switch_tab, .. } => {
+                                (vec!["eq".to_string()], switch_tab.then(|| "eq".to_string()))
+                            }
+                            LiveReloadCommand::SyncDemoRoom { switch_tab, .. } => {
+                                (vec!["demo_room".to_string()], switch_tab.then(|| "measure".to_string()))
+                            }
+                            LiveReloadCommand::CaptureUiState { .. } => (vec!["capture_ui".to_string()], None),
                         };
                         LiveReloadAck::ok(&req.id, "Live reload applied in mock app.", reloaded, tab, json!({}))
                     };
@@ -281,7 +294,7 @@ fn live_reload_all_file_types_and_tool_flags_end_to_end() {
     assert_eq!(r_hw["live_reloaded"], true);
     assert_eq!(r_hw["ack"]["switched_tab"], "mcp");
 
-    // 3. sync_desktop_app_state(action="push") automatically live-reloads.
+    // 3. sync_desktop_app_state(action="push") automatically live-reloads (writes autosave-demo.sphs under --demo-only).
     let pushed = cli.call_tool_ok(
         "sync_desktop_app_state",
         json!({ "action": "push", "include_planner": true, "include_session": true }),
@@ -289,7 +302,8 @@ fn live_reload_all_file_types_and_tool_flags_end_to_end() {
     assert_eq!(pushed["app_running"], true);
     assert_eq!(pushed["live_reloaded"], true);
     assert!(desktop_dir.join("planner.json").is_file());
-    assert!(desktop_dir.join("autosave.sphs").is_file());
+    assert!(desktop_dir.join("autosave-demo.sphs").is_file());
+    assert!(!desktop_dir.join("autosave.sphs").is_file());
 
     // 4. Individual file tools honor live_reload=true.
     let lay_flag =
@@ -366,6 +380,9 @@ fn live_reload_handles_not_running_rejection_and_timeout_cleanly() {
             app_version: "0.4.0-test".into(),
             data_dir: desktop_dir.clone(),
             demo_session: false,
+            active_tab: Some("planner".into()),
+            room_view: Some("2d".into()),
+            position_count: Some(0),
         },
     )
     .unwrap();
@@ -701,5 +718,246 @@ fn auto_delta_live_reload_accepted_acks_and_settings_sync() {
     assert_eq!(early["ack"]["status"], "accepted");
 
     drop(_slow_app);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn demo_autosave_snapshots_session_sync_and_deterministic_demo_room() {
+    let dir = temp_dir("demo-snaps-sync");
+    let desktop_dir = dir.join("SweepSpot data");
+    std::fs::create_dir_all(&desktop_dir).unwrap();
+
+    // Seed both real and demo autosaves, plus a mock presence with demo_session=true.
+    let demo_sess = SessionFile::new(
+        vec![sph_core::session_file::PositionData { name: "Demo Seed".into(), ..Default::default() }],
+        2,
+        None,
+        None,
+    );
+    session_file::save(&desktop_dir.join("autosave-demo.sphs"), &demo_sess).unwrap();
+    let real_sess = SessionFile::new(
+        vec![sph_core::session_file::PositionData { name: "Real Seed".into(), ..Default::default() }],
+        2,
+        None,
+        None,
+    );
+    session_file::save(&desktop_dir.join("autosave.sphs"), &real_sess).unwrap();
+
+    let mock_app = MockDesktopApp::start(desktop_dir.clone(), None);
+    let now = live_reload::now_unix_ms();
+    live_reload::write_app_presence(
+        &desktop_dir,
+        &AppPresence {
+            version: PROTOCOL_VERSION,
+            pid: std::process::id(),
+            started_unix_ms: now,
+            heartbeat_unix_ms: now,
+            app_version: "0.4.0-test".into(),
+            data_dir: desktop_dir.clone(),
+            demo_session: true,
+            active_tab: Some("measure".into()),
+            room_view: Some("3d".into()),
+            position_count: Some(1),
+        },
+    )
+    .unwrap();
+
+    let mut cli = McpClient::spawn(&["--demo-only", "--data-dir", dir.to_str().unwrap()], Some(&desktop_dir));
+    let _ = cli.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    // 1. Inspect exposes new live UI presence fields and autosave_demo_session.
+    let insp = cli.call_tool_ok("sync_desktop_app_state", json!({ "action": "inspect" }));
+    assert_eq!(insp["app_live"]["demo_session"], true);
+    assert_eq!(insp["app_live"]["active_tab"], "measure");
+    assert_eq!(insp["app_live"]["room_view"], "3d");
+    assert_eq!(insp["app_live"]["position_count"], 1);
+    assert_eq!(insp["active_autosave"], "autosave-demo.sphs");
+    assert_eq!(insp["files"]["autosave_demo_session"]["exists"], true);
+
+    // 2. Pull selects autosave-demo.sphs automatically and does not confuse it with autosave.sphs.
+    let pulled = cli.call_tool_ok("sync_desktop_app_state", json!({ "action": "pull", "include_session": true }));
+    assert_eq!(pulled["session_is_demo"], true);
+    assert_eq!(pulled["session_positions"], 1);
+
+    // 3. Push writes autosave-demo.sphs, keeps session_is_demo=true, and leaves autosave.sphs untouched.
+    let pushed = cli.call_tool_ok(
+        "sync_desktop_app_state",
+        json!({ "action": "push", "include_planner": false, "include_session": true }),
+    );
+    assert_eq!(pushed["live_reloaded"], true);
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::ReloadDesktopState { session: true, session_is_demo: true, .. })
+    ));
+    let real_after = session_file::load(&desktop_dir.join("autosave.sphs")).unwrap();
+    assert_eq!(real_after.positions[0].name, "Real Seed");
+
+    // 4. room_snapshots save/rename/set_pinned_compare/delete emit snapshots=true live reload.
+    let saved = cli.call_tool_ok("room_snapshots", json!({ "action": "save", "name": "Snap A" }));
+    let snap_id = saved["snapshot"]["id"].as_str().unwrap().to_string();
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::ReloadDesktopState { snapshots: true, .. })
+    ));
+    let _ = cli.call_tool_ok("room_snapshots", json!({ "action": "rename", "id": snap_id, "name": "Snap A+" }));
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::ReloadDesktopState { snapshots: true, .. })
+    ));
+    let _ = cli.call_tool_ok("room_snapshots", json!({ "action": "set_pinned_compare", "id": snap_id }));
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::ReloadDesktopState { snapshots: true, .. })
+    ));
+    let _ = cli.call_tool_ok("room_snapshots", json!({ "action": "delete", "id": snap_id }));
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::ReloadDesktopState { snapshots: true, .. })
+    ));
+
+    // 5. session_manage mutations live-sync session to the running desktop app.
+    let _ = cli
+        .call_tool_ok("session_manage", json!({ "action": "rename_position", "position": 0, "name": "Renamed Demo" }));
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::ReloadDesktopState { session: true, session_is_demo: true, .. })
+    ));
+    let _ = cli.call_tool_ok("session_manage", json!({ "action": "delete_position", "position": 0 }));
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::ReloadDesktopState { session: true, session_is_demo: true, .. })
+    ));
+    let _ = cli.call_tool_ok("session_manage", json!({ "action": "new" }));
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::ReloadDesktopState { session: true, session_is_demo: true, .. })
+    ));
+
+    // 6. Demo room deterministic control + sync_from_planner + run_measurement fallback_session_path.
+    let _ = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({ "action": "preset", "preset": "stereo_sub", "width": "4.8m", "length": "5.8m", "height": "2.6m" }),
+    );
+    let synced = cli
+        .call_tool_ok("demo_room_control", json!({ "action": "sync_from_planner", "output_id": "demo:simulated-5.1" }));
+    assert_eq!(synced["synced_from_planner"], true);
+    assert!((synced["room"]["width_m"].as_f64().unwrap() - 4.8).abs() < 1e-3);
+
+    let _base = cli.call_tool_ok(
+        "run_measurement",
+        json!({ "output_id": "demo:simulated", "input_id": "demo:simulated", "mode": "fast_tail", "sweep_duration_s": 1.0, "position_name": "Det Base" }),
+    );
+    let deltas = mock_app.received_deltas();
+    let fb = deltas.last().unwrap().fallback_session_path.as_ref().expect("fallback_session_path must be populated");
+    assert!(fb.ends_with("autosave-demo.sphs"), "expected demo fallback, got {}", fb.display());
+
+    let moved =
+        cli.call_tool_ok("demo_room_control", json!({ "action": "set_speaker_pos", "channel": 0, "dy": "25cm" }));
+    let exp_cm = moved["expected_distance_delta_cm"].as_f64().unwrap();
+    let check = cli.call_tool_ok(
+        "run_measurement",
+        json!({
+            "output_id": "demo:simulated",
+            "input_id": "demo:simulated",
+            "mode": "single_anchored",
+            "moved_channel": 0,
+            "anchor_channel": 1,
+            "sweep_duration_s": 1.0,
+            "position_name": "Det Moved",
+            "expected_distance_delta": format!("{exp_cm:.2}cm")
+        }),
+    );
+    assert_eq!(check["move_verification"]["expectation_check"]["verdict"], "confirmed");
+
+    let back = cli
+        .call_tool_ok("demo_room_control", json!({ "action": "sync_to_planner", "output_id": "demo:simulated-5.1" }));
+    assert_eq!(back["synced_to_planner"], true);
+    assert_eq!(back["desktop_live_reload"]["live_reloaded"], true);
+
+    // 7. fit_room_from_measurement(apply_to_planner=true) and hardware_profile_manage(action="apply_to_planner") live-sync layout.
+    let fit_apply =
+        cli.call_tool_ok("fit_room_from_measurement", json!({ "position": "Det Base", "apply_to_planner": true }));
+    assert_eq!(fit_apply["planner_calibration"]["applied"], true);
+    assert_eq!(fit_apply["desktop_live_reload"]["live_reloaded"], true);
+
+    let _ = cli.call_tool_ok(
+        "hardware_profile_manage",
+        json!({ "action": "set", "profile": { "name": "Test Rig", "default_crossover_hz": 90.0 } }),
+    );
+    let hw_apply = cli.call_tool_ok("hardware_profile_manage", json!({ "action": "apply_to_planner" }));
+    assert_eq!(hw_apply["applied"], true);
+    assert_eq!(hw_apply["desktop_live_reload"]["live_reloaded"], true);
+
+    // 8. solve_eq and modify_and_evaluate_eq emit ApplyEq; demo_room_control emits SyncDemoRoom.
+    let eq_solved = cli.call_tool_ok("solve_eq", json!({ "source": "planner", "mode": "auto_peq" }));
+    assert_eq!(eq_solved["desktop_live_reload"]["live_reloaded"], true);
+    let eq_cmd = mock_app.received_commands().into_iter().rev().find_map(|c| match c {
+        LiveReloadCommand::ApplyEq { eq_path, .. } => Some(eq_path),
+        _ => None,
+    });
+    let eq_path = eq_cmd.expect("solve_eq should emit ApplyEq");
+    let transfer: sph_core::live_reload::EqLiveTransfer = live_reload::read_eq_transfer_and_remove(&eq_path).unwrap();
+    assert_eq!(transfer.source, "planner");
+
+    let eq_mod = cli.call_tool_ok("modify_and_evaluate_eq", json!({ "bypass_all_filters": true }));
+    assert_eq!(eq_mod["desktop_live_reload"]["live_reloaded"], true);
+
+    let _ = cli.call_tool_ok("demo_room_control", json!({ "action": "set_mic_offset", "dx": "15cm", "dy": "-10cm" }));
+    let demo_cmd = mock_app.received_commands().into_iter().rev().find_map(|c| match c {
+        LiveReloadCommand::SyncDemoRoom { scene_path, .. } => scene_path,
+        _ => None,
+    });
+    let scene_path = demo_cmd.expect("demo_room_control should emit SyncDemoRoom");
+    let snap: sph_audio::demo::DemoSceneSnapshot = live_reload::read_payload_and_remove(&scene_path).unwrap();
+    assert!((snap.room.mic.x - (snap.seat.x + 0.15)).abs() < 1e-6);
+
+    // 9. show_app forwards deep navigation fields and switches an open app on demo=true.
+    let deep = cli.call_tool_ok(
+        "sync_desktop_app_state",
+        json!({
+            "action": "show_app",
+            "demo": true,
+            "demo_output_id": "demo:simulated-5.1",
+            "tab": "planner",
+            "room_view": "3d",
+            "map_overlay": "standing_waves",
+            "map_freq_hz": 63.0,
+            "compare_position": "Det Base",
+            "graph_tab": "time_frequency",
+            "tune_source": "measured",
+            "soundlab_lab": "sbir"
+        }),
+    );
+    assert_eq!(deep["demo_switched"], true);
+    assert_eq!(deep["navigated"], true);
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::Navigate {
+            map_freq_hz: Some(hz),
+            compare_position: Some(ref cmp),
+            graph_tab: Some(ref gt),
+            tune_source: Some(ref ts),
+            soundlab_lab: Some(ref lab),
+            ..
+        }) if (*hz - 63.0).abs() < 1e-6 && cmp == "Det Base" && gt == "time_frequency" && ts == "measured" && lab == "sbir"
+    ));
+
+    // 10. capture_ui dispatches CaptureUiState.
+    let cap = cli.call_tool_ok(
+        "sync_desktop_app_state",
+        json!({ "action": "capture_ui", "include_snapshot": true, "include_screenshot": true }),
+    );
+    assert_eq!(cap["captured"], true);
+    assert!(matches!(
+        mock_app.received_commands().last(),
+        Some(LiveReloadCommand::CaptureUiState {
+            include_snapshot: true,
+            include_screenshot: true,
+            include_eq_transfer: false,
+            ..
+        })
+    ));
+
+    drop(mock_app);
     let _ = std::fs::remove_dir_all(dir);
 }

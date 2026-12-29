@@ -19,7 +19,7 @@ export component SubModePill inherits Rectangle {
         ? root.active-color.with-alpha(Theme.dark ? 0.22 : 0.14)
         : (touch.has-hover && root.enabled ? Theme.card-hover : Theme.sunken);
     border-width: 1px;
-    border-color: root.checked ? root.active-color.with-alpha(0.65) : Theme.line;
+    border-color: root.checked ? root.active-color.with-alpha(0.75) : Theme.line;
     opacity: root.enabled ? 1.0 : 0.5;
     animate background, border-color { duration: 110ms; }
 
@@ -31,10 +31,12 @@ export component SubModePill inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 5px;
-                height: 5px;
-                border-radius: 2.5px;
-                background: root.checked ? root.active-color : Theme.faint;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.checked ? root.active-color : transparent;
+                border-width: root.checked ? 0px : 1.2px;
+                border-color: Theme.faint;
             }
         }
         Text {
@@ -228,13 +230,13 @@ export component SubCrossoverControl inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             InfoTip {
-                text: "Frequency where the subwoofer hands over to the main speakers (30–200 Hz).\n\n• Auto: tests 50–120 Hz and picks the smoothest integration.\n• Filter mode: LR24 HP+LP high-passes the mains (AVR/DSP); Mains full-range only low-passes the sub.";
+                text: "Frequency where the subwoofer hands over to the main speakers (30–200 Hz).\n\n• Auto: tests 50–120 Hz and picks the smoothest integration.\n• Filter mode: Split (LR24) high-passes the mains (AVR/DSP); Mains full-range only low-passes the sub.";
                 lab-id: Learning.lab-crossover-slopes;
             }
         }
         Rectangle { horizontal-stretch: 1; }
         if root.show-in-chain: SubModePill {
-            text: "In chain";
+            text: "Hardware XO";
             checked: root.in-chain;
             enabled: !root.disabled;
             active-color: Theme.amber;
@@ -327,7 +329,7 @@ export component SubCrossoverControl inherits VerticalLayout {
         small: true;
         controlled: true;
         enabled: !root.disabled && !root.in-chain;
-        items: ["LR24 HP+LP", "Mains full-range"];
+        items: ["Split (LR24)", "Mains full-range"];
         tips: [
             "4th-order Linkwitz–Riley (24 dB/oct) high-pass on mains and low-pass on subwoofer (AVR / DSP).",
             "Mains play full-range (no high-pass) while the subwoofer uses a 24 dB/oct low-pass."

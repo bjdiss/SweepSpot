@@ -3,7 +3,7 @@
 // or Command Palette (Ctrl+K).
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Icons, AppMark, Segmented, GhostButton, PrimaryButton, TipArea } from "widgets.slint";
+import { Theme, Icons, AppMark, Segmented, PrimaryButton, TipArea } from "widgets.slint";
 import { Planner } from "planner_api.slint";
 
 component QuickDimInput inherits VerticalLayout {
@@ -30,14 +30,16 @@ component QuickDimInput inherits VerticalLayout {
     }
 
     horizontal-stretch: 1;
+    min-width: 0px;
     spacing: 3px;
 
     Text {
         text: root.label;
         font-size: Theme.fs-xs;
         font-weight: 750;
-        letter-spacing: 0.45px;
+        letter-spacing: 0.4px;
         color: inp.has-focus ? Theme.accent : Theme.muted;
+        overflow: elide;
         animate color { duration: 100ms; }
     }
 
@@ -121,20 +123,26 @@ component SizeChip inherits Rectangle {
     callback clicked();
 
     horizontal-stretch: 1;
-    height: 24px;
+    min-width: 0px;
+    height: 25px;
     border-radius: 6px;
+    clip: true;
     background: ta.pressed ? Theme.accent-soft : ta.has-hover ? Theme.card-hover : Theme.sunken;
     border-width: 1px;
     border-color: ta.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line;
     animate background, border-color { duration: 100ms; }
 
     Text {
+        x: 5px;
+        width: Math.max(0px, parent.width - 10px);
+        height: parent.height;
         text: root.label;
         font-size: 10.5px;
         font-weight: 600;
         color: ta.has-hover ? Theme.accent : Theme.muted;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
 
     ta := TipArea {
@@ -152,8 +160,10 @@ component RoomTemplateTile inherits Rectangle {
     callback clicked();
 
     horizontal-stretch: 1;
+    min-width: 0px;
     height: 54px;
     border-radius: 9px;
+    clip: true;
     background: root.active
         ? Theme.accent-soft
         : ta.has-hover ? Theme.card-hover : Theme.sunken;
@@ -225,8 +235,8 @@ component RoomTemplateTile inherits Rectangle {
 }
 
 export component RoomQuickStart inherits Rectangle {
-    in property <length> width-limit: 488px;
-    in property <length> height-limit: 640px;
+    in property <length> width-limit: 520px;
+    in property <length> height-limit: 680px;
     callback dismissed();
     private property <int> req-w: 0;
     private property <int> req-l: 0;
@@ -249,12 +259,29 @@ export component RoomQuickStart inherits Rectangle {
         root.dismissed();
     }
 
-    width: Math.min(488px, root.width-limit);
+    property <length> max-w: Math.min(520px, root.width-limit);
+    property <length> max-h: root.height-limit;
+    property <bool> is-narrow: self.max-w < 460px;
+    property <string> spk-summary: Planner.qs-speaker-preset == 0 ? "Stereo (2.0)"
+        : Planner.qs-speaker-preset == 1 ? "Stereo + Sub"
+        : Planner.qs-speaker-preset == 2 ? "Dual Subs"
+        : "Surround 5.1";
+    property <string> tpl-summary: Planner.qs-room-template == 0 ? "Empty room"
+        : Planner.qs-room-template == 1 ? "Living room"
+        : Planner.qs-room-template == 2 ? "Desk / Nearfield"
+        : "Bedroom";
+    property <string> room-summary: Planner.qs-w-text + " × " + Planner.qs-l-text + (Planner.imperial ? "" : (" " + Planner.length-unit))
+        + "  ·  " + self.spk-summary
+        + "  ·  " + self.tpl-summary;
+
+    width: Math.max(280px, self.max-w);
     height: Math.min(
-        header-row.preferred-height + steps-col.preferred-height + footer-row.preferred-height + 36px + 14px * 4 + 2px,
-        root.height-limit
+        header-box.preferred-height + steps-col.preferred-height + footer-box.preferred-height
+            + (self.is-narrow ? 28px : 32px) + 12px * 4 + 2px,
+        self.max-h
     );
     border-radius: 14px;
+    clip: true;
     background: Theme.card;
     border-width: 1px;
     border-color: Theme.line-strong;
@@ -288,72 +315,89 @@ export component RoomQuickStart inherits Rectangle {
     }
 
     col := VerticalLayout {
-        padding: 18px;
-        spacing: 14px;
+        padding: root.is-narrow ? 14px : 16px;
+        spacing: 12px;
 
-        // ---- Header: title + inline units switch + close ----
-        header-row := HorizontalLayout {
-            spacing: 10px;
+        // ---- Pinned header: title + inline units switch + close ----
+        header-box := VerticalLayout {
+            spacing: 8px;
 
-            VerticalLayout {
-                alignment: center;
-                AppMark { size: 22px; }
-            }
+            HorizontalLayout {
+                spacing: 10px;
 
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 1px;
-                Text {
-                    text: Planner.qs-is-reopen ? "Quick room setup" : "Set up your room";
-                    font-size: 16px;
-                    font-weight: 750;
-                    color: Theme.text;
+                VerticalLayout {
+                    alignment: center;
+                    AppMark { size: 22px; }
                 }
-                Text {
-                    text: "Enter your room once — heatmaps, bass curve & Auto-place adapt immediately.";
-                    font-size: 11px;
-                    color: Theme.muted;
-                    wrap: word-wrap;
-                }
-            }
 
-            VerticalLayout {
-                alignment: center;
-                Segmented {
-                    small: true;
-                    controlled: true;
-                    width: 106px;
-                    items: ["cm", "ft · in"];
-                    tips: ["Metric units (centimetres)", "Imperial units (feet & inches)"];
-                    current: Planner.imperial ? 1 : 0;
-                    changed(i) => { Planner.qs-units-toggled(i == 1); }
-                }
-            }
-
-            VerticalLayout {
-                alignment: start;
-                Rectangle {
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 6px;
-                    background: x-touch.has-hover ? Theme.line : transparent;
-                    animate background { duration: 100ms; }
-                    Path {
-                        width: 9px;
-                        height: 9px;
-                        viewbox-width: 16;
-                        viewbox-height: 16;
-                        stroke: Theme.muted;
-                        stroke-width: 1.8px;
-                        stroke-line-cap: round;
-                        commands: Icons.close;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 1px;
+                    Text {
+                        text: Planner.qs-is-reopen ? "Quick room setup" : "Set up your room";
+                        font-size: 16px;
+                        font-weight: 750;
+                        color: Theme.text;
+                        overflow: elide;
                     }
-                    x-touch := TipArea {
-                        tip: "Close (Esc)";
-                        mouse-cursor: pointer;
-                        clicked => { root.cancel(); }
+                    Text {
+                        text: "Enter your room once — heatmaps, bass curve & Auto-place adapt immediately.";
+                        font-size: 11px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
                     }
                 }
+
+                if !root.is-narrow: VerticalLayout {
+                    alignment: center;
+                    Segmented {
+                        small: true;
+                        controlled: true;
+                        width: 106px;
+                        items: ["cm", "ft · in"];
+                        tips: ["Metric units (centimetres)", "Imperial units (feet & inches)"];
+                        current: Planner.imperial ? 1 : 0;
+                        changed(i) => { Planner.qs-units-toggled(i == 1); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: x-touch.has-hover ? Theme.card-hover : Theme.sunken;
+                        border-width: 1px;
+                        border-color: x-touch.has-hover ? Theme.line-strong : Theme.line;
+                        animate background, border-color { duration: 100ms; }
+                        Path {
+                            width: 10px;
+                            height: 10px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: x-touch.has-hover ? Theme.text : Theme.muted;
+                            stroke-width: 1.9px;
+                            stroke-line-cap: round;
+                            commands: Icons.close;
+                        }
+                        x-touch := TipArea {
+                            tip: "Close (Esc)";
+                            mouse-cursor: pointer;
+                            clicked => { root.cancel(); }
+                        }
+                    }
+                }
+            }
+
+            if root.is-narrow: Segmented {
+                small: true;
+                controlled: true;
+                items: ["Metric (cm)", "Imperial (ft · in)"];
+                tips: ["Metric units (centimetres)", "Imperial units (feet & inches)"];
+                current: Planner.imperial ? 1 : 0;
+                changed(i) => { Planner.qs-units-toggled(i == 1); }
             }
         }
 
@@ -361,12 +405,15 @@ export component RoomQuickStart inherits Rectangle {
 
         steps-sv := ScrollView {
             vertical-stretch: 1;
+            min-height: 0px;
             content-width: self.visible-width;
             content-height: steps-col.preferred-height;
 
             steps-col := VerticalLayout {
                 width: steps-sv.visible-width;
-                spacing: 14px;
+                spacing: 13px;
+                padding-right: 10px;
+                padding-bottom: 4px;
 
         // ---- Step 1: Room dimensions + quick size presets ----
         VerticalLayout {
@@ -383,7 +430,7 @@ export component RoomQuickStart inherits Rectangle {
                     vertical-alignment: center;
                 }
                 Rectangle { horizontal-stretch: 1; }
-                Text {
+                if !root.is-narrow: Text {
                     text: "Tip: you can type 4.2m or 14' 6\"";
                     font-size: Theme.fs-xs;
                     color: Theme.faint;
@@ -392,7 +439,7 @@ export component RoomQuickStart inherits Rectangle {
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 7px;
                 QuickDimInput {
                     label: "WIDTH (L–R)";
                     value <=> Planner.qs-w-text;
@@ -427,7 +474,7 @@ export component RoomQuickStart inherits Rectangle {
                 }
             }
 
-            HorizontalLayout {
+            if !root.is-narrow: HorizontalLayout {
                 spacing: 6px;
                 SizeChip {
                     label: Planner.imperial ? "Small · 10′×12′" : "Small · 3.2×3.8 m";
@@ -459,6 +506,44 @@ export component RoomQuickStart inherits Rectangle {
                 }
             }
 
+            if root.is-narrow: VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    SizeChip {
+                        label: Planner.imperial ? "Small · 10′×12′" : "Small · 3.2×3.8 m";
+                        tip: Planner.imperial
+                            ? "Small office or bedroom (10′6″ × 12′6″ × 8′2″)"
+                            : "Small office or bedroom (3.2 × 3.8 × 2.5 m)";
+                        clicked => { Planner.qs-size-preset(0); }
+                    }
+                    SizeChip {
+                        label: Planner.imperial ? "Medium · 13′×16′" : "Medium · 4.0×5.0 m";
+                        tip: Planner.imperial
+                            ? "Medium listening room (13′1″ × 16′5″ × 8′2″)"
+                            : "Medium listening room (4.0 × 5.0 × 2.5 m)";
+                        clicked => { Planner.qs-size-preset(1); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    SizeChip {
+                        label: Planner.imperial ? "Living · 15′×20′" : "Living · 4.5×6.0 m";
+                        tip: Planner.imperial
+                            ? "Typical living room (14′9″ × 19′8″ × 8′6″)"
+                            : "Typical living room (4.5 × 6.0 × 2.6 m)";
+                        clicked => { Planner.qs-size-preset(2); }
+                    }
+                    SizeChip {
+                        label: Planner.imperial ? "Large · 18′×25′" : "Large · 5.5×7.5 m";
+                        tip: Planner.imperial
+                            ? "Large open room (18′1″ × 24′7″ × 9′2″)"
+                            : "Large open room (5.5 × 7.5 × 2.8 m)";
+                        clicked => { Planner.qs-size-preset(3); }
+                    }
+                }
+            }
+
             if Planner.qs-error != "": Text {
                 text: Planner.qs-error;
                 font-size: 11px;
@@ -479,8 +564,10 @@ export component RoomQuickStart inherits Rectangle {
                 color: Theme.muted;
             }
             Segmented {
-                small: false;
-                items: ["Stereo (2.0)", "Stereo + Sub", "Dual Subs", "Surround 5.1"];
+                small: root.is-narrow;
+                items: root.is-narrow
+                    ? ["2.0", "2.1", "2.2 Subs", "5.1"]
+                    : ["Stereo (2.0)", "Stereo + Sub", "Dual Subs", "Surround 5.1"];
                 tips: [
                     "Left and Right main speakers",
                     "Left, Right, and one subwoofer",
@@ -501,8 +588,45 @@ export component RoomQuickStart inherits Rectangle {
                 letter-spacing: 0.55px;
                 color: Theme.muted;
             }
-            HorizontalLayout {
+            if !root.is-narrow: VerticalLayout {
                 spacing: 7px;
+                HorizontalLayout {
+                    spacing: 7px;
+                    RoomTemplateTile {
+                        title: "Empty room";
+                        subtitle: "Clean slate";
+                        icon-commands: "M 2.5 3 L 13.5 3 L 13.5 13 L 2.5 13 Z";
+                        active: Planner.qs-room-template == 0;
+                        clicked => { Planner.qs-room-template = 0; }
+                    }
+                    RoomTemplateTile {
+                        title: "Living room";
+                        subtitle: "Sofa, rug & TV";
+                        icon-commands: "M 2.5 7 L 13.5 7 L 13.5 12.5 L 2.5 12.5 Z M 4.5 7 L 4.5 5 L 11.5 5 L 11.5 7 M 5 2.5 L 11 2.5";
+                        active: Planner.qs-room-template == 1;
+                        clicked => { Planner.qs-room-template = 1; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 7px;
+                    RoomTemplateTile {
+                        title: "Desk / Nearfield";
+                        subtitle: "Speakers on desk";
+                        icon-commands: "M 2 4.5 L 14 4.5 L 14 8.5 L 2 8.5 Z M 6.5 11.5 A 1.5 1.5 0 1 0 9.5 11.5 A 1.5 1.5 0 1 0 6.5 11.5";
+                        active: Planner.qs-room-template == 2;
+                        clicked => { Planner.qs-room-template = 2; }
+                    }
+                    RoomTemplateTile {
+                        title: "Bedroom";
+                        subtitle: "Bed & rug";
+                        icon-commands: "M 3 5 L 13 5 L 13 13 L 3 13 Z M 4.5 6.5 L 7.5 6.5 L 7.5 8.5 L 4.5 8.5 Z M 8.5 6.5 L 11.5 6.5 L 11.5 8.5 L 8.5 8.5 Z";
+                        active: Planner.qs-room-template == 3;
+                        clicked => { Planner.qs-room-template = 3; }
+                    }
+                }
+            }
+            if root.is-narrow: VerticalLayout {
+                spacing: 6px;
                 RoomTemplateTile {
                     title: "Empty room";
                     subtitle: "Clean slate";
@@ -517,9 +641,6 @@ export component RoomQuickStart inherits Rectangle {
                     active: Planner.qs-room-template == 1;
                     clicked => { Planner.qs-room-template = 1; }
                 }
-            }
-            HorizontalLayout {
-                spacing: 7px;
                 RoomTemplateTile {
                     title: "Desk / Nearfield";
                     subtitle: "Speakers on desk";
@@ -541,36 +662,116 @@ export component RoomQuickStart inherits Rectangle {
 
         Rectangle { height: 1px; background: Theme.line; }
 
-        // ---- Footer CTAs ----
-        footer-row := HorizontalLayout {
+        // ---- Pinned footer CTAs ----
+        footer-box := VerticalLayout {
             spacing: 8px;
 
-            VerticalLayout {
-                alignment: center;
-                GhostButton {
-                    text: Planner.qs-is-reopen ? "Cancel" : "Use sample room";
-                    tip: Planner.qs-is-reopen
-                        ? "Close without changing your current room (Esc)"
-                        : "Keep the default sample room and explore right away (Esc)";
-                    clicked => { root.cancel(); }
+            // Live summary chip of the room about to be built.
+            Rectangle {
+                height: Math.max(24px, sum-row.preferred-height);
+                border-radius: 7px;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.32);
+                sum-row := HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    spacing: 6px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+                    Text {
+                        min-width: 0px;
+                        text: root.room-summary;
+                        font-size: 11px;
+                        font-weight: 650;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
                 }
             }
 
-            Rectangle { horizontal-stretch: 1; }
+            if !root.is-narrow: HorizontalLayout {
+                spacing: 8px;
 
-            PrimaryButton {
-                text: "Build & Auto-place";
-                subtle: true;
-                btn-height: 34px;
-                tip: "Create your room and immediately run Auto-place to find the acoustic sweet spot";
-                clicked => { root.apply(true); }
+                VerticalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        text: Planner.qs-is-reopen ? "Cancel" : "Use sample room";
+                        subtle: true;
+                        btn-height: 34px;
+                        tip: Planner.qs-is-reopen
+                            ? "Close without changing your current room (Esc)"
+                            : "Keep the default sample room and explore right away (Esc)";
+                        clicked => { root.cancel(); }
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                PrimaryButton {
+                    text: "Manual setup";
+                    subtle: true;
+                    btn-height: 34px;
+                    tip: Planner.qs-room-template == 0
+                        ? "Apply these room dimensions as-is so you can place speakers manually (Enter)"
+                        : "Create this room layout as-is so you can tweak placements manually (Enter)";
+                    clicked => { root.apply(false); }
+                }
+
+                PrimaryButton {
+                    text: "Build & Auto-place";
+                    btn-height: 34px;
+                    tip: "Recommended: create your room and immediately run Auto-place to find the acoustic sweet spot";
+                    clicked => { root.apply(true); }
+                }
             }
 
-            PrimaryButton {
-                text: Planner.qs-is-reopen ? "Create room" : "Start planning";
-                btn-height: 34px;
-                tip: "Apply these room dimensions and start dragging speakers or inspecting acoustics (Enter)";
-                clicked => { root.apply(false); }
+            if root.is-narrow: VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    PrimaryButton {
+                        horizontal-stretch: 1;
+                        text: "Manual setup";
+                        subtle: true;
+                        btn-height: 34px;
+                        tip: Planner.qs-room-template == 0
+                            ? "Apply these room dimensions as-is so you can place speakers manually (Enter)"
+                            : "Create this room layout as-is so you can tweak placements manually (Enter)";
+                        clicked => { root.apply(false); }
+                    }
+                    PrimaryButton {
+                        horizontal-stretch: 1;
+                        text: "Build & Auto-place";
+                        btn-height: 34px;
+                        tip: "Recommended: create your room and immediately run Auto-place to find the acoustic sweet spot";
+                        clicked => { root.apply(true); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        text: Planner.qs-is-reopen ? "Cancel" : "Use sample room";
+                        subtle: true;
+                        btn-height: 30px;
+                        tip: Planner.qs-is-reopen
+                            ? "Close without changing your current room (Esc)"
+                            : "Keep the default sample room and explore right away (Esc)";
+                        clicked => { root.cancel(); }
+                    }
+                }
             }
         }
     }

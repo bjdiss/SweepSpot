@@ -11,9 +11,11 @@ component QuickWallChip inherits Rectangle {
     in property <bool> danger: false;
     callback clicked();
 
-    height: 23px;
+    min-width: 0px;
+    height: 24px;
     horizontal-stretch: 1;
     border-radius: 6px;
+    clip: true;
     background: root.danger
         ? (ta.has-hover ? Theme.red.with-alpha(0.18) : Theme.sunken)
         : root.active
@@ -26,7 +28,8 @@ component QuickWallChip inherits Rectangle {
     animate background, border-color { duration: 90ms; }
 
     Text {
-        width: parent.width;
+        x: 3px;
+        width: Math.max(0px, parent.width - 6px);
         height: parent.height;
         text: root.text;
         font-size: 10.5px;
@@ -59,7 +62,7 @@ export component PlannerWallSection inherits Rectangle {
     private property <int> req-vy: 0;
 
     VerticalLayout {
-        padding: 8px;
+        padding: 7px;
         spacing: 7px;
 
         // ---- Header + Area badge ----
@@ -215,12 +218,14 @@ export component PlannerWallSection inherits Rectangle {
                 HorizontalLayout {
                     spacing: 4px;
                     Text {
+                        min-width: 0px;
                         text: "SELECTED WALL #" + (Planner.wall-selected-edge + 1);
                         font-size: Theme.fs-xs;
                         font-weight: 800;
                         letter-spacing: 0.4px;
                         color: Theme.accent;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                     Rectangle { horizontal-stretch: 1; }
                     if Planner.wall-edge-can-split: QuickWallChip {
@@ -285,12 +290,15 @@ export component PlannerWallSection inherits Rectangle {
                 HorizontalLayout {
                     spacing: 4px;
                     Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
                         text: "SELECTED CORNER #" + (Planner.wall-selected-vert + 1) + " · " + Planner.wall-vert-angle-text;
                         font-size: Theme.fs-xs;
                         font-weight: 800;
                         letter-spacing: 0.4px;
                         color: Theme.amber;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
 

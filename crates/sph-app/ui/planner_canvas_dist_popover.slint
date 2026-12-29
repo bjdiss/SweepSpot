@@ -10,8 +10,8 @@ export component CanvasDistancePopover inherits Rectangle {
     in property <length> canvas-h;
     callback closed();
 
-    property <length> pop-w: 186px;
-    property <length> pop-h: col.preferred-height;
+    property <length> pop-w: Math.min(200px, Math.max(140px, root.canvas-w - 16px));
+    property <length> pop-h: Math.min(col.preferred-height, Math.max(60px, root.canvas-h - 16px));
     property <bool> is-lr: CanvasState.dist-edit-kind == 1;
     property <bool> locked: self.is-lr ? Planner.lr-distance-lock : Planner.head-distance-lock;
     property <string> title: self.is-lr
@@ -46,6 +46,7 @@ export component CanvasDistancePopover inherits Rectangle {
     width: self.pop-w;
     height: self.pop-h;
     border-radius: 10px;
+    clip: true;
     background: Theme.card;
     border-width: 1.2px;
     border-color: Theme.accent.with-alpha(0.65);
@@ -139,7 +140,8 @@ export component CanvasDistancePopover inherits Rectangle {
             spacing: 5px;
             Rectangle {
                 horizontal-stretch: 1;
-                height: 26px;
+                min-width: 0px;
+                height: 28px;
                 border-radius: 6px;
                 background: Theme.sunken;
                 border-width: 1px;
@@ -190,7 +192,7 @@ export component CanvasDistancePopover inherits Rectangle {
 
             Rectangle {
                 width: 28px;
-                height: 26px;
+                height: 28px;
                 border-radius: 6px;
                 background: ok-ta.pressed ? Theme.accent-fill.darker(0.14)
                     : ok-ta.has-hover ? Theme.accent-fill.brighter(0.08) : Theme.accent-fill;

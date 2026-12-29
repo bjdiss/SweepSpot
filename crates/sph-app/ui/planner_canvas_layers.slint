@@ -210,11 +210,11 @@ export component CanvasLayersBar inherits CanvasFloat {
             icon: "M 2 4 L 14 4 M 2 8 L 14 8 M 2 12 L 14 12 M 5.5 2.5 L 5.5 5.5 M 10.5 6.5 L 10.5 9.5 M 6.5 10.5 L 6.5 13.5";
             text: root.compact
                 ? ""
-                : (root.active-count > 0 ? ("Display · " + root.active-count) : "Display");
+                : (root.active-count > 0 ? ("Layers · " + root.active-count) : "Layers");
             trailing-icon: CanvasState.display-menu-open ? Icons.chevron-up : Icons.chevron-down;
             active: root.active-count > 0;
             highlighted: CanvasState.display-menu-open;
-            tip: "Display & constraints (Mirror L/R, distance locks, reflection rays"
+            tip: "Layers & presets (Clean / Standard / Full, Mirror L/R, distance locks, reflection rays"
                 + (Planner.ceiling-kind != 0 ? ", ceiling slope contours" : "") + ")";
             clicked => {
                 root.request-focus();
@@ -265,8 +265,16 @@ export component CanvasDisplayMenu inherits Rectangle {
 
     property <string> lock-closed: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 5 L 10.5 7.5";
     property <string> lock-open: "M 3.5 7.5 L 12.5 7.5 L 12.5 14 L 3.5 14 Z M 5.5 7.5 L 5.5 5 A 2.5 2.5 0 0 1 10.5 3.6";
-    property <length> menu-w: 236px;
-    property <length> menu-h: col.preferred-height;
+    property <bool> ceil-active: Planner.ceiling-kind != 0 && Planner.show-ceiling;
+    property <int> active-preset: (!Planner.show-reflections && !self.ceil-active)
+        ? 0
+        : (Planner.show-reflections && !Planner.show-end-reflections && !self.ceil-active)
+            ? 1
+            : (Planner.show-reflections && Planner.show-end-reflections && (Planner.ceiling-kind == 0 || Planner.show-ceiling))
+                ? 2
+                : -1;
+    property <length> menu-w: Math.min(254px, Math.max(200px, root.canvas-w - 16px));
+    property <length> menu-h: Math.min(col.preferred-height, Math.max(120px, root.anchor-top-y - 14px));
 
     x: Math.max(8px, Math.min(root.anchor-x - self.menu-w / 2, root.canvas-w - self.menu-w - 8px));
     y: Math.max(8px, root.anchor-top-y - self.menu-h - 6px);
@@ -279,25 +287,115 @@ export component CanvasDisplayMenu inherits Rectangle {
     drop-shadow-blur: 18px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+    clip: true;
 
     TouchArea { }
 
-    col := VerticalLayout {
-        padding: 5px;
-        spacing: 2px;
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: parent.width;
+        content-height: col.preferred-height;
 
-        HorizontalLayout {
+        col := VerticalLayout {
+            width: parent.width;
+            padding: 6px;
+            spacing: 3px;
+
+        // ---- 1-click View Preset switcher ----
+        VerticalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            padding-top: 2px;
+            padding-bottom: 4px;
+            spacing: 4px;
+
+            Text {
+                text: "VIEW PRESET";
+                font-size: Theme.fs-xs;
+                font-weight: 750;
+                letter-spacing: 0.6px;
+                color: Theme.faint;
+            }
+
+            Rectangle {
+                height: 26px;
+                border-radius: 7px;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: Theme.line;
+
+                HorizontalLayout {
+                    padding: 2px;
+                    spacing: 2px;
+                    for p[i] in [
+                        { label: "Clean", tip: "Calm floor plan: hide reflection rays & ceiling contours, keep Mirror L/R on" },
+                        { label: "Standard", tip: "Balanced view: show side & ceiling first-reflection rays, keep Mirror L/R on" },
+                        { label: "Full", tip: "Everything on: side, front/back & ceiling rays, slope contours, and Mirror L/R" },
+                    ]: Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 5px;
+                        background: root.active-preset == i
+                            ? Theme.accent-soft
+                            : (pre-ta.has-hover ? Theme.card-hover : transparent);
+                        border-width: root.active-preset == i ? 1px : 0px;
+                        border-color: Theme.accent.with-alpha(0.55);
+                        animate background { duration: 100ms; }
+                        Text {
+                            text: p.label;
+                            font-size: 11px;
+                            font-weight: root.active-preset == i ? 700 : 550;
+                            color: root.active-preset == i ? Theme.accent : Theme.muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        pre-ta := TipArea {
+                            tip: p.tip;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.request-focus();
+                                Planner.mirror-lock = true;
+                                if (i == 0) {
+                                    Planner.show-reflections = false;
+                                    Planner.show-end-reflections = false;
+                                    Planner.show-ceiling = false;
+                                } else if (i == 1) {
+                                    Planner.show-reflections = true;
+                                    Planner.show-end-reflections = false;
+                                    Planner.show-ceiling = false;
+                                } else {
+                                    Planner.show-reflections = true;
+                                    Planner.show-end-reflections = true;
+                                    Planner.show-ceiling = true;
+                                }
+                                Planner.options-changed();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.line; }
+
+        VerticalLayout {
             padding-left: 8px;
             padding-right: 8px;
             padding-top: 3px;
-            padding-bottom: 3px;
+            padding-bottom: 2px;
+            spacing: 1px;
             Text {
                 text: "CONSTRAINTS";
                 font-size: Theme.fs-xs;
                 font-weight: 750;
                 letter-spacing: 0.6px;
                 color: Theme.faint;
-                vertical-alignment: center;
+            }
+            Text {
+                text: "Keep speakers aligned while dragging";
+                font-size: Theme.fs-xs;
+                color: Theme.muted;
+                overflow: elide;
             }
         }
 
@@ -355,18 +453,24 @@ export component CanvasDisplayMenu inherits Rectangle {
 
         Rectangle { height: 1px; background: Theme.line; }
 
-        HorizontalLayout {
+        VerticalLayout {
             padding-left: 8px;
             padding-right: 8px;
             padding-top: 4px;
-            padding-bottom: 3px;
+            padding-bottom: 2px;
+            spacing: 1px;
             Text {
                 text: "OVERLAYS";
                 font-size: Theme.fs-xs;
                 font-weight: 750;
                 letter-spacing: 0.6px;
                 color: Theme.faint;
-                vertical-alignment: center;
+            }
+            Text {
+                text: "Acoustic guides drawn on the floor plan";
+                font-size: Theme.fs-xs;
+                color: Theme.muted;
+                overflow: elide;
             }
         }
 
@@ -415,6 +519,7 @@ export component CanvasDisplayMenu inherits Rectangle {
                 Planner.show-ceiling = !Planner.show-ceiling;
                 Planner.options-changed();
             }
+        }
         }
     }
 }

@@ -54,7 +54,7 @@ impl CrossoverFilterMode {
 
     pub const fn short_label(self) -> &'static str {
         match self {
-            Self::Lr24Both => "LR24 HP+LP",
+            Self::Lr24Both => "Split (LR24)",
             Self::MainsFullRange => "Mains full-range",
         }
     }

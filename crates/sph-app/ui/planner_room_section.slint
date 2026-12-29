@@ -156,6 +156,62 @@ export component PlannerRoomSection inherits VerticalLayout {
             }
         }
 
+        // Quick room setup wizard pill — discoverable anytime without digging into the Room menu.
+        Rectangle {
+            height: 26px;
+            border-radius: 7px;
+            background: qs-ta.has-hover ? Theme.accent-soft : Theme.card;
+            border-width: 1px;
+            border-color: qs-ta.has-hover ? Theme.accent.with-alpha(0.55) : Theme.line;
+            animate background, border-color { duration: 100ms; }
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 7px;
+                spacing: 6px;
+
+                VerticalLayout {
+                    alignment: center;
+                    Path {
+                        width: 12px;
+                        height: 12px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        stroke: qs-ta.has-hover ? Theme.accent : Theme.muted;
+                        stroke-width: 1.5px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        commands: "M 2 7.5 L 8 2.5 L 14 7.5 M 3.5 6.5 L 3.5 13.5 L 12.5 13.5 L 12.5 6.5 M 6.5 13.5 L 6.5 9.5 L 9.5 9.5 L 9.5 13.5";
+                    }
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: "Quick setup wizard";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: qs-ta.has-hover ? Theme.accent : Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: "Start →";
+                    font-size: Theme.fs-xs;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                }
+            }
+
+            qs-ta := TipArea {
+                tip: "Open the guided 30-second Quick room setup wizard (size, speakers & starter layout)";
+                mouse-cursor: pointer;
+                clicked => { Planner.open-quick-start(); }
+            }
+        }
+
         // Compact progressive-disclosure toggle for non-rectangular shape, bay windows,
         // sloped/gable/attic ceilings, and wall-to-wall floor covering.
         Rectangle {
@@ -265,12 +321,13 @@ export component PlannerRoomSection inherits VerticalLayout {
                 : "Right";
 
             VerticalLayout {
-                padding: 8px;
+                padding: 7px;
                 spacing: 7px;
 
                 HorizontalLayout {
                     spacing: 5px;
                     Text {
+                        min-width: 0px;
                         text: Planner.shape-kind == 1
                             ? "L-SHAPE FLOOR"
                             : Planner.notch-count > 1
@@ -278,9 +335,10 @@ export component PlannerRoomSection inherits VerticalLayout {
                                 : "U-SHAPE FLOOR";
                         font-size: Theme.fs-xs;
                         font-weight: 800;
-                        letter-spacing: 0.5px;
+                        letter-spacing: 0.45px;
                         color: Theme.muted;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                     VerticalLayout {
                         alignment: center;
@@ -486,10 +544,10 @@ export component PlannerRoomSection inherits VerticalLayout {
                         small: true;
                         controlled: true;
                         items: [
-                            Planner.notch-walls[0] ? "Front •" : "Front",
-                            Planner.notch-walls[1] ? "Back •" : "Back",
-                            Planner.notch-walls[2] ? "Left •" : "Left",
-                            Planner.notch-walls[3] ? "Right •" : "Right",
+                            Planner.notch-walls[0] ? "Front•" : "Front",
+                            Planner.notch-walls[1] ? "Back•" : "Back",
+                            Planner.notch-walls[2] ? "Left•" : "Left",
+                            Planner.notch-walls[3] ? "Right•" : "Right",
                         ];
                         tips: [
                             "Select Front wall (• indicates an active notch)",
@@ -503,13 +561,15 @@ export component PlannerRoomSection inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 6px;
                         Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
                             text: "Notch on " + shape-card.wall-name + " wall";
                             font-size: 11px;
                             font-weight: 600;
                             color: Theme.text;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
-                        Rectangle { horizontal-stretch: 1; }
                         PlannerToggle {
                             checked: Planner.active-notch-enabled;
                             self-toggle: false;
@@ -613,20 +673,22 @@ export component PlannerRoomSection inherits VerticalLayout {
                 : 0;
 
             VerticalLayout {
-                padding: 8px;
+                padding: 7px;
                 spacing: 7px;
 
                 HorizontalLayout {
                     spacing: 5px;
                     Text {
+                        min-width: 0px;
                         text: Planner.ceiling-kind == 1 ? "SLOPE PROFILE"
                             : Planner.ceiling-kind == 2 ? "GABLE PROFILE"
                             : "ATTIC (4-WAY GABLE)";
                         font-size: Theme.fs-xs;
                         font-weight: 800;
-                        letter-spacing: 0.5px;
+                        letter-spacing: 0.45px;
                         color: Theme.muted;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                     VerticalLayout {
                         alignment: center;

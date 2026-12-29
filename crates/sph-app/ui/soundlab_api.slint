@@ -135,6 +135,8 @@ export global Learning {
 
     // Deep-link state
     in property <string> return-label: "";
+    in property <bool> can-seed-from-room: false;
+    in property <string> room-seed-note: "";
     in-out property <int> scroll-request: 0;
     in property <int> scroll-row-y: 0;
 
@@ -204,6 +206,7 @@ export global Learning {
     callback step-lab(int);
     callback filter-query-changed(string);
     callback open-lab(int);
+    callback seed-from-room();
     callback go-back();
     callback toggle-play();
     callback reset-lab();

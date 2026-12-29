@@ -42,6 +42,65 @@ impl PaletteEntry {
     }
 }
 
+fn pro_workflow_entries(blue: Color, green: Color, amber: Color, violet: Color) -> Vec<PaletteEntry> {
+    vec![
+        PaletteEntry {
+            id: "action:autoplace",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Run Auto-place speakers".into(),
+            detail: "Optimize speaker & sub placement in Room planner".into(),
+            shortcut: "",
+            accent: blue,
+        },
+        PaletteEntry {
+            id: "action:snapshots",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Layout Snapshots (A/B compare)".into(),
+            detail: "Save, name, and compare room layouts side-by-side".into(),
+            shortcut: "",
+            accent: blue,
+        },
+        PaletteEntry {
+            id: "action:view3d",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Room planner · 3D View".into(),
+            detail: "Inspect 3D room bounce rays, ceiling clouds, and speaker heights".into(),
+            shortcut: "",
+            accent: violet,
+        },
+        PaletteEntry {
+            id: "action:viewside",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Room planner · Side Elevation".into(),
+            detail: "Check tweeter ear-level height, floor & ceiling bounce angles".into(),
+            shortcut: "",
+            accent: violet,
+        },
+        PaletteEntry {
+            id: "action:autoeq",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Run Auto PEQ (Optimize EQ)".into(),
+            detail: "Switch to EQ & DSP and solve room-mode filters".into(),
+            shortcut: "",
+            accent: amber,
+        },
+        PaletteEntry {
+            id: "action:seedlab",
+            dyn_id: None,
+            category: "ACTION",
+            title: "Use my room in Sound Lab".into(),
+            detail: "Seed interactive acoustic labs from your live Room planner dimensions".into(),
+            shortcut: "",
+            accent: green,
+        },
+    ]
+}
+
 fn setup_sheet_entries(ui: &AppWindow, green: Color, blue: Color) -> Vec<PaletteEntry> {
     let tape_on = ui.global::<Planner>().get_tape_measure_mode();
     vec![
@@ -50,7 +109,7 @@ fn setup_sheet_entries(ui: &AppWindow, green: Color, blue: Color) -> Vec<Palette
             dyn_id: None,
             category: "ACTION",
             title: "Room Setup Sheet & printable blueprint".into(),
-            detail: "Tape-measure wall distances, panel mounting, AVR/sub settings, HTML/SVG export".into(),
+            detail: "Wall distances, panel mounting, AVR/sub settings & HTML/SVG export".into(),
             shortcut: "Ctrl+P",
             accent: green,
         },
@@ -59,7 +118,7 @@ fn setup_sheet_entries(ui: &AppWindow, green: Color, blue: Color) -> Vec<Palette
             dyn_id: None,
             category: "ACTION",
             title: if tape_on { "Exit Tape-measure mode".into() } else { "Tape-measure mode on floor plan".into() },
-            detail: "Show nearest-wall distances for all speakers, seat, and panels live on the plan".into(),
+            detail: "Wall distances for speakers, seat & panels live on the plan".into(),
             shortcut: "T",
             accent: green,
         },
@@ -125,7 +184,7 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
             dyn_id: None,
             category: "NAVIGATE",
             title: "Tune · EQ & DSP".into(),
-            detail: "Auto PEQ, multi-sub MSO, MIMO ART & DSP export".into(),
+            detail: "Auto EQ room correction, multi-sub tuning & DSP export".into(),
             shortcut: "Ctrl+4",
             accent: violet,
         },
@@ -133,7 +192,7 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
             id: "nav:4",
             dyn_id: None,
             category: "NAVIGATE",
-            title: "Sound lab".into(),
+            title: "Learn · Sound lab".into(),
             detail: "40 interactive acoustic visualisations".into(),
             shortcut: "Ctrl+5",
             accent: blue,
@@ -161,7 +220,7 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
             dyn_id: None,
             category: "ACTION",
             title: "Show Audio & scoring setup".into(),
-            detail: "Open the Setup column to edit microphone, calibration, speakers & crossover".into(),
+            detail: "Toggle left Setup drawer (mic, calibration, speakers & crossover)".into(),
             shortcut: "[",
             accent: green,
         },
@@ -253,8 +312,48 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
     ];
 
     out.extend(setup_sheet_entries(ui, green, blue));
+    out.extend(pro_workflow_entries(blue, green, amber, violet));
     append_soundlab_entries(ui, &mut out);
+    prioritize_for_mode(&mut out, ui.get_app_mode());
     out
+}
+
+fn prioritize_for_mode(entries: &mut Vec<PaletteEntry>, app_mode: i32) {
+    let priority: &[&str] = match app_mode {
+        0 => &["action:autoplace", "action:setupsheet", "action:snapshots", "action:tapemode", "action:view3d", "action:viewside"],
+        1 => &["action:measure", "action:audiosetup", "action:scoring", "action:setupsheet"],
+        2 => &["nav:3", "action:autoeq", "action:setupsheet"],
+        3 => &["action:autoeq", "nav:2", "action:seedlab"],
+        4 => &["action:seedlab", "nav:0", "nav:3"],
+        _ => &["nav:0", "nav:1", "nav:3"],
+    };
+    let current_nav = format!("nav:{app_mode}");
+    for e in entries.iter_mut() {
+        if e.id == current_nav {
+            e.detail.push_str(" (current)");
+        }
+    }
+    let mut top: Vec<PaletteEntry> = Vec::with_capacity(priority.len());
+    let mut rest: Vec<PaletteEntry> = Vec::with_capacity(entries.len());
+    let mut current_entry: Option<PaletteEntry> = None;
+    for e in entries.drain(..) {
+        if e.id == current_nav && !priority.contains(&e.id) {
+            current_entry = Some(e);
+        } else {
+            rest.push(e);
+        }
+    }
+    for pid in priority {
+        if let Some(pos) = rest.iter().position(|e| e.id == *pid) {
+            top.push(rest.remove(pos));
+        }
+    }
+    if let Some(cur) = current_entry {
+        let insert_at = rest.iter().position(|e| !e.id.starts_with("nav:")).unwrap_or(rest.len());
+        rest.insert(insert_at, cur);
+    }
+    top.extend(rest);
+    *entries = top;
 }
 
 fn format_lab_detail(group: &str, subtitle: &str) -> String {
@@ -336,6 +435,52 @@ fn run_command(ui: &AppWindow, shared: &Shared, id: &str) {
             crate::planner_view::set_tape_measure_mode(ui, next);
         }
         "action:copychecklist" => crate::setup_sheet::copy_checklist_now(ui, shared),
+        "action:autoplace" => {
+            if ui.get_app_mode() != 0 {
+                ui.set_app_mode(0);
+                ui.invoke_app_mode_changed(0);
+            }
+            ui.global::<Planner>().invoke_auto_place();
+        }
+        "action:snapshots" => {
+            if ui.get_app_mode() != 0 {
+                ui.set_app_mode(0);
+                ui.invoke_app_mode_changed(0);
+            }
+            ui.global::<Planner>().invoke_open_snapshots();
+        }
+        "action:view3d" => {
+            if ui.get_app_mode() != 0 {
+                ui.set_app_mode(0);
+                ui.invoke_app_mode_changed(0);
+            }
+            let rv = ui.global::<crate::RoomView>();
+            rv.set_mode(1);
+            rv.invoke_view_changed();
+        }
+        "action:viewside" => {
+            if ui.get_app_mode() != 0 {
+                ui.set_app_mode(0);
+                ui.invoke_app_mode_changed(0);
+            }
+            let rv = ui.global::<crate::RoomView>();
+            rv.set_mode(2);
+            rv.invoke_view_changed();
+        }
+        "action:autoeq" => {
+            if ui.get_app_mode() != 3 {
+                ui.set_app_mode(3);
+                ui.invoke_app_mode_changed(3);
+            }
+            ui.global::<crate::EqStudio>().invoke_optimize_clicked();
+        }
+        "action:seedlab" => {
+            if ui.get_app_mode() != 4 {
+                ui.set_app_mode(4);
+                ui.invoke_app_mode_changed(4);
+            }
+            ui.global::<Learning>().invoke_seed_from_room();
+        }
         "action:scoring" => ui.global::<MeasureUi>().set_target_scoring_open(true),
         "action:quickstart" => {
             if ui.get_app_mode() != 0 {

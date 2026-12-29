@@ -8,13 +8,15 @@ use crate::tools::helpers::{
     assess_options_for_position, build_position_reports, make_take_inputs, opt_bool, opt_f64, opt_str, opt_usize,
     parse_crossover_mode, parse_eq_plan,
 };
+use crate::tools::live_reload::ensure_desktop_layout_handover;
 use serde_json::{json, Value};
+use sph_core::assess::assess;
 use sph_core::bass_breakdown::{BassBreakdown, ComponentOverride, MeasuredBassContext};
 use sph_core::insights::bass_grid;
 use sph_core::planner::calibration::build_calibration_from_fit_with_wall;
 use sph_core::planner::PlannerBassContext;
 use sph_core::room::{
-    bass_map, describe_move, fit_in_band, speed_of_sound, Geometry, MapRequest, Point3, PredictMember,
+    bass_map, describe_move, fit_in_band, speed_of_sound, Geometry, MapRequest, Point3, PredictMember, RoomFit,
 };
 use sph_core::session_file::Provenance;
 use sph_core::sub_config::clamp_crossover_hz;
@@ -134,7 +136,12 @@ fn serialize_bass_breakdown(b: &BassBreakdown, curve_pts: usize) -> Value {
 
 pub fn fit_room_from_measurement(state: &mut ServerState, args: &Value) -> Result<Value, String> {
     let pos_idx = state.resolve_position_index(args.get("position"))?;
-    let (fit, roles_map, pos_name, take_c, fit_band) = {
+    let include_sim = opt_bool(args, "include_sim_vs_measured", true);
+    if args.get("geometry").is_none() || include_sim {
+        ensure_desktop_layout_handover(state, args);
+    }
+
+    let (fit, roles_map, pos_name, take_c, fit_band, report0, assessment) = {
         let pos = state.position(pos_idx)?;
         let cal = state.active_calibration();
         let reports = build_position_reports(pos, cal, args)?;
@@ -166,11 +173,20 @@ pub fn fit_room_from_measurement(state: &mut ServerState, args: &Value) -> Resul
         let grid = bass_grid();
         let fit = fit_in_band(&geom, &grid, &measured, c, (lo, hi))
             .ok_or("modal room fit failed (ensure room geometry includes the measured speaker channels)")?;
-        (fit, roles_map, pos.name.clone(), c, (lo, hi))
+
+        let assessment = if include_sim && state.layout.speakers.iter().any(|s| !s.disabled) {
+            let aopts = assess_options_for_position(state, pos, args)?;
+            Some(assess(&make_take_inputs(pos, &reports, cal), &aopts))
+        } else {
+            None
+        };
+        let report0 = reports.into_iter().next();
+        (fit, roles_map, pos.name.clone(), c, (lo, hi), report0, assessment)
     };
 
     let apply_to_planner = opt_bool(args, "apply_to_planner", false);
     let mut calibration_summary = Value::Null;
+    let mut live_layout = None;
     if apply_to_planner {
         let wall = state.layout.wall_construction;
         let cal_obj = build_calibration_from_fit_with_wall(
@@ -191,76 +207,96 @@ pub fn fit_room_from_measurement(state: &mut ServerState, args: &Value) -> Resul
             "base_rt60_s": round_f64(cal_obj.base_rt60_s, 3),
             "has_curves": cal_obj.has_curves(),
         });
+        state.push_layout_undo();
         state.layout.calibration = Some(cal_obj);
+        live_layout = crate::tools::live_reload::sync_modified_layout_to_desktop(state, args)?;
     }
 
-    // Optional next-move bass map for one channel (e.g. moving a sub or mirrored L/R pair).
-    let map_json = if let Some(move_ch) = opt_usize(args, "suggest_move_channel") {
-        let mirror_ch = opt_usize(args, "mirror_channel");
-        let eq_plan = parse_eq_plan(opt_str(args, "eq_plan"))?;
-        let fc = opt_f64(args, "crossover_hz");
-        let members: Vec<PredictMember> = fit
-            .geometry
-            .speakers
-            .iter()
-            .map(|(&ch, &pos)| {
-                let is_sub = roles_map.get(&ch).is_some_and(|r| r.is_sub());
-                let xover = match (fc, is_sub) {
-                    (Some(f), true) => Xover::LowPass(f),
-                    (Some(f), false) => Xover::HighPass(f),
-                    _ => Xover::None,
-                };
-                PredictMember { channel: ch, pos, cfg: MemberCfg { xover, ..MemberCfg::default() } }
-            })
-            .collect();
-        let pts = vec![fit.geometry.listener];
-        let step_m = opt_f64(args, "step_m").unwrap_or(0.2).clamp(0.1, 0.5);
-        let req = MapRequest {
-            members: &members,
-            moving: move_ch,
-            mirror: mirror_ch,
-            points: &pts,
-            plan: eq_plan,
-            band: (30.0, 200.0),
-            resolution: (1.0 / step_m).clamp(2.0, 10.0),
-            front_only: opt_bool(args, "front_only", false),
-        };
-        let bmap = bass_map(&fit, &req);
-        let suggestion = bmap.suggestion.as_ref().map(|s| {
-            json!({
-                "x_m": round_f64(s.to.x, 3),
-                "y_m": round_f64(s.to.y, 3),
-                "z_m": round_f64(s.to.z, 3),
-                "predicted_roughness_db": round_f64(s.predicted_db, 2),
-                "improvement_db": round_f64(bmap.current_db - s.predicted_db, 2),
-                "move_instruction": describe_move(s.dx_m, s.dy_m),
-            })
-        });
-        Some(json!({
-            "channel": move_ch,
-            "mirror_channel": mirror_ch,
-            "current_roughness_db": round_f64(bmap.current_db, 2),
-            "suggestion": suggestion,
-        }))
-    } else {
-        None
+    let sim_vs_measured = match (&report0, &assessment) {
+        (Some(rep), Some(assess_val)) => {
+            crate::tools::sim_compare::build_sim_vs_measured(&state.layout, rep, assess_val, Some(fit.model.rt60_s))
+        }
+        _ => Value::Null,
     };
 
-    Ok(json!({
-        "position_index": pos_idx,
-        "position_name": pos_name,
-        "speed_of_sound_mps": round_f64(take_c, 2),
-        "room": {
-            "width_m": fit.geometry.room.width,
-            "length_m": fit.geometry.room.length,
-            "height_m": fit.geometry.room.height,
-        },
-        "fitted_rt60_s": round_f64(fit.model.rt60_s, 3),
-        "residual_db": round_f64(fit.residual_db, 2),
-        "channels_fitted": fit.corrections.keys().copied().collect::<Vec<_>>(),
-        "planner_calibration": calibration_summary,
-        "next_move_map": map_json,
-    }))
+    let map_json = build_next_move_map(&fit, &roles_map, args)?;
+
+    Ok(crate::tools::live_reload::attach_live_reload(
+        json!({
+            "position_index": pos_idx,
+            "position_name": pos_name,
+            "speed_of_sound_mps": round_f64(take_c, 2),
+            "room": {
+                "width_m": fit.geometry.room.width,
+                "length_m": fit.geometry.room.length,
+                "height_m": fit.geometry.room.height,
+            },
+            "fitted_rt60_s": round_f64(fit.model.rt60_s, 3),
+            "residual_db": round_f64(fit.residual_db, 2),
+            "channels_fitted": fit.corrections.keys().copied().collect::<Vec<_>>(),
+            "planner_calibration": calibration_summary,
+            "next_move_map": map_json,
+            "sim_vs_measured": sim_vs_measured,
+        }),
+        live_layout,
+    ))
+}
+
+/// Optional next-move bass map for one channel (e.g. moving a sub or mirrored L/R pair).
+fn build_next_move_map(
+    fit: &RoomFit,
+    roles_map: &BTreeMap<usize, sph_core::channels::Role>,
+    args: &Value,
+) -> Result<Option<Value>, String> {
+    let Some(move_ch) = opt_usize(args, "suggest_move_channel") else {
+        return Ok(None);
+    };
+    let mirror_ch = opt_usize(args, "mirror_channel");
+    let eq_plan = parse_eq_plan(opt_str(args, "eq_plan"))?;
+    let fc = opt_f64(args, "crossover_hz");
+    let members: Vec<PredictMember> = fit
+        .geometry
+        .speakers
+        .iter()
+        .map(|(&ch, &pos)| {
+            let is_sub = roles_map.get(&ch).is_some_and(|r| r.is_sub());
+            let xover = match (fc, is_sub) {
+                (Some(f), true) => Xover::LowPass(f),
+                (Some(f), false) => Xover::HighPass(f),
+                _ => Xover::None,
+            };
+            PredictMember { channel: ch, pos, cfg: MemberCfg { xover, ..MemberCfg::default() } }
+        })
+        .collect();
+    let pts = vec![fit.geometry.listener];
+    let step_m = opt_f64(args, "step_m").unwrap_or(0.2).clamp(0.1, 0.5);
+    let req = MapRequest {
+        members: &members,
+        moving: move_ch,
+        mirror: mirror_ch,
+        points: &pts,
+        plan: eq_plan,
+        band: (30.0, 200.0),
+        resolution: (1.0 / step_m).clamp(2.0, 10.0),
+        front_only: opt_bool(args, "front_only", false),
+    };
+    let bmap = bass_map(fit, &req);
+    let suggestion = bmap.suggestion.as_ref().map(|s| {
+        json!({
+            "x_m": round_f64(s.to.x, 3),
+            "y_m": round_f64(s.to.y, 3),
+            "z_m": round_f64(s.to.z, 3),
+            "predicted_roughness_db": round_f64(s.predicted_db, 2),
+            "improvement_db": round_f64(bmap.current_db - s.predicted_db, 2),
+            "move_instruction": describe_move(s.dx_m, s.dy_m),
+        })
+    });
+    Ok(Some(json!({
+        "channel": move_ch,
+        "mirror_channel": mirror_ch,
+        "current_roughness_db": round_f64(bmap.current_db, 2),
+        "suggestion": suggestion,
+    })))
 }
 
 fn geometry_from_active_layout(state: &ServerState) -> Geometry {

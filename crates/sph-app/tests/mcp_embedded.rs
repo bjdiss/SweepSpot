@@ -42,7 +42,7 @@ fn sweepspot_app_binary_runs_headless_mcp_stdio_handshake() {
     assert_eq!(init["result"]["serverInfo"]["name"], "sweepspot-mcp");
 
     let tools: Value = serde_json::from_str(&lines[1]).unwrap();
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 28);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 35);
 
     let tpl: Value = serde_json::from_str(&lines[2]).unwrap();
     assert_eq!(tpl["result"]["isError"], false);

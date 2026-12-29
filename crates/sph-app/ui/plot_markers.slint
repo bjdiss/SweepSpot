@@ -40,13 +40,31 @@ export component PlotMarkerBadges inherits Rectangle {
     in property <float> eff-top;
     in property <float> y-span;
     callback marker-clicked(int);
+    callback marker-dragged(int /* id */, float /* freq_hz */, float /* gain_db */);
+    callback marker-scrolled(int /* id */, float /* delta_y */);
+
+    private property <bool> hud-visible: false;
+    private property <length> hud-x: 0px;
+    private property <length> hud-y: 0px;
+    private property <float> hud-freq: 100.0;
+    private property <float> hud-gain: 0.0;
+    private property <int> hud-axis: 0; // 0 = free, 1 = freq-only, 2 = gain-only
+    private property <color> hud-tint: Theme.accent;
 
     for m in root.markers: Rectangle {
+        property <bool> dragging: false;
+        property <bool> drag-moved: false;
+        property <length> down-x: 0px;
+        property <length> down-y: 0px;
+        property <bool> drag-shift: false;
+        property <int> drag-axis: 0;
+        property <float> drag-start-freq: 100.0;
+        property <float> drag-start-gain: 0.0;
         property <float> u: (m.log-f - root.log-f-min) / Math.max(0.001, root.log-f-max - root.log-f-min);
         property <length> raw-cx: self.u * root.width;
         property <length> raw-cy: ((root.eff-top - m.y-val) / Math.max(0.001, root.y-span)) * root.height;
         property <bool> in-bounds: self.u >= 0.0 && self.u <= 1.0 && self.raw-cy >= -4px && self.raw-cy <= root.height + 4px;
-        property <bool> active: root.highlighted-id == m.id || badge-ta.has-hover;
+        property <bool> active: root.highlighted-id == m.id || badge-ta.has-hover || self.dragging;
         property <length> sz: self.active ? 22px : 18px;
         property <color> tint: m.applied
             ? Theme.green
@@ -56,7 +74,7 @@ export component PlotMarkerBadges inherits Rectangle {
             : m.kind == 1 ? Theme.on-accent : m.kind == 2 ? Theme.on-amber : m.kind == 3 ? Theme.on-violet : Theme.card;
 
         visible: self.in-bounds;
-        x: Math.max(2px, Math.min(root.width - self.sz - 2px, self.raw-cx - self.sz / 2));
+        x: Math.max(10px, Math.min(root.width - self.sz - 10px, self.raw-cx - self.sz / 2));
         y: Math.max(2px, Math.min(root.height - self.sz - 2px, self.raw-cy - self.sz / 2));
         width: self.sz;
         height: self.sz;
@@ -77,9 +95,97 @@ export component PlotMarkerBadges inherits Rectangle {
         }
 
         badge-ta := TipArea {
-            tip: m.tip;
-            mouse-cursor: pointer;
-            clicked => { root.marker-clicked(m.id); }
+            tip: parent.dragging ? "" : m.tip;
+            mouse-cursor: parent.dragging ? grabbing : grab;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    parent.dragging = true;
+                    parent.drag-moved = false;
+                    parent.down-x = self.mouse-x;
+                    parent.down-y = self.mouse-y;
+                    parent.drag-shift = ev.modifiers.shift;
+                    parent.drag-axis = 0;
+                    parent.drag-start-freq = Math.pow(10, m.log-f);
+                    parent.drag-start-gain = m.y-val - m.base-y;
+                } else if (ev.kind == PointerEventKind.move) {
+                    if (parent.dragging) {
+                        parent.drag-shift = ev.modifiers.shift;
+                        if (!ev.modifiers.shift) {
+                            parent.drag-axis = 0;
+                        }
+                    }
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    if (ev.kind == PointerEventKind.up && parent.dragging && !parent.drag-moved) {
+                        root.marker-clicked(m.id);
+                    }
+                    parent.dragging = false;
+                    parent.drag-moved = false;
+                    parent.drag-axis = 0;
+                    root.hud-visible = false;
+                }
+            }
+            moved => {
+                let dx = Math.abs(self.mouse-x - parent.down-x);
+                let dy = Math.abs(self.mouse-y - parent.down-y);
+                if (parent.dragging && (parent.drag-moved || dx > 2px || dy > 2px)) {
+                    parent.drag-moved = true;
+                    if (parent.drag-shift && parent.drag-axis == 0 && (dx > 3px || dy > 3px)) {
+                        parent.drag-axis = dx >= dy ? 1 : 2;
+                    }
+                    let px = Math.max(0px, Math.min(root.width, parent.x + self.mouse-x));
+                    let py = Math.max(0px, Math.min(root.height, parent.y + self.mouse-y));
+                    let u = px / Math.max(1px, root.width);
+                    let raw-freq = Math.pow(10, root.log-f-min + u * (root.log-f-max - root.log-f-min));
+                    let y-val = root.eff-top - (py / Math.max(1px, root.height)) * root.y-span;
+                    let raw-gain = y-val - m.base-y;
+                    let freq = parent.drag-axis == 2 ? parent.drag-start-freq : raw-freq;
+                    let gain = parent.drag-axis == 1 ? parent.drag-start-gain : raw-gain;
+                    root.hud-visible = true;
+                    root.hud-x = parent.x + parent.sz / 2;
+                    root.hud-y = parent.y;
+                    root.hud-freq = freq;
+                    root.hud-gain = gain;
+                    root.hud-axis = parent.drag-axis;
+                    root.hud-tint = parent.tint;
+                    root.marker-dragged(m.id, freq, gain);
+                }
+            }
+            scroll-event(ev) => {
+                if (ev.delta-y != 0px) {
+                    root.marker-scrolled(m.id, ev.delta-y / 1px);
+                    return accept;
+                }
+                return reject;
+            }
+        }
+    }
+
+    if root.hud-visible: Rectangle {
+        width: hud-lbl.preferred-width + 14px;
+        height: 22px;
+        x: Math.max(4px, Math.min(root.width - self.width - 4px, root.hud-x - self.width / 2));
+        y: root.hud-y < 30px ? root.hud-y + 26px : root.hud-y - 26px;
+        border-radius: 6px;
+        background: Theme.card;
+        border-width: 1.5px;
+        border-color: root.hud-tint;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+
+        hud-lbl := Text {
+            text: (root.hud-freq >= 1000.0
+                    ? ((Math.round(root.hud-freq / 10.0) / 100.0) + " kHz")
+                    : (Math.round(root.hud-freq) + " Hz"))
+                + " · "
+                + (root.hud-gain > 0.05 ? "+" : "")
+                + (Math.round(root.hud-gain * 10.0) / 10.0) + " dB"
+                + (root.hud-axis == 1 ? " · Freq lock" : root.hud-axis == 2 ? " · Gain lock" : "");
+            font-size: 10.5px;
+            font-weight: 700;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }

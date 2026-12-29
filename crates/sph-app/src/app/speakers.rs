@@ -37,8 +37,9 @@ pub fn push_speakers(ui: &AppWindow, st: &State) {
     ui.set_noise_speaker(noise_lbl.into());
 
     // Compact summary shown when Setup is collapsed.
-    let mic_name = st.inputs.get(st.input).map(|d| d.name.as_str()).unwrap_or("No mic");
-    let cal_tag = if st.calibration.is_some() { " · cal" } else { "" };
+    let raw_mic = st.inputs.get(st.input).map(|d| d.name.as_str()).unwrap_or("No mic");
+    let mic_name = if raw_mic == "Demo microphone (simulated room)" { "Demo mic (sim)" } else { raw_mic };
+    let cal_tag = if st.calibration.is_some() { " · cal" } else { " · no cal" };
     let spk_tag = if simple_stereo {
         "Stereo L & R".to_string()
     } else {

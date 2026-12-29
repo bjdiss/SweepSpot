@@ -37,8 +37,8 @@ export component AppWindow inherits Window {
     in property <string> version-label;
     preferred-width: 1480px;
     preferred-height: 800px;
-    min-width: 1024px;
-    min-height: 560px;
+    min-width: 480px;
+    min-height: 480px;
     background: Theme.window;
     no-frame: true;
     resize-border-width: root.maximized ? 0px : 5px;
@@ -647,9 +647,15 @@ export component AppWindow inherits Window {
     }
 
     if root.show-global-toast || root.show-planner-toast: ToastOverlay {
-        x: (parent.width - self.width) / 2;
+        property <length> anchor-cx: root.app-mode == 0 ? Planner.canvas-center-x(parent.width) : parent.width / 2;
+        x: Math.max(16px, Math.min(parent.width - self.width - 16px, self.anchor-cx - self.width / 2));
         y: parent.height - self.height - (root.app-mode == 0 ? 58px : 20px);
-        width-limit: parent.width - 32px;
+        width-limit: root.app-mode == 0
+            ? Math.max(
+                220px,
+                Math.min(parent.width - 32px, Planner.canvas-width(parent.width) - 24px)
+            )
+            : parent.width - 32px;
         message: root.show-global-toast ? root.toast-text : Planner.toast-text;
         kind: root.show-global-toast ? 0 : Planner.toast-kind;
         action-label: root.show-global-toast ? root.toast-action-label : Planner.toast-action-label;
@@ -690,6 +696,9 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         anchor-right-x: titlebar.prefs-button-right-x;
+        narrow-titlebar: root.width < 760px;
+        app-mode: root.app-mode;
+        setup-sheet-open: SetupSheetUi.open;
         imperial: root.imperial;
         theme-mode: root.theme-mode;
         is-dark: root.is-dark;
@@ -702,6 +711,50 @@ export component AppWindow inherits Window {
             + ((root.app-mode == 0 ? Planner.eq-index : MeasureUi.eq-plan-index) == 1
                 ? "Cuts"
                 : (root.app-mode == 0 ? Planner.eq-index : MeasureUi.eq-plan-index) == 2 ? "Full" : "None");
+        toggle-setup-sheet => {
+            Tip.dismiss();
+            root.show-prefs-menu = false;
+            root.show-command-palette = false;
+            root.show-about-flag = false;
+            root.show-shortcuts-flag = false;
+            root.close-target-scoring();
+            if (SetupSheetUi.open) {
+                SetupSheetUi.open = false;
+                root.focus-back();
+            } else {
+                root.open-setup-sheet();
+            }
+        }
+        toggle-learn => {
+            Tip.dismiss();
+            root.show-prefs-menu = false;
+            root.show-command-palette = false;
+            root.show-about-flag = false;
+            root.show-shortcuts-flag = false;
+            SetupSheetUi.open = false;
+            root.close-target-scoring();
+            if (root.app-mode == 4) {
+                Learning.go-back();
+            } else {
+                root.app-mode = 4;
+                root.app-mode-changed(4);
+            }
+        }
+        toggle-mcp => {
+            Tip.dismiss();
+            root.show-prefs-menu = false;
+            root.show-command-palette = false;
+            root.show-about-flag = false;
+            root.show-shortcuts-flag = false;
+            SetupSheetUi.open = false;
+            root.close-target-scoring();
+            if (root.app-mode == 5) {
+                McpGuide.go-back();
+            } else {
+                root.app-mode = 5;
+                root.app-mode-changed(5);
+            }
+        }
         units-chosen(next-imperial) => {
             Tip.dismiss();
             if (root.imperial != next-imperial) {

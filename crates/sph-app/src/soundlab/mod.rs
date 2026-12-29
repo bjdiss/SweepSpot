@@ -3,6 +3,7 @@
 //! with a 33 ms animation timer that stays stopped whenever another tab is active.
 
 mod catalog;
+pub use catalog::resolve_lab_query;
 mod controls;
 mod controls_extra;
 mod controls_intuition;
@@ -34,6 +35,7 @@ mod labs_schroeder;
 mod labs_surfaces;
 mod labs_timing;
 mod labs_vertical;
+mod room_seed;
 mod state;
 mod svg;
 
@@ -449,6 +451,7 @@ pub fn setup(ui: &AppWindow) -> LearningHandle {
         let c = ctrl.borrow();
         controls_meta::push_lab_list(ui, &c.pal());
         controls_meta::push_static_meta(ui, c.lab, c.playing, &c.pal());
+        ui.global::<Learning>().set_can_seed_from_room(room_seed::supports_room_seed(c.lab));
         c.push_controls(ui);
         c.push_handles_fresh(ui);
         c.render_frame(ui);
@@ -469,6 +472,9 @@ fn wire_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
             m.lab = next;
             if let Some(ui) = m.ui.upgrade() {
                 controls_meta::push_static_meta(&ui, m.lab, m.playing, &m.pal());
+                let g = ui.global::<Learning>();
+                g.set_can_seed_from_room(room_seed::supports_room_seed(m.lab));
+                g.set_room_seed_note("".into());
                 m.push_controls(&ui);
                 m.push_handles_fresh(&ui);
                 m.render_frame(&ui);
@@ -557,6 +563,19 @@ fn wire_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
         }
     });
     let c = ctrl.clone();
+    g.on_seed_from_room(move || {
+        let mut m = c.borrow_mut();
+        let layout = crate::planner_view::current_layout();
+        if let Some(note) = room_seed::seed_lab_from_layout(m.lab, &mut m.st, &layout) {
+            if let Some(ui) = m.ui.upgrade() {
+                ui.global::<Learning>().set_room_seed_note(note.into());
+                m.push_controls(&ui);
+                m.push_handles_fresh(&ui);
+                m.render_frame(&ui);
+            }
+        }
+    });
+    let c = ctrl.clone();
     g.on_chart_track_clicked(move || {
         let mut m = c.borrow_mut();
         m.st.g_auto_track = true;
@@ -574,6 +593,9 @@ pub fn on_app_mode_changed(ui: &AppWindow, active: bool, prev_mode: Option<i32>)
             if active {
                 deep_link::on_enter_soundlab(&mut m, ui, prev_mode);
                 controls_meta::push_static_meta(ui, m.lab, m.playing, &m.pal());
+                let g = ui.global::<Learning>();
+                g.set_can_seed_from_room(room_seed::supports_room_seed(m.lab));
+                g.set_room_seed_note("".into());
                 m.push_controls(ui);
                 m.push_handles_fresh(ui);
                 m.render_frame(ui);

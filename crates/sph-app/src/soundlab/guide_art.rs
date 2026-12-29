@@ -60,8 +60,8 @@ fn art_ghost(p: &Pal) -> (Vec<LearningLayer>, Vec<LearningCaption>) {
         cap(98.0, 24.0, "Real", p.blue, true),
         cap(70.0, 86.0, "Wall", p.muted, false),
         cap(156.0, 18.0, "Peak + valley", p.muted, false),
-        cap(227.0, 32.0, "= Flat!", p.green, true),
-        cap(227.0, 68.0, "EQ boosts both", p.amber, false),
+        cap(218.0, 32.0, "= Cancel!", p.green, true),
+        cap(218.0, 68.0, "EQ boosts both", p.amber, false),
     ];
     (layers, caps)
 }

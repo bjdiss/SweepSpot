@@ -133,7 +133,7 @@ pub fn build_eq_main_plot(res: &EqResult, opts: EqMainPlotOpts) -> PlotData {
         }
         curves.push(line(cmd, CROSSOVER_COLOR, 1.4, false));
         leg.push(legend_tip(
-            format!("f_S {fs_hz:.0} Hz"),
+            format!("Bass focus {fs_hz:.0} Hz"),
             format!(
                 "Room Schroeder transition frequency ({fs_hz:.0} Hz): below f_S room modes dominate; above f_S direct sound dominates (Toole 2006)"
             ),
@@ -228,12 +228,18 @@ pub fn build_eq_decay_plot(res: &EqResult, bypass: bool, dark: bool) -> PlotData
     let f0 = 20.0;
     let f1 = 300.0;
     let freqs: Vec<f64> = res.before_decay.iter().map(|r| r.freq_hz).collect();
-    let before_ms: Vec<f64> = res.before_decay.iter().map(|r| r.decay_ms).collect();
-    let after_ms: Vec<f64> = res.after_decay.iter().map(|r| r.decay_ms).collect();
+    let before_ms: Vec<f64> = res.before_decay.iter().map(|r| if r.decay_ms > 0.5 { r.decay_ms } else { f64::NAN }).collect();
+    let after_ms: Vec<f64> = res.after_decay.iter().map(|r| if r.decay_ms > 0.5 { r.decay_ms } else { f64::NAN }).collect();
     let fazenda_ms: Vec<f64> = freqs.iter().map(|&f| fazenda_threshold_t20_ms(f)).collect();
 
-    let peak_ms =
-        before_ms.iter().chain(&after_ms).chain(&fazenda_ms).copied().fold(200.0_f64, f64::max).clamp(200.0, 450.0);
+    let peak_ms = before_ms
+        .iter()
+        .chain(&after_ms)
+        .chain(&fazenda_ms)
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(200.0_f64, f64::max)
+        .clamp(200.0, 450.0);
     let top = (peak_ms / 50.0).ceil() * 50.0;
     let axes = Axes { f0, f1, top, bottom: 0.0 };
 
@@ -245,7 +251,7 @@ pub fn build_eq_decay_plot(res: &EqResult, bypass: bool, dark: bool) -> PlotData
     let zeros = vec![0.0; freqs.len()];
     curves.push(fill_band(
         axes.band(&freqs, &zeros, &fazenda_ms),
-        Color::from_argb_u8(if dark { 24 } else { 20 }, 74, 222, 128),
+        Color::from_argb_u8(if dark { 52 } else { 36 }, 74, 222, 128),
     ));
     let faz_s = axes.sample(&freqs, &fazenda_ms);
     curves.push(data_line(
@@ -258,25 +264,22 @@ pub fn build_eq_decay_plot(res: &EqResult, bypass: bool, dark: bool) -> PlotData
         faz_s,
     ));
     leg.push(legend_tip(
-        "Fazenda 2015",
+        "Audible limit",
         "Perceptual modal-decay threshold T20 (Fazenda, Stephenson & Goldberg, JASA 2015). Curves inside the green zone are below musical audibility.",
         faz_col,
         2,
     ));
 
-    let bef_col = if dark { Color::from_rgb_u8(248, 113, 113) } else { Color::from_rgb_u8(220, 38, 38) };
+    let bef_col = if dark { Color::from_rgb_u8(251, 113, 133) } else { Color::from_rgb_u8(220, 38, 38) };
     let bef_s = axes.sample(&freqs, &before_ms);
-    curves.push(data_line(
-        axes.path(&freqs, &before_ms),
-        bef_col,
-        if bypass { 2.4 } else { 1.7 },
-        !bypass,
+    leg.push(legend_tip(
         "Before T20",
-        ROLE_SECONDARY,
-        bef_s.clone(),
+        "Uncorrected 20 dB modal ringing decay time (ms)",
+        bef_col,
+        if bypass { 0 } else { 2 },
     ));
-    leg.push(legend_tip("Before T20", "Uncorrected 20 dB modal ringing decay time (ms)", bef_col, 0));
 
+    // Draw solid After T20 first so dashed coral Before T20 stays visible where curves overlap (>75 Hz).
     if !bypass && !after_ms.is_empty() {
         let aft_col = if dark { Color::from_rgb_u8(74, 222, 128) } else { Color::from_rgb_u8(22, 163, 74) };
         let aft_s = axes.sample(&freqs, &after_ms);
@@ -298,6 +301,16 @@ pub fn build_eq_decay_plot(res: &EqResult, bypass: bool, dark: bool) -> PlotData
         ));
         leg.push(legend_tip("After T20", "Post-EQ / MIMO ART modal ringing decay time (ms)", aft_col, 0));
     }
+
+    curves.push(data_line(
+        if bypass { axes.path(&freqs, &before_ms) } else { axes.dashed_path(&freqs, &before_ms, 8.0, 5.0) },
+        bef_col,
+        if bypass { 2.4 } else { 1.9 },
+        false,
+        "Before T20",
+        ROLE_SECONDARY,
+        bef_s,
+    ));
 
     let mut data = axes.data_with_ticks(TICKS_300, 50.0, "ms", |v| format!("{v:.0}"));
     data.curves = curves;

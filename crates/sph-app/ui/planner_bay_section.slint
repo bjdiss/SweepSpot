@@ -24,18 +24,20 @@ export component PlannerBaySection inherits Rectangle {
     private property <int> req-gap: 0;
 
     VerticalLayout {
-        padding: Planner.has-bay ? 8px : 0px;
+        padding: Planner.has-bay ? 7px : 0px;
         spacing: 7px;
 
         HorizontalLayout {
             spacing: 5px;
             Text {
+                min-width: 0px;
                 text: Planner.bay-count > 1 ? ("BAY WINDOWS (" + Planner.bay-count + ")") : "BAY WINDOW";
                 font-size: Theme.fs-xs;
                 font-weight: 800;
-                letter-spacing: 0.5px;
+                letter-spacing: 0.45px;
                 color: Theme.muted;
                 vertical-alignment: center;
+                overflow: elide;
             }
             VerticalLayout {
                 alignment: center;
@@ -60,10 +62,10 @@ export component PlannerBaySection inherits Rectangle {
             small: true;
             controlled: true;
             items: [
-                Planner.bay-walls[0] ? "Front •" : "Front",
-                Planner.bay-walls[1] ? "Back •" : "Back",
-                Planner.bay-walls[2] ? "Left •" : "Left",
-                Planner.bay-walls[3] ? "Right •" : "Right",
+                Planner.bay-walls[0] ? "Front•" : "Front",
+                Planner.bay-walls[1] ? "Back•" : "Back",
+                Planner.bay-walls[2] ? "Left•" : "Left",
+                Planner.bay-walls[3] ? "Right•" : "Right",
             ];
             tips: [
                 "Select Front wall (• indicates an active bay)",
@@ -78,13 +80,15 @@ export component PlannerBaySection inherits Rectangle {
         if Planner.has-bay: HorizontalLayout {
             spacing: 6px;
             Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
                 text: "Bay on " + root.wall-name + " wall";
                 font-size: 11px;
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
+                overflow: elide;
             }
-            Rectangle { horizontal-stretch: 1; }
             PlannerToggle {
                 checked: Planner.active-bay-enabled;
                 self-toggle: false;

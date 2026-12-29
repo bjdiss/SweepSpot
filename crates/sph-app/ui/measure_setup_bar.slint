@@ -6,21 +6,22 @@ import { NoteField, SecondaryButton, OptionRow } from "measure_widgets.slint";
 import { MicPointGuide } from "measure_mic_guide.slint";
 
 export component MeasureActionBar inherits VerticalLayout {
+    in property <bool> compact-h: false;
     callback request-focus();
     vertical-stretch: 0;
 
     // ---- Measure (always visible, below the scrolling setup) ----
     Rectangle {
         height: 1px;
-        background: Theme.line;
+        background: Theme.line-strong;
     }
     VerticalLayout {
             padding-left: 11px;
             padding-right: 11px;
-            padding-top: 9px;
-            padding-bottom: 9px;
+            padding-top: root.compact-h ? 6px : 8px;
+            padding-bottom: 14px;
             vertical-stretch: 0;
-            spacing: 6px;
+            spacing: root.compact-h ? 4px : 6px;
             if MeasureUi.sequence-active && MeasureUi.sequence-total > 1 && !MeasureUi.measuring: MicPointGuide {
                 total: MeasureUi.sequence-total;
                 next-step: MeasureUi.sequence-next-step;
@@ -149,10 +150,17 @@ export component MeasureActionBar inherits VerticalLayout {
                                     }
                                 }
                                 Text {
-                                    text: "All · 0";
+                                    text: "All";
                                     font-size: Theme.fs-xs;
                                     font-weight: MeasureUi.moved-all-checked ? 700 : 500;
                                     color: MeasureUi.moved-all-checked ? Theme.accent : Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "0";
+                                    font-size: Theme.fs-xs;
+                                    font-weight: 700;
+                                    color: Theme.faint;
                                     vertical-alignment: center;
                                 }
                             }
@@ -169,13 +177,15 @@ export component MeasureActionBar inherits VerticalLayout {
                     }
                 }
                 Rectangle {
-                    height: Math.ceil(MeasureUi.moved-chips.length / 4) * 30px - 4px;
+                    property <length> chip-h: root.compact-h ? 22px : 25px;
+                    property <length> chip-pitch: root.compact-h ? 26px : 29px;
+                    height: Math.ceil(MeasureUi.moved-chips.length / 4) * self.chip-pitch - 4px;
                     for m[k] in MeasureUi.moved-chips: Rectangle {
                         x: Math.mod(k, 4) * (parent.width / 4);
-                        y: Math.floor(k / 4) * 30px;
+                        y: Math.floor(k / 4) * parent.chip-pitch;
                         width: parent.width / 4 - 5px;
-                        height: 26px;
-                        border-radius: 13px;
+                        height: parent.chip-h;
+                        border-radius: parent.chip-h / 2;
                         background: m.checked ? m.color.with-alpha(Theme.dark ? 0.3 : 0.16) : mt.has-hover ? Theme.card-hover : Theme.card;
                         border-width: 1px;
                         border-color: m.checked ? m.color : Theme.line-strong;
@@ -248,12 +258,12 @@ export component MeasureActionBar inherits VerticalLayout {
                 focus-request: MeasureUi.pending-note-focus-request;
                 text <=> MeasureUi.pending-note;
                 enabled: !MeasureUi.busy;
-                placeholder: "Optional note (auto-labeled if blank, press N)…";
+                placeholder: "Note for next take (press N)…";
                 edited(t) => { MeasureUi.pending-note-edited(t); }
                 blurred => { root.request-focus(); }
             }
             BigButton {
-                height: 44px;
+                height: root.compact-h ? 38px : 44px;
                 text: MeasureUi.countdown-remaining > 0
                     ? "Starting in " + MeasureUi.countdown-remaining + " s… step back"
                     : MeasureUi.measuring
@@ -311,7 +321,7 @@ export component MeasureActionBar inherits VerticalLayout {
                         clicked => { MeasureUi.repeat-position(); root.request-focus(); }
                     }
                     if MeasureUi.can-verify-area: GhostButton {
-                        text: "Verify 3 pts";
+                        text: "3-seat check";
                         tint: Theme.accent;
                         enabled: !MeasureUi.busy && !MeasureUi.noise-playing;
                         clicked => { MeasureUi.verify-area(); root.request-focus(); }

@@ -36,7 +36,7 @@ const PALETTE: [(u8, u8, u8); 8] = [
     (59, 130, 246), // blue
     (239, 68, 68),  // red
     (16, 185, 129), // green
-    (245, 158, 11), // amber
+    (217, 119, 6),  // amber (deepened for light/dark legibility)
     (139, 92, 246), // violet
     (236, 72, 153), // pink
     (20, 184, 166), // teal
@@ -48,7 +48,7 @@ pub fn channel_color(channel: usize) -> Color {
     Color::from_rgb_u8(r, g, b)
 }
 
-const TARGET_LINE: Color = Color::from_argb_u8(230, 130, 130, 130);
+const TARGET_LINE: Color = Color::from_argb_u8(242, 94, 106, 124);
 const TARGET_BAND: Color = Color::from_argb_u8(46, 130, 130, 130);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,7 +356,8 @@ impl Axes {
             while v >= self.bottom - 1e-9 && guard < 1000 {
                 let y = self.y(v);
                 let _ = write!(grid, "M 0 {y:.1} L 1000 {y:.1} ");
-                y_ticks.push(AxisTick { pos: (y / 1000.0) as f32, label: fmt(v).into() });
+                let clean_v = if v.abs() < 1e-9 { 0.0 } else { v };
+                y_ticks.push(AxisTick { pos: (y / 1000.0) as f32, label: fmt(clean_v).into() });
                 v -= step;
                 guard += 1;
             }

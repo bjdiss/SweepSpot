@@ -241,7 +241,14 @@ fn apply_import(ctrl: &Rc<RefCell<Controller>>, imported: Layout, tip: PlannerTi
     if let Some(store) = super::snapshots_store::SnapshotStore::default_store() {
         let _ = store.save_index(&ctrl.borrow().snapshot_index);
     }
+    let dismissed_intro = {
+        let mut c = ctrl.borrow_mut();
+        std::mem::replace(&mut c.show_intro, false)
+    };
     if let Some(ui) = ctrl.borrow().ui.upgrade() {
+        if dismissed_intro {
+            ui.global::<Planner>().set_show_intro(false);
+        }
         super::snapshots::push_list_and_compare(ctrl, &ui);
     }
 }

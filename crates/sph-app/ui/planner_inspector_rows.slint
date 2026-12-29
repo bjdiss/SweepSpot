@@ -9,6 +9,7 @@ export component PlannerScoreRow inherits Rectangle {
     in property <PlannerScore> score;
     in property <string> delta-text: "";
     in property <int> delta-sign: 0;
+    in property <bool> compact: false;
 
     property <bool> has-lab: root.score.lab-id >= 0 && root.score.lab-id < Learning.labs.length;
     property <string> lab-hint: root.has-lab
@@ -19,23 +20,117 @@ export component PlannerScoreRow inherits Rectangle {
     animate shown { duration: 240ms; easing: ease-out; }
     property <color> bar-color: root.score.available ? Theme.score-color(self.clamped) : Theme.faint;
 
-    height: col.preferred-height;
+    height: root.compact ? 22px : col.preferred-height;
     border-radius: 7px;
-    background: row-tip.has-hover && (root.score.tip != "" || root.has-lab) ? Theme.card-hover : transparent;
+    background: row-tip.has-hover && (root.score.tip != "" || root.score.detail != "" || root.has-lab) ? Theme.card-hover : transparent;
     animate background { duration: 110ms; }
 
+    if root.compact: HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
+        spacing: 6px;
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.score.label;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: root.score.available ? Theme.text : Theme.faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.score.tip != "" || root.has-lab: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 13px;
+                height: 13px;
+                border-radius: 6.5px;
+                border-width: 1px;
+                border-color: row-tip.has-hover
+                    ? Theme.accent
+                    : (root.has-lab ? Theme.accent.with-alpha(Theme.dark ? 0.58 : 0.48) : Theme.faint.with-alpha(0.7));
+                background: row-tip.has-hover
+                    ? Theme.accent-soft
+                    : (root.has-lab ? Theme.accent.with-alpha(Theme.dark ? 0.08 : 0.06) : transparent);
+                Text {
+                    text: "i";
+                    font-size: 9.5px;
+                    font-weight: 800;
+                    color: (row-tip.has-hover || root.has-lab) ? Theme.accent : Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if root.delta-text != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 15px;
+                width: cdl-txt.preferred-width + 7px;
+                border-radius: 4px;
+                background: root.delta-sign > 0
+                    ? Theme.green.with-alpha(Theme.dark ? 0.20 : 0.13)
+                    : root.delta-sign < 0
+                        ? Theme.red.with-alpha(Theme.dark ? 0.20 : 0.13)
+                        : Theme.sunken;
+                cdl-txt := Text {
+                    text: root.delta-text;
+                    font-size: Theme.fs-xs;
+                    font-weight: 750;
+                    color: root.delta-sign > 0
+                        ? Theme.green
+                        : root.delta-sign < 0 ? Theme.red : Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 56px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: Theme.line;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.shown;
+                    height: parent.height;
+                    border-radius: parent.border-radius;
+                    background: root.score.available ? root.bar-color : transparent;
+                    animate background { duration: 180ms; }
+                }
+            }
+        }
+        Text {
+            text: root.score.available ? "" + Math.round(root.clamped) : "—";
+            font-size: 11.5px;
+            font-weight: 750;
+            color: root.score.available ? root.bar-color : Theme.faint;
+            vertical-alignment: center;
+            min-width: 22px;
+            horizontal-alignment: right;
+        }
+    }
+
     col := VerticalLayout {
-        padding: 4px;
-        spacing: 4px;
+        visible: !root.compact;
+        padding: 2.5px;
+        padding-left: 5px;
+        padding-right: 5px;
+        spacing: 2px;
 
         HorizontalLayout {
-            spacing: 6px;
+            spacing: 5px;
             Text {
                 text: root.score.label;
                 font-size: 12px;
                 font-weight: 600;
                 color: root.score.available ? Theme.text : Theme.faint;
                 vertical-alignment: center;
+                min-width: 0px;
                 overflow: elide;
             }
             if root.score.tip != "" || root.has-lab: VerticalLayout {
@@ -120,9 +215,11 @@ export component PlannerScoreRow inherits Rectangle {
     }
 
     row-tip := TipArea {
-        tip: root.score.tip;
+        tip: root.compact && root.score.detail != ""
+            ? (root.score.detail + (root.score.tip != "" ? "\n\n" + root.score.tip : ""))
+            : root.score.tip;
         tip-hint: root.lab-hint;
-        mouse-cursor: root.has-lab ? pointer : (root.score.tip != "" ? help : default);
+        mouse-cursor: root.has-lab ? pointer : ((root.score.tip != "" || (root.compact && root.score.detail != "")) ? help : default);
         clicked => {
             if (root.has-lab) {
                 Tip.dismiss();
@@ -153,12 +250,13 @@ export component PlannerTipRow inherits Rectangle {
 
     height: tip-row.preferred-height;
     border-radius: 8px;
+    clip: true;
     background: self.is-hovered && self.interactive
-        ? self.tint.with-alpha(Theme.dark ? 0.16 : 0.12)
+        ? self.tint.with-alpha(Theme.dark ? 0.18 : 0.13)
         : self.tint.with-alpha(Theme.dark ? 0.10 : 0.075);
-    border-width: 1px;
+    border-width: self.is-hovered && self.interactive ? 1.2px : 1px;
     border-color: self.is-hovered && self.interactive
-        ? self.tint.with-alpha(Theme.dark ? 0.62 : 0.52)
+        ? self.tint.with-alpha(Theme.dark ? 0.72 : 0.60)
         : self.tint.with-alpha(Theme.dark ? 0.24 : 0.20);
     animate background, border-color { duration: 110ms; }
 
@@ -168,10 +266,10 @@ export component PlannerTipRow inherits Rectangle {
     }
 
     tip-row := HorizontalLayout {
-        padding: 8px;
-        padding-left: 9px;
-        padding-right: 10px;
-        spacing: 8px;
+        padding: 7px;
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 7px;
 
         VerticalLayout {
             alignment: start;
@@ -216,7 +314,8 @@ export component PlannerTipRow inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            spacing: 6px;
+            min-width: 0px;
+            spacing: 5px;
             alignment: center;
 
             Text {
@@ -227,13 +326,21 @@ export component PlannerTipRow inherits Rectangle {
             }
 
             if root.item.action-label != "": HorizontalLayout {
-                spacing: 6px;
+                spacing: 5px;
                 alignment: start;
 
                 act-btn := Rectangle {
-                    height: 22px;
-                    width: act-row.preferred-width;
+                    height: 23px;
+                    horizontal-stretch: 0;
+                    preferred-width: act-row.preferred-width;
+                    max-width: Math.max(
+                        64px,
+                        root.width
+                        - ((root.item.detail != "" || root.item.lab-id >= 0) ? 68px : 46px)
+                        - (root.item.impact-badge != "" ? 60px : 0px)
+                    );
                     border-radius: 6px;
+                    clip: true;
                     background: act-touch.pressed
                         ? root.tint
                         : act-touch.has-hover
@@ -245,18 +352,36 @@ export component PlannerTipRow inherits Rectangle {
 
                     act-row := HorizontalLayout {
                         padding-left: 8px;
-                        padding-right: 8px;
+                        padding-right: 7px;
                         spacing: 4px;
                         alignment: center;
 
                         Text {
+                            min-width: 0px;
                             text: root.item.action-label;
                             font-size: 10.5px;
                             font-weight: 700;
                             color: act-touch.pressed
                                 ? (root.item.kind == 1 ? Theme.on-green : root.item.kind == 2 ? Theme.on-amber : Theme.on-accent)
-                                : (Theme.dark ? Theme.text : root.tint.darker(0.18));
+                                : (Theme.dark ? Theme.text : (root.item.kind == 2 ? root.tint.darker(0.34) : root.tint.darker(0.20)));
                             vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Path {
+                                width: 8px;
+                                height: 8px;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                stroke: act-touch.pressed
+                                    ? (root.item.kind == 1 ? Theme.on-green : root.item.kind == 2 ? Theme.on-amber : Theme.on-accent)
+                                    : (Theme.dark ? Theme.text : (root.item.kind == 2 ? root.tint.darker(0.34) : root.tint.darker(0.20)));
+                                stroke-width: 2.2px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                                commands: Icons.chevron-right;
+                            }
                         }
                     }
 
@@ -279,7 +404,7 @@ export component PlannerTipRow inherits Rectangle {
                 if root.item.impact-badge != "": VerticalLayout {
                     alignment: center;
                     Rectangle {
-                        height: 19px;
+                        height: 20px;
                         width: imp-lbl.preferred-width + 10px;
                         border-radius: 5px;
                         background: Theme.green.with-alpha(Theme.dark ? 0.22 : 0.15);

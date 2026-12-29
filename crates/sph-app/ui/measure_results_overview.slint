@@ -9,7 +9,7 @@ export component ResultsOverviewSection inherits VerticalLayout {
     in property <bool> wide;
     in property <bool> compact: false;
     callback request-focus();
-    spacing: 10px;
+    spacing: 7px;
     vertical-stretch: 0;
 
     // ---- Hero: score + breakdown ----
@@ -18,14 +18,14 @@ export component ResultsOverviewSection inherits VerticalLayout {
         border-color: MeasureUi.is-best ? Theme.gold.with-alpha(0.7) : Theme.line;
         VerticalLayout {
         HorizontalLayout {
-            padding: 13px;
-            spacing: 13px;
+            padding: 7px;
+            spacing: 10px;
             VerticalLayout {
                 alignment: center;
                 spacing: 4px;
                 ScoreRing {
-                    size: root.compact ? 82px : 96px;
-                    thickness: root.compact ? 8px : 9.5px;
+                    size: root.compact ? 76px : 84px;
+                    thickness: root.compact ? 7.5px : 8.5px;
                     value: MeasureUi.position-score;
                     caption: MeasureUi.position-sigma > 0 ? "± " + Math.round(MeasureUi.position-sigma * 10) / 10 : "of 100";
                 }
@@ -34,7 +34,7 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 horizontal-stretch: 1;
                 min-width: 0px;
                 spacing: 6px;
-                alignment: start;
+                alignment: center;
                 HorizontalLayout {
                     min-width: 0px;
                     spacing: 7px;
@@ -44,8 +44,10 @@ export component ResultsOverviewSection inherits VerticalLayout {
                     }
                     VerticalLayout {
                         alignment: center;
+                        horizontal-stretch: 0;
                         min-width: 0px;
                         ElideText {
+                            horizontal-stretch: 0;
                             text: MeasureUi.result-title;
                             font-size: 19px;
                             font-weight: 750;
@@ -95,8 +97,8 @@ export component ResultsOverviewSection inherits VerticalLayout {
                     text <=> MeasureUi.current-note;
                     enabled: !MeasureUi.busy;
                     placeholder: MeasureUi.imperial
-                        ? "Describe this placement, e.g. \"both 12 in further from the front wall, toe-in 10°\""
-                        : "Describe this placement, e.g. \"both 30 cm further from the front wall, toe-in 10°\"";
+                        ? "Add a placement note (e.g. \"12 in out\")"
+                        : "Add a placement note (e.g. \"30 cm out\")";
                     edited(t) => { MeasureUi.note-edited(t); }
                     blurred => { root.request-focus(); }
                 }
@@ -106,7 +108,7 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 background: Theme.line;
             }
             if root.wide: WhyScore {
-                width: root.compact ? 240px : 260px;
+                width: root.compact ? 290px : 375px;
                 parts: MeasureUi.parts;
             }
         }
@@ -115,16 +117,17 @@ export component ResultsOverviewSection inherits VerticalLayout {
             background: Theme.line;
         }
         if !root.wide: WhyScore {
-            padding: 13px;
+            padding: 11px;
             parts: MeasureUi.parts;
         }
         }
     }
 
     // ---- Prioritized "What to try next" card ----
-    if MeasureUi.results-tab == 0 && MeasureUi.next-move-title != "": Rectangle {
+    if MeasureUi.results-tab == 0 && MeasureUi.next-move-title != "" && !(MeasureUi.graph-tab == 3 && MeasureUi.room-move-title != "" && MeasureUi.next-move-title == MeasureUi.room-move-title): Rectangle {
         vertical-stretch: 0;
         border-radius: 11px;
+        clip: true;
         background: MeasureUi.next-move-kind == 2
             ? Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10)
             : MeasureUi.next-move-kind == 1
@@ -137,9 +140,9 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 ? Theme.green.with-alpha(0.5)
                 : Theme.accent.with-alpha(0.45);
         HorizontalLayout {
-            padding: 10px;
-            padding-left: 11px;
-            padding-right: 11px;
+            padding: 6px;
+            padding-left: 10px;
+            padding-right: 10px;
             spacing: 10px;
             Rectangle {
                 width: 4px;

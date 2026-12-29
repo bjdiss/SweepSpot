@@ -5,6 +5,7 @@ mod audition;
 mod callbacks;
 mod export_ui;
 mod ir_synth;
+mod live_sync;
 mod position_select;
 mod push;
 
@@ -27,6 +28,7 @@ use crate::view;
 use crate::{AppWindow, EqStudio};
 
 pub(crate) use export_ui::{copy_text_to_clipboard, snapshot_data};
+pub use live_sync::{apply_live_eq, export_live_eq, set_live_source};
 pub(crate) use position_select::{position_fingerprint, remap_pos_id_by_fp};
 use position_select::{
     build_source_info, push_source_info, resolve_measured_pos_id, MeasureSnapshot, MeasuredSelectMode,
@@ -121,7 +123,7 @@ pub(super) fn matching_peq_band_preset(max_filters: i32) -> i32 {
     }
 }
 
-fn push_target_to_ui(ui: &AppWindow, target: TargetCurve) {
+pub(super) fn push_target_to_ui(ui: &AppWindow, target: TargetCurve) {
     let s = ui.global::<EqStudio>();
     let shelf = target.bass_shelf_db as f32;
     let tilt = target.tilt_db_per_oct as f32;
@@ -436,7 +438,27 @@ fn build_measured_input(st: &State, pos_id: usize) -> Option<EqInput> {
     }
     let takes: Vec<TakeInput<'_>> = pos.takes.iter().map(|t| t.input(st.calibration.as_ref())).collect();
     let opts = st.options();
-    let ao = opts.assess_for_position(pos);
+    let mut ao = opts.assess_for_position(pos);
+    if let Some(sys) = pos.eval.as_ref().and_then(|e| e.assessment.system.as_ref()) {
+        if let Some(fc) = sys.effective_crossover_hz {
+            ao.crossover_hz = Some(fc);
+        }
+        if ao.align_subs && !sys.active_subs.is_empty() {
+            ao.align_subs = false;
+            ao.manual_subs.clear();
+            for s in &sys.active_subs {
+                ao.manual_subs.insert(
+                    s.channel,
+                    sph_core::sub_config::SubTune {
+                        delay_ms: s.delay_ms,
+                        invert: s.invert,
+                        phase_deg: s.phase_deg,
+                        gain_db: s.gain_db,
+                    },
+                );
+            }
+        }
+    }
     let schroeder = st.geometry.as_ref().map(|g| {
         let rt = crate::planner_view::current_layout().rt60_s.clamp(0.15, 1.5);
         (2000.0_f64 * (rt / g.room.volume().max(1.0)).sqrt()).clamp(80.0, 450.0)

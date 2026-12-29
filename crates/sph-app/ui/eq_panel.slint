@@ -5,6 +5,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { EqStudio } from "eq_api.slint";
+import { Learning } from "soundlab_api.slint";
 import { EqWorkspace } from "eq_workspace.slint";
 import { EqRightRail } from "eq_right_rail.slint";
 import { EqPeqBudgetControl } from "eq_peq_budget.slint";
@@ -59,7 +60,8 @@ export component EqPage inherits Rectangle {
     background: Theme.window;
     in property <int> focus-request: 0;
     property <bool> compact: root.width < 1340px;
-    private property <length> eff-rail-w: Math.max(270px, Math.min(410px, root.compact ? Math.min(EqStudio.left-rail-width, 294px) : EqStudio.left-rail-width));
+    private property <bool> show-solver-notes: false;
+    private property <length> eff-rail-w: Math.max(252px, Math.min(410px, root.compact ? Math.min(EqStudio.left-rail-width, 284px) : EqStudio.left-rail-width));
     private property <length> eff-right-w: Math.max(296px, Math.min(460px, root.compact ? Math.min(EqStudio.right-rail-width, 316px) : EqStudio.right-rail-width));
 
     init => { eq-focus.focus(); }
@@ -94,6 +96,32 @@ export component EqPage inherits Rectangle {
                     return accept;
                 } else if (ev.text == Key.Escape && EqStudio.highlighted-filter-id >= 0) {
                     EqStudio.highlight-filter(-1);
+                    return accept;
+                } else if (EqStudio.highlighted-filter-id >= 0 && !EqStudio.busy) {
+                    if (ev.text == Key.LeftArrow) {
+                        EqStudio.nudge-filter-freq(EqStudio.highlighted-filter-id, ev.modifiers.shift ? 0.95 : 0.98);
+                        return accept;
+                    } else if (ev.text == Key.RightArrow) {
+                        EqStudio.nudge-filter-freq(EqStudio.highlighted-filter-id, ev.modifiers.shift ? 1.05 : 1.02);
+                        return accept;
+                    } else if (ev.text == Key.UpArrow) {
+                        EqStudio.nudge-filter-gain(EqStudio.highlighted-filter-id, ev.modifiers.shift ? 0.5 : 0.25);
+                        return accept;
+                    } else if (ev.text == Key.DownArrow) {
+                        EqStudio.nudge-filter-gain(EqStudio.highlighted-filter-id, ev.modifiers.shift ? -0.5 : -0.25);
+                        return accept;
+                    } else if (ev.text == Key.Delete || ev.text == Key.Backspace) {
+                        EqStudio.delete-filter(EqStudio.highlighted-filter-id);
+                        return accept;
+                    }
+                }
+            }
+            if (!ev.modifiers.control && ev.modifiers.alt && EqStudio.highlighted-filter-id >= 0 && !EqStudio.busy) {
+                if (ev.text == Key.LeftArrow) {
+                    EqStudio.nudge-filter-q(EqStudio.highlighted-filter-id, ev.modifiers.shift ? 0.95 : 0.88);
+                    return accept;
+                } else if (ev.text == Key.RightArrow) {
+                    EqStudio.nudge-filter-q(EqStudio.highlighted-filter-id, ev.modifiers.shift ? 1.05 : 1.14);
                     return accept;
                 }
             }
@@ -202,7 +230,7 @@ export component EqPage inherits Rectangle {
                                 spacing: 6px;
                                 Overline { text: "TARGET CURVE"; vertical-alignment: center; }
                                 Rectangle { horizontal-stretch: 1; }
-                                Badge { text: "Bass < " + EqStudio.schroeder-label; tint: Theme.accent; }
+                                Badge { text: "Bass focus < " + EqStudio.schroeder-label; tint: Theme.accent; }
                             }
 
                             Segmented {
@@ -219,12 +247,29 @@ export component EqPage inherits Rectangle {
                                 changed(i) => { EqStudio.target-preset-changed(i); }
                             }
 
+                            if EqStudio.mode-index != 2: VerticalLayout {
+                                spacing: 4px;
+                                Text { text: "Boost limit"; font-size: 11px; color: Theme.muted; }
+                                Segmented {
+                                    small: true;
+                                    enabled: EqStudio.has-data && !EqStudio.busy;
+                                    items: ["No boost", "Mild +3", "Full +6"];
+                                    tips: [
+                                        "Safest (Cut-Only): never boost dips (0 dB boost, −12 dB max cut).",
+                                        "Balanced: up to +3 dB boost only on minimum-phase, spatially consistent dips.",
+                                        "Full: up to +6 dB boost where CAPZ spatial guard confirms safety."
+                                    ];
+                                    current <=> EqStudio.aggression-index;
+                                    changed(i) => { EqStudio.aggression-changed(i); }
+                                }
+                            }
+
                             Rectangle {
                                 height: 22px;
                                 HorizontalLayout {
                                     spacing: 6px;
                                     Text {
-                                        text: "Fine-tune curve & boost";
+                                        text: "Fine-tune curve";
                                         font-size: 11px;
                                         font-weight: 600;
                                         color: Theme.muted;
@@ -232,7 +277,7 @@ export component EqPage inherits Rectangle {
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                     if !EqStudio.target-details-expanded: Text {
-                                        text: "+" + (Math.round(EqStudio.bass-shelf-db * 10) / 10) + " dB · " + (EqStudio.aggression-index == 0 ? "No boost" : EqStudio.aggression-index == 1 ? "+3 dB" : "+6 dB");
+                                        text: "+" + (Math.round(EqStudio.bass-shelf-db * 10) / 10) + " dB · " + (Math.round(EqStudio.tilt-db-oct * 10) / 10) + " dB/oct";
                                         font-size: 10.5px;
                                         color: Theme.faint;
                                         vertical-alignment: center;
@@ -244,7 +289,7 @@ export component EqPage inherits Rectangle {
                                     }
                                 }
                                 TipArea {
-                                    tip: "Show/hide Bass shelf, Spectral tilt, Correction scope, and Boost limit.";
+                                    tip: "Show/hide Bass shelf, Spectral tilt, and Correction range.";
                                     mouse-cursor: pointer;
                                     clicked => { EqStudio.target-details-expanded = !EqStudio.target-details-expanded; }
                                 }
@@ -296,22 +341,6 @@ export component EqPage inherits Rectangle {
                                     }
                                 }
 
-                                if EqStudio.mode-index != 2: VerticalLayout {
-                                    spacing: 5px;
-                                    Text { text: "Boost limit"; font-size: 11px; color: Theme.muted; }
-                                    Segmented {
-                                        small: true;
-                                        enabled: EqStudio.has-data && !EqStudio.busy;
-                                        items: ["No boost", "Mild +3", "Full +6"];
-                                        tips: [
-                                            "Safest (Cut-Only): never boost dips (0 dB boost, −12 dB max cut).",
-                                            "Balanced: up to +3 dB boost only on minimum-phase, spatially consistent dips.",
-                                            "Full: up to +6 dB boost where CAPZ spatial guard confirms safety."
-                                        ];
-                                        current <=> EqStudio.aggression-index;
-                                        changed(i) => { EqStudio.aggression-changed(i); }
-                                    }
-                                }
                             }
 
                             if EqStudio.mode-index != 2: EqPeqBudgetControl {}
@@ -515,12 +544,98 @@ export component EqPage inherits Rectangle {
                             VerticalLayout {
                                 padding: 9px;
                                 spacing: 5px;
-                                Overline { text: "DIAGNOSTICS"; }
-                                for line in EqStudio.notes: Text {
-                                    text: "• " + line;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Overline { text: "WHAT EQ DID"; vertical-alignment: center; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        InfoTip {
+                                            text: "Auto PEQ trims room-mode peaks below your room transition frequency using frequency-dependent windowing and psychoacoustic smoothing, avoiding over-boosting cancellation dips.";
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Text {
+                                    text: (EqStudio.enabled-filter-count > 0 && EqStudio.enabled-filter-count < EqStudio.max-filters)
+                                        ? ("Used " + EqStudio.enabled-filter-count + " of " + EqStudio.max-filters + " bands below " + EqStudio.schroeder-label + " — matches your target curve safely without over-boosting deep room dips.")
+                                        : ("Shapes bass below " + EqStudio.schroeder-label + (EqStudio.source-is-measured ? " (measured room transition)" : "") + " toward your target. Deep dips are room cancellations — move speakers or seat instead.");
                                     font-size: 11px;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: "Apply via Copy PEQ or Save EQ below, then re-measure.";
+                                    font-size: 10.5px;
                                     color: Theme.muted;
                                     wrap: word-wrap;
+                                }
+                                Rectangle {
+                                    height: 20px;
+                                    border-radius: 5px;
+                                    background: gh-ta.has-hover ? Theme.accent-soft : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 2px;
+                                        padding-right: 4px;
+                                        Text {
+                                            text: "Why dips stay · Ghost Speakers lab →";
+                                            font-size: 10.5px;
+                                            font-weight: 650;
+                                            color: Theme.accent;
+                                            vertical-alignment: center;
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    gh-ta := TipArea {
+                                        tip: "Open the interactive Ghost Speakers Sound Lab to see why EQ cannot fill a wall-bounce bass cancellation.";
+                                        mouse-cursor: pointer;
+                                        clicked => { Learning.open-lab(Learning.lab-ghost-speakers); }
+                                    }
+                                }
+                                Rectangle {
+                                    height: 20px;
+                                    border-radius: 5px;
+                                    background: sn-ta.has-hover ? Theme.sunken : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 2px;
+                                        padding-right: 4px;
+                                        spacing: 4px;
+                                        Text {
+                                            text: root.show-solver-notes ? "Hide solver details" : "Solver details";
+                                            font-size: 10px;
+                                            font-weight: 600;
+                                            color: Theme.muted;
+                                            vertical-alignment: center;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Path {
+                                                width: 10px;
+                                                height: 10px;
+                                                viewbox-width: 16;
+                                                viewbox-height: 16;
+                                                stroke: Theme.muted;
+                                                stroke-width: 1.8px;
+                                                stroke-line-cap: round;
+                                                stroke-line-join: round;
+                                                commands: root.show-solver-notes ? Icons.chevron-up : Icons.chevron-down;
+                                            }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    sn-ta := TipArea {
+                                        tip: "Show/hide technical solver parameters (FDW cycles, smoothing, and f_S)";
+                                        mouse-cursor: pointer;
+                                        clicked => { root.show-solver-notes = !root.show-solver-notes; }
+                                    }
+                                }
+                                if root.show-solver-notes: VerticalLayout {
+                                    spacing: 3px;
+                                    for line in EqStudio.notes: Text {
+                                        text: "• " + line;
+                                        font-size: 10.5px;
+                                        color: Theme.faint;
+                                        wrap: word-wrap;
+                                    }
                                 }
                             }
                         }

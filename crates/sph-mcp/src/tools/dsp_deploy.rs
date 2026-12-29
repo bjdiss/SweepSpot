@@ -491,7 +491,9 @@ fn handle_pipewire(
             let r1 = conf_path.is_file() && std::fs::remove_file(&conf_path).is_ok();
             let r2 = disabled_path.is_file() && std::fs::remove_file(&disabled_path).is_ok();
             let reloaded = maybe_reload_pipewire(state, args)?;
-            Ok(json!({ "target": "pipewire", "action": "remove", "removed": r1 || r2, "conf_path": conf_path, "reloaded": reloaded }))
+            Ok(
+                json!({ "target": "pipewire", "action": "remove", "removed": r1 || r2, "conf_path": conf_path, "reloaded": reloaded }),
+            )
         }
         other => Err(format!("unknown dsp_deploy action '{other}'")),
     }

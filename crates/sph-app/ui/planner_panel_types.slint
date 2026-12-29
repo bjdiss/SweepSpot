@@ -2,7 +2,7 @@
 // types and takes their absorption coefficients (third-octave values from a test report).
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Icons, TipArea, InfoTip, ElideText, GhostButton, Card } from "widgets.slint";
+import { Theme, Icons, TipArea, InfoTip, ElideText, PrimaryButton, Card } from "widgets.slint";
 import { Planner, PlannerSelectedCard } from "planner_api.slint";
 import { Learning } from "soundlab_api.slint";
 import { PropField, PropChip } from "planner_item_card_parts.slint";
@@ -164,6 +164,130 @@ component TypeRow inherits Rectangle {
     }
 }
 
+component PanelTypeDetail inherits ScrollView {
+    in property <bool> has-type;
+    callback done-editing();
+
+    min-height: 0px;
+    content-width: self.visible-width;
+    content-height: col.preferred-height;
+
+    col := VerticalLayout {
+        width: root.visible-width;
+        spacing: 10px;
+        padding-right: 12px;
+        padding-bottom: 6px;
+        alignment: start;
+
+        if !root.has-type: Text {
+            text: "Add a panel type to type in the absorption coefficients from a panel's test report. Then choose it under Panel type in the Properties card of a wall panel, ceiling panel or soffit.";
+            font-size: 11.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+
+        if root.has-type: PropField {
+            label: "NAME";
+            unit: "";
+            scrubbable: false;
+            tip: "Rename this panel type (Enter to apply; two types cannot have the same name)";
+            value: Planner.panel-type-edit-name;
+            tag: Planner.panel-type-edit-id;
+            commit => { Planner.panel-type-renamed(self.edit-tag, self.text); }
+            done => { root.done-editing(); }
+        }
+
+        if root.has-type: Text {
+            text: "ABSORPTION COEFFICIENT PER THIRD-OCTAVE BAND  ·  * REQUIRED";
+            font-size: Theme.fs-xs;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+
+        if root.has-type: grid := Rectangle {
+            property <int> cols: self.width >= 460px ? 7 : self.width >= 360px ? 5 : self.width >= 270px ? 4 : 3;
+            property <length> gap: 6px;
+            property <length> row-h: 44px;
+            property <length> col-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+            height: Math.max(0px, Math.ceil(Planner.panel-type-points.length / self.cols) * (self.row-h + self.gap) - self.gap);
+
+            for pt[i] in Planner.panel-type-points: PropField {
+                x: Math.mod(i, grid.cols) * (grid.col-w + grid.gap);
+                y: Math.floor(i / grid.cols) * (grid.row-h + grid.gap);
+                width: grid.col-w;
+                height: grid.row-h;
+                label: pt.required ? pt.label + " *" : pt.label;
+                unit: "";
+                scrubbable: false;
+                tip: pt.required
+                    ? "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (required; Enter to apply)"
+                    : "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (Enter to apply; leave blank if the report has no value)";
+                value: pt.value;
+                tag: Planner.panel-type-edit-id;
+                commit => { Planner.panel-type-point-entered(self.edit-tag, i, self.text); }
+                done => { root.done-editing(); }
+            }
+        }
+
+        if root.has-type: Text {
+            text: Planner.panel-type-summary;
+            font-size: 10.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+
+        if root.has-type: Text {
+            text: "Values are kept as typed (a test report can give more than 1); a calculation counts at most 0.99. An octave band takes the mean of its three third-octave values. For the bass, values between the typed frequencies are interpolated, and below the lowest one the absorption falls off with the square of the frequency.";
+            font-size: 10.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component PanelTypeActions inherits HorizontalLayout {
+    in property <bool> has-type;
+    in property <length> btn-height: 24px;
+    callback focus-keys();
+
+    spacing: 4px;
+    PropChip {
+        horizontal-stretch: 1;
+        preferred-width: 0px;
+        height: root.btn-height;
+        label: "Add";
+        tip: "Add a panel type (it starts with the values of the built-in " + Planner.object-labels[8] + " panel)";
+        clicked => {
+            root.focus-keys();
+            Planner.panel-type-add();
+        }
+    }
+    if root.has-type: PropChip {
+        horizontal-stretch: 1;
+        preferred-width: 0px;
+        height: root.btn-height;
+        label: "Duplicate";
+        tip: "Add a copy of this panel type";
+        clicked => {
+            root.focus-keys();
+            Planner.panel-type-duplicate(Planner.panel-type-edit-id);
+        }
+    }
+    if root.has-type: PropChip {
+        horizontal-stretch: 1;
+        preferred-width: 0px;
+        height: root.btn-height;
+        label: "Delete";
+        tip: "Delete this panel type; the pieces that use it go back to the built-in values (Ctrl+Z brings both back)";
+        clicked => {
+            root.focus-keys();
+            Planner.panel-type-delete(Planner.panel-type-edit-id);
+        }
+    }
+}
+
 // The panel-type editor, drawn over the Room planner.
 export component PanelTypeEditor inherits Rectangle {
     callback close();
@@ -195,11 +319,14 @@ export component PanelTypeEditor inherits Rectangle {
         scroll-event(ev) => { return accept; }
     }
 
-    Card {
-        width: Math.min(760px, parent.width - 48px);
-        height: Math.min(440px, parent.height - 64px);
+    card := Card {
+        property <bool> is-narrow: self.width < 680px;
+
+        width: Math.min(760px, parent.width - 16px);
+        height: Math.min(self.is-narrow ? 660px : 540px, parent.height - 16px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
+        clip: true;
         drop-shadow-blur: 28px;
         drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.dark ? #00000080 : #0f172a2e;
@@ -223,8 +350,8 @@ export component PanelTypeEditor inherits Rectangle {
         }
 
         VerticalLayout {
-            padding: 18px;
-            spacing: 12px;
+            padding: card.is-narrow ? 14px : 16px;
+            spacing: 11px;
 
             HorizontalLayout {
                 spacing: 8px;
@@ -243,10 +370,29 @@ export component PanelTypeEditor inherits Rectangle {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                GhostButton {
-                    text: "Close (Esc)";
-                    tint: Theme.muted;
-                    clicked => { root.leave(); }
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: x-ta.has-hover ? Theme.card-hover : Theme.sunken;
+                    border-width: 1px;
+                    border-color: x-ta.has-hover ? Theme.line-strong : Theme.line;
+                    animate background, border-color { duration: 100ms; }
+                    Path {
+                        width: 10px;
+                        height: 10px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        stroke: x-ta.has-hover ? Theme.text : Theme.muted;
+                        stroke-width: 1.9px;
+                        stroke-line-cap: round;
+                        commands: Icons.close;
+                    }
+                    x-ta := TipArea {
+                        tip: "Close (Esc)";
+                        mouse-cursor: pointer;
+                        clicked => { root.leave(); }
+                    }
                 }
             }
 
@@ -255,24 +401,28 @@ export component PanelTypeEditor inherits Rectangle {
                 background: Theme.line;
             }
 
-            HorizontalLayout {
+            // ---- Wide (>= 560px): Side-by-side split ----
+            if !card.is-narrow: HorizontalLayout {
                 vertical-stretch: 1;
+                min-height: 0px;
                 spacing: 14px;
 
                 // ---- The types, and Add / Duplicate / Delete ----
                 VerticalLayout {
                     horizontal-stretch: 0;
-                    width: 196px;
+                    width: 192px;
                     spacing: 8px;
 
-                    sv := ScrollView {
+                    sv-w := ScrollView {
                         vertical-stretch: 1;
+                        min-height: 0px;
                         content-width: self.visible-width;
-                        content-height: type-list.preferred-height;
+                        content-height: type-list-w.preferred-height;
 
-                        type-list := VerticalLayout {
-                            width: sv.visible-width;
+                        type-list-w := VerticalLayout {
+                            width: sv-w.visible-width;
                             spacing: 3px;
+                            padding-right: 10px;
                             alignment: start;
 
                             if Planner.panel-types.length == 0: Text {
@@ -293,41 +443,9 @@ export component PanelTypeEditor inherits Rectangle {
                         }
                     }
 
-                    HorizontalLayout {
-                        spacing: 4px;
-                        PropChip {
-                            horizontal-stretch: 1;
-                            preferred-width: 0px;
-                            height: 24px;
-                            label: "Add";
-                            tip: "Add a panel type (it starts with the values of the built-in " + Planner.object-labels[8] + " panel)";
-                            clicked => {
-                                keys.focus();
-                                Planner.panel-type-add();
-                            }
-                        }
-                        if root.has-type: PropChip {
-                            horizontal-stretch: 1;
-                            preferred-width: 0px;
-                            height: 24px;
-                            label: "Duplicate";
-                            tip: "Add a copy of this panel type";
-                            clicked => {
-                                keys.focus();
-                                Planner.panel-type-duplicate(Planner.panel-type-edit-id);
-                            }
-                        }
-                        if root.has-type: PropChip {
-                            horizontal-stretch: 1;
-                            preferred-width: 0px;
-                            height: 24px;
-                            label: "Delete";
-                            tip: "Delete this panel type; the pieces that use it go back to the built-in values (Ctrl+Z brings both back)";
-                            clicked => {
-                                keys.focus();
-                                Planner.panel-type-delete(Planner.panel-type-edit-id);
-                            }
-                        }
+                    PanelTypeActions {
+                        has-type: root.has-type;
+                        focus-keys => { keys.focus(); }
                     }
                 }
 
@@ -336,83 +454,83 @@ export component PanelTypeEditor inherits Rectangle {
                     background: Theme.line;
                 }
 
-                // ---- The type shown: its name and its values ----
-                edit-sv := ScrollView {
+                PanelTypeDetail {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    content-width: self.visible-width;
-                    content-height: edit-col.preferred-height;
+                    has-type: root.has-type;
+                    done-editing => { keys.focus(); }
+                }
+            }
 
-                    edit-col := VerticalLayout {
-                        width: edit-sv.visible-width;
-                        spacing: 10px;
-                        alignment: start;
+            // ---- Narrow (< 560px): Stacked vertical layout ----
+            if card.is-narrow: VerticalLayout {
+                vertical-stretch: 1;
+                min-height: 0px;
+                spacing: 10px;
 
-                        if !root.has-type: Text {
-                            text: "Add a panel type to type in the absorption coefficients from a panel's test report. Then choose it under Panel type in the Properties card of a wall panel, ceiling panel or soffit.";
-                            font-size: 11.5px;
-                            color: Theme.muted;
-                            wrap: word-wrap;
-                        }
+                VerticalLayout {
+                    spacing: 6px;
+                    sv-n := ScrollView {
+                        height: Math.min(116px, Math.max(38px, type-list-n.preferred-height));
+                        content-width: self.visible-width;
+                        content-height: type-list-n.preferred-height;
 
-                        if root.has-type: PropField {
-                            label: "NAME";
-                            unit: "";
-                            scrubbable: false;
-                            tip: "Rename this panel type (Enter to apply; two types cannot have the same name)";
-                            value: Planner.panel-type-edit-name;
-                            tag: Planner.panel-type-edit-id;
-                            commit => { Planner.panel-type-renamed(self.edit-tag, self.text); }
-                            done => { keys.focus(); }
-                        }
+                        type-list-n := VerticalLayout {
+                            width: sv-n.visible-width;
+                            spacing: 3px;
+                            padding-right: 10px;
+                            alignment: start;
 
-                        if root.has-type: Text {
-                            text: "ABSORPTION COEFFICIENT PER THIRD-OCTAVE BAND  ·  * REQUIRED";
-                            font-size: Theme.fs-xs;
-                            font-weight: 700;
-                            letter-spacing: 0.3px;
-                            color: Theme.faint;
-                        }
+                            if Planner.panel-types.length == 0: Text {
+                                text: "No panel types yet.";
+                                font-size: 11px;
+                                color: Theme.muted;
+                            }
 
-                        if root.has-type: grid := Rectangle {
-                            property <int> cols: 7;
-                            property <length> gap: 6px;
-                            property <length> row-h: 44px;
-                            property <length> col-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
-                            height: 3 * self.row-h + 2 * self.gap;
-
-                            for pt[i] in Planner.panel-type-points: PropField {
-                                x: Math.mod(i, grid.cols) * (grid.col-w + grid.gap);
-                                y: Math.floor(i / grid.cols) * (grid.row-h + grid.gap);
-                                width: grid.col-w;
-                                height: grid.row-h;
-                                label: pt.required ? pt.label + " *" : pt.label;
-                                unit: "";
-                                scrubbable: false;
-                                tip: pt.required
-                                    ? "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (required; Enter to apply)"
-                                    : "Absorption coefficient at " + pt.label + " from the test report, 0 to 1.5 (Enter to apply; leave blank if the report has no value)";
-                                value: pt.value;
-                                tag: Planner.panel-type-edit-id;
-                                commit => { Planner.panel-type-point-entered(self.edit-tag, i, self.text); }
-                                done => { keys.focus(); }
+                            for t[i] in Planner.panel-types: TypeRow {
+                                name: t.name;
+                                note: t.note;
+                                current: i == Planner.panel-type-edit-index;
+                                clicked => {
+                                    keys.focus();
+                                    Planner.panel-type-picked(t.id);
+                                }
                             }
                         }
-
-                        if root.has-type: Text {
-                            text: Planner.panel-type-summary;
-                            font-size: 10.5px;
-                            color: Theme.muted;
-                            wrap: word-wrap;
-                        }
-
-                        if root.has-type: Text {
-                            text: "Values are kept as typed (a test report can give more than 1); a calculation counts at most 0.99. An octave band takes the mean of its three third-octave values. For the bass, values between the typed frequencies are interpolated, and below the lowest one the absorption falls off with the square of the frequency.";
-                            font-size: 10.5px;
-                            color: Theme.faint;
-                            wrap: word-wrap;
-                        }
                     }
+
+                    PanelTypeActions {
+                        has-type: root.has-type;
+                        btn-height: 26px;
+                        focus-keys => { keys.focus(); }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                PanelTypeDetail {
+                    vertical-stretch: 1;
+                    has-type: root.has-type;
+                    done-editing => { keys.focus(); }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                PrimaryButton {
+                    text: "Done";
+                    btn-height: 28px;
+                    tip: "Save edits and close (Esc)";
+                    clicked => { root.leave(); }
                 }
             }
         }

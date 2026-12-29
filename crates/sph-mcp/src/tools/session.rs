@@ -1,14 +1,15 @@
-//! Tools for `.sphs` session management and simulated demo room control.
+//! Tools for `.sphs` session management.
 
 use crate::safety::round_f64;
 use crate::state::ServerState;
-use crate::tools::helpers::{opt_bool, opt_f64, opt_str, opt_usize, parse_sub_tune, req_str};
+use crate::tools::helpers::{opt_bool, opt_str, opt_usize, parse_sub_tune, req_str};
 use crate::tools::live_reload::{attach_live_reload, maybe_live_reload_file};
+use crate::tools::session_sync::sync_modified_session_to_desktop;
 use serde_json::{json, Value};
-use sph_audio::{demo, DEMO_ID};
 use sph_core::live_reload::LiveFileKind;
 use sph_core::room::Geometry;
 use sph_core::session_file::{self, SessionFile};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 pub fn session_manage(state: &mut ServerState, args: &Value) -> Result<Value, String> {
@@ -21,7 +22,8 @@ pub fn session_manage(state: &mut ServerState, args: &Value) -> Result<Value, St
             if state.session_path.is_some() {
                 state.autosave_session()?;
             }
-            Ok(json!({ "created": true, "session": summarize_session(state) }))
+            let live = sync_modified_session_to_desktop(state, args, false)?;
+            Ok(attach_live_reload(json!({ "created": true, "session": summarize_session(state) }), live))
         }
         "open" => {
             let path = PathBuf::from(req_str(args, "path")?);
@@ -67,7 +69,8 @@ pub fn session_manage(state: &mut ServerState, args: &Value) -> Result<Value, St
             let new_name = req_str(args, "name")?.to_string();
             state.position_mut(idx)?.name = new_name.clone();
             state.autosave_session()?;
-            Ok(json!({ "position_index": idx, "name": new_name }))
+            let live = sync_modified_session_to_desktop(state, args, false)?;
+            Ok(attach_live_reload(json!({ "position_index": idx, "name": new_name }), live))
         }
         "set_note" => {
             let idx = state.resolve_position_index(args.get("position"))?;
@@ -78,21 +81,29 @@ pub fn session_manage(state: &mut ServerState, args: &Value) -> Result<Value, St
                 state.position_mut(idx)?.note = note.clone();
             }
             state.autosave_session()?;
-            Ok(json!({ "position_index": idx, "note": note }))
+            let live = sync_modified_session_to_desktop(state, args, false)?;
+            Ok(attach_live_reload(json!({ "position_index": idx, "note": note }), live))
         }
         "set_hidden" => {
             let idx = state.resolve_position_index(args.get("position"))?;
             let hidden = opt_bool(args, "hidden", true);
             state.position_mut(idx)?.hidden = hidden;
             state.autosave_session()?;
-            Ok(json!({ "position_index": idx, "hidden": hidden }))
+            let live = sync_modified_session_to_desktop(state, args, false)?;
+            Ok(attach_live_reload(json!({ "position_index": idx, "hidden": hidden }), live))
         }
+        "batch_set_hidden" => action_batch_set_hidden(state, args),
         "delete_position" => {
             let idx = state.resolve_position_index(args.get("position"))?;
             let removed = state.session.positions.remove(idx);
             state.autosave_session()?;
-            Ok(json!({ "deleted": removed.name, "remaining_positions": state.session.positions.len() }))
+            let live = sync_modified_session_to_desktop(state, args, false)?;
+            Ok(attach_live_reload(
+                json!({ "deleted": removed.name, "remaining_positions": state.session.positions.len() }),
+                live,
+            ))
         }
+        "batch_delete_positions" => action_batch_delete_positions(state, args),
         "delete_take" => {
             let idx = state.resolve_position_index(args.get("position"))?;
             let take_idx = opt_usize(args, "take_index").ok_or("delete_take requires 'take_index'")?;
@@ -103,7 +114,11 @@ pub fn session_manage(state: &mut ServerState, args: &Value) -> Result<Value, St
             pos.takes.remove(take_idx);
             let remaining = pos.takes.len();
             state.autosave_session()?;
-            Ok(json!({ "position_index": idx, "deleted_take_index": take_idx, "remaining_takes": remaining }))
+            let live = sync_modified_session_to_desktop(state, args, false)?;
+            Ok(attach_live_reload(
+                json!({ "position_index": idx, "deleted_take_index": take_idx, "remaining_takes": remaining }),
+                live,
+            ))
         }
         "set_manual_subs" => {
             let idx = state.resolve_position_index(args.get("position"))?;
@@ -122,11 +137,15 @@ pub fn session_manage(state: &mut ServerState, args: &Value) -> Result<Value, St
             pos.sub_align_manual = manual;
             pos.manual_subs = tunes.clone();
             state.autosave_session()?;
-            Ok(json!({
-                "position_index": idx,
-                "sub_align_manual": manual,
-                "manual_subs": tunes,
-            }))
+            let live = sync_modified_session_to_desktop(state, args, false)?;
+            Ok(attach_live_reload(
+                json!({
+                    "position_index": idx,
+                    "sub_align_manual": manual,
+                    "manual_subs": tunes,
+                }),
+                live,
+            ))
         }
         "set_geometry" => {
             let geom_val = args.get("geometry").ok_or("set_geometry requires 'geometry' object")?;
@@ -140,12 +159,72 @@ pub fn session_manage(state: &mut ServerState, args: &Value) -> Result<Value, St
                 }
             }
             state.autosave_session()?;
-            Ok(json!({ "geometry_set": true, "geometry": geom }))
+            let live = sync_modified_session_to_desktop(state, args, false)?;
+            Ok(attach_live_reload(json!({ "geometry_set": true, "geometry": geom }), live))
         }
         other => Err(format!(
-            "unknown session action '{other}' (expected summary, new, open, save, rename_position, set_note, set_hidden, delete_position, delete_take, set_manual_subs, set_geometry)"
+            "unknown session action '{other}' (expected summary, new, open, save, rename_position, set_note, set_hidden, batch_set_hidden, delete_position, batch_delete_positions, delete_take, set_manual_subs, set_geometry)"
         )),
     }
+}
+
+fn resolve_position_batch(state: &ServerState, args: &Value, action: &str) -> Result<Vec<usize>, String> {
+    let arr = args
+        .get("positions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{action} requires 'positions' array of 0-based indices or position names"))?;
+    if arr.is_empty() {
+        return Err(format!("{action} requires a non-empty 'positions' array"));
+    }
+    let mut indices = Vec::with_capacity(arr.len());
+    for selector in arr {
+        indices.push(state.resolve_position_index(Some(selector))?);
+    }
+    let mut seen = BTreeSet::new();
+    indices.retain(|idx| seen.insert(*idx));
+    Ok(indices)
+}
+
+fn action_batch_set_hidden(state: &mut ServerState, args: &Value) -> Result<Value, String> {
+    let mut indices = resolve_position_batch(state, args, "batch_set_hidden")?;
+    indices.sort_unstable();
+    let hidden = opt_bool(args, "hidden", true);
+    let mut updated_names = Vec::with_capacity(indices.len());
+    for &idx in &indices {
+        let pos = state.position_mut(idx)?;
+        pos.hidden = hidden;
+        updated_names.push(pos.name.clone());
+    }
+    state.autosave_session()?;
+    let live = sync_modified_session_to_desktop(state, args, false)?;
+    Ok(attach_live_reload(
+        json!({
+            "hidden": hidden,
+            "updated_indices": indices,
+            "updated_names": updated_names,
+            "count": indices.len(),
+        }),
+        live,
+    ))
+}
+
+fn action_batch_delete_positions(state: &mut ServerState, args: &Value) -> Result<Value, String> {
+    let mut indices = resolve_position_batch(state, args, "batch_delete_positions")?;
+    indices.sort_unstable_by(|a, b| b.cmp(a));
+    let mut deleted_names = Vec::with_capacity(indices.len());
+    for &idx in &indices {
+        deleted_names.push(state.session.positions.remove(idx).name);
+    }
+    state.autosave_session()?;
+    let live = sync_modified_session_to_desktop(state, args, false)?;
+    Ok(attach_live_reload(
+        json!({
+            "deleted_indices": indices,
+            "deleted_names": deleted_names,
+            "remaining_positions": state.session.positions.len(),
+        }),
+        live,
+    ))
 }
 
 pub fn summarize_session(state: &ServerState) -> Value {
@@ -185,47 +264,128 @@ pub fn summarize_session(state: &ServerState) -> Value {
     })
 }
 
-pub fn demo_room_control(_state: &mut ServerState, args: &Value) -> Result<Value, String> {
-    let action = opt_str(args, "action").unwrap_or("get_geometry").to_ascii_lowercase();
-    match action.as_str() {
-        "reset" => {
-            let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0xD3E0_0001);
-            demo::reset(seed);
-            let out_id = opt_str(args, "output_id").unwrap_or(DEMO_ID);
-            Ok(json!({ "reset": true, "seed": seed, "geometry": demo::geometry_for(out_id) }))
-        }
-        "move_speakers" => {
-            let chs: Vec<usize> = args
-                .get("channels")
-                .and_then(Value::as_array)
-                .ok_or("move_speakers requires 'channels' array of 0-based channel indices")?
-                .iter()
-                .filter_map(|v| v.as_u64().map(|n| n as usize))
-                .collect();
-            if chs.is_empty() {
-                return Err("channels array must not be empty".into());
-            }
-            demo::move_speakers(&chs);
-            let out_id = opt_str(args, "output_id").unwrap_or(DEMO_ID);
-            Ok(json!({ "moved_channels": chs, "geometry": demo::geometry_for(out_id) }))
-        }
-        "set_mic_offset" => {
-            let dx = opt_f64(args, "dx_m").unwrap_or(0.0);
-            let dy = opt_f64(args, "dy_m").unwrap_or(0.0);
-            demo::set_mic_offset(dx, dy);
-            Ok(json!({ "dx_m": dx, "dy_m": dy }))
-        }
-        "set_shared_sub_muted" => {
-            let muted = opt_bool(args, "muted", false);
-            demo::set_shared_sub_muted(muted);
-            Ok(json!({ "shared_sub_muted": muted }))
-        }
-        "get_geometry" => {
-            let out_id = opt_str(args, "output_id").unwrap_or(DEMO_ID);
-            Ok(json!({ "output_id": out_id, "geometry": demo::geometry_for(out_id) }))
-        }
-        other => Err(format!(
-            "unknown demo_room_control action '{other}' (expected reset, move_speakers, set_mic_offset, set_shared_sub_muted, get_geometry)"
-        )),
+pub fn demo_room_control(state: &mut ServerState, args: &Value) -> Result<Value, String> {
+    crate::tools::demo_control::demo_room_control(state, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ServerConfig;
+    use sph_core::session_file::PositionData;
+
+    fn state_with_positions(names: &[&str]) -> ServerState {
+        let mut state = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
+        let positions = names.iter().map(|n| PositionData { name: (*n).into(), ..Default::default() }).collect();
+        state.session = SessionFile::new(positions, 1, None, None);
+        state
+    }
+
+    #[test]
+    fn batch_set_hidden_updates_deduped_selectors_and_unhides() {
+        let mut state = state_with_positions(&["Alpha", "Beta", "Gamma"]);
+
+        let out = session_manage(
+            &mut state,
+            &json!({
+                "action": "batch_set_hidden",
+                "positions": [0, "Beta", "alpha"],
+                "hidden": true
+            }),
+        )
+        .unwrap();
+        assert_eq!(out["hidden"], true);
+        assert_eq!(out["count"], 2);
+        assert_eq!(out["updated_indices"], json!([0, 1]));
+        assert_eq!(out["updated_names"], json!(["Alpha", "Beta"]));
+        assert!(state.session.positions[0].hidden);
+        assert!(state.session.positions[1].hidden);
+        assert!(!state.session.positions[2].hidden);
+
+        let unhide = session_manage(
+            &mut state,
+            &json!({
+                "action": "batch_set_hidden",
+                "positions": ["Alpha"],
+                "hidden": false
+            }),
+        )
+        .unwrap();
+        assert_eq!(unhide["hidden"], false);
+        assert_eq!(unhide["count"], 1);
+        assert!(!state.session.positions[0].hidden);
+        assert!(state.session.positions[1].hidden);
+    }
+
+    #[test]
+    fn batch_set_hidden_is_atomic_on_invalid_or_empty_selectors() {
+        let mut state = state_with_positions(&["Alpha", "Beta", "Gamma"]);
+
+        assert!(session_manage(
+            &mut state,
+            &json!({
+                "action": "batch_set_hidden",
+                "positions": [0, "Missing"],
+                "hidden": true
+            }),
+        )
+        .is_err());
+        assert!(state.session.positions.iter().all(|p| !p.hidden));
+
+        assert!(session_manage(
+            &mut state,
+            &json!({
+                "action": "batch_set_hidden",
+                "positions": [],
+                "hidden": true
+            }),
+        )
+        .is_err());
+        assert!(state.session.positions.iter().all(|p| !p.hidden));
+    }
+
+    #[test]
+    fn batch_delete_positions_dedupes_and_sorts_descending() {
+        let mut state = state_with_positions(&["P0", "P1", "P2", "P3"]);
+
+        let out = session_manage(
+            &mut state,
+            &json!({
+                "action": "batch_delete_positions",
+                "positions": [0, "P2", "p0"]
+            }),
+        )
+        .unwrap();
+        assert_eq!(out["deleted_indices"], json!([2, 0]));
+        assert_eq!(out["deleted_names"], json!(["P2", "P0"]));
+        assert_eq!(out["remaining_positions"], 2);
+        let remaining: Vec<&str> = state.session.positions.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(remaining, vec!["P1", "P3"]);
+    }
+
+    #[test]
+    fn batch_delete_positions_is_atomic_on_invalid_or_empty_selectors() {
+        let mut state = state_with_positions(&["P0", "P1", "P2"]);
+
+        assert!(session_manage(
+            &mut state,
+            &json!({
+                "action": "batch_delete_positions",
+                "positions": [1, 99]
+            }),
+        )
+        .is_err());
+        let names: Vec<&str> = state.session.positions.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["P0", "P1", "P2"]);
+
+        assert!(session_manage(
+            &mut state,
+            &json!({
+                "action": "batch_delete_positions",
+                "positions": []
+            }),
+        )
+        .is_err());
+        assert_eq!(state.session.positions.len(), 3);
     }
 }

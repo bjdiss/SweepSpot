@@ -11,7 +11,7 @@ export component GroupCard inherits Rectangle {
     property <PlannerGroup> g: Planner.group;
 
     height: col.preferred-height;
-    border-radius: 9px;
+    border-radius: 10px;
     background: Theme.card;
     border-width: 1px;
     border-color: Theme.green.with-alpha(Theme.dark ? 0.45 : 0.40);
@@ -71,7 +71,7 @@ export component GroupCard inherits Rectangle {
         if root.g.has-size: HorizontalLayout {
             spacing: 5px;
             fw := PropField {
-                width: (parent.width - parent.spacing) / 2;
+                horizontal-stretch: 1;
                 label: "WIDTH";
                 tip: "Size across the room, left to right, of every selected item; each keeps its left edge, a panel on the right wall the edge on its wall (Enter to apply; supports math and units like 160cm or 60in)";
                 value: root.g.width-text;
@@ -79,7 +79,7 @@ export component GroupCard inherits Rectangle {
                 commit => { Planner.group-size-entered(self.edit-tag, fw.text, fd.text); }
             }
             fd := PropField {
-                width: (parent.width - parent.spacing) / 2;
+                horizontal-stretch: 1;
                 label: root.g.depth-label;
                 tip: "Size along the room, front to back, of every selected item; each keeps its front edge, a panel on the back wall the edge on its wall (Enter to apply; supports math and units like 90cm or 36in)";
                 value: root.g.depth-text;
@@ -90,9 +90,8 @@ export component GroupCard inherits Rectangle {
 
         if root.g.has-thickness || root.g.has-height || root.g.has-air-gap: HorizontalLayout {
             spacing: 5px;
-            alignment: start;
             if root.g.has-thickness: PropField {
-                width: (parent.width - parent.spacing) / 2;
+                horizontal-stretch: 1;
                 label: "THICKNESS";
                 unit: "";
                 scrubbable: false;
@@ -104,7 +103,7 @@ export component GroupCard inherits Rectangle {
                 commit => { Planner.group-thickness-entered(self.edit-tag, self.text); }
             }
             if root.g.has-height: PropField {
-                width: (parent.width - parent.spacing) / 2;
+                horizontal-stretch: 1;
                 label: root.g.height-label;
                 tip: root.g.height-label == "TOP"
                     ? "Height of the top of the glass of every selected window above the floor (Enter to apply; supports math like 210cm or 84in)"
@@ -116,7 +115,7 @@ export component GroupCard inherits Rectangle {
                 commit => { Planner.group-height-entered(self.edit-tag, self.text); }
             }
             if root.g.has-air-gap: PropField {
-                width: (parent.width - parent.spacing) / 2;
+                horizontal-stretch: 1;
                 label: "AIR GAP";
                 unit: "";
                 scrubbable: false;

@@ -239,10 +239,12 @@ pub(super) fn build_acoustic_guides(layout: &Layout, a: &Acoustics) -> (Vec<Plan
     (guides, markers)
 }
 
-/// "+3" / "−4" (a real minus sign).
+/// "+3" / "0" / "−4" (a real minus sign; never "+−0").
 pub(super) fn signed_db(v: f64) -> String {
     let r = v.round();
-    if r < 0.0 {
+    if r == 0.0 {
+        "0".to_string()
+    } else if r < 0.0 {
         format!("−{:.0}", -r)
     } else {
         format!("+{r:.0}")
@@ -279,7 +281,11 @@ pub(super) fn build_acoustics_patch(layout: &Layout, a: &Acoustics) -> Acoustics
     let bands = (0..NB)
         .map(|b| {
             // Bass is allowed to linger a little longer than the mids.
-            let top = if b < 2 { 1.5 * hi } else { hi };
+            let top = match b {
+                0 => 1.5 * hi,
+                1 => 1.25 * hi,
+                _ => hi,
+            };
             let v = a.rt60[b];
             PlannerBand {
                 label: BAND_LABELS[b].into(),
@@ -345,13 +351,13 @@ pub(super) fn build_acoustics_patch(layout: &Layout, a: &Acoustics) -> Acoustics
         empty: a.speakers.is_empty(),
         headline: format!("{word} · {rt:.2} s"),
         verdict,
-        target: format!("RT60 in the mids · target {lo:.2}–{hi:.2} s"),
+        target: format!("RT60 in the mids · target {lo:.2}–{hi:.2} s (bass rise OK)"),
         bands,
         rt_scale: ((top * 10.0).ceil() / 10.0) as f32,
         target_lo: lo as f32,
         target_hi: hi as f32,
         clarity: format!(
-            "C50 {} dB · C80 {} dB · D/R {} dB (mids, at the seat)",
+            "Speech clarity (C50): {} dB · Music (C80): {} dB\nDirect/Room: {} dB",
             signed_db(mid(&a.c50)),
             signed_db(mid(&a.c80)),
             signed_db(mid(&a.dr_db))

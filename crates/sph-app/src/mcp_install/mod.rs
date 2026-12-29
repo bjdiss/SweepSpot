@@ -260,6 +260,8 @@ pub fn verify_server_live(cmd: &ServerCommand, opts: &InstallOptions) -> VerifyR
             "\n",
             r#"{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}"#,
             "\n",
+            r#"{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}"#,
+            "\n",
         );
         if let Err(e) = stdin.write_all(payload.as_bytes()).and_then(|_| stdin.flush()) {
             let _ = child.kill();
@@ -297,6 +299,7 @@ fn parse_verify_responses(start: Instant, lines: &[String], stderr: &str) -> Ver
     let mut version = String::new();
     let mut tool_count = 0usize;
     let mut resource_count = 0usize;
+    let mut prompt_count = 0usize;
     let mut saw_init = false;
 
     for line in lines {
@@ -310,6 +313,7 @@ fn parse_verify_responses(start: Instant, lines: &[String], stderr: &str) -> Ver
             }
             Some(2) => tool_count = v["result"]["tools"].as_array().map_or(0, Vec::len),
             Some(3) => resource_count = v["result"]["resources"].as_array().map_or(0, Vec::len),
+            Some(4) => prompt_count = v["result"]["prompts"].as_array().map_or(0, Vec::len),
             _ => {}
         }
     }
@@ -319,7 +323,7 @@ fn parse_verify_responses(start: Instant, lines: &[String], stderr: &str) -> Ver
         VerifyResult {
             ok: true,
             message: format!(
-                "Verified live · v{version} · {tool_count} tools · {resource_count} resources ({elapsed_ms} ms)"
+                "Verified live · v{version} · {tool_count} tools · {resource_count} resources · {prompt_count} prompts ({elapsed_ms} ms)"
             ),
         }
     } else {

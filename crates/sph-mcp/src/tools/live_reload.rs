@@ -13,8 +13,7 @@ use sph_core::live_reload::{
 };
 use sph_core::session_file;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub struct LiveReloadOutcome {
     pub app_running: bool,
@@ -60,6 +59,9 @@ pub fn inspect_live_app(dir: Option<&Path>) -> Value {
             "pid": p.pid,
             "app_version": p.app_version,
             "demo_session": p.demo_session,
+            "active_tab": p.active_tab,
+            "room_view": p.room_view,
+            "position_count": p.position_count,
             "data_dir": p.data_dir,
             "heartbeat_age_ms": now.saturating_sub(p.heartbeat_unix_ms),
         }),
@@ -409,7 +411,9 @@ pub fn sync_modified_layout_to_desktop(state: &mut ServerState, args: &Value) ->
                     None,
                     LiveReloadCommand::ReloadDesktopState {
                         planner: true,
+                        snapshots: false,
                         session: false,
+                        session_is_demo: false,
                         calibration_path: None,
                         clear_calibration: false,
                         hardware_profile: false,
@@ -439,7 +443,9 @@ pub fn sync_modified_layout_to_desktop(state: &mut ServerState, args: &Value) ->
 
     let cmd = LiveReloadCommand::ReloadDesktopState {
         planner: true,
+        snapshots: false,
         session: false,
+        session_is_demo: false,
         calibration_path: None,
         clear_calibration: false,
         hardware_profile: false,
@@ -454,16 +460,30 @@ pub fn sync_modified_layout_to_desktop(state: &mut ServerState, args: &Value) ->
 /// workspace tab (default: Room Planner), optionally switching 2D/3D/Side view or map overlay
 /// and synchronizing the active room layout.
 pub fn show_desktop_app(state: &mut ServerState, args: &Value, explicit_dir: Option<&str>) -> Result<Value, String> {
-    let position = args.get("position").and_then(|v| {
-        if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(s.to_string())
-        } else {
-            v.as_u64().map(|n| n.to_string())
-        }
-    });
+    let selector_str = |key: &str| {
+        args.get(key).and_then(|v| {
+            if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(s.to_string())
+            } else {
+                v.as_u64().map(|n| n.to_string())
+            }
+        })
+    };
+    let position = selector_str("position");
+    let compare_position = selector_str("compare_position");
+    let graph_tab = opt_str(args, "graph_tab").map(ToOwned::to_owned);
+    let tune_source = opt_str(args, "tune_source").map(ToOwned::to_owned);
+    let soundlab_lab = selector_str("soundlab_lab");
+    let map_freq_hz = args.get("map_freq_hz").and_then(Value::as_f64).filter(|v| v.is_finite());
     let tab = match opt_str(args, "tab") {
         Some(t) => Some(AppTab::parse_str(t)?),
-        None => Some(if position.is_some() { AppTab::Measure } else { AppTab::Planner }),
+        None => Some(if soundlab_lab.is_some() {
+            AppTab::Soundlab
+        } else if position.is_some() || compare_position.is_some() || graph_tab.is_some() {
+            AppTab::Measure
+        } else {
+            AppTab::Planner
+        }),
     };
     let room_view = opt_str(args, "room_view").map(PlannerViewMode::parse_str).transpose()?;
     let map_overlay = opt_str(args, "map_overlay").map(PlannerMapOverlay::parse_str).transpose()?;
@@ -475,69 +495,20 @@ pub fn show_desktop_app(state: &mut ServerState, args: &Value, explicit_dir: Opt
         .or_else(|| explicit_dir.map(PathBuf::from))
         .or_else(|| directories::ProjectDirs::from("", "", "SweepSpot").map(|d| d.data_dir().to_path_buf()));
 
-    let mut launched = false;
-    let mut layout_sync = "none";
-    let mut live_presence = desktop_dir.as_deref().and_then(live_reload::read_live_app);
-
-    if live_presence.is_none() {
-        let launch_blocked = std::env::var_os("SWEEPSPOT_NO_GUI_LAUNCH").is_some_and(|v| v == "1");
-        if !launch_if_closed || launch_blocked {
-            return Ok(json!({
-                "action": "show_app",
-                "app_running": false,
-                "launched": false,
-                "navigated": false,
-                "data_dir": desktop_dir,
-                "hint": "SweepSpot desktop app is not currently running (launch_if_closed=false)."
-            }));
-        }
-        let exe = find_desktop_gui_executable()
-            .ok_or("could not locate the 'sweepspot' GUI executable to launch automatically")?;
-        if let Some(ref d) = desktop_dir {
-            if sync_layout && state.layout_modified_since_desktop_sync {
-                let written = write_planner_json(d, &state.layout)?;
-                state.layout_path = Some(written);
-                state.layout_modified_since_desktop_sync = false;
-                layout_sync = "pushed_before_launch";
-            }
-        }
-        let mut cmd = Command::new(&exe);
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        if let Some(ref d) = desktop_dir {
-            if explicit_dir.is_some() || std::env::var_os("SWEEPSPOT_DATA_DIR").is_some() {
-                cmd.env("SWEEPSPOT_DATA_DIR", d);
-            }
-        }
-        if opt_bool(args, "demo", false) {
-            cmd.arg("--demo=0");
-        }
-        cmd.spawn().map_err(|e| format!("failed to launch SweepSpot GUI '{}': {e}", exe.display()))?;
-        launched = true;
-
-        let launch_wait_ms = args.get("wait_ms").and_then(Value::as_u64).unwrap_or(6_000).min(MAX_WAIT_MS);
-        let deadline = Instant::now() + Duration::from_millis(launch_wait_ms);
-        while Instant::now() < deadline {
-            if let Some(p) = desktop_dir.as_deref().and_then(live_reload::read_live_app) {
-                live_presence = Some(p);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if live_presence.is_none() {
-            return Ok(json!({
-                "action": "show_app",
-                "launched": true,
-                "app_running": false,
-                "navigated": false,
-                "executable": exe,
-                "data_dir": desktop_dir,
-                "layout_sync": layout_sync,
-                "hint": "Launched SweepSpot GUI; the window is still starting up. Call show_app again once it finishes opening."
-            }));
-        }
-    }
-
-    let presence = live_presence.unwrap();
+    let (launched, mut layout_sync, presence) = match desktop_dir.as_deref().and_then(live_reload::read_live_app) {
+        Some(p) => (false, "none", p),
+        None => match crate::tools::gui_launch::maybe_launch_gui(
+            state,
+            args,
+            desktop_dir.as_deref(),
+            explicit_dir,
+            launch_if_closed,
+            sync_layout,
+        )? {
+            crate::tools::gui_launch::LaunchResult::Ready(p, sync) => (true, sync, p),
+            crate::tools::gui_launch::LaunchResult::EarlyReturn(val) => return Ok(val),
+        },
+    };
     let live_dir = if presence.data_dir.is_dir() {
         presence.data_dir.clone()
     } else {
@@ -556,7 +527,9 @@ pub fn show_desktop_app(state: &mut ServerState, args: &Value, explicit_dir: Opt
                 Some(&live_dir),
                 LiveReloadCommand::ReloadDesktopState {
                     planner: true,
+                    snapshots: false,
                     session: false,
+                    session_is_demo: false,
                     calibration_path: None,
                     clear_calibration: false,
                     hardware_profile: false,
@@ -578,50 +551,49 @@ pub fn show_desktop_app(state: &mut ServerState, args: &Value, explicit_dir: Opt
         }
     }
 
+    let demo_switched = if !launched && opt_bool(args, "demo", false) {
+        let out_id = opt_str(args, "demo_output_id").map(ToOwned::to_owned);
+        crate::tools::eq_sync::sync_demo_room_to_desktop(state, args, true, out_id, false)?.is_some()
+    } else {
+        false
+    };
+
     let nav = dispatch_live_reload(
         Some(&live_dir),
-        LiveReloadCommand::Navigate { tab, focus_window, room_view, map_overlay, position: position.clone() },
+        LiveReloadCommand::Navigate {
+            tab,
+            focus_window,
+            room_view,
+            map_overlay,
+            map_freq_hz,
+            position: position.clone(),
+            compare_position: compare_position.clone(),
+            graph_tab: graph_tab.clone(),
+            tune_source: tune_source.clone(),
+            soundlab_lab: soundlab_lab.clone(),
+        },
         wait_ms,
     )?;
 
     Ok(json!({
         "action": "show_app",
         "launched": launched,
+        "demo_switched": demo_switched,
         "app_running": nav.app_running,
         "navigated": nav.live_reloaded,
         "timed_out": nav.timed_out,
         "tab": tab.map(AppTab::as_str),
         "position": position,
+        "compare_position": compare_position,
+        "graph_tab": graph_tab,
+        "tune_source": tune_source,
+        "soundlab_lab": soundlab_lab,
         "room_view": room_view.map(PlannerViewMode::as_str),
         "map_overlay": map_overlay.map(PlannerMapOverlay::as_str),
+        "map_freq_hz": map_freq_hz,
         "layout_sync": layout_sync,
         "data_dir": live_dir,
         "ack": nav.ack,
         "hint": nav.hint,
     }))
-}
-
-fn find_desktop_gui_executable() -> Option<PathBuf> {
-    let gui_name = if cfg!(windows) { "sweepspot.exe" } else { "sweepspot" };
-    if let Ok(cur) = std::env::current_exe() {
-        let stem = cur.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-        if stem == "sweepspot" {
-            return Some(cur);
-        }
-        if let Some(parent) = cur.parent() {
-            let sibling = parent.join(gui_name);
-            if sibling.is_file() {
-                return Some(sibling);
-            }
-        }
-    }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let cand = dir.join(gui_name);
-            if cand.is_file() {
-                return Some(cand);
-            }
-        }
-    }
-    None
 }

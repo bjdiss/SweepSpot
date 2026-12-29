@@ -399,21 +399,27 @@ pub fn hardware_profile_manage(state: &mut ServerState, args: &Value) -> Result<
             let profile: HardwareProfile =
                 serde_json::from_value(raw.clone()).map_err(|e| format!("invalid hardware profile: {e}"))?;
             state.hardware = Some(profile);
-            finish_profile_update(state, auto_cal, also_planner)
+            finish_profile_update(state, args, auto_cal, also_planner, also_planner)
         }
         "update" => {
             let patch = args.get("profile").ok_or("action='update' requires 'profile' patch object")?;
             let profile = state.hardware.get_or_insert_with(HardwareProfile::default);
             profile.merge_patch(patch)?;
-            finish_profile_update(state, auto_cal, also_planner)
+            finish_profile_update(state, args, auto_cal, also_planner, also_planner)
         }
         "load" => {
             let path = PathBuf::from(opt_str(args, "path").ok_or("action='load' requires 'path'")?);
             let profile = HardwareProfile::load(&path)?;
             state.hardware = Some(profile);
             state.hardware_path = Some(path.clone());
-            let out = finish_profile_update(state, auto_cal, also_planner)?;
+            let mut out = finish_profile_update(state, args, auto_cal, also_planner, false)?;
             let live = maybe_live_reload_file(state, args, &path, LiveFileKind::HardwareProfile, false)?;
+            if also_planner {
+                let layout_live = crate::tools::live_reload::sync_modified_layout_to_desktop(state, args)?;
+                if let (Some(info), Some(obj)) = (layout_live, out.as_object_mut()) {
+                    obj.insert("desktop_layout_live_reload".into(), info);
+                }
+            }
             Ok(attach_live_reload(out, live))
         }
         "save" => {
@@ -431,15 +437,26 @@ pub fn hardware_profile_manage(state: &mut ServerState, args: &Value) -> Result<
             Ok(attach_live_reload(json!({ "saved": true, "path": path }), live))
         }
         "apply_to_planner" => {
-            let Some(ref hw) = state.hardware else {
+            if state.hardware.is_none() {
                 return Err("no active hardware profile loaded".into());
-            };
-            let updated = hw.apply_to_layout(&mut state.layout);
-            Ok(json!({
-                "applied": true,
-                "speakers_updated": updated,
-                "crossover_hz": state.layout.crossover_hz,
-            }))
+            }
+            crate::tools::live_reload::ensure_desktop_layout_handover(state, args);
+            let prev = state.layout.clone();
+            let updated = state.hardware.as_ref().map(|hw| hw.apply_to_layout(&mut state.layout)).unwrap_or(0);
+            if state.layout != prev {
+                let after = std::mem::replace(&mut state.layout, prev);
+                state.push_layout_undo();
+                state.layout = after;
+            }
+            let live = crate::tools::live_reload::sync_modified_layout_to_desktop(state, args)?;
+            Ok(attach_live_reload(
+                json!({
+                    "applied": true,
+                    "speakers_updated": updated,
+                    "crossover_hz": state.layout.crossover_hz,
+                }),
+                live,
+            ))
         }
         other => Err(format!(
             "unknown hardware_profile_manage action '{other}' (expected get, set, update, load, save, clear, apply_to_planner, template)"
@@ -447,7 +464,13 @@ pub fn hardware_profile_manage(state: &mut ServerState, args: &Value) -> Result<
     }
 }
 
-fn finish_profile_update(state: &mut ServerState, auto_cal: bool, also_planner: bool) -> Result<Value, String> {
+fn finish_profile_update(
+    state: &mut ServerState,
+    args: &Value,
+    auto_cal: bool,
+    also_planner: bool,
+    sync_planner_live: bool,
+) -> Result<Value, String> {
     let mut warnings = Vec::new();
     let mut cal_loaded = false;
     if auto_cal {
@@ -468,19 +491,34 @@ fn finish_profile_update(state: &mut ServerState, auto_cal: bool, also_planner: 
             }
         }
     }
+    let mut layout_live = None;
     let planner_updated = if also_planner {
-        state.hardware.as_ref().map(|hw| hw.apply_to_layout(&mut state.layout)).unwrap_or(0)
+        crate::tools::live_reload::ensure_desktop_layout_handover(state, args);
+        let prev = state.layout.clone();
+        let n = state.hardware.as_ref().map(|hw| hw.apply_to_layout(&mut state.layout)).unwrap_or(0);
+        if state.layout != prev {
+            let after = std::mem::replace(&mut state.layout, prev);
+            state.push_layout_undo();
+            state.layout = after;
+            if sync_planner_live {
+                layout_live = crate::tools::live_reload::sync_modified_layout_to_desktop(state, args)?;
+            }
+        }
+        n
     } else {
         0
     };
-    Ok(json!({
-        "loaded": true,
-        "path": state.hardware_path,
-        "calibration_auto_loaded": cal_loaded,
-        "planner_speakers_updated": planner_updated,
-        "warnings": warnings,
-        "profile": state.hardware,
-    }))
+    Ok(attach_live_reload(
+        json!({
+            "loaded": true,
+            "path": state.hardware_path,
+            "calibration_auto_loaded": cal_loaded,
+            "planner_speakers_updated": planner_updated,
+            "warnings": warnings,
+            "profile": state.hardware,
+        }),
+        layout_live,
+    ))
 }
 
 #[cfg(test)]

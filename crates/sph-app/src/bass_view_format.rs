@@ -10,7 +10,7 @@ use sph_core::sub_config::SubHardwareReadout;
 pub(super) fn format_base_info(c: &BassComponent) -> String {
     let mut parts = Vec::new();
     if c.base_delay_ms.abs() >= 0.05 {
-        parts.push(format!("{:+.2} ms", c.base_delay_ms));
+        parts.push(format!("Delay {:+.2} ms", c.base_delay_ms));
     }
     if c.base_invert {
         parts.push("180°".to_string());
@@ -44,7 +44,7 @@ pub(super) fn build_component_item(
     let (verdict_text, verdict_kind) = match c.verdict {
         ImpactVerdict::Helps => {
             let txt = match c.roughness_delta_db {
-                Some(d) => format!("Helps ({:+.1} dB)", d),
+                Some(d) => format!("Smooths {:.1} dB", d.abs()),
                 None => "Helps".to_string(),
             };
             (txt, 1)
@@ -76,7 +76,11 @@ pub(super) fn build_component_item(
                 parts.push(format!("{:.1} dB @ {:.0} Hz", d, f));
             }
             if let Some((f, d)) = c.best_boost {
-                parts.push(format!("+{:.1} dB @ {:.0} Hz", d, f));
+                if d >= 20.0 {
+                    parts.push(format!("Carries deep bass solo ({:.0} Hz)", f));
+                } else {
+                    parts.push(format!("+{:.1} dB @ {:.0} Hz", d, f));
+                }
             }
             if parts.is_empty() {
                 if let Some(d) = c.roughness_delta_db {
@@ -98,6 +102,12 @@ pub(super) fn build_component_item(
     let mut tip = format!("{}\n{}", c.label, detail_text);
     if !base_info.is_empty() {
         tip.push_str(&format!("\nActive settings: {base_info}"));
+    }
+    if c.is_sub && c.base_delay_ms <= -0.05 {
+        tip.push_str(&format!(
+            "\nAVR tip: if your receiver only accepts positive delays, add +{:.2} ms to Left & Right mains instead.",
+            -c.base_delay_ms
+        ));
     }
     tip.push_str("\nClick card to focus its impact and adjust delay, polarity, or level.");
 
@@ -137,10 +147,10 @@ pub(super) fn build_overlay_caption(bd: &BassBreakdown, focused: Option<usize>) 
         }
         return format!("Component overlay · highlighting {} ({:.0}–{:.0} Hz band)", c.label, bd.band.0, bd.band.1);
     }
+    let names: Vec<&str> = bd.components.iter().filter(|c| c.enabled).map(|c| c.short_label.as_str()).collect();
     format!(
-        "Component overlay · {} of {} active summing into Final sum ({:.0}–{:.0} Hz band)",
-        bd.active_count,
-        bd.components.len(),
+        "Overlay · {} → Final sum ({:.0}–{:.0} Hz)",
+        names.join(" + "),
         bd.band.0,
         bd.band.1
     )

@@ -31,6 +31,7 @@ export component TuneWorkspace inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 focus-request: root.focus-request;
+                open-eq => { root.switch-tune-submode(1); }
             }
 
             if root.tune-submode == 1: EqPage {

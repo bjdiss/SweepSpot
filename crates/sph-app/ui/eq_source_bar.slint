@@ -45,6 +45,9 @@ export component TuneHeaderBar inherits Rectangle {
     callback switch-tune-submode(int);
 
     property <color> banner-tint: EqStudio.source-is-measured ? Theme.green : Theme.accent;
+    property <bool> wide: root.width >= 1260px;
+    property <bool> show-measured-picker: EqStudio.source-mode == 1 && EqStudio.has-measured;
+    property <bool> inline-picker: self.wide && self.show-measured-picker;
 
     height: col.preferred-height;
     background: Theme.panel;
@@ -52,13 +55,13 @@ export component TuneHeaderBar inherits Rectangle {
     col := VerticalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        padding-top: 7px;
-        padding-bottom: 7px;
-        spacing: 6px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 5px;
 
-        // Row 1: Sub-view switch + Source switch + Active identity + Open jump + Contextual pill
+        // Row 1: Sub-view switch + Source switch + (inline picker on wide Measured) + identity + Open jump + Contextual pill
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 7px;
             alignment: start;
 
             VerticalLayout {
@@ -106,6 +109,54 @@ export component TuneHeaderBar inherits Rectangle {
                 }
             }
 
+            if root.inline-picker: VerticalLayout {
+                alignment: center;
+                Segmented {
+                    small: true;
+                    controlled: true;
+                    horizontal-stretch: 0;
+                    items: ["Selected", "Best", "Latest", "Manual"];
+                    tips: [
+                        "Follow the position selected in the Measure tab.",
+                        EqStudio.has-best-rank
+                            ? "Follow the #1 ranked best position."
+                            : "Follow #1 ranked position (needs 2+ measured positions).",
+                        "Always follow the most recently measured position.",
+                        "Lock to the position chosen in the dropdown."
+                    ];
+                    current: EqStudio.measured-select-mode;
+                    changed(i) => { EqStudio.measured-select-mode-changed(i); }
+                }
+            }
+
+            if root.inline-picker && EqStudio.measured-count > 1: VerticalLayout {
+                alignment: center;
+                SourceStepBtn {
+                    icon: Icons.chevron-left;
+                    tip: "Previous measured position (switches to Manual)";
+                    clicked => { EqStudio.step-measured-position(-1); }
+                }
+            }
+
+            if root.inline-picker: ComboBox {
+                height: 26px;
+                horizontal-stretch: 0;
+                min-width: 120px;
+                max-width: 184px;
+                model: EqStudio.measured-positions;
+                current-index <=> EqStudio.measured-position-index;
+                selected => { EqStudio.measured-position-changed(self.current-index); }
+            }
+
+            if root.inline-picker && EqStudio.measured-count > 1: VerticalLayout {
+                alignment: center;
+                SourceStepBtn {
+                    icon: Icons.chevron-right;
+                    tip: "Next measured position (switches to Manual)";
+                    clicked => { EqStudio.step-measured-position(1); }
+                }
+            }
+
             if EqStudio.source-badge != "": VerticalLayout {
                 alignment: center;
                 Badge {
@@ -114,7 +165,7 @@ export component TuneHeaderBar inherits Rectangle {
                 }
             }
 
-            if EqStudio.source-title != "": Text {
+            if !root.show-measured-picker && EqStudio.source-title != "": Text {
                 text: EqStudio.source-title;
                 font-size: 12.5px;
                 font-weight: 750;
@@ -123,8 +174,8 @@ export component TuneHeaderBar inherits Rectangle {
                 overflow: elide;
             }
 
-            if EqStudio.source-meta != "": Text {
-                text: "· " + EqStudio.source-meta;
+            if !root.inline-picker && EqStudio.source-meta != "": Text {
+                text: (!root.show-measured-picker ? "· " : "") + EqStudio.source-meta;
                 font-size: 11px;
                 color: Theme.muted;
                 vertical-alignment: center;
@@ -133,12 +184,12 @@ export component TuneHeaderBar inherits Rectangle {
                 min-width: 0px;
             }
 
-            if EqStudio.source-meta == "": Rectangle { horizontal-stretch: 1; }
+            if root.inline-picker || EqStudio.source-meta == "": Rectangle { horizontal-stretch: 1; }
 
             VerticalLayout {
                 alignment: center;
                 GhostButton {
-                    text: "Open ↗";
+                    text: EqStudio.source-is-measured ? "Measure ↗" : "Planner ↗";
                     tint: root.banner-tint;
                     tip: "Jump to the active source tab (" + (EqStudio.source-is-measured ? "Measure" : "Room planner") + ").";
                     clicked => { EqStudio.open-source-tab(); }
@@ -245,8 +296,8 @@ export component TuneHeaderBar inherits Rectangle {
             }
         }
 
-        // Row 2: Measured position follow mode + picker (shared across Bass & Subs and EQ & DSP)
-        if EqStudio.source-mode == 1 && EqStudio.has-measured: HorizontalLayout {
+        // Row 2: Narrow-screen Measured position follow mode + capped picker
+        if root.show-measured-picker && !root.inline-picker: HorizontalLayout {
             spacing: 7px;
             alignment: start;
 
@@ -281,8 +332,9 @@ export component TuneHeaderBar inherits Rectangle {
 
             ComboBox {
                 height: 26px;
-                horizontal-stretch: 1;
-                min-width: 140px;
+                horizontal-stretch: 0;
+                min-width: 120px;
+                max-width: 220px;
                 model: EqStudio.measured-positions;
                 current-index <=> EqStudio.measured-position-index;
                 selected => { EqStudio.measured-position-changed(self.current-index); }
@@ -296,6 +348,8 @@ export component TuneHeaderBar inherits Rectangle {
                     clicked => { EqStudio.step-measured-position(1); }
                 }
             }
+
+            Rectangle { horizontal-stretch: 1; }
         }
     }
 

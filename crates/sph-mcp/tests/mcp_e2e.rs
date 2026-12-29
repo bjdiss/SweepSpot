@@ -112,10 +112,10 @@ fn protocol_handshake_resources_prompts_and_safety_guardrails() {
     let ping = cli.request("ping", json!({}));
     assert_eq!(ping["result"], json!({}));
 
-    // Verify all 28 tools have unique names and valid object schemas.
+    // Verify all 35 tools have unique names and valid object schemas.
     let listed = cli.request("tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 28, "expected 28 SweepSpot MCP tools");
+    assert_eq!(tools.len(), 35, "expected 35 SweepSpot MCP tools");
     let mut names = std::collections::BTreeSet::new();
     for t in tools {
         let n = t["name"].as_str().unwrap();
@@ -125,18 +125,25 @@ fn protocol_handshake_resources_prompts_and_safety_guardrails() {
 
     // Resources list & read.
     let res_list = cli.request("resources/list", json!({}));
-    let uris: Vec<&str> =
-        res_list["result"]["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap()).collect();
-    assert_eq!(uris.len(), 7);
-    for uri in uris {
+    let resources = res_list["result"]["resources"].as_array().unwrap();
+    assert_eq!(resources.len(), 9);
+    for res in resources {
+        let uri = res["uri"].as_str().unwrap();
         let r = cli.request("resources/read", json!({ "uri": uri }));
-        let txt = r["result"]["contents"][0]["text"].as_str().unwrap();
-        let _: Value = serde_json::from_str(txt).expect("resource JSON must parse");
+        let content = &r["result"]["contents"][0];
+        let txt = content["text"].as_str().unwrap();
+        if content["mimeType"] == "image/svg+xml" {
+            assert!(txt.contains("<svg"), "SVG resource {uri} must contain <svg");
+        } else {
+            let _: Value = serde_json::from_str(txt).expect("resource JSON must parse");
+        }
     }
 
     // Prompts list & get.
     let pr_list = cli.request("prompts/list", json!({}));
-    for p in pr_list["result"]["prompts"].as_array().unwrap() {
+    let prompts = pr_list["result"]["prompts"].as_array().unwrap();
+    assert_eq!(prompts.len(), 10, "expected 10 SweepSpot MCP prompts");
+    for p in prompts {
         let name = p["name"].as_str().unwrap();
         let got = cli.request("prompts/get", json!({ "name": name, "arguments": {} }));
         assert!(got["result"]["messages"][0]["content"]["text"].as_str().unwrap().len() > 40);
@@ -632,6 +639,7 @@ fn desktop_sync_incremental_speaker_walk_and_equalizer_apo_deploy_loop() {
     assert_eq!(ranked[0]["speakers"].as_array().unwrap().len(), 1);
 
     // Push updated layout back to desktop planner.json and confirm GUI view fields were preserved.
+    // Demo measurements save to autosave-demo.sphs so a real autosave.sphs is never clobbered.
     cli.call_tool_ok(
         "sync_desktop_app_state",
         json!({ "action": "push", "data_dir": desktop_dir, "include_planner": true, "include_session": true }),
@@ -640,7 +648,8 @@ fn desktop_sync_incremental_speaker_walk_and_equalizer_apo_deploy_loop() {
         serde_json::from_str(&std::fs::read_to_string(desktop_dir.join("planner.json")).unwrap()).unwrap();
     assert_eq!(saved_planner["map_mode"], 2);
     assert_eq!(saved_planner["mirror_lock"], false);
-    assert!(desktop_dir.join("autosave.sphs").is_file());
+    assert!(desktop_dir.join("autosave-demo.sphs").is_file());
+    assert!(!desktop_dir.join("autosave.sphs").is_file());
 
     // 3. "Load the EQ into EqualizerAPO and run the measurements again to confirm"
     cli.call_tool_ok("solve_eq", json!({ "source": "measured", "mode": "auto_peq" }));
@@ -705,4 +714,447 @@ fn mcp04_compare_positions_uses_original_take_index_after_shared_point_filter() 
     assert!(cmp["estimated_take_sigma"].as_f64().is_some_and(f64::is_finite));
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn e2e_full_room_config_snapshots_preview_and_csv() {
+    let dir = temp_dir("full-parity");
+    let dir_str = dir.to_str().unwrap();
+    let mut cli = McpClient::spawn(&["--stdio", "--demo-only", "--data-dir", dir_str]);
+    let _ = cli.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    // 1. Read sweepspot://schemas/room and sweepspot://room/preview.svg.
+    let schema_res = cli.request("resources/read", json!({ "uri": "sweepspot://schemas/room" }));
+    let schema_txt = schema_res["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(schema_txt.contains("Footprint"));
+    assert!(schema_txt.contains("Ceiling"));
+    assert!(schema_txt.contains("PanelType"));
+    assert!(schema_txt.contains("RoomObject"));
+    let _: Value = serde_json::from_str(schema_txt).unwrap();
+
+    let svg_res = cli.request("resources/read", json!({ "uri": "sweepspot://room/preview.svg" }));
+    let svg_content = &svg_res["result"]["contents"][0];
+    assert_eq!(svg_content["mimeType"], "image/svg+xml");
+    assert!(svg_content["text"].as_str().unwrap().contains("<svg"));
+
+    // 2. Configure polygon, l_shape, bay, notches, slanted ceiling, window, coupled opening,
+    //    speaker stand/name, upsert_object overlay bugfix, panel types, and group edit.
+    let poly_out = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({
+            "action": "update_room",
+            "footprint": { "type": "polygon", "verts": [[0.5, 0.5], ["500cm", 0.5], [5.0, 6.0], [0.5, 6.0]] }
+        }),
+    );
+    assert!((poly_out["summary"]["width_m"].as_f64().unwrap() - 4.5).abs() < 1e-3);
+    assert!((poly_out["summary"]["length_m"].as_f64().unwrap() - 5.5).abs() < 1e-3);
+
+    cli.call_tool_ok(
+        "room_layout_manage",
+        json!({
+            "action": "update_room",
+            "width": "5.0m",
+            "length": "6.0m",
+            "footprint": { "type": "l_shape", "corner": "back_right", "cut_width": "120cm", "cut_length": "150cm" },
+            "ceiling": { "type": "slanted", "high_wall": "back", "high_height": "320cm" },
+            "bay": { "wall": "front", "opening": "220cm", "front": "120cm", "depth": "55cm" },
+            "notches": { "left": { "width": "140cm", "depth": "45cm" } },
+            "seat_name": "Sweet Spot"
+        }),
+    );
+
+    let win = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({
+            "action": "upsert_object",
+            "kind": "window",
+            "window": { "double": true, "drapes": "heavy", "drapes_closed": true, "sill": "75cm" }
+        }),
+    );
+    assert_eq!(win["object"]["window"]["double"], true);
+    assert_eq!(win["object"]["window"]["drapes"], "Heavy");
+
+    let opening = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({ "action": "upsert_object", "kind": "opening", "open": false, "coupled": "hallway" }),
+    );
+    let open_idx = opening["object_index"].as_u64().unwrap() as usize;
+    assert_eq!(opening["object"]["open"], false);
+    let opening_upd = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({ "action": "upsert_object", "index": open_idx, "object": { "open": true } }),
+    );
+    assert_eq!(opening_upd["object"]["open"], true);
+
+    let sp = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({
+            "action": "upsert_speaker",
+            "role": "left",
+            "name": "Front L",
+            "stand_disabled": true,
+            "stand_height_m": "35cm"
+        }),
+    );
+    assert_eq!(sp["display_name"], "Front L");
+    assert_eq!(sp["speaker"]["stand_disabled"], true);
+
+    let pt = cli.call_tool_ok(
+        "room_panel_types",
+        json!({
+            "action": "add",
+            "name": "OC703 10cm",
+            "octave_alpha": [0.35, 0.7, 0.95, 1.0, 1.0, 0.95]
+        }),
+    );
+    let pt_id = pt["added_id"].as_u64().unwrap();
+    let p0 = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({ "action": "upsert_object", "kind": "panel10", "mount": "ceiling", "x": 1.0, "y": 1.0 }),
+    )["object_index"]
+        .as_u64()
+        .unwrap();
+    let p1 = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({ "action": "upsert_object", "kind": "panel10", "mount": "ceiling", "x": 2.0, "y": 1.5 }),
+    )["object_index"]
+        .as_u64()
+        .unwrap();
+    cli.call_tool_ok("room_panel_types", json!({ "action": "assign", "id": pt_id, "object_indices": [p0, p1] }));
+    let grp_mv =
+        cli.call_tool_ok("room_group_edit", json!({ "action": "move", "indices": [p0, p1], "dx": "15cm", "dy": 0.0 }));
+    assert_eq!(grp_mv["changed"], true);
+    let grp_set = cli
+        .call_tool_ok("room_group_edit", json!({ "action": "set_properties", "indices": [p0, p1], "air_gap": "5cm" }));
+    assert_eq!(grp_set["changed"], true);
+
+    // 3. Verify clamp_warnings on out-of-bounds edit and undo/redo round-trip.
+    let before_clamp = cli.call_tool_ok("room_layout_manage", json!({ "action": "get" }));
+    let before_x = before_clamp["layout"]["speakers"][0]["pos"]["x"].as_f64().unwrap();
+    let clamped = cli.call_tool_ok("room_layout_manage", json!({ "action": "upsert_speaker", "index": 0, "x": 99.0 }));
+    let warnings = clamped["clamp_warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("speaker[0] clamped")), "{warnings:?}");
+    assert!(clamped["speaker"]["pos"]["x"].as_f64().unwrap() < 10.0);
+
+    let undone = cli.call_tool_ok("room_layout_manage", json!({ "action": "undo" }));
+    assert_eq!(undone["undone"], true);
+    let undone_x = undone["layout"]["speakers"][0]["pos"]["x"].as_f64().unwrap();
+    assert!((undone_x - before_x).abs() < 1e-6);
+
+    let redone = cli.call_tool_ok("room_layout_manage", json!({ "action": "redo" }));
+    assert_eq!(redone["redone"], true);
+    assert!(redone["layout"]["speakers"][0]["pos"]["x"].as_f64().unwrap() > 1.0);
+
+    // 4. render_room_plan returns SVG + geometry_summary.
+    let plan = cli.call_tool_ok("render_room_plan", json!({ "theme": "dark" }));
+    assert!(plan["svg"].as_str().unwrap().contains("<svg"));
+    assert!(plan["geometry_summary"]["speaker_count"].as_u64().unwrap() >= 3);
+
+    // 5. room_snapshots save -> edit -> compare -> load -> delete.
+    let snap =
+        cli.call_tool_ok("room_snapshots", json!({ "action": "save", "name": "Baseline L", "data_dir": dir_str }));
+    let snap_id = snap["snapshot"]["id"].as_str().unwrap().to_string();
+    cli.call_tool_ok("room_layout_manage", json!({ "action": "update_room", "width": "4.2m" }));
+    let cmp = cli.call_tool_ok("room_snapshots", json!({ "action": "compare", "id": snap_id, "data_dir": dir_str }));
+    assert_eq!(cmp["action"], "compare");
+    let loaded = cli.call_tool_ok("room_snapshots", json!({ "action": "load", "id": snap_id, "data_dir": dir_str }));
+    assert_eq!(loaded["active_id"], snap_id);
+    let after_load = cli.call_tool_ok("room_layout_manage", json!({ "action": "get" }));
+    assert!((after_load["summary"]["width_m"].as_f64().unwrap() - 5.0).abs() < 1e-3);
+    let del = cli.call_tool_ok("room_snapshots", json!({ "action": "delete", "id": snap_id, "data_dir": dir_str }));
+    assert_eq!(del["action"], "delete");
+
+    // 6. export_session_csv for both planner and measured.
+    let csv_planner = cli.call_tool_ok("export_session_csv", json!({ "source": "planner" }));
+    assert!(csv_planner["row_count"].as_u64().unwrap() > 10);
+    assert!(csv_planner["csv"].as_str().unwrap().contains("frequency_hz"));
+
+    cli.call_tool_ok(
+        "run_measurement",
+        json!({ "position_name": "MLP", "channels": [0, 1], "mode": "fast_tail", "sweep_duration_s": 0.8 }),
+    );
+    let csv_measured = cli.call_tool_ok("export_session_csv", json!({ "source": "measured" }));
+    assert!(csv_measured["row_count"].as_u64().unwrap() > 10);
+    assert!(csv_measured["csv"].as_str().unwrap().contains("frequency_hz"));
+    assert_eq!(csv_measured["position_name"], "MLP");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn e2e_batch2_polygon_grid_side_heatmap_setup_sheet_wav_and_batch_session() {
+    let dir = temp_dir("batch2");
+    let wav_dir = dir.join("wavs");
+    let mut cli = McpClient::spawn(&["--stdio", "--demo-only", "--data-dir", dir.to_str().unwrap()]);
+    let _ = cli.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    // 1. Polygon outline editing (inspect -> cut_corner -> split_edge -> move_edge).
+    let insp = cli.call_tool_ok("room_layout_manage", json!({ "action": "edit_polygon", "op": "inspect" }));
+    assert_eq!(insp["is_polygon"], false);
+    assert_eq!(insp["vertex_count"], 4);
+
+    let cut = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({ "action": "edit_polygon", "op": "cut_corner", "vertex_index": 0, "leg_m": 0.5 }),
+    );
+    assert_eq!(cut["op"], "cut_corner");
+    assert_eq!(cut["vertex_count"], 5);
+
+    let split = cli
+        .call_tool_ok("room_layout_manage", json!({ "action": "edit_polygon", "op": "split_edge", "edge_index": 2 }));
+    assert_eq!(split["op"], "split_edge");
+    assert_eq!(split["vertex_count"], 6);
+
+    let moved = cli.call_tool_ok(
+        "room_layout_manage",
+        json!({ "action": "edit_polygon", "op": "move_edge", "edge_index": 2, "delta_out": 0.2 }),
+    );
+    assert_eq!(moved["op"], "move_edge");
+    assert_eq!(moved["vertex_count"], 6);
+
+    // 2. Switch speaker preset preserving furniture.
+    cli.call_tool_ok(
+        "room_layout_manage",
+        json!({ "action": "upsert_object", "kind": "desk", "x": 1.6, "y": 1.2, "name": "Studio Desk" }),
+    );
+    let obj_before =
+        cli.call_tool_ok("room_layout_manage", json!({ "action": "get" }))["summary"]["object_count"].as_u64().unwrap();
+    let stereo =
+        cli.call_tool_ok("room_layout_manage", json!({ "action": "switch_speaker_preset", "preset": "stereo" }));
+    assert_eq!(stereo["speaker_count"], 2);
+    let sub_back =
+        cli.call_tool_ok("room_layout_manage", json!({ "action": "switch_speaker_preset", "preset": "stereo_sub" }));
+    assert_eq!(sub_back["speaker_count"], 3);
+    let obj_after =
+        cli.call_tool_ok("room_layout_manage", json!({ "action": "get" }))["summary"]["object_count"].as_u64().unwrap();
+    assert_eq!(obj_after, obj_before, "switch_speaker_preset must preserve furniture");
+
+    // 3. Add 4 ceiling panels and arrange_grid without passing indices.
+    for (x, y) in [(1.0, 1.0), (2.0, 1.0), (1.0, 2.0), (2.0, 2.0)] {
+        cli.call_tool_ok(
+            "room_layout_manage",
+            json!({ "action": "upsert_object", "kind": "panel10", "mount": "ceiling", "x": x, "y": y }),
+        );
+    }
+    let grid = cli.call_tool_ok(
+        "room_group_edit",
+        json!({ "action": "arrange_grid", "all_ceiling_panels": true, "rows": 2, "spacing": "15cm" }),
+    );
+    assert_eq!(grid["changed"], true);
+    assert_eq!(grid["rows"], 2);
+    assert_eq!(grid["columns"], 2);
+    assert_eq!(grid["indices"].as_array().unwrap().len(), 4);
+
+    // 4. Vertical side heatmaps along X and Y axes.
+    let hm_x = cli
+        .call_tool_ok("compute_room_heatmap", json!({ "view": "side", "axis": "x", "kind": "seat", "cells_per_m": 2 }));
+    assert_eq!(hm_x["view"], "side");
+    assert_eq!(hm_x["axis"], "x");
+    assert_eq!(hm_x["horizontal_axis"], "y");
+    assert!(hm_x["nx"].as_u64().unwrap() > 0 && hm_x["ny"].as_u64().unwrap() > 0);
+
+    let hm_y = cli
+        .call_tool_ok("compute_room_heatmap", json!({ "view": "side", "axis": "y", "kind": "seat", "cells_per_m": 2 }));
+    assert_eq!(hm_y["view"], "side");
+    assert_eq!(hm_y["axis"], "y");
+    assert_eq!(hm_y["horizontal_axis"], "x");
+    assert!(hm_y["nx"].as_u64().unwrap() > 0 && hm_y["ny"].as_u64().unwrap() > 0);
+
+    // 5. Generate metric and imperial setup sheets.
+    let sheet_m = cli.call_tool_ok("generate_setup_sheet", json!({ "units": "metric", "include_markdown": true }));
+    assert_eq!(sheet_m["units"], "metric");
+    assert!(sheet_m["markdown"].as_str().unwrap().contains('#'));
+
+    let sheet_imp = cli.call_tool_ok("generate_setup_sheet", json!({ "units": "imperial", "include_markdown": true }));
+    assert_eq!(sheet_imp["units"], "imperial");
+    assert!(!sheet_imp["markdown"].as_str().unwrap().is_empty());
+
+    // 6. Three demo measurements -> WAV export -> batch_set_hidden -> batch_delete_positions.
+    for name in ["P1", "P2", "P3"] {
+        cli.call_tool_ok(
+            "run_measurement",
+            json!({
+                "position_name": name,
+                "channels": [0, 1],
+                "mode": "fast_tail",
+                "sweep_duration_s": 0.6
+            }),
+        );
+    }
+    let wav_out =
+        cli.call_tool_ok("export_session_wav", json!({ "normalize": true, "output_dir": wav_dir.to_str().unwrap() }));
+    let wav_files = wav_out["files"].as_array().unwrap();
+    assert_eq!(wav_files.len(), 2);
+    for f in wav_files {
+        let p = PathBuf::from(f["path"].as_str().unwrap());
+        let bytes = std::fs::read(&p).expect("exported wav file must exist");
+        assert!(bytes.len() > 44, "wav too short: {}", p.display());
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+    }
+
+    let hidden = cli.call_tool_ok(
+        "session_manage",
+        json!({ "action": "batch_set_hidden", "positions": [0, "P2"], "hidden": true }),
+    );
+    assert_eq!(hidden["hidden"], true);
+    assert_eq!(hidden["count"], 2);
+
+    let deleted =
+        cli.call_tool_ok("session_manage", json!({ "action": "batch_delete_positions", "positions": [0, "P2"] }));
+    assert_eq!(deleted["remaining_positions"], 1);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn decode_base64_test(input: &str) -> Vec<u8> {
+    fn val(b: u8) -> u8 {
+        match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => panic!("invalid base64 char: {b}"),
+        }
+    }
+    let bytes = input.as_bytes();
+    assert!(bytes.len().is_multiple_of(4), "base64 length must be multiple of 4");
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.as_chunks::<4>().0 {
+        let b0 = val(chunk[0]);
+        let b1 = val(chunk[1]);
+        out.push((b0 << 2) | (b1 >> 4));
+        if chunk[2] != b'=' {
+            let b2 = val(chunk[2]);
+            out.push((b1 << 4) | (b2 >> 2));
+            if chunk[3] != b'=' {
+                let b3 = val(chunk[3]);
+                out.push((b2 << 6) | b3);
+            }
+        }
+    }
+    out
+}
+
+fn assert_png_image_block(resp: &Value, tool_name: &str) -> Value {
+    assert!(resp.get("error").is_none(), "JSON-RPC error calling {tool_name}: {resp}");
+    let result = &resp["result"];
+    assert_eq!(result["isError"], false, "Tool {tool_name} failed: {result}");
+    let content = result["content"].as_array().expect("content must be array");
+    assert_eq!(content.len(), 2, "{tool_name}: expected [text, image] blocks, got {}", content.len());
+    let text = content[0]["text"].as_str().expect("content[0] must be text");
+    assert!(!text.contains("_mcp_images"), "{tool_name}: _mcp_images leaked into content[0].text");
+    assert_eq!(content[1]["type"], "image", "{tool_name}: content[1] must be image block");
+    assert_eq!(content[1]["mimeType"], "image/png", "{tool_name}: unexpected mimeType");
+    let b64 = content[1]["data"].as_str().expect("image block missing data string");
+    let png = decode_base64_test(b64);
+    assert!(png.len() > 24, "{tool_name}: PNG too short ({})", png.len());
+    assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A], "{tool_name}: invalid PNG magic");
+    serde_json::from_str(text).expect("content[0].text must be valid JSON")
+}
+
+#[test]
+fn e2e_batch3_png_blocks_progress_sim_compare_and_measure_diag() {
+    let mut cli = McpClient::spawn(&["--demo-only"]);
+    let init = cli.request(
+        "initialize",
+        json!({
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "e2e-batch3", "version": "1.0" }
+        }),
+    );
+    assert!(init["result"]["instructions"].as_str().unwrap().contains("include_png"));
+    cli.notify("notifications/initialized", json!({}));
+
+    // 1. render_room_plan(format="png") omits svg by default and returns [text, image] PNG.
+    let rp_resp = cli.request(
+        "tools/call",
+        json!({ "name": "render_room_plan", "arguments": { "format": "png", "sync_desktop": false } }),
+    );
+    let rp = assert_png_image_block(&rp_resp, "render_room_plan(png)");
+    assert!(rp.get("svg").is_none(), "format='png' must omit svg unless include_svg=true");
+    assert!(rp["png_bytes"].as_u64().unwrap() > 100);
+
+    let rp_both = cli.request(
+        "tools/call",
+        json!({ "name": "render_room_plan", "arguments": { "format": "png", "include_svg": true, "sync_desktop": false } }),
+    );
+    let rp_both_json = assert_png_image_block(&rp_both, "render_room_plan(png+svg)");
+    assert!(rp_both_json["svg"].as_str().unwrap().contains("<svg"));
+
+    // 2. compute_room_heatmap top and side views with include_png=true.
+    let hm_top = cli.request(
+        "tools/call",
+        json!({ "name": "compute_room_heatmap", "arguments": { "view": "top", "kind": "seat", "cells_per_m": 2, "include_png": true } }),
+    );
+    assert_png_image_block(&hm_top, "compute_room_heatmap(top)");
+
+    let hm_side = cli.request(
+        "tools/call",
+        json!({ "name": "compute_room_heatmap", "arguments": { "view": "side", "axis": "x", "kind": "seat", "cells_per_m": 2, "include_png": true } }),
+    );
+    assert_png_image_block(&hm_side, "compute_room_heatmap(side)");
+
+    // 3. Demo run_measurement(preflight_check=true) with _meta.progressToken emits notifications/progress.
+    let req_id = cli.next_id;
+    cli.next_id += 1;
+    let meas_req = json!({
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "method": "tools/call",
+        "params": {
+            "name": "run_measurement",
+            "arguments": {
+                "position_name": "Batch3Pos",
+                "channels": [0, 1],
+                "mode": "fast_tail",
+                "sweep_duration_s": 0.6,
+                "preflight_check": true,
+                "live_reload": false
+            },
+            "_meta": { "progressToken": "sweep-1" }
+        }
+    });
+    cli.send_raw(&meas_req.to_string());
+    let mut progress_msgs = Vec::new();
+    let meas_resp = loop {
+        let msg = cli.read_response();
+        if msg.get("method").and_then(Value::as_str) == Some("notifications/progress") {
+            assert_eq!(msg["params"]["progressToken"], "sweep-1");
+            progress_msgs.push(msg);
+        } else {
+            break msg;
+        }
+    };
+    assert_eq!(meas_resp["id"], req_id);
+    assert!(!progress_msgs.is_empty(), "expected notifications/progress frames during run_measurement");
+    let meas_json: Value = serde_json::from_str(meas_resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(meas_json["preflight"]["checked"], true);
+
+    // 4. get_position_report(include_png=true) and solve_eq(include_png=true).
+    let report_resp = cli.request(
+        "tools/call",
+        json!({ "name": "get_position_report", "arguments": { "position": "Batch3Pos", "include_png": true } }),
+    );
+    assert_png_image_block(&report_resp, "get_position_report");
+
+    let eq_resp = cli.request(
+        "tools/call",
+        json!({ "name": "solve_eq", "arguments": { "source": "measured", "position": "Batch3Pos", "include_png": true } }),
+    );
+    assert_png_image_block(&eq_resp, "solve_eq");
+
+    // 5. fit_room_from_measurement returns sim_vs_measured comparison metrics.
+    let fit = cli.call_tool_ok(
+        "fit_room_from_measurement",
+        json!({ "position": "Batch3Pos", "include_sim_vs_measured": true, "sync_desktop": false }),
+    );
+    let svm = &fit["sim_vs_measured"];
+    assert!(svm.is_object(), "expected sim_vs_measured object: {fit}");
+    assert!(svm.get("correlation_r").is_some(), "missing correlation_r: {svm}");
+    assert!(svm.get("rms_error_db").is_some(), "missing rms_error_db: {svm}");
+    assert!(svm["band_rms_db"].is_object(), "missing band_rms_db: {svm}");
+    assert!(svm["config_mismatches"].is_array(), "missing config_mismatches: {svm}");
 }

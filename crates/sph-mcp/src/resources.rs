@@ -49,6 +49,18 @@ pub fn list_resources() -> Value {
                 "name": "Desktop App Data Folder",
                 "description": "Auto-detected SweepSpot GUI data folder status (planner.json, settings.json, autosave.sphs, hardware-profile.json).",
                 "mimeType": "application/json"
+            },
+            {
+                "uri": "sweepspot://schemas/room",
+                "name": "Room Planner JSON Schemas",
+                "description": "Exact JSON schemas for Footprint, Ceiling, PanelType, RoomObject, WindowSpec, Bay, WallNotch, and PlannedSpeaker.",
+                "mimeType": "application/json"
+            },
+            {
+                "uri": "sweepspot://room/preview.svg",
+                "name": "Current Room Floor-Plan SVG",
+                "description": "Self-contained SVG top-down floor plan of the active Room Planner layout.",
+                "mimeType": "image/svg+xml"
             }
         ]
     })
@@ -158,6 +170,17 @@ pub fn read_resource(state: &ServerState, uri: &str) -> Result<Value, String> {
             "profile": state.hardware,
         }),
         "sweepspot://desktop" => crate::tools::desktop_sync::inspect_desktop_state(state, None),
+        "sweepspot://schemas/room" => crate::tools::planner_schemas_doc::room_schemas_document(),
+        "sweepspot://room/preview.svg" => {
+            let svg = crate::tools::planner_preview::render_room_svg_string(&state.layout, &Default::default());
+            return Ok(json!({
+                "contents": [{
+                    "uri": uri,
+                    "mimeType": "image/svg+xml",
+                    "text": svg
+                }]
+            }));
+        }
         _ => return Err(format!("unknown resource URI: {uri}")),
     };
 

@@ -545,7 +545,17 @@ fn compute_metrics(
         .zip(after_peaks.first())
         .map_or((None, None), |(ir, pk)| psycho::iso3382_bass_metrics(ir, *pk, input.fs));
 
-    let (max_boost_db, max_cut_db, preamp_db) = psycho::compute_headroom(channels, shared_filters, mimo_fir, input.fs);
+    let headroom_channels: Vec<ChannelEq> = channels
+        .iter()
+        .map(|ch| {
+            let base_g = input.channels.iter().find(|ic| ic.channel == ch.channel).map_or(0.0, |ic| ic.base_gain_db);
+            let mut c = ch.clone();
+            c.gain_db = ch.gain_db - base_g;
+            c
+        })
+        .collect();
+    let (max_boost_db, max_cut_db, preamp_db) =
+        psycho::compute_headroom(&headroom_channels, shared_filters, mimo_fir, input.fs);
     let active_filter_count = shared_filters.iter().filter(|f| f.enabled).count()
         + channels.iter().map(|c| c.filters.iter().filter(|f| f.enabled).count()).sum::<usize>();
     let fir_taps = mimo_fir.map_or(0, |m| m.tap_len);
@@ -580,6 +590,7 @@ fn compute_metrics(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eq::FilterKind;
     use crate::planner::LayoutPreset;
     use crate::room::{CutoutCorner, Footprint, RoomDims};
 
@@ -597,5 +608,69 @@ mod tests {
         assert_eq!(pts, want[..n].to_vec());
         assert_eq!(labels, vec!["Center", "Left seat", "Right seat", "Far left", "Far right"]);
         assert!(pts.iter().all(|p| layout.room.signed_wall_distance_xy(p.x, p.y) >= 0.04));
+    }
+
+    #[test]
+    fn preamp_excludes_preexisting_base_sub_gain() {
+        let mut ch_in = EqChannelInput {
+            channel: 0,
+            label: "Sub".into(),
+            is_sub: true,
+            xover: Xover::None,
+            f_low_hz: 20.0,
+            f_high_hz: 200.0,
+            base_delay_ms: 0.0,
+            base_gain_db: 12.0,
+            base_invert: false,
+            base_phase_deg: 0.0,
+            seat_irs: vec![vec![1.0]],
+            seat_peaks: vec![0.0],
+        };
+        let input = EqInput {
+            fs: 48_000.0,
+            source_name: "Test".into(),
+            is_measured: true,
+            room_schroeder_hz: Some(150.0),
+            crossover_hz: None,
+            seat_labels: vec!["Center".into()],
+            seat_weights: vec![1.0],
+            calibration: None,
+            channels: vec![ch_in.clone()],
+        };
+        let ch_eq = ChannelEq {
+            channel: 0,
+            label: "Sub".into(),
+            is_sub: true,
+            delay_ms: 0.0,
+            gain_db: 12.0,
+            invert: false,
+            phase_deg: 0.0,
+            filters: Vec::new(),
+        };
+        let res = evaluate_eq(&input, &EqConfig::default(), vec![ch_eq], vec![], None, vec![]);
+        assert!(res.metrics.preamp_db.abs() < 1e-6, "base_gain_db should not trigger preamp cut: {}", res.metrics.preamp_db);
+
+        ch_in.base_gain_db = 0.0;
+        let input_boost = EqInput { channels: vec![ch_in], ..input };
+        let ch_eq_boost = ChannelEq {
+            channel: 0,
+            label: "Sub".into(),
+            is_sub: true,
+            delay_ms: 0.0,
+            gain_db: 0.0,
+            invert: false,
+            phase_deg: 0.0,
+            filters: vec![EqFilter {
+                id: 1,
+                channel: Some(0),
+                kind: FilterKind::Peaking,
+                freq_hz: 60.0,
+                gain_db: 3.0,
+                q: 2.0,
+                enabled: true,
+            }],
+        };
+        let res_b = evaluate_eq(&input_boost, &EqConfig::default(), vec![ch_eq_boost], vec![], None, vec![]);
+        assert!(res_b.metrics.preamp_db < -2.9, "PEQ boost must still trigger preamp cut: {}", res_b.metrics.preamp_db);
     }
 }

@@ -9,9 +9,10 @@ component CaptionButton inherits Rectangle {
     in property <bool> danger;
     in property <bool> inset-top: false;
     in property <bool> inset-right: false;
+    in property <length> btn-width: 46px;
     callback clicked();
 
-    width: 46px;
+    width: root.btn-width;
     background: transparent;
 
     Rectangle {
@@ -52,6 +53,9 @@ component BarButton inherits Rectangle {
     in property <bool> accent-active: false;
     in property <color> accent-color: Theme.accent;
     in property <bool> subtle-pill: false;
+    in property <bool> compact: false;
+    in property <bool> badge-dot: false;
+    in property <color> badge-color: Theme.accent;
     callback clicked();
 
     height: 26px;
@@ -69,9 +73,11 @@ component BarButton inherits Rectangle {
     animate background { duration: 90ms; }
 
     layout := HorizontalLayout {
-        padding-left: 7px;
-        padding-right: root.dropdown ? 6px : (root.text != "" || root.shortcut-hint != "" ? 8px : 7px);
-        spacing: 5px;
+        padding-left: root.compact ? 5px : 7px;
+        padding-right: root.dropdown
+            ? (root.compact ? 4px : 6px)
+            : (root.text != "" || root.shortcut-hint != "" ? 8px : (root.compact ? 5px : 7px));
+        spacing: root.compact ? 3px : 5px;
         if root.icon-stroke != "" || root.icon-fill != "": VerticalLayout {
             alignment: center;
             Rectangle {
@@ -141,6 +147,15 @@ component BarButton inherits Rectangle {
         }
     }
 
+    if root.badge-dot: Rectangle {
+        x: parent.width - 7px;
+        y: 3px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: root.badge-color;
+    }
+
     touch := TipArea {
         tip: root.tip;
         mouse-cursor: pointer;
@@ -153,11 +168,17 @@ component PrefsActionRow inherits Rectangle {
     in property <string> detail: "";
     in property <string> shortcut: "";
     in property <string> icon-stroke: "";
+    in property <bool> active: false;
+    in property <color> accent-color: Theme.accent;
     callback clicked();
 
     height: root.detail != "" ? 38px : 32px;
     border-radius: 6px;
-    background: row-ta.has-hover ? Theme.card-hover : transparent;
+    background: root.active
+        ? root.accent-color.with-alpha(Theme.dark ? 0.18 : 0.11)
+        : row-ta.has-hover ? Theme.card-hover : transparent;
+    border-width: root.active ? 1px : 0px;
+    border-color: root.accent-color.with-alpha(0.42);
 
     HorizontalLayout {
         padding-left: 8px;
@@ -171,7 +192,7 @@ component PrefsActionRow inherits Rectangle {
                 viewbox-width: 16;
                 viewbox-height: 16;
                 commands: root.icon-stroke;
-                stroke: row-ta.has-hover ? Theme.accent : Theme.muted;
+                stroke: root.active ? root.accent-color : (row-ta.has-hover ? Theme.accent : Theme.muted);
                 stroke-width: 1.45px;
                 stroke-line-cap: round;
                 stroke-line-join: round;
@@ -180,12 +201,14 @@ component PrefsActionRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
+            min-width: 0px;
             spacing: 1px;
             Text {
                 text: root.label;
                 font-size: 12px;
-                font-weight: 550;
-                color: Theme.text;
+                font-weight: root.active ? 650 : 550;
+                color: root.active ? root.accent-color : Theme.text;
+                overflow: elide;
             }
             if root.detail != "": Text {
                 text: root.detail;
@@ -224,12 +247,18 @@ component PrefsActionRow inherits Rectangle {
 // Unified Preferences, Appearance, Shortcuts & About popover anchored under the TitleBar menu button.
 export component TitleBarPreferencesMenu inherits Rectangle {
     in property <length> anchor-right-x;
+    in property <bool> narrow-titlebar: false;
+    in property <int> app-mode: 0;
+    in property <bool> setup-sheet-open: false;
     in property <bool> imperial;
     in property <int> theme-mode; // 0 system, 1 light, 2 dark
     in property <bool> is-dark;
     in property <bool> cvd-palette;
     in property <string> version;
     in property <string> scoring-summary: "";
+    callback toggle-setup-sheet();
+    callback toggle-learn();
+    callback toggle-mcp();
     callback units-chosen(bool);
     callback theme-chosen(int);
     callback cvd-toggled();
@@ -238,7 +267,7 @@ export component TitleBarPreferencesMenu inherits Rectangle {
     callback open-about();
     callback dismiss();
 
-    property <length> menu-w: 256px;
+    property <length> menu-w: Math.min(256px, Math.max(200px, root.width - 16px));
 
     init => { prefs-focus.focus(); }
 
@@ -268,7 +297,7 @@ export component TitleBarPreferencesMenu inherits Rectangle {
         x: Math.max(8px, Math.min(root.width - root.menu-w - 8px, root.anchor-right-x - root.menu-w));
         y: 40px;
         width: root.menu-w;
-        height: menu-col.preferred-height;
+        height: Math.min(menu-col.preferred-height, Math.max(140px, root.height - 48px));
         border-radius: 10px;
         background: Theme.card;
         border-width: 1px;
@@ -276,12 +305,69 @@ export component TitleBarPreferencesMenu inherits Rectangle {
         drop-shadow-blur: 18px;
         drop-shadow-offset-y: 6px;
         drop-shadow-color: Theme.dark ? #00000080 : #0f172a28;
+        clip: true;
 
         TouchArea {}
 
-        menu-col := VerticalLayout {
-            padding: 8px;
-            spacing: 7px;
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-width: parent.width;
+            content-height: menu-col.preferred-height;
+
+            menu-col := VerticalLayout {
+                width: parent.width;
+                padding: 8px;
+                spacing: 7px;
+
+                // ---- Folded titlebar tools when narrow (< 760px) ----
+                if root.narrow-titlebar: VerticalLayout {
+                    spacing: 2px;
+                    HorizontalLayout {
+                        padding-left: 2px;
+                        padding-right: 2px;
+                        padding-bottom: 2px;
+                        Text {
+                            text: "TOOLS & LABS";
+                            font-size: Theme.fs-xs;
+                            font-weight: 750;
+                            letter-spacing: 0.6px;
+                            color: Theme.faint;
+                        }
+                    }
+                    PrefsActionRow {
+                        label: "Setup Sheet";
+                        detail: "Printable tape-measure blueprint";
+                        shortcut: "Ctrl+P";
+                        active: root.setup-sheet-open;
+                        accent-color: Theme.green;
+                        icon-stroke: "M 3 2 L 10.5 2 L 13.5 5 L 13.5 14 L 3 14 Z M 10 2 L 10 5.5 L 13.5 5.5 M 5.5 8.5 L 11 8.5 M 5.5 11 L 9.5 11";
+                        clicked => { root.toggle-setup-sheet(); }
+                    }
+                    PrefsActionRow {
+                        label: "Sound lab";
+                        detail: "40 interactive acoustic labs";
+                        shortcut: "Ctrl+5";
+                        active: root.app-mode == 4;
+                        accent-color: Theme.accent;
+                        icon-stroke: "M 2 3.5 C 4.5 2.5 6.5 3 8 4.5 C 9.5 3 11.5 2.5 14 3.5 L 14 12.5 C 11.5 11.5 9.5 12 8 13.5 C 6.5 12 4.5 11.5 2 12.5 Z M 8 4.5 L 8 13.5";
+                        clicked => { root.toggle-learn(); }
+                    }
+                    PrefsActionRow {
+                        label: "AI & MCP Server";
+                        detail: "Connect Claude, Cursor & Codex";
+                        shortcut: "Ctrl+6";
+                        active: root.app-mode == 5;
+                        accent-color: Theme.violet;
+                        icon-stroke: "M 5 2.5 L 5 6.5 M 11 2.5 L 11 6.5 M 3.5 6.5 L 12.5 6.5 L 12.5 9 C 12.5 11.2 10.5 13 8 13 C 5.5 13 3.5 11.2 3.5 9 Z M 8 13 L 8 15";
+                        clicked => { root.toggle-mcp(); }
+                    }
+                }
+
+                if root.narrow-titlebar: Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
 
             // ---- Length units ----
             VerticalLayout {
@@ -435,6 +521,7 @@ export component TitleBarPreferencesMenu inherits Rectangle {
                 }
             }
         }
+        }
     }
 }
 
@@ -468,6 +555,10 @@ export component TitleBar inherits Rectangle {
     callback close();
 
     property <bool> compact-modes: root.width < 1140px;
+    property <bool> hide-brand: root.width < 920px;
+    property <bool> fold-nav: root.width < 760px;
+    property <bool> ultra-compact: root.width < 580px;
+    property <length> caption-w: root.ultra-compact ? 36px : 46px;
 
     height: 36px;
     background: Theme.panel;
@@ -493,9 +584,9 @@ export component TitleBar inherits Rectangle {
         width: self.preferred-width;
         height: parent.height;
         alignment: start;
-        padding-left: 12px;
-        padding-right: 8px;
-        spacing: 8px;
+        padding-left: root.ultra-compact ? 6px : (root.hide-brand ? 8px : 12px);
+        padding-right: root.ultra-compact ? 4px : (root.hide-brand ? 6px : 8px);
+        spacing: root.ultra-compact ? 5px : (root.hide-brand ? 6px : 8px);
 
         HorizontalLayout {
             alignment: start;
@@ -505,7 +596,7 @@ export component TitleBar inherits Rectangle {
                 alignment: center;
                 AppMark { size: 18px; }
             }
-            Text {
+            if !root.hide-brand: Text {
                 text: root.title;
                 font-size: 12px;
                 font-weight: 650;
@@ -521,7 +612,7 @@ export component TitleBar inherits Rectangle {
             }
         }
 
-        VerticalLayout {
+        if !root.ultra-compact: VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 1px;
@@ -534,6 +625,7 @@ export component TitleBar inherits Rectangle {
             alignment: center;
             BarButton {
                 subtle-pill: true;
+                compact: root.ultra-compact;
                 text: root.width >= 1200px ? "Search…" : "";
                 shortcut-hint: root.width >= 1340px ? "Ctrl+K" : "";
                 icon-stroke: "M 7 2.5 A 4.5 4.5 0 1 0 7 11.5 A 4.5 4.5 0 1 0 7 2.5 Z M 10.4 10.4 L 14 14";
@@ -543,7 +635,7 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    // ---- Right slot: Setup Sheet + Learn + Preferences + window captions ----
+    // ---- Right slot: Setup Sheet + Learn + MCP (wide/medium) + Preferences + window captions ----
     right-slot := HorizontalLayout {
         x: parent.width - self.width;
         y: 0px;
@@ -554,11 +646,11 @@ export component TitleBar inherits Rectangle {
 
         HorizontalLayout {
             alignment: end;
-            spacing: 3px;
-            padding-left: 8px;
-            padding-right: 6px;
+            spacing: root.ultra-compact ? 2px : 3px;
+            padding-left: root.ultra-compact ? 4px : 8px;
+            padding-right: root.ultra-compact ? 4px : 6px;
 
-            VerticalLayout {
+            if !root.fold-nav: VerticalLayout {
                 alignment: center;
                 BarButton {
                     text: root.width >= 1260px ? "Setup Sheet" : (root.width >= 1100px ? "Sheet" : "");
@@ -571,7 +663,7 @@ export component TitleBar inherits Rectangle {
                 }
             }
 
-            VerticalLayout {
+            if !root.fold-nav: VerticalLayout {
                 alignment: center;
                 BarButton {
                     text: root.width >= 1140px ? "Learn" : "";
@@ -585,7 +677,7 @@ export component TitleBar inherits Rectangle {
                 }
             }
 
-            VerticalLayout {
+            if !root.fold-nav: VerticalLayout {
                 alignment: center;
                 BarButton {
                     text: root.width >= 1180px ? "MCP" : "";
@@ -605,9 +697,12 @@ export component TitleBar inherits Rectangle {
                 BarButton {
                     text: "";
                     dropdown: true;
+                    compact: root.ultra-compact;
                     active: root.prefs-menu-open;
+                    badge-dot: root.fold-nav && (root.setup-sheet-open || root.mode == 4 || root.mode == 5);
+                    badge-color: root.setup-sheet-open ? Theme.green : (root.mode == 5 ? Theme.violet : Theme.accent);
                     icon-stroke: Icons.sliders;
-                    tip: "Preferences, shortcuts & about ("
+                    tip: (root.fold-nav ? "Tools (Setup Sheet, Sound lab, MCP), preferences & shortcuts (" : "Preferences, shortcuts & about (")
                         + (root.imperial ? "ft·in" : "cm")
                         + " · "
                         + (root.theme-mode == 2 ? "Dark" : root.theme-mode == 1 ? "Light" : "System")
@@ -618,11 +713,13 @@ export component TitleBar inherits Rectangle {
         }
 
         CaptionButton {
+            btn-width: root.caption-w;
             icon-commands: "M 0 5 L 10 5";
             inset-top: !root.maximized;
             clicked => { root.minimize(); }
         }
         CaptionButton {
+            btn-width: root.caption-w;
             icon-commands: root.maximized
                 ? "M 0 2.5 L 7.5 2.5 L 7.5 10 L 0 10 Z M 2.5 2.5 L 2.5 0 L 10 0 L 10 7.5 L 7.5 7.5"
                 : "M 0.5 0.5 L 9.5 0.5 L 9.5 9.5 L 0.5 9.5 Z";
@@ -630,6 +727,7 @@ export component TitleBar inherits Rectangle {
             clicked => { root.toggle-maximize(); }
         }
         CaptionButton {
+            btn-width: root.caption-w;
             icon-commands: "M 0 0 L 10 10 M 10 0 L 0 10";
             danger: true;
             inset-top: !root.maximized;
@@ -640,19 +738,22 @@ export component TitleBar inherits Rectangle {
 
     // ---- Mode switch: aligned with align-center-x (or window center), clamped clear of left/right slots ----
     mode-switch := Rectangle {
+        property <length> gap: root.ultra-compact ? 4px : 8px;
         property <length> target-cx: root.align-center-x > 0px ? root.align-center-x : root.width / 2;
-        property <length> min-x: left-slot.width + 8px;
-        property <length> max-x: Math.max(self.min-x, root.width - right-slot.width - 8px - self.width);
+        property <length> min-x: left-slot.width + self.gap;
+        property <length> max-x: Math.max(self.min-x, root.width - right-slot.width - self.gap - self.width);
         x: Math.max(self.min-x, Math.min(self.max-x, self.target-cx - self.width / 2));
         y: (parent.height - self.height) / 2;
         width: mode-row.preferred-width;
         height: 26px;
         border-radius: 8px;
         background: Theme.text.with-alpha(0.06);
+        border-width: 1px;
+        border-color: Theme.line;
         TouchArea {}
         mode-row := HorizontalLayout {
             padding: 2px;
-            spacing: 2px;
+            spacing: root.ultra-compact ? 1px : 2px;
             for m[i] in [
                 { step: "1", label: "Room planner", short: "Plan", icon: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 5 6 L 5 6.01 M 11 6 L 11 6.01 M 8 10.5 L 8 10.51", tip: "Step 1 · Room planner (Ctrl+1): plan the layout on a floor plan with predicted acoustics. No microphone needed." },
                 { step: "2", label: "Measure", short: "Measure", icon: "M 1 9 C 3 9 3.5 4 5.5 4 C 7.5 4 7.5 12 9.5 12 C 11.5 12 12 7 15 7", tip: "Step 2 · Measure (Ctrl+2): measure positions with a microphone and compare them." },
@@ -682,13 +783,15 @@ export component TitleBar inherits Rectangle {
                     width: mode-inner.preferred-width;
                     border-radius: 6px;
                     background: self.is-active ? Theme.card : mode-touch.has-hover ? Theme.text.with-alpha(0.07) : transparent;
+                    border-width: self.is-active ? 1px : 0px;
+                    border-color: Theme.dark ? #ffffff22 : #0f172a1c;
                     drop-shadow-blur: self.is-active ? 4px : 0px;
                     drop-shadow-color: #00000026;
                     animate background { duration: 120ms; }
                     mode-inner := HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: (mode-btn.show-dot || mode-btn.show-count) ? 7px : 10px;
-                        spacing: 5px;
+                        padding-left: root.ultra-compact ? 5px : 8px;
+                        padding-right: root.ultra-compact ? 5px : ((mode-btn.show-dot || mode-btn.show-count) ? 7px : 10px);
+                        spacing: root.ultra-compact ? 3px : 5px;
                         alignment: center;
                         if !root.compact-modes: VerticalLayout {
                             alignment: center;
@@ -703,8 +806,8 @@ export component TitleBar inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             Path {
-                                width: 14px;
-                                height: 14px;
+                                width: root.ultra-compact ? 12px : 14px;
+                                height: root.ultra-compact ? 12px : 14px;
                                 viewbox-width: 16;
                                 viewbox-height: 16;
                                 commands: m.icon;
@@ -715,7 +818,7 @@ export component TitleBar inherits Rectangle {
                         }
                         mode-label := Text {
                             text: root.compact-modes ? m.short : m.label;
-                            font-size: 12px;
+                            font-size: root.ultra-compact ? 11px : 12px;
                             font-weight: mode-btn.is-active ? 650 : 500;
                             color: mode-btn.is-active ? Theme.text : Theme.muted;
                             vertical-alignment: center;

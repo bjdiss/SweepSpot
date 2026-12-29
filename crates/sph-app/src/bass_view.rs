@@ -247,7 +247,7 @@ impl BassController {
                 bd.components[fi].label
             )
         } else {
-            "Relative phase of each component vs the rest at the seat (±60° reinforces · >120° cancels)".to_string()
+            "Relative phase vs rest (±60° good · >120° cancels)".to_string()
         };
         push_phase_plot(&studio, phase, &phase_caption);
     }

@@ -33,7 +33,7 @@ fn room_suggestion_move(st: &State, sel: usize, takes_len: usize, graph_tab: i32
     let lbl = targets.get(idx).map(|(_, _, l)| l.clone()).unwrap_or_else(|| "speakers".to_string());
     let (action_label, action) = if graph_tab != 3 { ("View Room Map".to_string(), 4) } else { (String::new(), 0) };
     Some(NextMove {
-        title: format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m)),
+        title: format!("Try moving {lbl}: {}", format_move_units(s.dx_m, s.dy_m, lbl.contains("mirrored"))),
         detail: format!(
             "Room model predicts bass smoothness ±{:.1} dB → ±{:.1} dB (fit ±{res:.1} dB). Measure to confirm.",
             map.current_db, s.predicted_db

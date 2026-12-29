@@ -122,17 +122,27 @@ export component PlannerCanvasItemsLayer inherits Rectangle {
 
         // Upright centered label (never upside-down even if speaker rotates).
         if it.label != "": Text {
+            property <bool> compact-spk: it.kind == 1 && (item-box.icon-w < 44px || item-box.icon-h < 38px);
+            y: it.kind == 2 ? -1px : 0px;
             width: parent.width;
             height: parent.height;
-            text: it.label == "Main L"
-                ? "Main\nL"
-                : it.label == "Main R"
-                    ? "Main\nR"
+            text: self.compact-spk
+                ? (it.label == "Main L"
+                    ? "L"
+                    : it.label == "Main R"
+                        ? "R"
+                        : it.label == "Center"
+                            ? "C"
+                            : it.label)
+                : it.kind == 1
+                    ? it.label
                     : it.disabled ? (it.label + "\nOFF") : it.label;
-            font-size: it.kind == 2
-                ? (it.disabled ? 7.5px : 8.5px)
-                : (it.label == "Main L" || it.label == "Main R") ? 8px : 8.5px;
-            font-weight: 800;
+            font-size: self.compact-spk
+                ? 10px
+                : it.kind == 2
+                    ? (it.disabled ? 7.5px : 8.5px)
+                    : 9px;
+            font-weight: self.compact-spk ? 850 : 800;
             color: it.disabled ? Theme.text : white;
             opacity: it.disabled ? 0.72 : 1.0;
             horizontal-alignment: center;
