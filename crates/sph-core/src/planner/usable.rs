@@ -4,6 +4,7 @@
 
 use super::frame::{left_of, ray_to_wall_in, Anchor, Dir};
 use super::*;
+use crate::room::SlopeWall;
 
 /// The rules for a usable room (lengths in metres).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -13,7 +14,7 @@ pub struct RoomRules {
     pub front_share: f64,
     /// The gaps to the two side walls, and those to the wall ahead, differ by no more than this.
     pub uneven: f64,
-    /// The way from each door to the seat is as wide as this (0: not looked at).
+    /// The way from each door and wall opening to the seat is as wide as this (0: not looked at).
     pub walkway: f64,
     /// The seat is on a sofa, or this far off it.
     pub off_sofa: f64,
@@ -62,6 +63,8 @@ pub(super) struct Usable {
     corner: bool,
     /// The way from Left and from Right to the wall each stands at.
     ahead: [Dir; 2],
+    /// The walls of the room, and those with the interior walls drawn in it.
+    outer: Vec<WallSegment>,
     walls: Vec<WallSegment>,
     sofas: Vec<RoomObject>,
     walk: Option<Walk>,
@@ -76,6 +79,7 @@ impl Usable {
         rules: RoomRules,
         lr: (usize, usize),
         (pair_moves, seat_moves): (bool, bool),
+        home: Point3,
     ) -> Self {
         let axis = layout.mirror_axis();
         Self {
@@ -86,9 +90,10 @@ impl Usable {
             axis,
             corner: is_corner(axis),
             ahead: walls_ahead(axis),
-            walls: room.wall_segments().to_vec(),
+            outer: room.wall_segments().to_vec(),
+            walls: walls_of(layout, room),
             sofas: layout.objects.iter().filter(|o| !o.disabled && o.kind == ObjectKind::Sofa).copied().collect(),
-            walk: Walk::new(layout, room, lr, rules.walkway),
+            walk: Walk::new(layout, room, lr, rules.walkway, home),
             start_seat: layout.seat,
             start_lr: [layout.speakers[lr.0].pos, layout.speakers[lr.1].pos],
         }
@@ -121,6 +126,10 @@ impl Usable {
             let (l, r) = (cand.speakers[self.lr.0].pos, cand.speakers[self.lr.1].pos);
             let (la, lb) = self.ahead_and_behind(room, l, self.ahead[0]);
             let (ra, rb) = self.ahead_and_behind(room, r, self.ahead[1]);
+            // An interior wall ends the room behind them only if it stands behind both.
+            let open = |p: Point3, way: Dir| to_wall(room, &self.outer, p, (-way.0, -way.1));
+            let (ob, rb_open) = (open(l, self.ahead[0]), open(r, self.ahead[1]));
+            let (lb, rb) = if lb < ob - TOL && rb < rb_open - TOL { (lb, rb) } else { (ob, rb_open) };
             let far = |ahead: f64, behind: f64| ahead > rules.front_share * (ahead + behind) + TOL;
             if far(la, lb) || far(ra, rb) || (la - ra).abs() > rules.uneven + TOL {
                 return false;
@@ -174,18 +183,50 @@ impl Usable {
         [y - ahead, room.main_box()[1]].into_iter().flat_map(|wall| off.map(|d| wall + d)).collect()
     }
 
-    /// For the same room: the middles between the side walls, seen from places at the front.
-    pub(super) fn middles(&self, room: RoomDims, xs: &[f64]) -> Vec<f64> {
+    /// For the same room: the middles between the side walls, seen from places at the front, and with
+    /// interior walls from `home` too.
+    pub(super) fn middles(&self, room: RoomDims, xs: &[f64], home: Option<Point3>) -> Vec<f64> {
         let [_, y0, _, y1] = room.main_box();
         let mut out = Vec::new();
-        for y in [0.05, 0.15, 0.3].map(|k| y0 + k * (y1 - y0)) {
-            for &x in xs.iter().filter(|x| room.contains_xy(**x, y)) {
-                let to = |u: Dir| ray_to_wall_in(room, &self.walls, Point3::new(x, y, 1.0), u).1;
-                out.push(x + 0.5 * (to((1.0, 0.0)) - to((-1.0, 0.0))));
-            }
+        let at_front = [0.05, 0.15, 0.3].into_iter().flat_map(|k| xs.iter().map(move |&x| (x, y0 + k * (y1 - y0))));
+        for (x, y) in at_front.chain(home.map(|h| (h.x, h.y))).filter(|&(x, y)| room.contains_xy(x, y)) {
+            let to = |u: Dir| ray_to_wall_in(room, &self.walls, Point3::new(x, y, 1.0), u).1;
+            out.push(x + 0.5 * (to((1.0, 0.0)) - to((-1.0, 0.0))));
         }
         out
     }
+}
+
+/// The walls of `room` and the faces of the interior walls of `layout`.
+pub(super) fn walls_of(layout: &Layout, room: RoomDims) -> Vec<WallSegment> {
+    let mut walls = room.wall_segments().to_vec();
+    walls.extend(interior_walls(layout));
+    walls
+}
+
+/// The faces of the interior walls of `layout`, each seen from its own side.
+pub(super) fn interior_walls(layout: &Layout) -> Vec<WallSegment> {
+    let faces = |o: &RoomObject| {
+        let c = o.obb_corners();
+        (0..4).filter_map(move |i| {
+            let ([x0, y0], [x1, y1]) = (c[i], c[(i + 1) % 4]);
+            let len = (x1 - x0).hypot(y1 - y0);
+            let normal = [(y1 - y0) / len, (x0 - x1) / len];
+            let side = match (normal[0].abs() > normal[1].abs(), normal[0] > 0.0, normal[1] > 0.0) {
+                (true, true, _) => SlopeWall::Left,
+                (true, false, _) => SlopeWall::Right,
+                (false, _, true) => SlopeWall::Front,
+                (false, _, false) => SlopeWall::Back,
+            };
+            (len > 1e-6).then_some(WallSegment { x0, y0, x1, y1, normal, side, is_inner: true, bay: false })
+        })
+    };
+    layout.objects.iter().filter(|o| !o.disabled && o.kind == ObjectKind::Wall).flat_map(faces).collect()
+}
+
+/// Whether one of `faces` stands between `a` and `b` on the floor.
+pub(super) fn wall_between(faces: &[WallSegment], a: Point3, b: Point3) -> bool {
+    crate::room::ray_hit_walls_2d(faces, a.x, a.y, b.x - a.x, b.y - a.y).is_some_and(|(t, _)| t < 1.0)
 }
 
 /// How far it is from `p` along `way`, one of the walls' directions, to the wall there, or to where
@@ -233,8 +274,10 @@ struct Walk {
     first: (f64, f64),
     /// Whether the middle of the way can be in each cell, as far as walls and furniture go.
     free: Vec<bool>,
-    /// The cells just inside each door that opens on the room.
+    /// The cells just inside each door or wall opening that opens on the room.
     doors: Vec<Vec<usize>>,
+    /// The interior walls.
+    inside: Vec<WallSegment>,
     /// Left and Right, and the subwoofers that may move.
     lr: (usize, usize),
     subs: Vec<usize>,
@@ -242,10 +285,14 @@ struct Walk {
 
 impl Walk {
     /// The ways through `layout` without its seat, Left, Right and what goes with them, `width`
-    /// wide or as wide as the furniture leaves them. `None` if no door opens on such a way.
-    fn new(layout: &Layout, room: RoomDims, lr: (usize, usize), width: f64) -> Option<Self> {
+    /// wide or as wide as the furniture leaves them. `None` if no door or wall opening opens on such
+    /// a way. Interior walls may close off part of the room: only the part with `home` counts.
+    fn new(layout: &Layout, room: RoomDims, lr: (usize, usize), width: f64, home: Point3) -> Option<Self> {
         let active = || layout.objects.iter().filter(|o| !o.disabled);
-        let doors: Vec<RoomObject> = active().filter(|o| o.kind == ObjectKind::Door).map(|o| o.clamped(room)).collect();
+        let doors: Vec<RoomObject> = active()
+            .filter(|o| matches!(o.kind, ObjectKind::Door | ObjectKind::Opening))
+            .map(|o| o.clamped(room))
+            .collect();
         if doors.is_empty() || width <= 0.0 {
             return None;
         }
@@ -277,16 +324,36 @@ impl Walk {
                 furniture.chain(speaker).fold(wall, f64::min) + 1e-9
             })
             .collect();
+        let inside = interior_walls(layout);
+        let all_walls = walls_of(layout, room);
         // As wide as it can be with the most doors opening on it. One that furniture closes off
         // opens on nothing.
         let mut best: Option<Self> = None;
         for half in [1.0, 0.8, 0.65].map(|k| 0.5 * k * width) {
             let free: Vec<bool> = space.iter().map(|&d| d >= half).collect();
-            let all = free.iter().filter(|f| **f).count();
-            let mut walk = Self { half, across, first, free, doors: Vec::new(), lr, subs: subs.clone() };
+            let mut walk =
+                Self { half, across, first, free, doors: Vec::new(), inside: inside.clone(), lr, subs: subs.clone() };
+            if !inside.is_empty() {
+                let apart = |&(x, y): &(f64, f64)| room.signed_wall_distance_xy_in(&all_walls, x, y) + 1e-9 >= half;
+                let open: Vec<bool> = places.iter().map(apart).collect();
+                let away = |i: usize| (places[i].0 - home.x).hypot(places[i].1 - home.y);
+                let here = |i: &usize| !wall_between(&inside, home, Point3::new(places[*i].0, places[*i].1, home.z));
+                let start =
+                    (0..open.len()).filter(|&i| open[i]).filter(here).min_by(|a, b| away(*a).total_cmp(&away(*b)));
+                let part = walk.reach(&open, start.as_slice());
+                walk.free.iter_mut().zip(part).for_each(|(f, p)| *f &= p);
+            }
+            let all = walk.free.iter().filter(|f| **f).count();
             for door in &doors {
                 // In the doorway, or as near to it as the way can come.
-                let gap = |i: usize| door.gap(places[i].0, places[i].1).max(0.0);
+                // One on the other side of an interior wall is no way in here.
+                let gap = |i: usize| {
+                    let at = Point3::new(places[i].0, places[i].1, 0.0);
+                    match door.gap(at.x, at.y).max(0.0) {
+                        d if d <= half + CELL_M && wall_between(&inside, at, nearest_of(door, at)) => f64::INFINITY,
+                        d => d,
+                    }
+                };
                 let open = || (0..walk.free.len()).filter(|&i| walk.free[i]);
                 let nearest = open().map(gap).fold(f64::INFINITY, f64::min);
                 let near = if nearest <= half + CELL_M { nearest + 0.5 * CELL_M } else { -1.0 };
@@ -338,8 +405,13 @@ impl Walk {
             let (x, y) = place(self.first, self.across, i);
             (x - cand.seat.x).hypot(y - cand.seat.y)
         };
+        // Beside the seat, not behind an interior wall there.
+        let in_sight = |i: usize| {
+            let (x, y) = place(self.first, self.across, i);
+            self.inside.is_empty() || !wall_between(&self.inside, cand.seat, Point3::new(x, y, cand.seat.z))
+        };
         let nearest = (0..self.free.len())
-            .filter(|&i| self.free[i])
+            .filter(|&i| self.free[i] && in_sight(i))
             .map(to_seat)
             .filter(|d| *d >= chair)
             .fold(f64::INFINITY, f64::min);
@@ -352,13 +424,19 @@ impl Walk {
             let away = to_seat(i);
             if away < chair || taken {
                 *free = false;
-            } else if away <= near {
+            } else if away <= near && in_sight(i) {
                 beside.push(i);
             }
         }
         let reached = self.reach(&free, &beside);
         self.doors.iter().all(|cells| cells.iter().any(|&i| reached[i]))
     }
+}
+
+/// The place of `o` nearest to `p`; of one that is turned, its middle.
+fn nearest_of(o: &RoomObject, p: Point3) -> Point3 {
+    let (x, y) = if o.is_rotated() { o.centre() } else { (p.x.clamp(o.x, o.x + o.w), p.y.clamp(o.y, o.y + o.d)) };
+    Point3::new(x, y, p.z)
 }
 
 /// The middle of cell `i` of a grid `across` cells wide whose first cell is at `first`.
@@ -384,7 +462,7 @@ pub(super) fn squared(layout: &Layout, moves: (bool, bool), rules: &RoomRules) -
         return as_it_is();
     }
     let room = safe_room(layout.room);
-    let walls = room.wall_segments();
+    let walls = walls_of(layout, room);
     // The way someone looks who has Left on the left, square to the line between the two.
     let ahead: Dir = (-(l.y - r.y) / len, (l.x - r.x) / len);
     let along = |a: &Anchor| a.dir().0 * ahead.0 + a.dir().1 * ahead.1;
@@ -432,7 +510,7 @@ pub(super) fn squared(layout: &Layout, moves: (bool, bool), rules: &RoomRules) -
 pub(super) fn way_cleared(before: &Layout, now: &Layout, rules: &RoomRules) -> bool {
     let clear = |l: &Layout| {
         let Some(lr) = optimize::active_lr(l) else { return true };
-        Usable::new(l, safe_room(l.room), *rules, lr, (false, false)).clear_of_subs(l)
+        Usable::new(l, safe_room(l.room), *rules, lr, (false, false), l.seat).clear_of_subs(l)
     };
     before.speakers != now.speakers && !clear(before) && clear(now)
 }

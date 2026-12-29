@@ -1,9 +1,11 @@
 //! Pure unsaved-room detection, autosave naming, and confirmation copy for snapshot switching.
 
 use super::confirm;
+use super::distance_locks::{locks_of, remember_locks};
+use super::distance_ops::show_locks;
 use super::item_ops::{show_toast, show_undo_toast};
 use super::snapshots_store::{SnapshotIndex, SnapshotStore, MAX_NAME_LEN};
-use super::{commit_edit, room_summary, Controller, SavedPlanner};
+use super::{commit_edit, finish_move, room_summary, Controller, SavedPlanner};
 use crate::{AppWindow, Planner};
 use slint::ComponentHandle;
 use sph_core::planner::Layout;
@@ -311,9 +313,11 @@ fn apply_loaded_snapshot(
     saved: SavedPlanner,
     saved_backup: Option<&str>,
 ) {
-    let (before_layout, before_active) = {
+    // A move still shown ends first, so that this is what undo goes back to.
+    finish_move(ctrl);
+    let (before_layout, before_active, before_locks) = {
         let c = ctrl.borrow();
-        (c.layout.clone(), c.snapshot_index.active_id.clone())
+        (c.layout.clone(), c.snapshot_index.active_id.clone(), locks_of(&c))
     };
     let msg = match saved_backup {
         Some(bk) => format!("Saved \"{bk}\" and loaded \"{name}\"."),
@@ -345,6 +349,7 @@ fn apply_loaded_snapshot(
     });
     {
         let mut c = ctrl.borrow_mut();
+        remember_locks(&mut c, (before_layout.clone(), before_locks));
         c.last_snapshot_switch = Some(SnapshotSwitchRecord {
             before_layout,
             before_active,
@@ -357,14 +362,8 @@ fn apply_loaded_snapshot(
         let _ = store.save_index(&idx);
     }
     if let Some(ui) = ui_of(ctrl) {
-        let p = ui.global::<Planner>();
-        let (ml, lr, hd) = {
-            let c = ctrl.borrow();
-            (c.mirror_lock, c.lr_distance_lock, c.head_distance_lock)
-        };
-        p.set_mirror_lock(ml);
-        p.set_lr_distance_lock(lr);
-        p.set_head_distance_lock(hd);
+        let locks = locks_of(&ctrl.borrow());
+        show_locks(&ui, locks);
         super::snapshots::push_list_and_compare(ctrl, &ui);
     }
     show_undo_toast(ctrl, 1, msg);

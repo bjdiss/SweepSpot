@@ -482,6 +482,14 @@ fn set_single_speaker_or_seat_distance(
     DistanceEditOutcome { changed: *layout != before, clamped_note }
 }
 
+/// Show the locks as they are after a step that changed them.
+pub(super) fn show_locks(ui: &AppWindow, (mirror, locks): super::distance_locks::Locks) {
+    let pg = ui.global::<Planner>();
+    pg.set_mirror_lock(mirror);
+    pg.set_lr_distance_lock(locks.lr);
+    pg.set_head_distance_lock(locks.head);
+}
+
 fn update_distance_locks(ctrl: &Rc<RefCell<Controller>>, lr: bool, head: bool) {
     let (ui, patch, changed) = {
         let mut c = ctrl.borrow_mut();

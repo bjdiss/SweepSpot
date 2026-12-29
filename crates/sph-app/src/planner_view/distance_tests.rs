@@ -369,3 +369,107 @@ fn set_lr_distance_does_not_collapse_speakers_when_midpoint_is_in_notch() {
     let sep = lay.speakers[li].pos.dist(&lay.speakers[ri].pos);
     assert!(sep > 1.4, "speakers must not collapse onto notch edge, sep={sep}");
 }
+
+#[test]
+fn undo_and_redo_bring_the_locks_of_a_replaced_room_back() {
+    let first = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    let other = Layout::preset(RoomDims::new(3.5, 4.5, 2.5), LayoutPreset::Stereo);
+    let mut c = super::tests::test_controller_pub(first.clone());
+    (c.mirror_lock, c.lr_distance_lock, c.head_distance_lock) = (true, true, false);
+    let ctrl = Rc::new(RefCell::new(c));
+    let before = (first.clone(), distance_locks::locks_of(&ctrl.borrow()));
+    commit_edit(&ctrl, None, |c| {
+        c.layout = other.clone();
+        (c.mirror_lock, c.lr_distance_lock, c.head_distance_lock) = (false, false, false);
+        true
+    });
+    distance_locks::remember_locks(&mut ctrl.borrow_mut(), before);
+    let locks = || distance_locks::locks_of(&ctrl.borrow());
+    // A later edit and a lock set by hand are no part of that step.
+    commit_edit(&ctrl, None, |c| {
+        c.layout.seat.y += 0.1;
+        true
+    });
+    ctrl.borrow_mut().head_distance_lock = true;
+    workers::apply_history_step(&ctrl, true);
+    assert_eq!(locks(), (false, DistanceLocks { lr: false, head: true }));
+    workers::apply_history_step(&ctrl, true);
+    assert_eq!(ctrl.borrow().layout.seat, first.seat);
+    assert_eq!(locks(), (true, DistanceLocks { lr: true, head: false }));
+    workers::apply_history_step(&ctrl, false);
+    assert_eq!(locks(), (false, DistanceLocks { lr: false, head: true }));
+}
+
+#[test]
+fn only_a_locked_distance_counts_as_changed() {
+    let lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    let changed = |to: &Layout, lr, head| distance_locks::locked_distance_changed(&lay, to, DistanceLocks { lr, head });
+    let mut seat = lay.clone();
+    seat.seat.y += 0.3;
+    assert_eq!((changed(&seat, true, false), changed(&seat, false, true)), (None, Some("Head–Spk")));
+    let mut wide = lay.clone();
+    wide.speakers[0].pos.x -= 0.2;
+    wide.speakers[1].pos.x += 0.2;
+    assert_eq!((changed(&wide, true, false), changed(&wide, false, false)), (Some("L–R"), None));
+    let mut all = lay.clone();
+    for p in all.speakers.iter_mut().map(|s| &mut s.pos).chain([&mut all.seat]) {
+        p.y += 0.2;
+    }
+    assert_eq!(changed(&all, true, true), None);
+}
+
+#[test]
+fn undo_brings_back_the_locks_of_each_step_when_rooms_repeat() {
+    let rooms = [(4.5, 6.0), (3.5, 4.5)].map(|(w, l)| Layout::preset(RoomDims::new(w, l, 2.6), LayoutPreset::Stereo));
+    let ctrl = Rc::new(RefCell::new(super::tests::test_controller_pub(rooms[0].clone())));
+    // A, B, A, B: each with its own locks when it is left.
+    let locks_at = [(true, true), (false, true), (true, false), (false, false)];
+    let set = |(lr, head): (bool, bool)| {
+        let mut c = ctrl.borrow_mut();
+        (c.lr_distance_lock, c.head_distance_lock) = (lr, head);
+    };
+    let now = || (ctrl.borrow().lr_distance_lock, ctrl.borrow().head_distance_lock);
+    set(locks_at[0]);
+    for k in 1..4 {
+        let before = (ctrl.borrow().layout.clone(), distance_locks::locks_of(&ctrl.borrow()));
+        commit_edit(&ctrl, None, |c| {
+            c.layout = Layout { bass_shelf_db: c.layout.bass_shelf_db, ..rooms[k % 2].clone() };
+            true
+        });
+        set(locks_at[k]);
+        distance_locks::remember_locks(&mut ctrl.borrow_mut(), before);
+    }
+    // The bass shelf changes without a step to undo.
+    ctrl.borrow_mut().layout.bass_shelf_db += 2.0;
+    for k in [2, 1, 0] {
+        workers::apply_history_step(&ctrl, true);
+        assert_eq!(now(), locks_at[k], "undo to {k}");
+    }
+    for (k, locks) in locks_at.iter().enumerate().skip(1) {
+        workers::apply_history_step(&ctrl, false);
+        assert_eq!(now(), *locks, "redo to {k}");
+    }
+}
+
+#[test]
+fn a_new_step_forgets_the_locks_of_what_was_undone() {
+    let rooms = [(4.5, 6.0), (3.5, 4.5)].map(|(w, l)| Layout::preset(RoomDims::new(w, l, 2.6), LayoutPreset::Stereo));
+    let ctrl = Rc::new(RefCell::new(super::tests::test_controller_pub(rooms[0].clone())));
+    let go = || {
+        commit_edit(&ctrl, None, |c| {
+            c.layout = rooms[1].clone();
+            true
+        })
+    };
+    let before = (rooms[0].clone(), distance_locks::locks_of(&ctrl.borrow()));
+    go();
+    ctrl.borrow_mut().head_distance_lock = true;
+    distance_locks::remember_locks(&mut ctrl.borrow_mut(), before);
+    workers::apply_history_step(&ctrl, true);
+    assert!(!ctrl.borrow().head_distance_lock);
+    // The same room by a step that leaves the locks alone.
+    go();
+    workers::apply_history_step(&ctrl, true);
+    workers::apply_history_step(&ctrl, false);
+    assert!(!ctrl.borrow().head_distance_lock);
+}

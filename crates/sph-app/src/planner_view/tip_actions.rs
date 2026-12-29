@@ -310,7 +310,19 @@ pub(super) fn execute_tip_action(ctrl: &Rc<RefCell<Controller>>, source: i32, ui
     }
 }
 
+/// Why `action` is not done: it would change a distance that is locked.
+fn blocked_by_lock(c: &Controller, action: &TipAction) -> Option<String> {
+    let target = preview_layout_for_action(&c.layout, action)?;
+    let name = distance_locks::locked_distance_changed(&c.layout, &target, c.distance_locks())?;
+    Some(format!("\"{}\" would change the {name} distance, which is locked. Unlock it first.", action.button_label()))
+}
+
 fn animate_layout_action(ctrl: &Rc<RefCell<Controller>>, action: &TipAction) {
+    let blocked = blocked_by_lock(&ctrl.borrow(), action);
+    if let Some(why) = blocked {
+        item_ops::show_toast(ctrl, 0, why);
+        return;
+    }
     let (ui, opt_patch, target, toast) = {
         let mut c = ctrl.borrow_mut();
         let Some(target) = preview_layout_for_action(&c.layout, action) else { return };
@@ -502,6 +514,21 @@ mod tests {
         assert!(ctrl.borrow().undo.can_undo());
         let after = analyze(&ctrl.borrow().layout);
         assert!(!after.tips.iter().any(|t| matches!(t.action, Some(TipAction::SwapLeftRight))));
+    }
+
+    #[test]
+    fn a_tip_leaves_a_locked_distance_alone() {
+        let lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+        let (x, y) = (lay.seat.x, lay.seat.y + 0.4);
+        let action = TipAction::MoveSeat { x, y, label: "Move out".into() };
+        let ctrl = Rc::new(RefCell::new(super::super::tests::test_controller_pub(lay.clone())));
+        ctrl.borrow_mut().lr_distance_lock = true;
+        assert_eq!(blocked_by_lock(&ctrl.borrow(), &action), None);
+        ctrl.borrow_mut().head_distance_lock = true;
+        assert!(blocked_by_lock(&ctrl.borrow(), &action).is_some_and(|why| why.contains("Head–Spk")));
+        animate_layout_action(&ctrl, &action);
+        assert_eq!(ctrl.borrow().layout, lay);
+        assert!(ctrl.borrow().move_anim.is_none() && !ctrl.borrow().undo.can_undo());
     }
 
     #[test]

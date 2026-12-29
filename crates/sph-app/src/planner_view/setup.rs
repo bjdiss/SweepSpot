@@ -67,6 +67,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         snapshot_index: snapshots::SnapshotIndex::default(),
         compare: None,
         last_snapshot_switch: None,
+        lock_switches: Vec::new(),
         toast_action: None,
         auto_place_before: None,
         auto_place_offer_compare: false,

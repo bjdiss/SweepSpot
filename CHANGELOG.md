@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Auto-place and interior walls**: Auto-place now treats an interior wall as a wall of the room. The speakers and the seat stay together on the side where the speakers are, and keep clear of the wall like any other. Before, it could put one speaker behind it.
+- **Auto-place and wall openings**: the way to walk to the seat is now kept free from each wall opening too, not only from each door.
+- **Thick panels stay where they hang**: Auto-place no longer takes a thick wall panel that hangs a little off the wall for one that hangs on no wall, and moves it only where that helps.
+- **Locked distances**: a one-click tip that would change a locked Left–Right or Head–Speakers distance now says so and changes nothing. Undoing a snapshot load or a Quick Start brings the locks of the room back, and the lock buttons show that Quick Start turns them off.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

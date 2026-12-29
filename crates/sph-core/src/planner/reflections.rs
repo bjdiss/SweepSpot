@@ -207,13 +207,23 @@ pub(super) fn image_from_lr(
 /// (looking right), with the perpendicular distances. Facing a wall this is the plain left and
 /// right wall distance; aimed into a corner it is each speaker's gap to its own corner wall.
 pub(super) fn side_gaps(room: RoomDims, seat: Point3, left: Point3, right: Point3) -> ((Wall, f64), (Wall, f64)) {
+    side_gaps_in(room, &room.wall_segments(), seat, left, right)
+}
+
+/// [`side_gaps`] to the nearest of `walls`.
+pub(super) fn side_gaps_in(
+    room: RoomDims,
+    walls: &[WallSegment],
+    seat: Point3,
+    left: Point3,
+    right: Point3,
+) -> ((Wall, f64), (Wall, f64)) {
     let axis = snap8(facing_lr(seat, left, right));
     let lv = left_of(axis);
     let side = |p: Point3| (p.x - seat.x) * lv.0 + (p.y - seat.y) * lv.1;
     let (pl, pr) = if side(left) >= side(right) { (left, right) } else { (right, left) };
-    let walls = room.wall_segments();
-    let (wl, _, gl) = ray_to_wall_in(room, &walls, pl, lv);
-    let (wr, _, gr) = ray_to_wall_in(room, &walls, pr, (-lv.0, -lv.1));
+    let (wl, _, gl) = ray_to_wall_in(room, walls, pl, lv);
+    let (wr, _, gr) = ray_to_wall_in(room, walls, pr, (-lv.0, -lv.1));
     ((wl, gl), (wr, gr))
 }
 

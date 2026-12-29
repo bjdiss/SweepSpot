@@ -176,7 +176,9 @@ pub(super) fn is_free_panel(plan: &Layout, room: RoomDims, o: &RoomObject, at_a_
 pub(super) fn panel_over_opening(plan: &Layout, room: RoomDims, o: &RoomObject, in_front_m: f64) -> bool {
     let seg_opt = angled_wall_backing(room, o).or_else(|| {
         let (wall, coord) = backing_wall_coord(room, o)?;
+        // Seen on the wall itself: a thick panel, or one a little off the wall, has its middle further in.
         let (cx, cy) = o.centre();
+        let (cx, cy) = if matches!(wall, Wall::Left | Wall::Right) { (coord, cy) } else { (cx, coord) };
         room.wall_segments().into_iter().find(|s| {
             s.is_axis()
                 && !s.bay

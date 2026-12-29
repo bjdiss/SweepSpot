@@ -472,3 +472,23 @@ fn a_pinned_seat_beside_furniture_does_not_keep_the_speakers_on_theirs() {
     assert!(!blocked_by_objects(&found), "{:?}", found.speakers);
     assert_eq!(found.seat, lay.seat);
 }
+
+#[test]
+fn a_thick_panel_a_little_off_the_wall_hangs_on_it() {
+    let lay = Layout::preset(RoomDims::new(4.0, 5.0, 2.6), LayoutPreset::Stereo);
+    let over = |plan: &Layout, o: &RoomObject| {
+        super::super::optimize_treatment_angled::panel_over_opening(plan, plan.room, o, IN_FRONT_M)
+    };
+    for (kind, t) in [(ObjectKind::Panel10, 0.1), (ObjectKind::Panel15, 0.15), (ObjectKind::Panel15, 0.2)] {
+        for off in [0.0, 0.01, 0.03] {
+            let back = RoomObject::sized(kind, 0.4, 5.0 - t - off, 0.6, t);
+            let left = RoomObject::sized(kind, off, 2.0, t, 0.6);
+            assert!(!over(&lay, &back) && !over(&lay, &left), "{kind:?} {t} {off}");
+            // Over a window it still does not stay.
+            let window = RoomObject::sized(ObjectKind::Window, 0.3, 4.9, 1.0, 0.1).clamped(lay.room);
+            assert!(over(&Layout { objects: vec![window], ..lay.clone() }, &back), "{kind:?} {t} {off}");
+        }
+        let free = RoomObject::sized(kind, 2.0, 2.0, 0.6, t);
+        assert!(over(&lay, &free));
+    }
+}

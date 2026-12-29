@@ -1106,6 +1106,7 @@ fn test_controller(layout: Layout) -> Controller {
         snapshot_index: snapshots::SnapshotIndex::default(),
         compare: None,
         last_snapshot_switch: None,
+        lock_switches: Vec::new(),
         toast_action: None,
         auto_place_before: None,
         auto_place_offer_compare: false,
