@@ -218,7 +218,7 @@ pub(super) fn limits_of(
         start,
         head: keep.head,
         usable: rules.room.map(usable),
-        inside: usable::interior_walls(layout),
+        inside: usable::tall_walls(layout),
         home,
     })
 }
@@ -235,7 +235,7 @@ pub(super) fn home_of(layout: &Layout, what: OptimizeWhat) -> Option<Home> {
     if !moves(layout, what).1 {
         return Some([seat; 3]);
     }
-    let inside = usable::interior_walls(layout);
+    let inside = usable::tall_walls(layout);
     let apart = |a: Point3, b: Point3| usable::wall_between(&inside, a, b);
     if !apart(l, seat) && !apart(r, seat) {
         return Some([l, r, seat]);

@@ -261,7 +261,7 @@ fn object_what_text(layout: &Layout, o: &RoomObject, mounted: Option<&sph_core::
         ObjectKind::Opening => {
             if sph_core::openings::is_mounted_opening(layout.room, o) {
                 "Open pass-through to another room (no door installed): rays escape through the opening with \
-                 no swing zone or door leaf. Speakers and the seat can stand near it."
+                 no swing zone or door leaf. Auto-place keeps a way from it to the seat."
             } else {
                 "Not against a wall, so it has no effect. Drag it flush to a wall (Rotate 90° for a side wall, or Align flush to an angled wall)."
             }

@@ -46,6 +46,17 @@ pub(super) fn remember_locks(c: &mut Controller, before: (Layout, Locks)) {
     }
 }
 
+/// After a new room replaced the one in `before` and turned the distance locks off: remember that
+/// for undo. If it is the same room as before, there is no step to undo, and the locks stay on.
+pub(super) fn locks_after_new_room(c: &mut Controller, before: (Layout, Locks)) -> Locks {
+    if before.0 == c.layout {
+        (c.mirror_lock, c.lr_distance_lock, c.head_distance_lock) = (before.1 .0, before.1 .1.lr, before.1 .1.head);
+    } else {
+        remember_locks(c, before);
+    }
+    locks_of(c)
+}
+
 /// A new step: what was undone cannot be redone any more.
 pub(super) fn forget_undone(steps: &mut Vec<LockSwitch>) {
     steps.retain(|s| !s.undone);

@@ -332,13 +332,9 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             if let Some(store) = super::snapshots_store::SnapshotStore::default_store() {
                 let _ = store.save_index(&ctrl.borrow().snapshot_index);
             }
-            let locks = {
-                let mut c = ctrl.borrow_mut();
-                distance_locks::remember_locks(&mut c, before);
-                distance_locks::locks_of(&c)
-            };
+            distance_locks::locks_after_new_room(&mut ctrl.borrow_mut(), before);
+            distance_ops::redraw_locks(&ctrl);
             if let Some(ref ui) = ui {
-                distance_ops::show_locks(ui, locks);
                 super::snapshots::push_list_and_compare(&ctrl, ui);
             }
             // Persist `show_intro = false` even when the chosen dims match the default room.

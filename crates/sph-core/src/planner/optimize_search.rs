@@ -620,7 +620,7 @@ pub(super) fn optimize_front(
         || groups.front_lr.is_none_or(|(l, r)| {
             (0.5 * (layout.speakers[l].pos.x + layout.speakers[r].pos.x) - room.width * 0.5).abs() <= 0.05
         });
-    let divided = kept.limits().is_some_and(|l| !l.inside.is_empty());
+    let divided = kept.limits().is_some_and(|l| l.moves_the_middle(room));
     let lock_seat_x = !divided
         && room.is_rectangular()
         && mains_centered

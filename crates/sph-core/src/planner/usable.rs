@@ -63,9 +63,10 @@ pub(super) struct Usable {
     corner: bool,
     /// The way from Left and from Right to the wall each stands at.
     ahead: [Dir; 2],
-    /// The walls of the room, and those with the interior walls drawn in it.
+    /// The walls of the room, those with the interior walls that part it, and with the low ones too.
     outer: Vec<WallSegment>,
     walls: Vec<WallSegment>,
+    all_walls: Vec<WallSegment>,
     sofas: Vec<RoomObject>,
     walk: Option<Walk>,
     start_seat: Point3,
@@ -92,6 +93,7 @@ impl Usable {
             ahead: walls_ahead(axis),
             outer: room.wall_segments().to_vec(),
             walls: walls_of(layout, room),
+            all_walls: all_walls_of(layout, room),
             sofas: layout.objects.iter().filter(|o| !o.disabled && o.kind == ObjectKind::Sofa).copied().collect(),
             walk: Walk::new(layout, room, lr, rules.walkway, home),
             start_seat: layout.seat,
@@ -165,7 +167,7 @@ impl Usable {
             };
             gap >= self.rules.off_sofa - 1e-6 || (gap <= -ON_SOFA_M && (across || self.corner))
         };
-        room.signed_wall_distance_xy_in(&self.walls, p.x, p.y) >= self.rules.off_wall - 1e-6
+        room.signed_wall_distance_xy_in(&self.all_walls, p.x, p.y) >= self.rules.off_wall - 1e-6
             && self.sofas.iter().all(sofa)
     }
 
@@ -197,15 +199,44 @@ impl Usable {
     }
 }
 
-/// The walls of `room` and the faces of the interior walls of `layout`.
+/// The walls of `room` and the faces of the interior walls of `layout` that end it ([`tall_walls`]).
 pub(super) fn walls_of(layout: &Layout, room: RoomDims) -> Vec<WallSegment> {
+    let mut walls = room.wall_segments().to_vec();
+    walls.extend(tall_walls(layout));
+    walls
+}
+
+/// The same with the low interior walls too: no one can stand in one or walk through it.
+fn all_walls_of(layout: &Layout, room: RoomDims) -> Vec<WallSegment> {
     let mut walls = room.wall_segments().to_vec();
     walls.extend(interior_walls(layout));
     walls
 }
 
-/// The faces of the interior walls of `layout`, each seen from its own side.
-pub(super) fn interior_walls(layout: &Layout) -> Vec<WallSegment> {
+/// The faces of all interior walls of `layout`, however low.
+fn interior_walls(layout: &Layout) -> Vec<WallSegment> {
+    faces_above(layout, 0.0)
+}
+
+/// The faces of the interior walls of `layout` that part one side of the room from the other. Over
+/// one that is lower than Left, Right and the listener's head they are in sight of each other.
+pub(super) fn tall_walls(layout: &Layout) -> Vec<WallSegment> {
+    let speakers = optimize::active_lr(layout).map(|(l, r)| [l, r].map(|i| layout.speakers[i].pos.z));
+    faces_above(layout, speakers.into_iter().flatten().fold(layout.seat.z, f64::min))
+}
+
+/// `layout` with its low interior walls ([`tall_walls`]) as high as the room; `None` without any.
+pub(super) fn with_low_walls_raised(layout: &Layout) -> Option<Layout> {
+    let has_low = tall_walls(layout).len() < interior_walls(layout).len();
+    has_low.then(|| {
+        let mut raised = layout.clone();
+        raised.objects.iter_mut().filter(|o| o.kind == ObjectKind::Wall).for_each(|o| o.h = 0.0);
+        raised
+    })
+}
+
+/// The faces of the interior walls of `layout` higher than `z`, each seen from its own side.
+fn faces_above(layout: &Layout, z: f64) -> Vec<WallSegment> {
     let faces = |o: &RoomObject| {
         let c = o.obb_corners();
         (0..4).filter_map(move |i| {
@@ -221,7 +252,8 @@ pub(super) fn interior_walls(layout: &Layout) -> Vec<WallSegment> {
             (len > 1e-6).then_some(WallSegment { x0, y0, x1, y1, normal, side, is_inner: true, bay: false })
         })
     };
-    layout.objects.iter().filter(|o| !o.disabled && o.kind == ObjectKind::Wall).flat_map(faces).collect()
+    let there = |o: &&RoomObject| !o.disabled && o.kind == ObjectKind::Wall && o.wall_height(layout.room) > z;
+    layout.objects.iter().filter(there).flat_map(faces).collect()
 }
 
 /// Whether one of `faces` stands between `a` and `b` on the floor.
@@ -286,11 +318,15 @@ struct Walk {
 impl Walk {
     /// The ways through `layout` without its seat, Left, Right and what goes with them, `width`
     /// wide or as wide as the furniture leaves them. `None` if no door or wall opening opens on such
-    /// a way. Interior walls may close off part of the room: only the part with `home` counts.
+    /// a way; a wall opening that is in no wall is none. Interior walls may close off part of the room: only the part with `home` counts.
     fn new(layout: &Layout, room: RoomDims, lr: (usize, usize), width: f64, home: Point3) -> Option<Self> {
         let active = || layout.objects.iter().filter(|o| !o.disabled);
         let doors: Vec<RoomObject> = active()
-            .filter(|o| matches!(o.kind, ObjectKind::Door | ObjectKind::Opening))
+            .filter(|o| match o.kind {
+                ObjectKind::Door => true,
+                ObjectKind::Opening => crate::openings::is_mounted_opening(room, o),
+                _ => false,
+            })
             .map(|o| o.clamped(room))
             .collect();
         if doors.is_empty() || width <= 0.0 {
@@ -325,7 +361,7 @@ impl Walk {
             })
             .collect();
         let inside = interior_walls(layout);
-        let all_walls = walls_of(layout, room);
+        let all_walls = all_walls_of(layout, room);
         // As wide as it can be with the most doors opening on it. One that furniture closes off
         // opens on nothing.
         let mut best: Option<Self> = None;

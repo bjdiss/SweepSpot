@@ -401,6 +401,28 @@ fn undo_and_redo_bring_the_locks_of_a_replaced_room_back() {
 }
 
 #[test]
+fn a_quick_start_that_changes_nothing_leaves_the_locks_on() {
+    let first = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    let other = Layout::preset(RoomDims::new(3.5, 4.5, 2.5), LayoutPreset::Stereo);
+    let on = (false, DistanceLocks { lr: true, head: true });
+    let off = (false, DistanceLocks::default());
+    for (room, after) in [(first.clone(), on), (other, off)] {
+        let mut c = super::tests::test_controller_pub(first.clone());
+        (c.mirror_lock, c.lr_distance_lock, c.head_distance_lock) = (false, true, true);
+        let ctrl = Rc::new(RefCell::new(c));
+        let before = (first.clone(), distance_locks::locks_of(&ctrl.borrow()));
+        commit_edit(&ctrl, None, |c| {
+            c.layout = room;
+            (c.lr_distance_lock, c.head_distance_lock) = (false, false);
+            true
+        });
+        assert_eq!(distance_locks::locks_after_new_room(&mut ctrl.borrow_mut(), before), after);
+        workers::apply_history_step(&ctrl, true);
+        assert_eq!(distance_locks::locks_of(&ctrl.borrow()), on);
+    }
+}
+
+#[test]
 fn only_a_locked_distance_counts_as_changed() {
     let lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
     let changed = |to: &Layout, lr, head| distance_locks::locked_distance_changed(&lay, to, DistanceLocks { lr, head });

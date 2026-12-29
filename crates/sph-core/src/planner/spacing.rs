@@ -93,7 +93,7 @@ pub(super) struct SpacingLimits {
     /// Whether the distance to the seat is locked: it limits how far apart they can stand.
     pub(super) head: bool,
     pub(super) usable: Option<Usable>,
-    /// The interior walls, and where the pair and the seat are before the search: they stay on that
+    /// The interior walls that hide one side from the other, and where the pair and the seat are before the search: they stay on that
     /// side of them.
     pub(super) inside: Vec<WallSegment>,
     pub(super) home: optimize::Home,
@@ -144,6 +144,14 @@ impl SpacingLimits {
             && !in_a_bay(self.lr.0)
             && !in_a_bay(self.lr.1)
             && usable()
+    }
+
+    /// Whether an interior wall stands at the front of `room` or beside the pair or the seat, so that
+    /// the middle of the room is not the middle there.
+    pub(super) fn moves_the_middle(&self, room: RoomDims) -> bool {
+        let mid = 0.5 * room.width;
+        let off = |u: &Usable, home| u.middles(room, &[mid], Some(home)).iter().any(|x| (x - mid).abs() > 0.05);
+        !self.inside.is_empty() && self.usable.as_ref().is_none_or(|u| self.home.iter().any(|h| off(u, *h)))
     }
 
     /// Half spacings worth trying for a pair mirrored about the seat in `cand`: the widest that
@@ -241,7 +249,8 @@ fn others_clear(layout: &Layout, room: RoomDims, what: OptimizeWhat) -> Layout {
 
 /// [`optimize_keeping`] that keeps to `rules` too. Where nothing in the room does, the speakers
 /// may stand less far apart, a step at a time, before anything else gives. What is pinned or
-/// locked goes before a usable room.
+/// locked goes before a usable room, and a low interior wall parts the room only if nothing fits
+/// otherwise.
 pub(super) fn optimize_spaced(
     layout: &Layout,
     what: OptimizeWhat,
@@ -313,6 +322,16 @@ pub(super) fn optimize_spaced(
             SpacingFound::Narrower
         };
         return Some((found, how));
+    }
+    // Nothing fits with a low wall in the way: as if it parted the room.
+    if let Some(raised) = usable::with_low_walls_raised(layout) {
+        let (mut found, how) = optimize_spaced(&raised, what, keep, Some(rules), cancel)?;
+        if how != SpacingFound::NoRoom {
+            for (o, was) in found.objects.iter_mut().zip(&layout.objects).filter(|(o, _)| o.kind == ObjectKind::Wall) {
+                o.h = was.h;
+            }
+            return Some((found, how));
+        }
     }
     let rest = OptimizeWhat { seat: false, mains: false, ..what };
     optimize_search::optimize_ruled(layout, layout, rest, keep, Some(rules), cancel).map(|l| (l, SpacingFound::NoRoom))
