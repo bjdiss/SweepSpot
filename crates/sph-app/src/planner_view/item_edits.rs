@@ -194,7 +194,7 @@ pub(super) fn apply_rotate_for_item(c: &mut Controller, idx: usize) -> bool {
         } else {
             0.0
         };
-        let next_ang = ((cur_ang / 45.0).round() * 45.0 + 45.0).rem_euclid(180.0);
+        let next_ang = (cur_ang + 90.0_f64).rem_euclid(180.0);
         let (cx, cy) = o.centre();
         let next = if (next_ang - 90.0).abs() < 1e-4 {
             RoomObject { x: cx - 0.5 * thick, y: cy - 0.5 * long, w: thick, d: long, angle_deg: 0.0, ..o }

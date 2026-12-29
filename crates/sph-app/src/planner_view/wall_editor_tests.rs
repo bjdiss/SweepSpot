@@ -102,16 +102,21 @@ fn shape_edit_switches_to_custom_polygon_and_updates_summary() {
 }
 
 #[test]
-fn interior_wall_rotates_in_45_degree_steps_and_custom_angle() {
+fn interior_wall_rotates_by_90_degrees_and_to_a_custom_angle() {
     let room = chamfer_room();
     let mut layout = Layout::preset(room, LayoutPreset::Stereo);
     layout.objects.push(RoomObject::sized(ObjectKind::Wall, 1.8, 3.0, 1.6, 0.15));
     let item_idx = 1 + layout.speakers.len();
     let mut ctrl = test_controller_pub(layout);
 
-    // R cycles ObjectKind::Wall through 0° -> 45° -> 90° (vertical) -> 135° -> 0° (horizontal).
-    for expected in [45.0, 90.0, 135.0, 0.0] {
+    // Rotate turns a wall by 90° from any angle, about its centre and with its size.
+    let (centre, long) = (ctrl.layout.objects[0].centre(), 1.6);
+    for (from, expected) in [(0.0, 90.0), (90.0, 0.0), (45.0, 135.0), (135.0, 45.0), (30.0, 120.0)] {
+        apply_object_angle(&mut ctrl, item_idx, from);
         assert!(apply_rotate_for_item(&mut ctrl, item_idx));
+        let (x, y) = ctrl.layout.objects[0].centre();
+        assert!((x - centre.0).hypot(y - centre.1) < 1e-6);
+        assert!((ctrl.layout.objects[0].w.max(ctrl.layout.objects[0].d) - long).abs() < 1e-6);
         let o = ctrl.layout.objects[0];
         let eff_deg = if o.is_rotated() {
             o.angle_deg
