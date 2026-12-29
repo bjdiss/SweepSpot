@@ -4,7 +4,7 @@
 use super::{commit_room, parse_len, Controller};
 use crate::{AppWindow, BayLine, BayPoly, BayRect, Planner};
 use slint::{ComponentHandle, SharedString};
-use sph_core::planner::Drapes;
+use sph_core::planner::{Drapes, Layout, RoomObject};
 use sph_core::room::{
     bay_xy, Bay, RoomDims, SlopeWall, BAY_END_GAP_M, BAY_OPENING_MARGIN_M, MAX_BAY_DEPTH_M, MAX_BAY_HEAD_GAP_M,
     MAX_BAY_SILL_M, MIN_BAY_DEPTH_M, MIN_BAY_FRONT_M, MIN_BAY_OPENING_M,
@@ -163,13 +163,6 @@ pub(super) fn push_bay(p: &Planner, r: RoomDims, active_wall: SlopeWall) {
     p.set_main_x1(mx1 as f32);
     p.set_main_y1(my1 as f32);
     let r = r.normalized();
-    let [right, back, corner] = resize_handles(r);
-    p.set_handle_right_x(right[0] as f32);
-    p.set_handle_right_y(right[1] as f32);
-    p.set_handle_back_x(back[0] as f32);
-    p.set_handle_back_y(back[1] as f32);
-    p.set_handle_corner_x(corner[0] as f32);
-    p.set_handle_corner_y(corner[1] as f32);
     let (wings, covers, lines) = bay_shapes(r);
     super::sync_model(p.get_bay_wings(), |m| p.set_bay_wings(m), wings);
     super::sync_model(p.get_bay_covers(), |m| p.set_bay_covers(m), covers);
@@ -218,7 +211,62 @@ pub(super) fn push_bay(p: &Planner, r: RoomDims, active_wall: SlopeWall) {
     );
 }
 
-/// Where the plan's wall resize handles go, m, as `[right wall, back wall, back-right corner]`.
+/// Where the plan's wall resize handles go in `layout`, m, as `[right wall, back wall, back-right
+/// corner]`: each in the middle of its wall, or beside a window, wall opening or panel there. The
+/// plan is drawn at `ppm` pixels per metre.
+pub(super) fn handles_of(layout: &Layout, ppm: f64) -> [[f64; 2]; 3] {
+    // Half as long as the part of a handle that can be pressed.
+    let half = 30.0 / ppm.max(1.0);
+    let r = layout.room.normalized();
+    let [right, back, corner] = resize_handles(r);
+    let [x0, y0, x1, y1] = r.main_box();
+    [
+        if right[0] == x1 { [x1, beside_items(r, &layout.objects, right[1], (y0, y1), 0, half)] } else { right },
+        if back[1] == y1 { [beside_items(r, &layout.objects, back[0], (x0, x1), 1, half), y1] } else { back },
+        corner,
+    ]
+}
+
+/// The place nearest to `mid` along the right (`axis` 0) or back (1) wall of the main room, which
+/// runs from `lo` to `hi`, where a resize handle twice `half` long covers none of the thin `items` on that wall; if
+/// there is none, the one furthest from them.
+fn beside_items(r: RoomDims, items: &[RoomObject], mid: f64, (lo, hi): (f64, f64), axis: usize, half: f64) -> f64 {
+    const THIN_M: f64 = 0.3;
+    const AT_WALL_M: f64 = 0.1;
+    const STEP_M: f64 = 0.05;
+    let wall = r.main_box()[2 + axis];
+    let on_wall = |o: &RoomObject| {
+        let c = o.obb_corners();
+        let span = |k: usize| {
+            c.iter().map(|p| p[k]).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
+        };
+        let (from, to) = span(axis);
+        ((to - from) <= THIN_M && (wall - to).abs() <= AT_WALL_M).then(|| span(1 - axis))
+    };
+    let taken: Vec<(f64, f64)> = items.iter().filter_map(on_wall).collect();
+    let gap = |v: f64| taken.iter().map(|&(a, b)| (a - v).max(v - b)).fold(f64::INFINITY, f64::min);
+    let is_wall = |v: f64| {
+        let at = |v: f64| if axis == 0 { (wall - 0.05, v) } else { (v, wall - 0.05) };
+        let bay = r.bay_outlines().into_iter().any(|(b, q)| {
+            let same = b.wall == if axis == 0 { SlopeWall::Right } else { SlopeWall::Back };
+            let (a, e) = (q[0][1 - axis], q[3][1 - axis]);
+            same && v + half > a.min(e) && v - half < a.max(e)
+        });
+        !bay && [v - half, v, v + half].into_iter().all(|v| v > lo && v < hi && r.contains_xy(at(v).0, at(v).1))
+    };
+    let steps = (0.5 * (hi - lo) / STEP_M) as i32;
+    let mut best = mid;
+    for v in (1..=steps).flat_map(|k| [mid + f64::from(k) * STEP_M, mid - f64::from(k) * STEP_M]) {
+        if gap(best) >= half {
+            break;
+        }
+        if gap(v).min(half) > gap(best) + 1e-9 && is_wall(v) {
+            best = v;
+        }
+    }
+    best
+}
+
 fn resize_handles(r: RoomDims) -> [[f64; 2]; 3] {
     let [mx0, my0, mx1, my1] = r.main_box();
     let mut right = [mx1, 0.5 * (my0 + my1)];
@@ -539,6 +587,41 @@ mod tests {
         assert!(near(resize_handles(right), [[5.1, 3.0], [2.25, 6.0], [4.5, 6.0]]));
         let left = apply_bay_wall(on, SlopeWall::Left).unwrap().normalized();
         assert!(near(resize_handles(left), [[5.1, 3.0], [2.85, 6.0], [5.1, 6.0]]));
+    }
+
+    #[test]
+    fn a_resize_handle_makes_way_for_what_is_on_its_wall() {
+        use sph_core::planner::{LayoutPreset, ObjectKind};
+        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.5), LayoutPreset::Stereo);
+        lay.objects.clear();
+        assert_eq!(handles_of(&lay, 100.0), resize_handles(lay.room.normalized()));
+        let (ppm, half) = (100.0, 0.3);
+        for kind in [ObjectKind::Opening, ObjectKind::Window, ObjectKind::Panel10] {
+            // One in the middle of each wall that has a handle.
+            let across = RoomObject::sized(kind, 1.65, 5.9, 1.2, 0.1);
+            let along = RoomObject::sized(kind, 4.4, 2.4, 0.1, 1.2);
+            lay.objects = vec![across, along];
+            let [right, back, corner] = handles_of(&lay, ppm);
+            assert!((back[0] - 2.25).abs() >= 0.6 + half - 1e-9 && back[1] == 6.0, "{kind:?}: {back:?}");
+            assert!((right[1] - 3.0).abs() >= 0.6 + half - 1e-9 && right[0] == 4.5, "{kind:?}: {right:?}");
+            assert_eq!(corner, [4.5, 6.0]);
+            assert!(back[0] > half && back[0] < 4.5 - half && right[1] > half && right[1] < 6.0 - half);
+        }
+        // A new one goes to the middle of the back wall. Furniture there and items off it move nothing.
+        lay.objects.clear();
+        lay.objects.push(lay.new_object(ObjectKind::Opening));
+        assert_ne!(handles_of(&lay, ppm)[1][0], 2.25);
+        // Zoomed out, a handle covers more of the wall.
+        assert!((handles_of(&lay, 50.0)[1][0] - 2.25).abs() > (handles_of(&lay, ppm)[1][0] - 2.25).abs());
+        lay.objects = vec![
+            RoomObject::sized(ObjectKind::Sofa, 1.2, 5.1, 2.1, 0.9),
+            RoomObject::sized(ObjectKind::Opening, 1.65, 5.0, 1.2, 0.1),
+        ];
+        assert_eq!(handles_of(&lay, ppm)[1], [2.25, 6.0]);
+        // With no free place for it, it stays on its wall.
+        lay.objects = vec![RoomObject::sized(ObjectKind::Window, 0.0, 5.9, 4.5, 0.1)];
+        let back = handles_of(&lay, ppm)[1];
+        assert!(back[0] > 0.0 && back[0] < 4.5 && back[1] == 6.0);
     }
 
     #[test]

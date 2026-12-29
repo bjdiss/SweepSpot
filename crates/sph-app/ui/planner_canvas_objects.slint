@@ -456,6 +456,17 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                 }
 
                 obj-touch := TouchArea {
+                    // A window or wall opening in a straight wall is drawn in the wall: it can be
+                    // pressed there too.
+                    private property <int> in-wall: (slot.window || slot.wall-opening) && !slot.rotated ? it.door-wall : -1;
+                    private property <length> reach: root.wall-t + 1px;
+                    x: self.in-wall == 0 ? -self.reach : 0px;
+                    y: self.in-wall == 2 ? -self.reach : 0px;
+                    width: slot.width + (self.in-wall == 0 || self.in-wall == 1 ? self.reach : 0px);
+                    height: slot.height + (self.in-wall >= 2 ? self.reach : 0px);
+                    // The pointer from the corner of the slot.
+                    private property <length> at-x: self.x + self.mouse-x;
+                    private property <length> at-y: self.y + self.mouse-y;
                     private property <bool> ptr-shift: false;
                     private property <bool> ptr-alt: false;
                     mouse-cursor: slot.is-dragging || RoomView.plan-panning ? grabbing : grab;
@@ -488,8 +499,8 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                             CanvasState.dist-edit-open = false;
                             Planner.item-pressed(i);
                             CanvasState.ctx-item-index = i;
-                            CanvasState.ctx-x = root.floor-x + slot.x + self.mouse-x;
-                            CanvasState.ctx-y = root.floor-y + slot.y + self.mouse-y;
+                            CanvasState.ctx-x = root.floor-x + slot.x + self.at-x;
+                            CanvasState.ctx-y = root.floor-y + slot.y + self.at-y;
                             CanvasState.ctx-open = true;
                             return;
                         }
@@ -525,10 +536,10 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                             CanvasState.drag-y = it.y;
                             // Pointer offset from the centre of the item as it is drawn (a panel
                             // with an air gap is drawn off its wall).
-                            CanvasState.press-off-x = self.mouse-x - slot.width / 2;
-                            CanvasState.press-off-y = self.mouse-y - slot.height / 2;
-                            CanvasState.press-start-px-x = slot.x + self.mouse-x;
-                            CanvasState.press-start-px-y = slot.y + self.mouse-y;
+                            CanvasState.press-off-x = self.at-x - slot.width / 2;
+                            CanvasState.press-off-y = self.at-y - slot.height / 2;
+                            CanvasState.press-start-px-x = slot.x + self.at-x;
+                            CanvasState.press-start-px-y = slot.y + self.at-y;
                             Planner.item-pressed(i);
                         } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                             if (CanvasState.drag-pressed && CanvasState.drag-index == i) {
@@ -549,8 +560,8 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                     moved => {
                         if (self.pressed && CanvasState.drag-pressed && CanvasState.drag-index == i) {
                             if (!CanvasState.drag-moved) {
-                                if (Math.abs(slot.x + self.mouse-x - CanvasState.press-start-px-x) >= 3px
-                                    || Math.abs(slot.y + self.mouse-y - CanvasState.press-start-px-y) >= 3px)
+                                if (Math.abs(slot.x + self.at-x - CanvasState.press-start-px-x) >= 3px
+                                    || Math.abs(slot.y + self.at-y - CanvasState.press-start-px-y) >= 3px)
                                 {
                                     CanvasState.drag-moved = true;
                                 }
@@ -561,12 +572,12 @@ export component PlannerCanvasObjectsLayer inherits Rectangle {
                                 let pad-x = Planner.is-polygon-room || slot.rotated ? 0.02 : it.width / 2;
                                 let pad-y = Planner.is-polygon-room || slot.rotated ? 0.02 : it.depth / 2;
                                 let raw-x = PlannerFmt.clamp(
-                                    (slot.x + self.mouse-x - CanvasState.press-off-x) / root.ppm,
+                                    (slot.x + self.at-x - CanvasState.press-off-x) / root.ppm,
                                     pad-x,
                                     Math.max(pad-x, Planner.room-w - pad-x)
                                 );
                                 let raw-y = PlannerFmt.clamp(
-                                    (slot.y + self.mouse-y - CanvasState.press-off-y) / root.ppm,
+                                    (slot.y + self.at-y - CanvasState.press-off-y) / root.ppm,
                                     pad-y,
                                     Math.max(pad-y, Planner.room-l - pad-y)
                                 );

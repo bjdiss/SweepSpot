@@ -134,7 +134,6 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         let (patch, mirror_lock, lr_lock, head_lock, show_reflections, show_ceiling, show_ends) = {
             let mut c = ctrl.borrow_mut();
             let mut patch = prepare_full_patch(&mut c, true);
-            patch.items_update = None; // already set above
             patch.optimizing = Some(false);
             patch.sync_options = Some((
                 c.layout.area as i32,
