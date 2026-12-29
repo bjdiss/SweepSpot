@@ -640,3 +640,19 @@ fn a_door_behind_an_interior_wall_is_no_way_in() {
     lay.objects = vec![RoomObject::sized(ObjectKind::Wall, 4.0, 0.0, 0.12, 5.0), door];
     assert!(Walk::new(&lay, safe_room(lay.room), (0, 1), 0.9144, lay.seat).is_none());
 }
+
+#[test]
+fn a_speaker_does_not_stand_in_a_wall_opening() {
+    // On either side wall, with room for someone thin to pass between the speaker and the front wall.
+    for x in [0.0, 4.38] {
+        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+        put(&mut lay.speakers[0].pos, 0.76, 1.35);
+        put(&mut lay.speakers[1].pos, 3.74, 1.35);
+        put(&mut lay.seat, 2.25, 4.0);
+        lay.objects = vec![RoomObject::sized(ObjectKind::Opening, x, 0.4, 0.12, 1.1).clamped(lay.room)];
+        let out = placed(&lay);
+        let beside = out.speakers[usize::from(x > 1.0)];
+        // Half the way and the speaker clear of the middle of the opening, to within a cell.
+        assert!((beside.pos.y - 0.95).abs() >= 0.45, "{:?}", beside.pos);
+    }
+}

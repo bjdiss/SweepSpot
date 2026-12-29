@@ -357,7 +357,16 @@ impl Walk {
                 let open = || (0..walk.free.len()).filter(|&i| walk.free[i]);
                 let nearest = open().map(gap).fold(f64::INFINITY, f64::min);
                 let near = if nearest <= half + CELL_M { nearest + 0.5 * CELL_M } else { -1.0 };
-                let cells: Vec<usize> = open().filter(|&i| gap(i) <= near).collect();
+                let mut cells: Vec<usize> = open().filter(|&i| gap(i) <= near).collect();
+                // Through a wall opening the whole way goes, or its middle where that is narrower.
+                if door.kind == ObjectKind::Opening {
+                    let through = |i: &usize| off_middle(door, places[*i]) <= 0.5 * CELL_M + 1e-9;
+                    let off = |i: &usize| off_middle(door, places[*i]) - (0.5 * door.w.max(door.d) - half).max(0.0);
+                    let whole: Vec<usize> = cells.iter().copied().filter(|i| through(i) || off(i) <= 1e-9).collect();
+                    if !whole.is_empty() {
+                        cells = whole;
+                    }
+                }
                 if !cells.is_empty() && walk.reach(&walk.free, &cells).iter().filter(|r| **r).count() * 2 >= all {
                     walk.doors.push(cells);
                 }
@@ -431,6 +440,14 @@ impl Walk {
         let reached = self.reach(&free, &beside);
         self.doors.iter().all(|cells| cells.iter().any(|&i| reached[i]))
     }
+}
+
+/// How far `(x, y)` is from the middle of `o`, along its longer side.
+fn off_middle(o: &RoomObject, (x, y): (f64, f64)) -> f64 {
+    let (cx, cy) = o.centre();
+    let (s, c) = o.yaw_rad().sin_cos();
+    let along = if o.w >= o.d { (c, s) } else { (-s, c) };
+    ((x - cx) * along.0 + (y - cy) * along.1).abs()
 }
 
 /// The place of `o` nearest to `p`; of one that is turned, its middle.
