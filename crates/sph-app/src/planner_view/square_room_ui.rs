@@ -97,10 +97,7 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             patch.apply(&ui);
         }
         start_move_animation(&ctrl, target, AUTO_PLACE_ANIM_MS, None);
-        if let Some(ui) = ctrl.borrow().ui.upgrade() {
-            snapshots::activate_auto_place_compare(&ctrl);
-            snapshots::push_list_and_compare(&ctrl, &ui);
-        }
+        snapshots::activate_auto_place_compare(&ctrl);
         show_toast(&ctrl, 1, format!("{msg} — Ctrl+Z to undo."));
     });
 
