@@ -45,6 +45,13 @@ jobs:
           sudo apt-get install -y libasound2-dev libfontconfig1-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
 
+      - name: Add Linux swap headroom
+        if: runner.os == 'Linux'
+        run: |
+          swap_dir=$([ -d /mnt ] && echo /mnt || echo /tmp)
+          sudo fallocate -l 8G "$swap_dir/ci-swapfile" && sudo chmod 600 "$swap_dir/ci-swapfile" && sudo mkswap "$swap_dir/ci-swapfile" && sudo swapon "$swap_dir/ci-swapfile" || true
+          free -h
+
       # Restores the compiled dependencies of the last run, so only the workspace crates are
       # compiled (a run without it takes about 45 minutes on Windows).
       - uses: Swatinem/rust-cache@v2
@@ -61,7 +68,6 @@ jobs:
           # Cargo.toml): writing it, the .pdb files on Windows above all, is slow and CI never
           # reads it. Set here rather than for the whole job, so the cache key stays the same.
           CARGO_PROFILE_DEV_DEBUG: "0"
-          # Keep peak memory well inside 16 GB CI runners while compiling the ~103 MB generated UI.
-          CARGO_PROFILE_DEV_CODEGEN_UNITS: "4"
-          CARGO_BUILD_JOBS: "2"
-        run: cargo test --workspace
+        run: |
+          cargo build --lib -p sph-ui -j 1
+          cargo test --workspace
