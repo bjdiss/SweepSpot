@@ -216,8 +216,7 @@ fn position_bass_curve(pos: &Position) -> Option<(Vec<f64>, Vec<f64>)> {
     }
     let mut freqs = Vec::new();
     let mut mag = Vec::new();
-    for i in 0..n {
-        let f = r.grid[i];
+    for (i, &f) in r.grid[..n].iter().enumerate() {
         if !(20.0..=260.0).contains(&f) {
             continue;
         }

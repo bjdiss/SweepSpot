@@ -382,7 +382,7 @@ fn capture_window_png(ui: &AppWindow) -> Result<(Vec<u8>, u32, u32), String> {
         let mut rgba = Vec::with_capacity(byte_len);
         if ok {
             let src = std::slice::from_raw_parts(bits as *const u8, byte_len);
-            for bgra in src.chunks_exact(4) {
+            for bgra in src.as_chunks::<4>().0 {
                 rgba.push(bgra[2]);
                 rgba.push(bgra[1]);
                 rgba.push(bgra[0]);
