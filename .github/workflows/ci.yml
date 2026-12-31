@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -61,4 +61,7 @@ jobs:
           # Cargo.toml): writing it, the .pdb files on Windows above all, is slow and CI never
           # reads it. Set here rather than for the whole job, so the cache key stays the same.
           CARGO_PROFILE_DEV_DEBUG: "0"
+          # Keep peak memory well inside 16 GB CI runners while compiling the ~103 MB generated UI.
+          CARGO_PROFILE_DEV_CODEGEN_UNITS: "4"
+          CARGO_BUILD_JOBS: "2"
         run: cargo test --workspace

@@ -47,6 +47,12 @@ incremental = false
 opt-level = 3
 debug = false
 
+# Generated Slint UI (~103 MB) runs no DSP; skip LLVM optimization and debug info in dev/test
+# builds so compiling `sph-ui` stays fast and avoids OOMing 16 GB CI runners.
+[profile.dev.package.sph-ui]
+opt-level = 0
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 4
