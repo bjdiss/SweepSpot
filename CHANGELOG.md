@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - **Square-room playbook buttons**: **45° Corner**, **Offset**, **Seat only** and **+2nd Sub** no longer close the app.
+- **Square-room playbook layouts**: the four moves go by the walls of the room, also of an L- or U-shaped one, and keep clear of furniture. Pinned items and locked distances stay as they are, and a move there is no space for now says so and changes nothing. Before, **45° Corner** could put both speakers and the seat in one place.
 
 ## [0.5.0] - 2026-12-31
 
