@@ -596,6 +596,7 @@ export component SpeakerPanel inherits Card {
 export component OptionRow inherits HorizontalLayout {
     in property <string> label;
     in property <string> tip;
+    in property <bool> show-tip-icon: true;
     min-width: 0px;
     spacing: 6px;
     Text {
@@ -605,8 +606,12 @@ export component OptionRow inherits HorizontalLayout {
         color: Theme.text;
         vertical-alignment: center;
         overflow: elide;
+        if !root.show-tip-icon && root.tip != "": TipArea {
+            tip: root.tip;
+            mouse-cursor: help;
+        }
     }
-    VerticalLayout {
+    if root.show-tip-icon && root.tip != "": VerticalLayout {
         alignment: center;
         InfoTip { text: root.tip; }
     }

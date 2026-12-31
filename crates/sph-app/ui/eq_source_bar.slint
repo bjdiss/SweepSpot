@@ -2,11 +2,10 @@
 // Consolidates the Bass/EQ sub-view switch, Plan/Measured source switcher, measured position
 // follow modes (Selected/Best/Latest/Manual), source tab jump, and contextual A/B or reset pill.
 
-import { ComboBox } from "std-widgets.slint";
 import { BassStudio } from "bass_api.slint";
 import { EqStudio } from "eq_api.slint";
 import { BassTogglePill } from "bass_component_card.slint";
-import { Theme, Icons, Badge, Segmented, GhostButton, TipArea } from "widgets.slint";
+import { Theme, Icons, Badge, Segmented, GhostButton, TipArea, Dropdown } from "widgets.slint";
 
 component SourceStepBtn inherits Rectangle {
     in property <string> icon;
@@ -138,14 +137,14 @@ export component TuneHeaderBar inherits Rectangle {
                 }
             }
 
-            if root.inline-picker: ComboBox {
-                height: 26px;
+            if root.inline-picker: Dropdown {
+                small: true;
                 horizontal-stretch: 0;
                 min-width: 120px;
                 max-width: 184px;
                 model: EqStudio.measured-positions;
                 current-index <=> EqStudio.measured-position-index;
-                selected => { EqStudio.measured-position-changed(self.current-index); }
+                selected(idx) => { EqStudio.measured-position-changed(idx); }
             }
 
             if root.inline-picker && EqStudio.measured-count > 1: VerticalLayout {
@@ -330,14 +329,14 @@ export component TuneHeaderBar inherits Rectangle {
                 }
             }
 
-            ComboBox {
-                height: 26px;
-                horizontal-stretch: 0;
-                min-width: 120px;
+            Dropdown {
+                small: true;
+                horizontal-stretch: 1;
+                min-width: 140px;
                 max-width: 220px;
                 model: EqStudio.measured-positions;
                 current-index <=> EqStudio.measured-position-index;
-                selected => { EqStudio.measured-position-changed(self.current-index); }
+                selected(idx) => { EqStudio.measured-position-changed(idx); }
             }
 
             if EqStudio.measured-count > 1: VerticalLayout {

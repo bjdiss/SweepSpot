@@ -462,10 +462,19 @@ pub(super) fn ringing_notes_for_view(
                     .iter()
                     .map(|r| {
                         let ratio = sph_core::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms);
-                        format!("{:.0} Hz ({}{:.0} ms, {ratio:.1}× aud.)", r.freq_hz, if r.open { "> " } else { "" }, r.decay_ms)
+                        format!(
+                            "{:.0} Hz ({}{:.0} ms, {ratio:.1}× aud.)",
+                            r.freq_hz,
+                            if r.open { "> " } else { "" },
+                            r.decay_ms
+                        )
                     })
                     .collect();
-                return vec![format!("{label}: worst bass ringing (T20, 400 ms · plot shows 120 ms): {}.", list.join(", ")).into()];
+                return vec![format!(
+                    "{label}: worst bass ringing (T20, 400 ms · plot shows 120 ms): {}.",
+                    list.join(", ")
+                )
+                .into()];
             }
         }
         return ringing_notes(map, label, crate::view::tf_params(view).2);

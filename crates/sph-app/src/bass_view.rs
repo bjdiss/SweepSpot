@@ -140,16 +140,10 @@ impl BassController {
             studio.set_measured_positions(model(active_pos_names));
 
             if has_measured {
-                let remapped = crate::eq_view::remap_pos_id_by_fp(
-                    st,
-                    &active_pos_ids,
-                    self.measured_pos_id,
-                    self.measured_pos_fp,
-                );
+                let remapped =
+                    crate::eq_view::remap_pos_id_by_fp(st, &active_pos_ids, self.measured_pos_id, self.measured_pos_fp);
                 let next_id = remapped.or_else(|| {
-                    st.selected
-                        .filter(|id| active_pos_ids.contains(id))
-                        .or_else(|| active_pos_ids.first().copied())
+                    st.selected.filter(|id| active_pos_ids.contains(id)).or_else(|| active_pos_ids.first().copied())
                 });
                 self.set_measured_pos(st, next_id);
                 let drop_idx =

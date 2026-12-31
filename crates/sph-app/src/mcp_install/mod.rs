@@ -7,6 +7,7 @@
 //! atomic install/update/uninstall operations without touching other client settings.
 
 mod config_io;
+mod toml_ast;
 mod toml_config;
 mod toml_parse;
 mod toml_scalar;

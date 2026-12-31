@@ -83,12 +83,12 @@ mod wall_editor_tests;
 #[cfg(test)]
 pub(crate) use bass_panel::lab_id_for_topic;
 pub use calibration::apply_room_calibration;
+pub(crate) use guides::wall_reach;
+pub use live_reload::{is_dragging as is_live_reload_blocked, reload_layout_from_path, reload_snapshots_from_disk};
 pub use revision_bridge::{
     capture_active_revision, compare_revision_in_planner, jump_to_standing_wave, load_revision_in_planner,
     quick_save_snapshot_from_measure,
 };
-pub(crate) use guides::wall_reach;
-pub use live_reload::{is_dragging as is_live_reload_blocked, reload_layout_from_path, reload_snapshots_from_disk};
 pub use setup::{
     current_layout, has_user_layout, on_app_mode_changed, refresh_theme, refresh_units, set_bass_shelf_db,
     set_rating_limits, setup, show_info_toast, show_warning_toast,

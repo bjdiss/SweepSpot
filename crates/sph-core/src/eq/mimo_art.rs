@@ -412,6 +412,7 @@ fn solve_mimo_bin_constrained(
     w_out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn synthesize_causal_entries(
     input: &EqInput,
     w_freq: &[Vec<Complex64>],

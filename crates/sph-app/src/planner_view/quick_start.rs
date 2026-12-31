@@ -281,7 +281,8 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             let Some(ctrl) = weak.upgrade() else { return };
             let parsed = parse_room_dims(w_txt.as_str(), l_txt.as_str(), h_txt.as_str(), living_room_dims());
             let Some(dims) = parsed else {
-                if let Some(ui) = ctrl.borrow().ui.upgrade() {
+                let ui = ctrl.borrow().ui.upgrade();
+                if let Some(ui) = ui {
                     let msg = if units::imperial() {
                         "Enter room width & length (5′–49′) and ceiling height (5′–130′)."
                     } else {

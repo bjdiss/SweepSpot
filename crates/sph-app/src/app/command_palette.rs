@@ -320,7 +320,14 @@ fn build_entries(ui: &AppWindow) -> Vec<PaletteEntry> {
 
 fn prioritize_for_mode(entries: &mut Vec<PaletteEntry>, app_mode: i32) {
     let priority: &[&str] = match app_mode {
-        0 => &["action:autoplace", "action:setupsheet", "action:snapshots", "action:tapemode", "action:view3d", "action:viewside"],
+        0 => &[
+            "action:autoplace",
+            "action:setupsheet",
+            "action:snapshots",
+            "action:tapemode",
+            "action:view3d",
+            "action:viewside",
+        ],
         1 => &["action:measure", "action:audiosetup", "action:scoring", "action:setupsheet"],
         2 => &["nav:3", "action:autoeq", "action:setupsheet"],
         3 => &["action:autoeq", "nav:2", "action:seedlab"],

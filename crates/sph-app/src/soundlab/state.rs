@@ -312,8 +312,10 @@ pub(super) fn reset_lab_state(lab: usize, st: &mut LabState) {
         4 => (st.rr_w_m, st.rr_l_m, st.rr_h_m) = (d.rr_w_m, d.rr_l_m, d.rr_h_m),
         5 => (st.pw_gap_m, st.pw_rear_port) = (d.pw_gap_m, d.pw_rear_port),
         6 => (st.cl_x_m, st.cl_y_m, st.cl_on_floor) = (d.cl_x_m, d.cl_y_m, d.cl_on_floor),
-        7 => (st.scw_a_u, st.scw_a_v, st.scw_b_u, st.scw_b_v, st.scw_swapped) =
-            (d.scw_a_u, d.scw_a_v, d.scw_b_u, d.scw_b_v, d.scw_swapped),
+        7 => {
+            (st.scw_a_u, st.scw_a_v, st.scw_b_u, st.scw_b_v, st.scw_swapped) =
+                (d.scw_a_u, d.scw_a_v, d.scw_b_u, d.scw_b_v, d.scw_swapped)
+        }
         8 => (st.fb_spk_h_m, st.fb_dist_m, st.fb_rug_on) = (d.fb_spk_h_m, d.fb_dist_m, d.fb_rug_on),
         9 => (st.sc_room, st.sc_freq_hz) = (d.sc_room, d.sc_freq_hz),
         10 => st.vl_ear_h_m = d.vl_ear_h_m,
@@ -325,8 +327,10 @@ pub(super) fn reset_lab_state(lab: usize, st: &mut LabState) {
         16 => st.ti_deg = d.ti_deg,
         17 => (st.r_spk_x, st.r_seat_x, st.r_panel_on) = (d.r_spk_x, d.r_seat_x, d.r_panel_on),
         18 => st.clr_delay_ms = d.clr_delay_ms,
-        19 => (st.d_freq_hz, st.d_obstacle, st.d_obs_nx, st.d_obs_ny) =
-            (d.d_freq_hz, d.d_obstacle, d.d_obs_nx, d.d_obs_ny),
+        19 => {
+            (st.d_freq_hz, st.d_obstacle, st.d_obs_nx, st.d_obs_ny) =
+                (d.d_freq_hz, d.d_obstacle, d.d_obs_nx, d.d_obs_ny)
+        }
         20 => st.ce_mode = d.ce_mode,
         21 => (st.eq_is_peak, st.eq_gain_db) = (d.eq_is_peak, d.eq_gain_db),
         22 => (st.ag_gap_cm, st.ag_thick_cm, st.ag_freq_hz) = (d.ag_gap_cm, d.ag_thick_cm, d.ag_freq_hz),
@@ -334,8 +338,10 @@ pub(super) fn reset_lab_state(lab: usize, st: &mut LabState) {
         24 => (st.ls_lift_m, st.ls_ceil_m, st.ls_mode) = (d.ls_lift_m, d.ls_ceil_m, d.ls_mode),
         25 => (st.op_kind, st.op_drapes) = (d.op_kind, d.op_drapes),
         26 => (st.sd_dist_m, st.sd_lag_ms, st.sd_matched) = (d.sd_dist_m, d.sd_lag_ms, d.sd_matched),
-        27 => (st.as_wall_r_x, st.as_spk_l_x, st.as_open_right, st.as_mirror) =
-            (d.as_wall_r_x, d.as_spk_l_x, d.as_open_right, d.as_mirror),
+        27 => {
+            (st.as_wall_r_x, st.as_spk_l_x, st.as_open_right, st.as_mirror) =
+                (d.as_wall_r_x, d.as_spk_l_x, d.as_open_right, d.as_mirror)
+        }
         28 => (st.hc_spl_db, st.hc_tilt_on) = (d.hc_spl_db, d.hc_tilt_on),
         29 => (st.xo_slope, st.xo_freq_hz, st.xo_invert) = (d.xo_slope, d.xo_freq_hz, d.xo_invert),
         30 => (st.db_watts, st.db_spk_mode) = (d.db_watts, d.db_spk_mode),
@@ -344,8 +350,10 @@ pub(super) fn reset_lab_state(lab: usize, st: &mut LabState) {
         33 => (st.mc_mode, st.mc_head_cm) = (d.mc_mode, d.mc_head_cm),
         34 => (st.bs_width_cm, st.bs_on_wall, st.bs_internal_eq) = (d.bs_width_cm, d.bs_on_wall, d.bs_internal_eq),
         35 => (st.df_mode, st.df_depth_cm) = (d.df_mode, d.df_depth_cm),
-        36 => (st.sn_sens_db, st.sn_watts, st.sn_dist_m, st.sn_cinema_peaks) =
-            (d.sn_sens_db, d.sn_watts, d.sn_dist_m, d.sn_cinema_peaks),
+        36 => {
+            (st.sn_sens_db, st.sn_watts, st.sn_dist_m, st.sn_cinema_peaks) =
+                (d.sn_sens_db, d.sn_watts, d.sn_dist_m, d.sn_cinema_peaks)
+        }
         37 => (st.cg_length_m, st.cg_sealed) = (d.cg_length_m, d.cg_sealed),
         38 => (st.sm_mode, st.sm_chase_eq) = (d.sm_mode, d.sm_chase_eq),
         39 => (st.ns_kind, st.ns_log_view) = (d.ns_kind, d.ns_log_view),
@@ -359,14 +367,8 @@ mod tests {
 
     #[test]
     fn reset_lab_state_preserves_other_labs_and_phase() {
-        let mut st = LabState {
-            phase: 1.25,
-            bw_dist_m: 0.99,
-            df_mode: 0,
-            df_depth_cm: 19.0,
-            ns_kind: 2,
-            ..LabState::default()
-        };
+        let mut st =
+            LabState { phase: 1.25, bw_dist_m: 0.99, df_mode: 0, df_depth_cm: 19.0, ns_kind: 2, ..LabState::default() };
         reset_lab_state(35, &mut st);
         let d = LabState::default();
         assert_eq!(st.df_mode, d.df_mode);

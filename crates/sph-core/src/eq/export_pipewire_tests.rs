@@ -124,8 +124,18 @@ fn sub_preceding_mains_maps_non_sub_ordinals_and_main_only_positions() {
     ]);
     let out_51 = export_pipewire_filter_chain(&res_51, &PipeWireExportOptions::default());
     assert!(out_51.conf.contains("audio.position   = [ FL FR FC RL RR ]"), "{}", out_51.conf);
-    assert!(out_51.conf.contains("output = \"preamp_3:Out\" input = \"ch4_eq") || out_51.conf.contains("output = \"preamp_3:Out\" input = \"delay_ch4:In\""), "{}", out_51.conf);
-    assert!(out_51.conf.contains("output = \"preamp_4:Out\" input = \"ch5_eq") || out_51.conf.contains("output = \"preamp_4:Out\" input = \"delay_ch5:In\""), "{}", out_51.conf);
+    assert!(
+        out_51.conf.contains("output = \"preamp_3:Out\" input = \"ch4_eq")
+            || out_51.conf.contains("output = \"preamp_3:Out\" input = \"delay_ch4:In\""),
+        "{}",
+        out_51.conf
+    );
+    assert!(
+        out_51.conf.contains("output = \"preamp_4:Out\" input = \"ch5_eq")
+            || out_51.conf.contains("output = \"preamp_4:Out\" input = \"delay_ch5:In\""),
+        "{}",
+        out_51.conf
+    );
 
     let res_21 = base_result(vec![ch_eq(0, "Sub", true), ch_eq(1, "FL", false), ch_eq(2, "FR", false)]);
     let out_21 = export_pipewire_filter_chain(&res_21, &PipeWireExportOptions::default());

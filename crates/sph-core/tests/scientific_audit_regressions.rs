@@ -92,7 +92,7 @@ fn subtune_dc_is_real_and_filtfilt_has_no_dc_boundary_error() {
     assert!(dc.im.abs() < 1e-12 && (dc.re - 1.0).abs() < 1e-12, "SubTune DC={dc}");
 
     let mut x = vec![1.0; 256];
-    Biquad::lowpass(48_000.0, 250.0, 0.7071).process_zero_phase(&mut x);
+    Biquad::lowpass(48_000.0, 250.0, std::f64::consts::FRAC_1_SQRT_2).process_zero_phase(&mut x);
     let max_err = x.iter().map(|v| (v - 1.0).abs()).fold(0.0_f64, f64::max);
     assert!(max_err < 1e-6, "filtfilt DC boundary error: {max_err}");
 }

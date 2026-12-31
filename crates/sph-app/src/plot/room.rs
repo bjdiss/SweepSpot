@@ -104,7 +104,10 @@ pub fn room_image(
             draw_move(m.current, s.to);
             if m.mirror.is_some() {
                 let mx = |x: f64| (2.0 * seat.x - x).clamp(0.0, room.width);
-                draw_move(Point3::new(mx(m.current.x), m.current.y, m.current.z), Point3::new(mx(s.to.x), s.to.y, s.to.z));
+                draw_move(
+                    Point3::new(mx(m.current.x), m.current.y, m.current.z),
+                    Point3::new(mx(s.to.x), s.to.y, s.to.z),
+                );
             }
         }
     }
@@ -546,6 +549,7 @@ fn glyph_3x5(ch: char) -> [u8; 5] {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_marker_label(
     px: &mut [Rgba8Pixel],
     w: usize,

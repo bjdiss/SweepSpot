@@ -1,8 +1,7 @@
 // Results breakdown strip, graph toolbar controls, and GraphCard container.
 
-import { ComboBox } from "std-widgets.slint";
 import { ResponsePlot, Curve, AxisTick, LegendItem } from "plot.slint";
-import { Theme, Icons, Card, Overline, Segmented, GhostButton, InfoTip, TipArea, ScoreBar, ElideText, Delta } from "widgets.slint";
+import { Theme, Icons, Card, Overline, Segmented, GhostButton, InfoTip, TipArea, ScoreBar, ElideText, Delta, Dropdown } from "widgets.slint";
 import { CompareDeltaChip, RoomPlaceChip, PartItem } from "app_types.slint";
 import { CheckToggle } from "measure_widgets.slint";
 import { MeasurementRoomView } from "measure_room_view.slint";
@@ -11,6 +10,10 @@ import { MeasureUi } from "measure_api.slint";
 
 export component WhyScore inherits VerticalLayout {
     in property <[PartItem]> parts;
+    in property <int> cols: 1;
+    property <length> col-gap: 18px;
+    property <length> row-gap: 7px;
+    property <length> cell-h: 44px;
     spacing: 4px;
     alignment: start;
     vertical-stretch: 0;
@@ -28,13 +31,35 @@ export component WhyScore inherits VerticalLayout {
         }
         Rectangle { horizontal-stretch: 1; }
     }
-    for p in root.parts: ScoreBar {
-        label: p.label;
-        value: p.value;
-        available: p.available;
-        detail: p.detail;
-        tip: p.tip;
-        weight: p.weight;
+    if root.cols <= 1: VerticalLayout {
+        spacing: 6px;
+        for p in root.parts: ScoreBar {
+            label: p.label;
+            value: p.value;
+            available: p.available;
+            detail: p.detail;
+            tip: p.tip;
+            weight: p.weight;
+        }
+    }
+    if root.cols > 1: grid := Rectangle {
+        property <int> eff-cols: Math.max(1, root.cols);
+        property <length> col-w: (self.width - (self.eff-cols - 1) * root.col-gap) / self.eff-cols;
+        height: root.parts.length == 0
+            ? 0px
+            : Math.ceil(root.parts.length / self.eff-cols) * (root.cell-h + root.row-gap) - root.row-gap;
+        for p[k] in root.parts: ScoreBar {
+            x: Math.mod(k, grid.eff-cols) * (grid.col-w + root.col-gap);
+            y: Math.floor(k / grid.eff-cols) * (root.cell-h + root.row-gap);
+            width: grid.col-w;
+            height: root.cell-h;
+            label: p.label;
+            value: p.value;
+            available: p.available;
+            detail: p.detail;
+            tip: p.tip;
+            weight: p.weight;
+        }
     }
 }
 
@@ -47,15 +72,17 @@ export component GraphViewControls inherits HorizontalLayout {
     in property <bool> busy: false;
     callback view-changed();
     spacing: 5px;
-    if root.graph-tab == 0 || root.graph-tab == 2: ComboBox {
-        width: 102px;
+    if root.graph-tab == 0 || root.graph-tab == 2: Dropdown {
+        width: 118px;
+        popup-min-width: 148px;
         enabled: !root.busy;
         model: ["Full range", "Bass (20–500)"];
         current-index <=> root.view-index;
         selected => { root.view-changed(); }
     }
-    if root.graph-tab <= 1: ComboBox {
-        width: 88px;
+    if root.graph-tab <= 1: Dropdown {
+        width: 92px;
+        popup-min-width: 108px;
         enabled: !root.busy;
         model: ["1/3 oct", "1/6 oct", "1/12 oct", "1/24 oct"];
         current-index <=> root.smoothing-index;
@@ -89,19 +116,21 @@ export component GraphOptions inherits HorizontalLayout {
     callback view-changed();
     spacing: 5px;
     alignment: start;
-    if root.graph-tab <= 1: ComboBox {
+    if root.graph-tab <= 1: Dropdown {
         width: 120px;
+        popup-min-width: 142px;
         enabled: !root.busy;
         model: ["No target", "Target curve", "Target range"];
         current-index <=> root.target-mode;
         selected => { root.view-changed(); }
     }
-    if root.graph-tab <= 1 && !root.compare-active && root.compare-options.length > 1: ComboBox {
-        width: 122px;
+    if root.graph-tab <= 1 && !root.compare-active && root.compare-options.length > 1: Dropdown {
+        width: 132px;
+        popup-min-width: 190px;
         enabled: !root.busy;
         model: root.compare-options;
         current-index <=> root.compare-index;
-        selected => { root.compare-selected(self.current-index); }
+        selected(idx) => { root.compare-selected(idx); }
     }
     if root.graph-tab <= 1 && root.compare-active: VerticalLayout {
         alignment: center;
@@ -119,8 +148,9 @@ export component GraphOptions inherits HorizontalLayout {
             changed => { root.view-changed(); }
         }
     }
-    if root.graph-tab == 0 && root.compare-active && root.compare-channels.length > 2: ComboBox {
+    if root.graph-tab == 0 && root.compare-active && root.compare-channels.length > 2: Dropdown {
         width: 90px;
+        popup-min-width: 120px;
         enabled: !root.busy;
         model: root.compare-channels;
         current-index <=> root.compare-channel;
@@ -132,8 +162,9 @@ export component GraphOptions inherits HorizontalLayout {
             text: "Compare any two positions: pick a baseline here or click VS on any position card.\n\nOverlay draws the selected position solid and the compared position dashed. Δ Diff plots Selected minus Compared around 0 dB so you immediately see how many dB louder (+) or quieter (−) each frequency became. Split shows both together.";
         }
     }
-    if root.graph-tab == 2: ComboBox {
+    if root.graph-tab == 2: Dropdown {
         width: 120px;
+        popup-min-width: 140px;
         enabled: !root.busy;
         model: root.tf-speakers;
         current-index <=> root.tf-speaker;
@@ -378,14 +409,15 @@ export component GraphCard inherits Card {
                     if root.compare-options.length > 1: VerticalLayout {
                         alignment: center;
                         min-width: 0px;
-                        ComboBox {
+                        Dropdown {
                             min-width: 0px;
                             preferred-width: root.rows >= 3 ? 140px : 184px;
                             max-width: root.rows >= 3 ? 140px : 184px;
+                            popup-min-width: 190px;
                             enabled: !root.busy;
                             model: root.compare-options;
                             current-index <=> root.compare-index;
-                            selected => { root.compare-selected(self.current-index); }
+                            selected(idx) => { root.compare-selected(idx); }
                         }
                     }
                     if root.compare-options.length <= 1: Text {

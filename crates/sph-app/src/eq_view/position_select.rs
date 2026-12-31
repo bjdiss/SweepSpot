@@ -50,9 +50,10 @@ pub(crate) fn remap_pos_id_by_fp(
                 return Some(id);
             }
         }
-        return active_ids.iter().copied().find(|&id| {
-            st.positions.get(id).is_some_and(|p| position_fingerprint(p) == fp)
-        });
+        return active_ids
+            .iter()
+            .copied()
+            .find(|&id| st.positions.get(id).is_some_and(|p| position_fingerprint(p) == fp));
     }
     stored_id.filter(|id| active_ids.contains(id))
 }

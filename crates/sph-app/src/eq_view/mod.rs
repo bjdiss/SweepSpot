@@ -29,10 +29,10 @@ use crate::{AppWindow, EqStudio};
 
 pub(crate) use export_ui::{copy_text_to_clipboard, snapshot_data};
 pub use live_sync::{apply_live_eq, export_live_eq, set_live_source};
-pub(crate) use position_select::{position_fingerprint, remap_pos_id_by_fp};
 use position_select::{
     build_source_info, push_source_info, resolve_measured_pos_id, MeasureSnapshot, MeasuredSelectMode,
 };
+pub(crate) use position_select::{position_fingerprint, remap_pos_id_by_fp};
 
 thread_local! {
     static ACTIVE: RefCell<Option<std::rc::Weak<RefCell<EqController>>>> = const { RefCell::new(None) };

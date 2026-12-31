@@ -179,7 +179,8 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             if !entered {
                 let is_owner = ACTIVE_HOVER.with(|slot| slot.get() == Some((source, index)));
                 if is_owner {
-                    if let Some(ui) = ctrl.borrow().ui.upgrade() {
+                    let ui = ctrl.borrow().ui.upgrade();
+                    if let Some(ui) = ui {
                         clear_spotlight(&ui);
                     }
                 }

@@ -549,7 +549,8 @@ fn connect_double_click_callback(p: &Planner<'_>, ctrl: &Rc<RefCell<Controller>>
                     c.selection.focus_item(idx);
                 }
             });
-            if let Some(ui) = ctrl.borrow().ui.upgrade() {
+            let ui = ctrl.borrow().ui.upgrade();
+            if let Some(ui) = ui {
                 let p = ui.global::<Planner>();
                 p.set_inspector_open(true);
                 let logical_w = ui.window().size().width as f32 / ui.window().scale_factor().max(0.1);

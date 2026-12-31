@@ -92,7 +92,7 @@ pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, 
     }
     let size = resvg::tiny_skia::IntSize::from_wh(width, height).ok_or("invalid PNG dimensions")?;
     let mut buf = rgba.to_vec();
-    for px in buf.chunks_exact_mut(4) {
+    for px in buf.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a < 255 {
             let af = a as f32 / 255.0;

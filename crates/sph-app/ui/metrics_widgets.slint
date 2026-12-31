@@ -199,6 +199,7 @@ export component LevelMeter inherits VerticalLayout {
     in property <bool> clipped;
     in property <bool> active: true;
     in property <bool> show-zone;
+    in property <bool> show-ticks: true;
     in property <float> zone-lo: -50;
     in property <float> zone-hi: -12;
     callback reset-clip();
@@ -206,18 +207,18 @@ export component LevelMeter inherits VerticalLayout {
     pure function frac(db: float) -> float {
         return Math.max(0, Math.min(1, (db - root.min-db) / (0 - root.min-db)));
     }
-    spacing: 3px;
+    spacing: root.show-ticks ? 3px : 0px;
     vertical-stretch: 0;
     HorizontalLayout {
-        height: 16px;
+        height: root.show-ticks ? 16px : 12px;
         vertical-stretch: 0;
-        spacing: 10px;
+        spacing: root.show-ticks ? 10px : 7px;
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             track := Rectangle {
-                height: 12px;
-                border-radius: 6px;
+                height: root.show-ticks ? 12px : 8px;
+                border-radius: root.show-ticks ? 6px : 4px;
                 background: Theme.sunken;
                 border-width: 1px;
                 border-color: Theme.line;
@@ -251,9 +252,9 @@ export component LevelMeter inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             led := Rectangle {
-                width: 14px;
-                height: 14px;
-                border-radius: 7px;
+                width: root.show-ticks ? 14px : 11px;
+                height: root.show-ticks ? 14px : 11px;
+                border-radius: root.show-ticks ? 7px : 5.5px;
                 background: root.clipped ? Theme.red : Theme.line-strong;
                 border-width: 1px;
                 border-color: root.clipped ? Theme.red.brighter(0.3) : Theme.line;
@@ -270,7 +271,7 @@ export component LevelMeter inherits VerticalLayout {
             }
         }
     }
-    Rectangle {
+    if root.show-ticks: Rectangle {
         height: 13px;
         vertical-stretch: 0;
         for v in [-60, -48, -36, -24, -12, -6, 0]: Text {

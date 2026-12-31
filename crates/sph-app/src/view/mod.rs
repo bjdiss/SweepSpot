@@ -225,7 +225,11 @@ pub fn push_positions(ui: &AppWindow, st: &State) {
                 .then(|| experiments::revision_badge_for(&st.positions[ordered[vis_pos - 1]]));
             let cur_rev = experiments::revision_badge_for(p);
             let group_header = if st.pos_group_by_revision && prev_rev.as_deref() != Some(cur_rev.as_str()) {
-                if cur_rev.is_empty() { "No room link".to_string() } else { cur_rev.clone() }
+                if cur_rev.is_empty() {
+                    "No room link".to_string()
+                } else {
+                    cur_rev.clone()
+                }
             } else {
                 String::new()
             };

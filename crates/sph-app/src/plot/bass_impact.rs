@@ -127,12 +127,7 @@ fn push_interference_curves(
         IMPACT_NEG_FILL.with_alpha(0.8),
         1,
     ));
-    leg.push(legend_tip(
-        "Coherent − Power",
-        "Actual coherent sum minus incoherent power sum (dB)",
-        SYSTEM_COLOR,
-        0,
-    ));
+    leg.push(legend_tip("Coherent − Power", "Actual coherent sum minus incoherent power sum (dB)", SYSTEM_COLOR, 0));
     match bd.worst_cancellation {
         Some((f, d)) => format!(
             "Phase interference (Coherent − Power): mean {:+.1} dB · worst cancellation {:.1} dB @ {:.0} Hz",
@@ -297,15 +292,9 @@ pub fn build_bass_impact(
                         "Speaker impact (with vs without) · click a speaker card on the left to highlight (+/-) · Solo isolates it".to_string()
                     }
                 } else if clipped {
-                    format!(
-                        "Speaker impact (±24 dB) · watch {} — click to isolate",
-                        hurting.join(", ")
-                    )
+                    format!("Speaker impact (±24 dB) · watch {} — click to isolate", hurting.join(", "))
                 } else {
-                    format!(
-                        "Speaker impact · watch {} — click to isolate",
-                        hurting.join(", ")
-                    )
+                    format!("Speaker impact · watch {} — click to isolate", hurting.join(", "))
                 }
             }
         }

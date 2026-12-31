@@ -1,7 +1,7 @@
 // Middle Positions column for Measure mode (full-height ranked list, pinned best, stash tray).
 
-import { ComboBox, ScrollView } from "std-widgets.slint";
-import { Theme, Icons, Overline, Segmented, ScoreRing, ElideText, GhostButton, IconButton, InfoTip, TipArea } from "widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Overline, Segmented, ScoreRing, ElideText, GhostButton, IconButton, InfoTip, TipArea, Dropdown } from "widgets.slint";
 import { StashedItem } from "app_types.slint";
 import { MeasureUi } from "measure_api.slint";
 import { PositionRow } from "measure_widgets.slint";
@@ -240,12 +240,13 @@ export component PositionsColumn inherits Rectangle {
                 current <=> MeasureUi.focus-index;
                 changed(i) => { MeasureUi.focus-changed(i); }
             }
-            if MeasureUi.focus-options.length > 3 || root.width < 290px: ComboBox {
+            if MeasureUi.focus-options.length > 3 || root.width < 290px: Dropdown {
+                small: true;
                 horizontal-stretch: 1;
                 min-width: 0px;
                 model: MeasureUi.focus-options;
                 current-index <=> MeasureUi.focus-index;
-                selected => { MeasureUi.focus-changed(self.current-index); }
+                selected(idx) => { MeasureUi.focus-changed(idx); }
             }
             VerticalLayout {
                 alignment: center;
@@ -316,11 +317,11 @@ export component PositionsColumn inherits Rectangle {
                     }
                 }
             }
-            if MeasureUi.filter-revision-options.length > 1: ComboBox {
-                height: 26px;
+            if MeasureUi.filter-revision-options.length > 1: Dropdown {
+                small: true;
                 model: MeasureUi.filter-revision-options;
                 current-index <=> MeasureUi.filter-revision-index;
-                selected => { MeasureUi.filter-revision-changed(self.current-index); }
+                selected(idx) => { MeasureUi.filter-revision-changed(idx); }
             }
         }
 

@@ -35,11 +35,8 @@ pub(super) fn synthesize_eq_irs(input: &EqInput, res: &EqResult) -> Result<(Vec<
         return Err("no EQ channels available to synthesize impulse response".into());
     }
 
-    let min_d = res
-        .channels
-        .iter()
-        .map(|c| if c.delay_ms.is_finite() { c.delay_ms } else { 0.0 })
-        .fold(0.0_f64, f64::min);
+    let min_d =
+        res.channels.iter().map(|c| if c.delay_ms.is_finite() { c.delay_ms } else { 0.0 }).fold(0.0_f64, f64::min);
     let shift_ms = if min_d < 0.0 { -min_d } else { 0.0 };
     let max_delay_samples = (fs * 0.5).max(0.0);
     let delay_samples: Vec<usize> = res
@@ -234,10 +231,10 @@ mod tests {
             let mut shifted_ch = ch.clone();
             shifted_ch.delay_ms += shift_ms;
             for &f in &[30.0, 55.0, 80.0, 120.0, 500.0, 2000.0] {
-                let expected = res.shared_filters.iter().fold(
-                    shifted_ch.response(f, fs) * preamp,
-                    |acc, flt| acc * flt.response(f, fs),
-                );
+                let expected = res
+                    .shared_filters
+                    .iter()
+                    .fold(shifted_ch.response(f, fs) * preamp, |acc, flt| acc * flt.response(f, fs));
                 let (ar, ai) = dtft(&parsed_chs[ci], f, fs);
                 let (er, ei) = (expected.re, expected.im);
                 let mag_actual = (ar * ar + ai * ai).sqrt();

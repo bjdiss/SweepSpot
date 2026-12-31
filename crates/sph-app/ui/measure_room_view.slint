@@ -1,8 +1,8 @@
 // Measurement-calibrated Room acoustics & bass map view inside the Results pane.
 
-import { ComboBox, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { LegendItem } from "plot.slint";
-import { Theme, Card, Overline, Badge, ElideText, Segmented, GhostButton, InfoTip, TipArea } from "widgets.slint";
+import { Theme, Card, Overline, Badge, ElideText, Segmented, GhostButton, InfoTip, TipArea, Dropdown } from "widgets.slint";
 import { RoomPlaceChip } from "app_types.slint";
 import { CheckToggle } from "measure_widgets.slint";
 
@@ -274,11 +274,11 @@ export component MeasurementRoomView inherits HorizontalLayout {
                         }
                     }
                 }
-                ComboBox {
+                Dropdown {
                     enabled: !root.busy;
                     model: root.map-options;
                     current-index <=> root.map-index;
-                    selected => { root.map-changed(self.current-index); }
+                    selected(idx) => { root.map-changed(idx); }
                 }
             }
 

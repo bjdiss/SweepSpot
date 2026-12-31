@@ -145,7 +145,11 @@ pub(super) fn build_placements(layout: &Layout) -> Vec<PlacementRow> {
                 color: col,
                 wall_side: side,
                 wall_fb: fb,
-                height_note: format!("Driver height {} · Bottom {}", units::len(sp.pos.z), units::len(sp.cabinet_bottom_z())),
+                height_note: format!(
+                    "Driver height {} · Bottom {}",
+                    units::len(sp.pos.z),
+                    units::len(sp.cabinet_bottom_z())
+                ),
                 aim_note,
                 seat_dist: dist_seat,
                 extra_note: gap_note,

@@ -1,14 +1,15 @@
 // Left Setup & Capture column for Measure mode (collapsible/resizable rail, compact rig summary
 // or full audio setup cards, scoring/crossover card, and docked MeasureActionBar).
 
-import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
-import { Theme, Icons, Card, Overline, Badge, Segmented, GhostButton, PrimaryButton, LevelMeter, ElideText, InfoTip, TipArea } from "widgets.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Card, Overline, Badge, Segmented, GhostButton, PrimaryButton, LevelMeter, ElideText, InfoTip, TipArea, Dropdown } from "widgets.slint";
 import { SubCrossoverControl } from "sub_controls.slint";
 import { MeasureUi } from "measure_api.slint";
 import { OptionRow, CheckToggle } from "measure_widgets.slint";
 import { SetupAudioSection } from "measure_setup_audio.slint";
 import { MeasureActionBar } from "measure_setup_bar.slint";
 import { TargetScoringRow } from "target_scoring_popover.slint";
+import { NextMoveCard, BestPicksCard } from "measure_results_overview.slint";
 
 export component SetupColumn inherits Rectangle {
     in property <bool> compact: false;
@@ -219,8 +220,8 @@ export component SetupColumn inherits Rectangle {
 
             setup-col := VerticalLayout {
                 width: setup-scroll.visible-width;
-                padding: 10px;
-                spacing: 9px;
+                padding: 8px;
+                spacing: 7px;
                 alignment: start;
 
                 // ---- Compact Rig & Live Meter card (when audio cards are folded) ----
@@ -233,8 +234,8 @@ export component SetupColumn inherits Rectangle {
                             : Theme.line;
 
                     VerticalLayout {
-                        padding: 10px;
-                        spacing: 6px;
+                        padding: 8px;
+                        spacing: 5px;
 
                         HorizontalLayout {
                             spacing: 6px;
@@ -268,6 +269,16 @@ export component SetupColumn inherits Rectangle {
                                     }
                                 }
                             }
+                            GhostButton {
+                                text: MeasureUi.noise-playing ? "Stop" : "Test";
+                                tint: MeasureUi.noise-playing ? Theme.red : Theme.accent;
+                                tip: "Play / stop test noise to check speaker levels (Hotkey: T)";
+                                enabled: !MeasureUi.measuring && !MeasureUi.reanalysing && MeasureUi.countdown-remaining == 0 && MeasureUi.speakers.length > 0;
+                                clicked => {
+                                    MeasureUi.check-level();
+                                    root.request-focus();
+                                }
+                            }
                         }
 
                         LevelMeter {
@@ -276,6 +287,7 @@ export component SetupColumn inherits Rectangle {
                             clipped: MeasureUi.meter-clip;
                             active: MeasureUi.meter-active;
                             show-zone: MeasureUi.noise-playing;
+                            show-ticks: MeasureUi.noise-playing;
                             reset-clip => { MeasureUi.reset-clip(); }
                         }
 
@@ -298,51 +310,6 @@ export component SetupColumn inherits Rectangle {
                                 clicked => { MeasureUi.select-crossover(MeasureUi.xover-rec-index); }
                             }
                         }
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Rectangle {
-                                property <bool> can-act: !MeasureUi.measuring && !MeasureUi.reanalysing && MeasureUi.countdown-remaining == 0 && MeasureUi.speakers.length > 0;
-                                height: 24px;
-                                width: tv-lbl.preferred-width + 16px;
-                                border-radius: 6px;
-                                background: MeasureUi.noise-playing
-                                    ? Theme.red.with-alpha(Theme.dark ? 0.2 : 0.12)
-                                    : (tv-ta.has-hover && self.can-act ? Theme.card-hover : Theme.sunken);
-                                border-width: 1px;
-                                border-color: MeasureUi.noise-playing ? Theme.red.with-alpha(0.6) : Theme.line-strong;
-                                opacity: self.can-act ? 1.0 : 0.45;
-                                tv-lbl := Text {
-                                    text: MeasureUi.noise-playing ? "Stop noise" : "Test volume";
-                                    font-size: 11px;
-                                    font-weight: 650;
-                                    color: MeasureUi.noise-playing ? Theme.red : Theme.accent;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                tv-ta := TipArea {
-                                    tip: "Play / stop test noise to check speaker levels (Hotkey: T)";
-                                    mouse-cursor: pointer;
-                                    enabled: parent.can-act;
-                                    clicked => {
-                                        MeasureUi.check-level();
-                                        root.request-focus();
-                                    }
-                                }
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            PrimaryButton {
-                                text: "Audio setup…";
-                                subtle: true;
-                                btn-height: 24px;
-                                enabled: !MeasureUi.busy && MeasureUi.countdown-remaining == 0;
-                                clicked => {
-                                    MeasureUi.setup-collapsed = false;
-                                    MeasureUi.setup-collapsed-toggled(false);
-                                    root.request-focus();
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -356,21 +323,51 @@ export component SetupColumn inherits Rectangle {
                 Card {
                     vertical-stretch: 0;
                     VerticalLayout {
-                        padding: 10px;
-                        spacing: 7px;
+                        padding: 9px;
+                        spacing: 6px;
 
                         HorizontalLayout {
-                            spacing: 6px;
+                            spacing: 4px;
                             Overline {
                                 text: "HOW TO JUDGE";
                                 vertical-alignment: center;
                             }
                             Rectangle { horizontal-stretch: 1; }
+                            GhostButton {
+                                text: "Edit…";
+                                tint: Theme.accent;
+                                enabled: !MeasureUi.busy;
+                                tip: "Edit shared Preference curve, Room EQ plan (None / Cuts / Full), and Rating frequency range.";
+                                clicked => { MeasureUi.target-scoring-open = true; }
+                            }
+                            GhostButton {
+                                text: MeasureUi.show-judge-options ? "Hide" : "More";
+                                trailing-icon: MeasureUi.show-judge-options ? Icons.chevron-up : Icons.chevron-down;
+                                tip: MeasureUi.show-judge-options
+                                    ? "Hide extra scoring & sweep options"
+                                    : "Show sweep range, L/R image, area points & room temp";
+                                clicked => { MeasureUi.show-judge-options = !MeasureUi.show-judge-options; }
+                            }
                         }
 
                         TargetScoringRow {
                             from-planner: false;
+                            show-header: false;
                             enabled: !MeasureUi.busy;
+                        }
+
+                        if !MeasureUi.show-judge-options && (MeasureUi.mic-points-index > 0 || !MeasureUi.include-image): HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                Badge {
+                                    text: (MeasureUi.mic-points-index == 1 ? "3 pts" : MeasureUi.mic-points-index == 2 ? "5 pts" : "")
+                                        + (MeasureUi.mic-points-index > 0 && !MeasureUi.include-image ? " · " : "")
+                                        + (!MeasureUi.include-image ? "No L/R" : "");
+                                    tint: Theme.accent;
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
                         }
 
                         if MeasureUi.freq-limits-badge != "": HorizontalLayout {
@@ -446,29 +443,11 @@ export component SetupColumn inherits Rectangle {
                             }
                         }
 
-                        HorizontalLayout {
-                            spacing: 6px;
-                            if !MeasureUi.show-judge-options && (MeasureUi.mic-points-index > 0 || !MeasureUi.include-image): VerticalLayout {
-                                alignment: center;
-                                Badge {
-                                    text: (MeasureUi.mic-points-index == 1 ? "3 pts" : MeasureUi.mic-points-index == 2 ? "5 pts" : "")
-                                        + (MeasureUi.mic-points-index > 0 && !MeasureUi.include-image ? " · " : "")
-                                        + (!MeasureUi.include-image ? "No L/R" : "");
-                                    tint: Theme.accent;
-                                }
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            GhostButton {
-                                text: MeasureUi.show-judge-options ? "Hide options" : "More options";
-                                trailing-icon: MeasureUi.show-judge-options ? Icons.chevron-up : Icons.chevron-down;
-                                clicked => { MeasureUi.show-judge-options = !MeasureUi.show-judge-options; }
-                            }
-                        }
-
                         if MeasureUi.show-judge-options: VerticalLayout {
                             spacing: 8px;
                             OptionRow {
                                 label: "Sweep range";
+                                show-tip-icon: false;
                                 tip: "Frequency span of the measurement sine sweep (default 10 Hz – 20 kHz, applies to new measurements). Raise the low limit (e.g. 40–50 Hz) to protect small speakers from deep sub-bass excursion.";
                                 HorizontalLayout {
                                     spacing: 4px;
@@ -536,6 +515,7 @@ export component SetupColumn inherits Rectangle {
                             }
                             OptionRow {
                                 label: "Default area";
+                                show-tip-icon: false;
                                 tip: "How many mic points every new position measures automatically. Tip: leave on 'Seat' to explore positions fast, then use 'Verify 3 pts' on your top 1–2 finalists.";
                                 Segmented {
                                     small: true;
@@ -549,10 +529,11 @@ export component SetupColumn inherits Rectangle {
                             }
                             if MeasureUi.mic-points-index > 0: OptionRow {
                                 label: "Point spacing";
+                                show-tip-icon: false;
                                 tip: MeasureUi.imperial
                                     ? "How far the extra mic points are from the seat: 12″ suits a single seat; 18″ a sofa."
                                     : "How far the extra mic points are from the seat: 30 cm suits a single seat; 45 cm a sofa.";
-                                ComboBox {
+                                Dropdown {
                                     width: 106px;
                                     model: MeasureUi.imperial ? ["8″", "12″", "18″"] : ["20 cm", "30 cm", "45 cm"];
                                     current-index <=> MeasureUi.mic-spacing-index;
@@ -565,6 +546,7 @@ export component SetupColumn inherits Rectangle {
                             }
                             OptionRow {
                                 label: "Room temp";
+                                show-tip-icon: false;
                                 tip: MeasureUi.imperial
                                     ? "Sound travels 0.34 m/s faster per °F (68 °F if empty). Only affects absolute distances to a few mm, not comparing positions measured the same day."
                                     : "Sound travels 0.6 m/s faster per °C (20 °C if empty). Only affects absolute distances to a few mm, not comparing positions measured the same day.";
@@ -613,11 +595,21 @@ export component SetupColumn inherits Rectangle {
                         }
                     }
                 }
+                // ---- Live placement guidance (reclaims vertical rail space above Measure) ----
+                if MeasureUi.positions.length > 0 && MeasureUi.next-move-title != "" && !(MeasureUi.graph-tab == 3 && MeasureUi.room-move-title != "" && MeasureUi.next-move-title == MeasureUi.room-move-title): NextMoveCard {
+                    stacked: true;
+                    request-focus => { root.request-focus(); }
+                }
+                if MeasureUi.positions.length > 0 && MeasureUi.best-picks.length > 0: BestPicksCard {
+                    stacked: true;
+                    request-focus => { root.request-focus(); }
+                }
             }
         }
 
         // Always-visible Measure action bar docked at bottom of Setup column
         MeasureActionBar {
+            compact: root.compact;
             compact-h: root.height < 690px;
             request-focus => { root.request-focus(); }
         }

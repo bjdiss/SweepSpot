@@ -385,11 +385,8 @@ fn finish_report(
         }
     }
 
-    let min_snr_db = if speakers.is_empty() {
-        0.0
-    } else {
-        speakers.iter().map(|s| s.snr_db).fold(f64::INFINITY, f64::min)
-    };
+    let min_snr_db =
+        if speakers.is_empty() { 0.0 } else { speakers.iter().map(|s| s.snr_db).fold(f64::INFINITY, f64::min) };
     let mut warnings = Vec::new();
     if m.input_peak_dbfs > -1.0 {
         warnings.push("The microphone signal clipped. Lower the volume and measure again.".to_string());

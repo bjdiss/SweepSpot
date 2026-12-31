@@ -245,7 +245,8 @@ fn apply_import(ctrl: &Rc<RefCell<Controller>>, imported: Layout, tip: PlannerTi
         let mut c = ctrl.borrow_mut();
         std::mem::replace(&mut c.show_intro, false)
     };
-    if let Some(ui) = ctrl.borrow().ui.upgrade() {
+    let ui = ctrl.borrow().ui.upgrade();
+    if let Some(ui) = ui {
         if dismissed_intro {
             ui.global::<Planner>().set_show_intro(false);
         }

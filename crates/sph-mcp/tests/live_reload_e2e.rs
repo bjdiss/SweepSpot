@@ -198,6 +198,7 @@ impl MockDesktopApp {
                                 (vec!["demo_room".to_string()], switch_tab.then(|| "measure".to_string()))
                             }
                             LiveReloadCommand::CaptureUiState { .. } => (vec!["capture_ui".to_string()], None),
+                            LiveReloadCommand::PlannerUi(_) => (vec!["planner_ui".to_string()], None),
                         };
                         LiveReloadAck::ok(&req.id, "Live reload applied in mock app.", reloaded, tab, json!({}))
                     };

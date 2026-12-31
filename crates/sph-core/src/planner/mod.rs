@@ -74,6 +74,7 @@ pub use calibration::{
     build_calibration_from_fit, build_calibration_from_fit_with_wall, effective_rt60_s, footprints_match,
     interp_log_db, rooms_match, solve_base_rt60, solve_base_rt60_for_wall, RoomCalibration,
 };
+pub use compromise::{compute_compromise_ladder, max_layout_shift_m, CompromiseTier};
 pub use frame::{listener_facing, snap8, Anchor, Dir};
 pub use heatmap::{heatmap, heatmap_at_z, MapMask};
 pub use optimize::blocked_by_objects;
@@ -109,7 +110,6 @@ pub use planner_sub::{PlannedSubAlignment, PLANNER_AUTO_CROSSOVERS_HZ};
 pub use planner_volume::{wave_volume, WaveVolume};
 pub use spacing::{spacing, Spacing, SpacingFound, SpacingRules};
 pub use speaker_set::{SetAsideSpeaker, SET_ASIDE_MAX};
-pub use compromise::{compute_compromise_ladder, max_layout_shift_m, CompromiseTier};
 pub use square_room::{
     build_playbook_layout, diagnose_square_room, SquarePlaybookAction, SquareRoomDiagnosis, StackedModeInfo,
 };

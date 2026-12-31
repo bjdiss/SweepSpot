@@ -226,7 +226,8 @@ fn wire_installer_callbacks(g: &McpGuide<'_>, ctrl: &Rc<RefCell<McpCtrl>>) {
 fn wire_manual_and_prompt_callbacks(g: &McpGuide<'_>, ctrl: &Rc<RefCell<McpCtrl>>) {
     let c = ctrl.clone();
     g.on_toggle_manual(move || {
-        if let Some(ui) = c.borrow().ui.upgrade() {
+        let ui = c.borrow().ui.upgrade();
+        if let Some(ui) = ui {
             let cur = ui.global::<McpGuide>().get_show_manual();
             ui.global::<McpGuide>().set_show_manual(!cur);
         }
@@ -293,7 +294,8 @@ fn wire_manual_and_prompt_callbacks(g: &McpGuide<'_>, ctrl: &Rc<RefCell<McpCtrl>
 
     let c = ctrl.clone();
     g.on_dismiss_feedback(move || {
-        if let Some(ui) = c.borrow().ui.upgrade() {
+        let ui = c.borrow().ui.upgrade();
+        if let Some(ui) = ui {
             clear_feedback(&ui);
         }
     });

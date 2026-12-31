@@ -1,0 +1,347 @@
+// Themed dropdown picker matching SweepSpot's recessed controls and popover cards.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Tip, TipArea } from "theme.slint";
+
+component DropdownRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected: false;
+    in property <bool> active: false;
+    in property <bool> small: false;
+    callback clicked();
+    callback hovered();
+
+    height: root.small ? 26px : 28px;
+    border-radius: 6px;
+    background: root.selected
+        ? Theme.accent.with-alpha(Theme.dark
+            ? ((root.active || ta.has-hover) ? 0.24 : 0.16)
+            : ((root.active || ta.has-hover) ? 0.16 : 0.10))
+        : (root.active || ta.has-hover)
+            ? (Theme.dark ? #ffffff10 : #0f172a0d)
+            : transparent;
+    animate background { duration: 90ms; }
+
+    HorizontalLayout {
+        padding-left: root.small ? 8px : 9px;
+        padding-right: root.small ? 7px : 8px;
+        spacing: 6px;
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.text;
+            font-size: root.small ? 11.5px : 12px;
+            font-weight: root.selected ? 650 : 500;
+            color: root.selected ? Theme.accent : Theme.text;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.selected: VerticalLayout {
+            alignment: center;
+            Path {
+                width: 11px;
+                height: 11px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: Theme.accent;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: Icons.check;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => {
+            if (self.has-hover) {
+                root.hovered();
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Dropdown inherits Rectangle {
+    forward-focus: fs;
+
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    in property <bool> enabled: true;
+    in property <bool> small: false;
+    in property <bool> controlled: false;
+    in property <length> popup-min-width: 0px;
+    callback selected(int);
+
+    private property <int> max-visible: 8;
+    private property <int> active-index: 0;
+    private property <bool> popup-open: popup.is-open;
+    private property <bool> popup-focused: false;
+    private property <bool> has-any-focus: fs.has-focus || (root.popup-open && root.popup-focused);
+    private property <int> clamped-index: root.model.length == 0
+        ? -1
+        : Math.max(0, Math.min(root.current-index, root.model.length - 1));
+    private property <string> current-label: root.clamped-index >= 0 ? root.model[root.clamped-index] : "";
+    private property <bool> cropped: lbl.preferred-width > lbl.width + 0.5px;
+
+    private property <length> row-h: root.small ? 26px : 28px;
+    private property <length> row-gap: 2px;
+    private property <length> row-pitch: root.row-h + root.row-gap;
+    private property <length> menu-pad: 4px;
+    private property <length> shadow-pad: 10px;
+    private property <int> visible-items: Math.max(1, Math.min(root.max-visible, root.model.length));
+    private property <bool> scrollable: root.model.length > root.max-visible;
+    private property <length> list-h: root.visible-items * root.row-h + Math.max(0, root.visible-items - 1) * root.row-gap;
+    private property <length> scroll-content-h: root.model.length * root.row-h + Math.max(0, root.model.length - 1) * root.row-gap;
+    private property <length> max-scroll-y: Math.max(0px, root.scroll-content-h - root.list-h);
+    private property <length> popup-w: Math.max(root.width, root.popup-min-width);
+    private property <length> menu-h: root.list-h + 2 * root.menu-pad + 2px;
+    private property <length> scroll-y: 0px;
+
+    function scroll-row-into-view(idx: int) {
+        if (!root.scrollable) {
+            return;
+        }
+        let top = idx * root.row-pitch;
+        let bot = top + root.row-h;
+        let cur-top = -root.scroll-y;
+        let cur-bot = cur-top + root.list-h;
+        if (top < cur-top) {
+            root.scroll-y = -Math.min(root.max-scroll-y, top);
+        } else if (bot > cur-bot) {
+            root.scroll-y = -Math.min(root.max-scroll-y, bot - root.list-h);
+        }
+    }
+
+    function open-popup() {
+        if (!root.enabled || root.model.length == 0) {
+            return;
+        }
+        Tip.dismiss();
+        let start = Math.max(0, root.clamped-index);
+        root.active-index = start;
+        if (root.scrollable) {
+            let target = Math.max(0, start - root.visible-items + 2) * root.row-pitch;
+            root.scroll-y = -Math.min(root.max-scroll-y, target);
+        } else {
+            root.scroll-y = 0px;
+        }
+        popup.show();
+    }
+
+    function commit(idx: int) {
+        if (!root.enabled || idx < 0 || idx >= root.model.length) {
+            return;
+        }
+        popup.close();
+        fs.focus();
+        if (idx != root.current-index) {
+            if (!root.controlled) {
+                root.current-index = idx;
+            }
+            root.selected(idx);
+        }
+    }
+
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    min-width: 64px;
+    height: root.small ? 26px : 30px;
+    border-radius: root.small ? 7px : 8px;
+    background: (root.popup-open || (touch.pressed && root.enabled) || (touch.has-hover && root.enabled))
+        ? Theme.card
+        : Theme.sunken;
+    border-width: 1px;
+    border-color: (root.popup-open || root.has-any-focus) && root.enabled
+        ? Theme.accent
+        : (touch.has-hover && root.enabled)
+            ? Theme.accent.with-alpha(Theme.dark ? 0.55 : 0.45)
+            : Theme.line-strong;
+    opacity: root.enabled ? 1.0 : 0.48;
+    animate background, border-color { duration: 120ms; }
+
+    accessible-role: combobox;
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: root.popup-open;
+    accessible-value: root.current-label;
+    accessible-action-expand => { root.open-popup(); }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (!root.enabled || root.model.length == 0) {
+                return reject;
+            }
+            if (ev.text == Key.Return || ev.text == " " || ev.text == Key.DownArrow || ev.text == Key.UpArrow) {
+                root.open-popup();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.small ? 9px : 10px;
+        padding-right: root.small ? 7px : 9px;
+        spacing: 6px;
+
+        lbl := Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.current-label;
+            font-size: root.small ? 11.5px : 12px;
+            font-weight: 500;
+            color: Theme.text;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.popup-open && root.enabled
+                    ? Theme.accent
+                    : (touch.has-hover && root.enabled ? Theme.text : Theme.muted);
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.popup-open ? Icons.chevron-up : Icons.chevron-down;
+                animate stroke { duration: 120ms; }
+            }
+        }
+    }
+
+    touch := TipArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        tip: root.cropped && !root.popup-open ? root.current-label : "";
+        clicked => {
+            if (root.popup-open) {
+                popup.close();
+                fs.focus();
+            } else {
+                fs.focus();
+                root.open-popup();
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        x: -root.shadow-pad;
+        y: root.height + 4px - root.shadow-pad;
+        width: root.popup-w + 2 * root.shadow-pad;
+        height: root.menu-h + 2 * root.shadow-pad;
+        close-policy: close-on-click-outside;
+        forward-focus: popup-fs;
+
+        popup-fs := FocusScope {
+            changed has-focus => {
+                root.popup-focused = self.has-focus;
+            }
+            key-pressed(ev) => {
+                if (ev.text == Key.DownArrow) {
+                    root.active-index = Math.min(root.active-index + 1, root.model.length - 1);
+                    root.scroll-row-into-view(root.active-index);
+                    return accept;
+                } else if (ev.text == Key.UpArrow) {
+                    root.active-index = Math.max(root.active-index - 1, 0);
+                    root.scroll-row-into-view(root.active-index);
+                    return accept;
+                } else if (ev.text == Key.Home) {
+                    root.active-index = 0;
+                    root.scroll-row-into-view(0);
+                    return accept;
+                } else if (ev.text == Key.End) {
+                    let last = root.model.length - 1;
+                    root.active-index = last;
+                    root.scroll-row-into-view(last);
+                    return accept;
+                } else if (ev.text == Key.Return || ev.text == " ") {
+                    root.commit(root.active-index);
+                    return accept;
+                } else if (ev.text == Key.Escape) {
+                    popup.close();
+                    fs.focus();
+                    return accept;
+                } else if (ev.text == Key.Tab || ev.text == Key.Backtab) {
+                    popup.close();
+                    return reject;
+                }
+                return reject;
+            }
+
+            // Dismiss if clicking inside the transparent shadow padding outside the card.
+            TouchArea {
+                clicked => {
+                    popup.close();
+                    fs.focus();
+                }
+            }
+
+            Rectangle {
+                x: root.shadow-pad;
+                y: root.shadow-pad;
+                width: root.popup-w;
+                height: root.menu-h;
+                border-radius: 10px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+                drop-shadow-blur: 14px;
+                drop-shadow-offset-y: 4px;
+                drop-shadow-color: Theme.dark ? #00000075 : #0f172a28;
+
+                TouchArea {}
+
+                if !root.scrollable: VerticalLayout {
+                    padding: root.menu-pad + 1px;
+                    spacing: root.row-gap;
+                    for value[i] in root.model: DropdownRow {
+                        text: value;
+                        selected: i == root.clamped-index;
+                        active: i == root.active-index;
+                        small: root.small;
+                        hovered => { root.active-index = i; }
+                        clicked => { root.commit(i); }
+                    }
+                }
+
+                if root.scrollable: sv := ScrollView {
+                    x: root.menu-pad + 1px;
+                    y: root.menu-pad + 1px;
+                    width: parent.width - 2 * (root.menu-pad + 1px);
+                    height: root.list-h;
+                    content-width: self.visible-width;
+                    content-height: root.scroll-content-h;
+                    content-y <=> root.scroll-y;
+
+                    VerticalLayout {
+                        width: sv.visible-width - 8px;
+                        spacing: root.row-gap;
+                        for value[i] in root.model: DropdownRow {
+                            text: value;
+                            selected: i == root.clamped-index;
+                            active: i == root.active-index;
+                            small: root.small;
+                            hovered => { root.active-index = i; }
+                            clicked => { root.commit(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

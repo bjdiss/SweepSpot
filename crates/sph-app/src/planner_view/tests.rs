@@ -1383,6 +1383,7 @@ fn set_layout_preserving_prefs_keeps_bass_shelf_and_rating_limits() {
 #[test]
 fn prepare_cards_update_tracks_all_cards_collapsed() {
     let mut c = test_controller(sample_layout());
+    c.properties_show_all = false;
     let (head_empty, _) = selection::prepare_cards_update(&mut c);
     assert!(!head_empty.all_cards_collapsed, "empty card list must not report all collapsed");
 
@@ -1394,6 +1395,7 @@ fn prepare_cards_update_tracks_all_cards_collapsed() {
     let (head_collapsed, _) = selection::prepare_cards_update(&mut c);
     assert!(head_collapsed.all_cards_collapsed);
 
+    c.properties_show_all = true;
     c.selection.select_all(2);
     let (head_mixed, _) = selection::prepare_cards_update(&mut c);
     assert!(!head_mixed.all_cards_collapsed, "mixed collapse state must report false");

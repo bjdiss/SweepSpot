@@ -2,11 +2,12 @@
 
 import { Theme, Icons, Tip, TipArea, ElideText, InfoTip, TipBubble, AppMark, Card, Overline, Badge } from "theme.slint";
 import { ProSlider } from "pro_slider.slint";
+import { Dropdown } from "dropdown.slint";
 import { Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter } from "metrics_widgets.slint";
 import { CeilingDiagram } from "ceiling_diagram.slint";
 import { RoomShapeDiagram } from "room_shape_diagram.slint";
 
-export { Theme, Icons, Tip, TipArea, ElideText, InfoTip, TipBubble, AppMark, Card, Overline, Badge, ProSlider, Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter, CeilingDiagram, RoomShapeDiagram }
+export { Theme, Icons, Tip, TipArea, ElideText, InfoTip, TipBubble, AppMark, Card, Overline, Badge, ProSlider, Dropdown, Crown, Delta, ScoreRing, ScoreBar, HintLine, LevelMeter, CeilingDiagram, RoomShapeDiagram }
 
 // Mutually exclusive tabs with keyboard focus support and optional disabled state.
 export component Segmented inherits Rectangle {
@@ -171,46 +172,103 @@ export component StepHeader inherits HorizontalLayout {
     in property <string> title;
     in property <bool> done;
     in property <string> tip;
-    spacing: 9px;
-    VerticalLayout {
+    in property <bool> show-tip-icon: true;
+    in property <bool> collapsible: false;
+    in property <bool> expanded: true;
+    in property <string> summary: "";
+    callback toggle();
+    min-width: 0px;
+    spacing: 5px;
+    Rectangle {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        height: Math.max(22px, hdr-left.preferred-height);
+        if root.collapsible || (root.tip != "" && !root.show-tip-icon): Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: 5px;
+            background: root.collapsible && hdr-ta.has-hover ? Theme.card-hover.with-alpha(0.65) : transparent;
+            hdr-ta := TipArea {
+                tip: root.tip;
+                mouse-cursor: root.collapsible ? pointer : help;
+                clicked => {
+                    if (root.collapsible) {
+                        root.toggle();
+                    }
+                }
+            }
+        }
+        hdr-left := HorizontalLayout {
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: root.done ? Theme.green : Theme.accent-soft;
+                    animate background { duration: 200ms; }
+                    if !root.done: Text {
+                        text: root.number;
+                        font-size: 11px;
+                        font-weight: 800;
+                        color: Theme.accent;
+                    }
+                    if root.done: Path {
+                        width: 12px;
+                        height: 12px;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        stroke: Theme.on-green;
+                        stroke-width: 1.9px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        commands: "M 1.8 5.3 L 4.1 7.5 L 8.4 2.6";
+                    }
+                }
+            }
+            Text {
+                min-width: 0px;
+                text: (root.collapsible && !root.expanded && root.summary != "") ? root.summary : root.title;
+                font-size: (root.collapsible && !root.expanded) ? 12px : 13px;
+                font-weight: (root.collapsible && !root.expanded) ? 650 : 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.tip != "" && root.show-tip-icon: VerticalLayout {
+                alignment: center;
+                InfoTip { text: root.tip; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    @children
+    if root.collapsible: VerticalLayout {
         alignment: center;
         Rectangle {
-            width: 22px;
+            width: 18px;
             height: 22px;
-            border-radius: 11px;
-            background: root.done ? Theme.green : Theme.accent-soft;
-            animate background { duration: 200ms; }
-            if !root.done: Text {
-                text: root.number;
-                font-size: 11px;
-                font-weight: 800;
-                color: Theme.accent;
-            }
-            if root.done: Path {
-                width: 12px;
-                height: 12px;
-                viewbox-width: 10;
-                viewbox-height: 10;
-                stroke: Theme.on-green;
-                stroke-width: 1.9px;
+            border-radius: 5px;
+            background: chev-ta.has-hover ? Theme.line : transparent;
+            Path {
+                width: 11px;
+                height: 11px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: chev-ta.has-hover ? Theme.text : Theme.muted;
+                stroke-width: 1.8px;
                 stroke-line-cap: round;
                 stroke-line-join: round;
-                commands: "M 1.8 5.3 L 4.1 7.5 L 8.4 2.6";
+                commands: root.expanded ? Icons.chevron-up : Icons.chevron-down;
+            }
+            chev-ta := TipArea {
+                tip: root.expanded ? "Collapse section" : "Expand section";
+                mouse-cursor: pointer;
+                clicked => { root.toggle(); }
             }
         }
     }
-    Text {
-        text: root.title;
-        font-size: 13px;
-        font-weight: 700;
-        color: Theme.text;
-        vertical-alignment: center;
-    }
-    if root.tip != "": VerticalLayout {
-        alignment: center;
-        InfoTip { text: root.tip; }
-    }
-    Rectangle { horizontal-stretch: 1; }
 }
 
 // Compact solid primary action button (replaces ad-hoc inline primary pills).

@@ -282,8 +282,11 @@ fn connect_options_and_history_callbacks(p: &Planner<'_>, ctrl: &Rc<RefCell<Cont
         p.on_seat_weight_entered(move |seat_idx, text| {
             let Some(ctrl) = weak.upgrade() else { return };
             let Some(pct) = bass_panel::parse_percent(&text) else {
-                if let Some(ui) = ctrl.borrow().ui.upgrade() {
-                    let sw = bass_panel::build_seat_weights(&ctrl.borrow().layout);
+                let ui_and_sw = {
+                    let c = ctrl.borrow();
+                    c.ui.upgrade().map(|ui| (ui, bass_panel::build_seat_weights(&c.layout)))
+                };
+                if let Some((ui, sw)) = ui_and_sw {
                     bass_panel::apply_seat_weights(&ui.global::<Planner>(), sw);
                 }
                 return;

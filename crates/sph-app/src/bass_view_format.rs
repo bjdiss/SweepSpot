@@ -148,12 +148,7 @@ pub(super) fn build_overlay_caption(bd: &BassBreakdown, focused: Option<usize>) 
         return format!("Component overlay · highlighting {} ({:.0}–{:.0} Hz band)", c.label, bd.band.0, bd.band.1);
     }
     let names: Vec<&str> = bd.components.iter().filter(|c| c.enabled).map(|c| c.short_label.as_str()).collect();
-    format!(
-        "Overlay · {} → Final sum ({:.0}–{:.0} Hz)",
-        names.join(" + "),
-        bd.band.0,
-        bd.band.1
-    )
+    format!("Overlay · {} → Final sum ({:.0}–{:.0} Hz)", names.join(" + "), bd.band.0, bd.band.1)
 }
 
 pub(super) fn push_overlay_plot(studio: &BassStudio, p: PlotData, caption: &str) {

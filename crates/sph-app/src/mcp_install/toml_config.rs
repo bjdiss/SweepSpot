@@ -50,7 +50,11 @@ pub(super) fn inspect_mcp_server(raw: &str) -> Result<Option<McpTomlEntry>, Stri
                     }
                 }
             }
-            if all_str { Some(out) } else { None }
+            if all_str {
+                Some(out)
+            } else {
+                None
+            }
         }
         _ => None,
     };
@@ -79,14 +83,19 @@ pub(super) fn upsert_mcp_server(raw: &str, prog: &str, args: &[String]) -> Resul
                     .ok_or_else(|| "Inline 'mcp_servers' table vanished after cleanup.".to_string())?;
                 upsert_into_inline_table(&cleaned, inline2, prog, args)
             };
-            toml_parse::parse_document(&updated).map_err(|e| format!("Generated invalid TOML for Codex config: {e}"))?;
+            toml_parse::parse_document(&updated)
+                .map_err(|e| format!("Generated invalid TOML for Codex config: {e}"))?;
             return Ok(updated);
         }
 
         let (stripped, _) = strip_all_sweepspot(text)?;
         let section = format_section(prog, args);
         let trimmed_end = stripped.trim_end_matches(['\r', '\n']);
-        if trimmed_end.is_empty() { section } else { format!("{trimmed_end}\n\n{section}") }
+        if trimmed_end.is_empty() {
+            section
+        } else {
+            format!("{trimmed_end}\n\n{section}")
+        }
     };
 
     toml_parse::parse_document(&out).map_err(|e| format!("Generated invalid TOML for Codex config: {e}"))?;
@@ -118,15 +127,12 @@ fn strip_all_sweepspot(text: &str) -> Result<(String, bool), String> {
         }
         removed_any = true;
         // Remove inline-table entries one at a time so neighboring commas never collide.
-        if let Some(first_inline) =
-            doc.sweepspot_removals.iter().find(|r| matches!(r, Removal::InlineEntry { .. }))
-        {
+        if let Some(first_inline) = doc.sweepspot_removals.iter().find(|r| matches!(r, Removal::InlineEntry { .. })) {
             let Removal::InlineEntry { entry_start, entry_end, table_open_end, table_close_start } = *first_inline
             else {
                 unreachable!()
             };
-            let (s, e) =
-                expand_inline_entry_removal(&cur, entry_start, entry_end, table_open_end, table_close_start);
+            let (s, e) = expand_inline_entry_removal(&cur, entry_start, entry_end, table_open_end, table_close_start);
             cur.replace_range(s..e, "");
             continue;
         }
@@ -150,11 +156,7 @@ fn strip_bom(s: &str) -> &str {
 }
 
 fn format_section(prog: &str, args: &[String]) -> String {
-    format!(
-        "[mcp_servers.sweepspot]\ncommand = {}\nargs = {}\n",
-        format_basic_string(prog),
-        format_string_array(args)
-    )
+    format!("[mcp_servers.sweepspot]\ncommand = {}\nargs = {}\n", format_basic_string(prog), format_string_array(args))
 }
 
 fn format_inline_entry(prog: &str, args: &[String]) -> String {

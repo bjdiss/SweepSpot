@@ -1,66 +1,7 @@
 //! Strict TOML 1.0 recursive-descent parser and span tracker for Codex `config.toml`.
 
+pub(super) use super::toml_ast::{Document, InlineTableSpan, Node, Removal, Table, TableKind, TomlVal};
 use super::toml_scalar::{is_valid_toml_scalar, looks_like_date};
-use std::collections::BTreeMap;
-
-#[derive(Clone, Debug)]
-pub(super) enum TomlVal {
-    Str(String),
-    Array(Vec<TomlVal>),
-    Other,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TableKind {
-    Root,
-    Header,
-    Implicit,
-    Dotted,
-    Inline,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct Table {
-    pub children: BTreeMap<String, Node>,
-    pub kind: TableKind,
-}
-
-impl Table {
-    pub(super) fn new(kind: TableKind) -> Self {
-        Self { children: BTreeMap::new(), kind }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(super) enum Node {
-    Table(Table),
-    ArrayOfTables(Vec<Table>),
-    Value(TomlVal),
-}
-
-#[derive(Clone, Debug)]
-pub(super) enum Removal {
-    Span(usize, usize),
-    InlineEntry {
-        entry_start: usize,
-        entry_end: usize,
-        table_open_end: usize,
-        table_close_start: usize,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct InlineTableSpan {
-    pub close_start: usize,
-    pub entries: Vec<(String, usize, usize)>,
-}
-
-pub(super) struct Document {
-    pub root: Table,
-    pub has_sweepspot: bool,
-    pub sweepspot_removals: Vec<Removal>,
-    pub inline_mcp_servers: Option<InlineTableSpan>,
-}
 
 fn is_sweepspot_path(path: &[String]) -> bool {
     path.len() >= 2 && path[0] == "mcp_servers" && path[1] == "sweepspot"
@@ -215,14 +156,26 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn eof(&self) -> bool { self.pos >= self.b.len() }
-    fn peek(&self) -> Option<u8> { self.b.get(self.pos).copied() }
-    fn peek_at(&self, offset: usize) -> Option<u8> { self.b.get(self.pos + offset).copied() }
-    fn err(&self, msg: impl Into<String>) -> String { format!("line {}: {}", self.line, msg.into()) }
-    fn starts_with(&self, pat: &str) -> bool { self.s[self.pos..].starts_with(pat) }
+    fn eof(&self) -> bool {
+        self.pos >= self.b.len()
+    }
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.pos).copied()
+    }
+    fn peek_at(&self, offset: usize) -> Option<u8> {
+        self.b.get(self.pos + offset).copied()
+    }
+    fn err(&self, msg: impl Into<String>) -> String {
+        format!("line {}: {}", self.line, msg.into())
+    }
+    fn starts_with(&self, pat: &str) -> bool {
+        self.s[self.pos..].starts_with(pat)
+    }
 
     fn skip_ws(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t')) { self.pos += 1; }
+        while matches!(self.peek(), Some(b' ' | b'\t')) {
+            self.pos += 1;
+        }
     }
 
     fn skip_ws_and_newlines(&mut self) -> Result<(), String> {
@@ -242,14 +195,18 @@ impl<'a> Parser<'a> {
 
     fn skip_ws_and_comment(&mut self) -> Result<(), String> {
         self.skip_ws();
-        if self.peek() == Some(b'#') { self.skip_comment()?; }
+        if self.peek() == Some(b'#') {
+            self.skip_comment()?;
+        }
         Ok(())
     }
 
     fn skip_comment(&mut self) -> Result<(), String> {
         self.expect_byte(b'#')?;
         while let Some(ch) = self.s[self.pos..].chars().next() {
-            if ch == '\n' || ch == '\r' { break; }
+            if ch == '\n' || ch == '\r' {
+                break;
+            }
             if ((ch as u32) < 0x20 && ch != '\t') || ch == '\u{7F}' {
                 return Err(self.err("control character in comment"));
             }
@@ -260,31 +217,47 @@ impl<'a> Parser<'a> {
 
     fn consume_newline(&mut self) -> bool {
         if self.peek() == Some(b'\n') {
-            self.pos += 1; self.line += 1; true
+            self.pos += 1;
+            self.line += 1;
+            true
         } else if self.peek() == Some(b'\r') && self.peek_at(1) == Some(b'\n') {
-            self.pos += 2; self.line += 1; true
+            self.pos += 2;
+            self.line += 1;
+            true
         } else {
             false
         }
     }
 
     fn expect_eol(&mut self) -> Result<(), String> {
-        if self.eof() || self.consume_newline() { Ok(()) } else { Err(self.err("expected end of line")) }
+        if self.eof() || self.consume_newline() {
+            Ok(())
+        } else {
+            Err(self.err("expected end of line"))
+        }
     }
 
     fn expect_byte(&mut self, expected: u8) -> Result<(), String> {
-        if self.peek() == Some(expected) { self.pos += 1; Ok(()) }
-        else { Err(self.err(format!("expected '{}'", expected as char))) }
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(self.err(format!("expected '{}'", expected as char)))
+        }
     }
 
     fn parse_table_header(&mut self) -> Result<(bool, Vec<String>), String> {
         self.expect_byte(b'[')?;
         let is_array = self.peek() == Some(b'[');
-        if is_array { self.pos += 1; }
+        if is_array {
+            self.pos += 1;
+        }
         let path = self.parse_key_path()?;
         self.skip_ws();
         self.expect_byte(b']')?;
-        if is_array { self.expect_byte(b']')?; }
+        if is_array {
+            self.expect_byte(b']')?;
+        }
         Ok((is_array, path))
     }
 
@@ -294,7 +267,11 @@ impl<'a> Parser<'a> {
             self.skip_ws();
             keys.push(self.parse_single_key()?);
             self.skip_ws();
-            if self.peek() == Some(b'.') { self.pos += 1; } else { break; }
+            if self.peek() == Some(b'.') {
+                self.pos += 1;
+            } else {
+                break;
+            }
         }
         Ok(keys)
     }
@@ -322,13 +299,19 @@ impl<'a> Parser<'a> {
     ) -> Result<(Node, Option<InlineTableSpan>), String> {
         match self.peek() {
             Some(b'"') => {
-                let s = if self.starts_with("\"\"\"") { self.parse_multiline_string(b'"')? }
-                        else { self.parse_basic_string()? };
+                let s = if self.starts_with("\"\"\"") {
+                    self.parse_multiline_string(b'"')?
+                } else {
+                    self.parse_basic_string()?
+                };
                 Ok((Node::Value(TomlVal::Str(s)), None))
             }
             Some(b'\'') => {
-                let s = if self.starts_with("'''") { self.parse_multiline_string(b'\'')? }
-                        else { self.parse_literal_string()? };
+                let s = if self.starts_with("'''") {
+                    self.parse_multiline_string(b'\'')?
+                } else {
+                    self.parse_literal_string()?
+                };
                 Ok((Node::Value(TomlVal::Str(s)), None))
             }
             Some(b'[') => Ok((Node::Value(TomlVal::Array(self.parse_array()?)), None)),
@@ -337,7 +320,10 @@ impl<'a> Parser<'a> {
                 let ret = (path.len() == 1 && path[0] == "mcp_servers").then_some(span);
                 Ok((Node::Table(tbl), ret))
             }
-            Some(_) => { self.parse_scalar()?; Ok((Node::Value(TomlVal::Other), None)) }
+            Some(_) => {
+                self.parse_scalar()?;
+                Ok((Node::Value(TomlVal::Other), None))
+            }
             None => Err(self.err("expected value")),
         }
     }
@@ -348,13 +334,22 @@ impl<'a> Parser<'a> {
         while !self.eof() {
             let ch = self.s[self.pos..].chars().next().unwrap();
             match ch {
-                '"' => { self.pos += 1; return Ok(out); }
-                '\\' => { self.pos += 1; out.push(self.parse_escape()?); }
+                '"' => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                '\\' => {
+                    self.pos += 1;
+                    out.push(self.parse_escape()?);
+                }
                 '\n' | '\r' => return Err(self.err("unescaped newline in basic string")),
                 c if ((c as u32) < 0x20 && c != '\t') || c == '\u{7F}' => {
                     return Err(self.err("invalid control character in string"));
                 }
-                c => { out.push(c); self.pos += c.len_utf8(); }
+                c => {
+                    out.push(c);
+                    self.pos += c.len_utf8();
+                }
             }
         }
         Err(self.err("unterminated basic string"))
@@ -366,7 +361,11 @@ impl<'a> Parser<'a> {
         while !self.eof() {
             let ch = self.s[self.pos..].chars().next().unwrap();
             match ch {
-                '\'' => { let s = self.s[start..self.pos].to_string(); self.pos += 1; return Ok(s); }
+                '\'' => {
+                    let s = self.s[start..self.pos].to_string();
+                    self.pos += 1;
+                    return Ok(s);
+                }
                 '\n' | '\r' => return Err(self.err("unescaped newline in literal string")),
                 c if ((c as u32) < 0x20 && c != '\t') || c == '\u{7F}' => {
                     return Err(self.err("invalid control character in literal string"));
@@ -385,7 +384,9 @@ impl<'a> Parser<'a> {
         while !self.eof() {
             if self.starts_with(delim) {
                 let count = (0..).take_while(|&i| self.peek_at(i) == Some(quote)).count();
-                if count > 5 { return Err(self.err("too many consecutive quotes in multiline string")); }
+                if count > 5 {
+                    return Err(self.err("too many consecutive quotes in multiline string"));
+                }
                 out.extend(std::iter::repeat_n(quote as char, count - 3));
                 self.pos += count;
                 return Ok(out);
@@ -408,7 +409,9 @@ impl<'a> Parser<'a> {
                 self.pos = ws_start;
                 out.push(self.parse_escape()?);
             } else if ch == '\n' || ch == '\r' {
-                if !self.consume_newline() { return Err(self.err("bare carriage return in multiline string")); }
+                if !self.consume_newline() {
+                    return Err(self.err("bare carriage return in multiline string"));
+                }
                 out.push('\n');
             } else if ((ch as u32) < 0x20 && ch != '\t') || ch == '\u{7F}' {
                 return Err(self.err("invalid control character in multiline string"));
@@ -439,7 +442,9 @@ impl<'a> Parser<'a> {
 
     fn parse_unicode_escape(&mut self, digits: usize) -> Result<char, String> {
         let end = self.pos + digits;
-        if end > self.b.len() { return Err(self.err("incomplete unicode escape")); }
+        if end > self.b.len() {
+            return Err(self.err("incomplete unicode escape"));
+        }
         let hex = &self.s[self.pos..end];
         if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(self.err("invalid hex digit in unicode escape"));
@@ -455,14 +460,25 @@ impl<'a> Parser<'a> {
         let (mut dummy_rem, mut dummy_flag) = (Vec::new(), false);
         loop {
             self.skip_ws_and_newlines()?;
-            if self.peek() == Some(b']') { self.pos += 1; return Ok(items); }
-            if self.eof() { return Err(self.err("unterminated array")); }
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Ok(items);
+            }
+            if self.eof() {
+                return Err(self.err("unterminated array"));
+            }
             let (node, _) = self.parse_value_with_span(&[], &mut dummy_rem, &mut dummy_flag)?;
-            items.push(match node { Node::Value(v) => v, _ => TomlVal::Other });
+            items.push(match node {
+                Node::Value(v) => v,
+                _ => TomlVal::Other,
+            });
             self.skip_ws_and_newlines()?;
             match self.peek() {
                 Some(b',') => self.pos += 1,
-                Some(b']') => { self.pos += 1; return Ok(items); }
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(items);
+                }
                 _ => return Err(self.err("expected ',' or ']' in array")),
             }
         }
@@ -497,8 +513,11 @@ impl<'a> Parser<'a> {
             let (val, _) = self.parse_value_with_span(&full_path, removals, has_sweepspot)?;
             let entry_end = self.pos;
             if parent_path.len() == 1 && parent_path[0] == "mcp_servers" {
-                if keys.len() == 1 { entries.push((keys[0].clone(), entry_start, entry_end)); }
-                else { dotted_entries.push((full_path, entry_start, entry_end)); }
+                if keys.len() == 1 {
+                    entries.push((keys[0].clone(), entry_start, entry_end));
+                } else {
+                    dotted_entries.push((full_path, entry_start, entry_end));
+                }
             }
             insert_dotted_value(&mut tbl, &keys, val)?;
             self.skip_ws();
@@ -510,7 +529,11 @@ impl<'a> Parser<'a> {
                         return Err(self.err("trailing comma is not allowed in TOML 1.0 inline table"));
                     }
                 }
-                Some(b'}') => { let close = self.pos; self.pos += 1; break close; }
+                Some(b'}') => {
+                    let close = self.pos;
+                    self.pos += 1;
+                    break close;
+                }
                 _ => return Err(self.err("expected ',' or '}' in inline table")),
             }
         };
@@ -518,7 +541,10 @@ impl<'a> Parser<'a> {
             if k == "sweepspot" {
                 *has_sweepspot = true;
                 removals.push(Removal::InlineEntry {
-                    entry_start: *s, entry_end: *e, table_open_end: open_end, table_close_start: close_start,
+                    entry_start: *s,
+                    entry_end: *e,
+                    table_open_end: open_end,
+                    table_close_start: close_start,
                 });
             }
         }
@@ -526,7 +552,10 @@ impl<'a> Parser<'a> {
             if is_sweepspot_path(&fp) {
                 *has_sweepspot = true;
                 removals.push(Removal::InlineEntry {
-                    entry_start: s, entry_end: e, table_open_end: open_end, table_close_start: close_start,
+                    entry_start: s,
+                    entry_end: e,
+                    table_open_end: open_end,
+                    table_close_start: close_start,
                 });
             }
         }
@@ -536,7 +565,9 @@ impl<'a> Parser<'a> {
     fn parse_scalar(&mut self) -> Result<(), String> {
         let start = self.pos;
         while let Some(b) = self.peek() {
-            if matches!(b, b',' | b']' | b'}' | b'#' | b'\n' | b'\r' | b'\t') { break; }
+            if matches!(b, b',' | b']' | b'}' | b'#' | b'\n' | b'\r' | b'\t') {
+                break;
+            }
             if b == b' ' {
                 let rest = &self.s[self.pos + 1..];
                 if looks_like_date(&self.s[start..self.pos]) && rest.bytes().next().is_some_and(|c| c.is_ascii_digit())
@@ -549,7 +580,13 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         let tok = &self.s[start..self.pos];
-        if tok.is_empty() { return Err(self.err("expected scalar value")); }
-        if is_valid_toml_scalar(tok) { Ok(()) } else { Err(self.err(format!("invalid TOML value '{tok}'"))) }
+        if tok.is_empty() {
+            return Err(self.err("expected scalar value"));
+        }
+        if is_valid_toml_scalar(tok) {
+            Ok(())
+        } else {
+            Err(self.err(format!("invalid TOML value '{tok}'")))
+        }
     }
 }

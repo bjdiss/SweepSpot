@@ -671,10 +671,7 @@ fn measure_05_select_loaded_and_live_selector_skip_hidden_positions() {
 
 #[test]
 fn live_004_apply_crossover_patch_updates_legacy_index_and_clears_auto() {
-    let mut s = Settings::default();
-    s.crossover_auto = true;
-    s.crossover_hz = Some(80);
-    s.crossover_index = 2;
+    let mut s = Settings { crossover_auto: true, crossover_hz: Some(80), crossover_index: 2, ..Default::default() };
 
     assert!(live_sync::apply_crossover_patch(&mut s, Some(100), None));
     assert_eq!(s.crossover_hz, Some(100));

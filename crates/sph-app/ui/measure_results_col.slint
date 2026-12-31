@@ -264,7 +264,11 @@ export component ResultsColumn inherits Rectangle {
       property <length> graph-min: self.split-compare
           ? (self.height >= 680px ? 440px : 370px)
           : (self.height < 640px ? 295px : (root.graph-rows >= 3 ? 300px : 265px));
-      property <length> top-h: Math.max(self.height < 640px ? 140px : 150px, Math.min(self.height - self.graph-min, self.height * MeasureUi.results-split));
+      property <length> min-top-h: self.height < 640px ? 140px : 150px;
+      property <length> max-top-h: MeasureUi.results-tab == 0 && MeasureUi.setup-rail-open
+          ? Math.min(self.height - self.graph-min, Math.max(self.min-top-h, res-col.preferred-height))
+          : self.height - self.graph-min;
+      property <length> top-h: Math.max(self.min-top-h, Math.min(self.max-top-h, self.height * MeasureUi.results-split));
       results := ScrollView {
         property <bool> wide: self.visible-width >= 760px;
         x: 0px;
@@ -319,6 +323,7 @@ export component ResultsColumn inherits Rectangle {
                 if MeasureUi.results-tab == 0: ResultsOverviewSection {
                     wide: results.wide;
                     compact: root.compact;
+                    show-guidance: !MeasureUi.setup-rail-open;
                     request-focus => { root.request-focus(); }
                 }
 

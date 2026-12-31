@@ -41,7 +41,11 @@ pub(crate) fn apply_crossover_patch(settings: &mut Settings, hz: Option<i32>, au
     changed
 }
 
-pub(crate) fn resolve_live_position_selector(positions: &[Position], active: &[usize], selector: &str) -> Option<usize> {
+pub(crate) fn resolve_live_position_selector(
+    positions: &[Position],
+    active: &[usize],
+    selector: &str,
+) -> Option<usize> {
     let trimmed = selector.trim();
     if trimmed.is_empty() {
         return None;
@@ -205,21 +209,15 @@ fn sync_device_selection(
     }
 
     let in_idx = match want_in {
-        Some(id) => Some(
-            st.inputs
-                .iter()
-                .position(|d| d.id == id)
-                .ok_or_else(|| format!("unknown input device id '{id}'"))?,
-        ),
+        Some(id) => {
+            Some(st.inputs.iter().position(|d| d.id == id).ok_or_else(|| format!("unknown input device id '{id}'"))?)
+        }
         None => None,
     };
     let out_idx = match want_out {
-        Some(id) => Some(
-            st.outputs
-                .iter()
-                .position(|d| d.id == id)
-                .ok_or_else(|| format!("unknown output device id '{id}'"))?,
-        ),
+        Some(id) => {
+            Some(st.outputs.iter().position(|d| d.id == id).ok_or_else(|| format!("unknown output device id '{id}'"))?)
+        }
         None => None,
     };
 

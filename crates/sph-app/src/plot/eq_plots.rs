@@ -228,8 +228,10 @@ pub fn build_eq_decay_plot(res: &EqResult, bypass: bool, dark: bool) -> PlotData
     let f0 = 20.0;
     let f1 = 300.0;
     let freqs: Vec<f64> = res.before_decay.iter().map(|r| r.freq_hz).collect();
-    let before_ms: Vec<f64> = res.before_decay.iter().map(|r| if r.decay_ms > 0.5 { r.decay_ms } else { f64::NAN }).collect();
-    let after_ms: Vec<f64> = res.after_decay.iter().map(|r| if r.decay_ms > 0.5 { r.decay_ms } else { f64::NAN }).collect();
+    let before_ms: Vec<f64> =
+        res.before_decay.iter().map(|r| if r.decay_ms > 0.5 { r.decay_ms } else { f64::NAN }).collect();
+    let after_ms: Vec<f64> =
+        res.after_decay.iter().map(|r| if r.decay_ms > 0.5 { r.decay_ms } else { f64::NAN }).collect();
     let fazenda_ms: Vec<f64> = freqs.iter().map(|&f| fazenda_threshold_t20_ms(f)).collect();
 
     let peak_ms = before_ms

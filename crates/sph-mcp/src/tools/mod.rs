@@ -3,8 +3,8 @@
 pub mod analyze;
 pub mod analyze_extra;
 pub mod chart_helpers;
-pub mod desktop_settings;
 pub mod demo_control;
+pub mod desktop_settings;
 pub mod desktop_sync;
 pub mod desktop_sync_schema;
 pub mod devices;

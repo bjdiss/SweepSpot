@@ -207,6 +207,7 @@ struct HorizontalMatrices {
     wall_m: Vec<f64>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_sector_quad_basis(
     hx: f64,
     hy: f64,

@@ -202,14 +202,11 @@ fn push_result_graph(
                     } else {
                         format!("crossover ±{b_str} → ±{a_str} dB")
                     };
-                    let (eb, ea) = (format!("{:+.1}", a.efficiency_before_db), format!("{:+.1}", a.efficiency_after_db));
-                    let sum_str = if eb == ea {
-                        format!("summation {ea} dB")
-                    } else {
-                        format!("summation {eb} → {ea} dB")
-                    };
-                    timing_notes
-                        .push(format!("Orange: sub as measured. Blue: aligned ({xo_str}, {sum_str}).").into());
+                    let (eb, ea) =
+                        (format!("{:+.1}", a.efficiency_before_db), format!("{:+.1}", a.efficiency_after_db));
+                    let sum_str =
+                        if eb == ea { format!("summation {ea} dB") } else { format!("summation {eb} → {ea} dB") };
+                    timing_notes.push(format!("Orange: sub as measured. Blue: aligned ({xo_str}, {sum_str}).").into());
                 }
             }
             None => {
@@ -231,10 +228,7 @@ fn push_result_graph(
             apply_plot(
                 ui,
                 plot,
-                format!(
-                    "{label}: energy over time (ms) and frequency · {:.0} dB decay range",
-                    plot::TF_RANGE_DB
-                ),
+                format!("{label}: energy over time (ms) and frequency · {:.0} dB decay range", plot::TF_RANGE_DB),
             );
             timing_notes = ringing_notes_for_view(
                 &map,

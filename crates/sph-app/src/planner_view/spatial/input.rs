@@ -207,7 +207,8 @@ fn motion(ui: &AppWindow, state: &mut State, pos: Vec2, c: &Rc<RefCell<Controlle
                 drag::schedule_trailing_analyze(c);
             }
         }
-        if let Some(at) = position(&c.borrow().layout, idx) {
+        let at = position(&c.borrow().layout, idx);
+        if let Some(at) = at {
             ui.global::<RoomView>().set_coordinates(coords(at).into());
         }
     } else {

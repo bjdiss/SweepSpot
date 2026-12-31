@@ -5,395 +5,62 @@ import { MeasureUi } from "measure_api.slint";
 import { NoteField } from "measure_widgets.slint";
 import { WhyScore } from "measure_graph_card.slint";
 
-export component ResultsOverviewSection inherits VerticalLayout {
-    in property <bool> wide;
-    in property <bool> compact: false;
+// Prioritized "What to try next" guidance card (shared between Setup rail & collapsed-rail Overview).
+export component NextMoveCard inherits Rectangle {
+    in property <bool> stacked: false;
     callback request-focus();
-    private property <bool> renaming: false;
-    private property <string> draft-name: "";
-    private property <bool> context-open: false;
-    spacing: 7px;
     vertical-stretch: 0;
-
-    // ---- Hero: score + breakdown ----
-    if MeasureUi.results-tab == 0: Card {
-        vertical-stretch: 0;
-        border-color: MeasureUi.is-best ? Theme.gold.with-alpha(0.7) : Theme.line;
+    border-radius: 10px;
+    background: MeasureUi.next-move-kind == 2
+        ? Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10)
+        : MeasureUi.next-move-kind == 1
+            ? Theme.green.with-alpha(Theme.dark ? 0.13 : 0.09)
+            : Theme.accent-soft;
+    border-width: 1px;
+    border-color: MeasureUi.next-move-kind == 2
+        ? Theme.amber.with-alpha(0.55)
+        : MeasureUi.next-move-kind == 1
+            ? Theme.green.with-alpha(0.5)
+            : Theme.accent.with-alpha(0.45);
+    HorizontalLayout {
+        padding: root.stacked ? 9px : 10px;
+        padding-left: root.stacked ? 9px : 11px;
+        padding-right: root.stacked ? 9px : 11px;
+        spacing: root.stacked ? 8px : 10px;
+        Rectangle {
+            width: root.stacked ? 3px : 4px;
+            border-radius: 2px;
+            background: MeasureUi.next-move-kind == 2 ? Theme.amber : MeasureUi.next-move-kind == 1 ? Theme.green : Theme.accent;
+        }
         VerticalLayout {
-        HorizontalLayout {
-            padding: 7px;
-            spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                ScoreRing {
-                    size: root.compact ? 76px : 84px;
-                    thickness: root.compact ? 7.5px : 8.5px;
-                    value: MeasureUi.position-score;
-                    caption: MeasureUi.position-sigma > 0 ? "± " + Math.round(MeasureUi.position-sigma * 10) / 10 : "of 100";
-                }
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: root.stacked ? 4px : 3px;
+            Overline {
+                text: "WHAT TO TRY NEXT";
+                color: MeasureUi.next-move-kind == 2 ? Theme.amber : MeasureUi.next-move-kind == 1 ? Theme.green : Theme.accent;
             }
-            VerticalLayout {
-                horizontal-stretch: 1;
+            Text {
                 min-width: 0px;
-                spacing: 6px;
-                alignment: center;
-                HorizontalLayout {
-                    min-width: 0px;
-                    spacing: 7px;
-                    if MeasureUi.is-best && !MeasureUi.is-tied: VerticalLayout {
-                        alignment: center;
-                        Crown { width: 18px; height: 18px; }
-                    }
-                    if !root.renaming: VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 0;
-                        min-width: 0px;
-                        Rectangle {
-                            height: title-lbl.preferred-height;
-                            width: title-lbl.preferred-width;
-                            title-lbl := ElideText {
-                                horizontal-stretch: 0;
-                                text: MeasureUi.result-title;
-                                font-size: 19px;
-                                font-weight: 750;
-                                text-color: Theme.text;
-                            }
-                            TipArea {
-                                tip: "Click to rename this position";
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.draft-name = MeasureUi.result-title;
-                                    root.renaming = true;
-                                }
-                            }
-                        }
-                    }
-                    if !root.renaming && MeasureUi.result-title != "": VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 22px;
-                            height: 22px;
-                            border-radius: 5px;
-                            background: rn-ic.has-hover ? Theme.card-hover : transparent;
-                            Path {
-                                width: 12px;
-                                height: 12px;
-                                viewbox-width: 16;
-                                viewbox-height: 16;
-                                stroke: rn-ic.has-hover ? Theme.text : Theme.faint;
-                                stroke-width: 1.5px;
-                                stroke-line-cap: round;
-                                stroke-line-join: round;
-                                commands: "M 3 13 L 3.8 9.8 L 10.8 2.8 L 13.2 5.2 L 6.2 12.2 Z M 9.5 4.1 L 11.9 6.5";
-                            }
-                            rn-ic := TipArea {
-                                tip: "Rename position";
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.draft-name = MeasureUi.result-title;
-                                    root.renaming = true;
-                                }
-                            }
-                        }
-                    }
-                    if root.renaming: Rectangle {
-                        horizontal-stretch: 1;
-                        height: 28px;
-                        border-radius: 6px;
-                        background: Theme.card;
-                        border-width: 1.5px;
-                        border-color: Theme.accent;
-                        rn-in := TextInput {
-                            x: 8px;
-                            width: parent.width - 16px;
-                            height: parent.height;
-                            text <=> root.draft-name;
-                            font-size: 14px;
-                            font-weight: 700;
-                            color: Theme.text;
-                            single-line: true;
-                            vertical-alignment: center;
-                            init => { self.focus(); }
-                            accepted => {
-                                MeasureUi.rename-position(-1, self.text);
-                                root.renaming = false;
-                                root.request-focus();
-                            }
-                        }
-                        FocusScope {
-                            key-pressed(ev) => {
-                                if (ev.text == Key.Escape) {
-                                    root.renaming = false;
-                                    root.request-focus();
-                                    return accept;
-                                }
-                                return reject;
-                            }
-                        }
-                    }
-                    if MeasureUi.current-is-baseline: VerticalLayout {
-                        alignment: center;
-                        Badge { text: "BASE"; tint: Theme.accent; }
-                    }
-                    if MeasureUi.current-is-imported: VerticalLayout {
-                        alignment: center;
-                        Badge { text: "EXT"; tint: Theme.muted; }
-                    }
-                    if MeasureUi.is-best: VerticalLayout {
-                        alignment: center;
-                        Badge { text: MeasureUi.is-tied ? "TIE" : "BEST SO FAR"; tint: Theme.gold; }
-                    }
-                    if MeasureUi.is-tied && !MeasureUi.is-best: VerticalLayout {
-                        alignment: center;
-                        Badge { text: "TIE"; tint: Theme.gold; }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    min-width: 0px;
-                    spacing: 6px;
-                    if MeasureUi.position-has-delta: VerticalLayout {
-                        alignment: center;
-                        Delta {
-                            value: MeasureUi.position-delta;
-                            large: true;
-                        }
-                    }
-                    if MeasureUi.position-delta-ref != "": Text {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        text: MeasureUi.position-delta-ref;
-                        font-size: 12.5px;
-                        color: Theme.muted;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    if MeasureUi.position-delta-ref == "": Rectangle { horizontal-stretch: 1; }
-                }
-                if MeasureUi.position-vs-best != "": Text {
-                    min-width: 0px;
-                    text: MeasureUi.position-vs-best;
-                    font-size: 12.5px;
-                    color: Theme.muted;
-                    wrap: word-wrap;
-                }
-                NoteField {
-                    focus-request: MeasureUi.note-focus-request;
-                    text <=> MeasureUi.current-note;
-                    enabled: !MeasureUi.busy;
-                    placeholder: MeasureUi.imperial
-                        ? "Add a placement note (e.g. \"12 in out\")"
-                        : "Add a placement note (e.g. \"30 cm out\")";
-                    edited(t) => { MeasureUi.note-edited(t); }
-                    blurred => { root.request-focus(); }
-                }
-                // ---- Experiment Context: linked room revision, tags & system/software settings ----
-                HorizontalLayout {
-                    spacing: 5px;
-                    alignment: start;
-                    if MeasureUi.current-room-rev-label != "": Rectangle {
-                        height: 22px;
-                        width: rrev-lbl.preferred-width + 14px;
-                        border-radius: 6px;
-                        background: Theme.sunken;
-                        border-width: 1px;
-                        border-color: Theme.line;
-                        rrev-lbl := Text {
-                            text: "Room: " + MeasureUi.current-room-rev-label;
-                            font-size: 10.5px;
-                            font-weight: 600;
-                            color: Theme.muted;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    if MeasureUi.current-has-room-layout: GhostButton {
-                        text: "Open";
-                        tint: Theme.accent;
-                        tip: "Load this measurement's frozen floorplan into the Room Planner (Ctrl+Z to undo)";
-                        clicked => { MeasureUi.load-position-room(-1); }
-                    }
-                    if MeasureUi.current-has-room-layout: GhostButton {
-                        text: "Diff";
-                        tint: Theme.violet;
-                        tip: "Pin this measurement's frozen floorplan as Reference A in the Room Planner";
-                        clicked => { MeasureUi.compare-position-room(-1); }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    GhostButton {
-                        text: root.context-open ? "Hide tags" : "Tags & settings";
-                        tip: "View or edit change tags, AVR/system settings, and software/EQ settings for this position";
-                        clicked => { root.context-open = !root.context-open; }
-                    }
-                }
-                if root.context-open: VerticalLayout {
-                    spacing: 5px;
-                    HorizontalLayout {
-                        spacing: 4px;
-                        for tg[k] in ["Speakers", "Seat", "Furniture", "Treatment", "System / AVR", "Software / EQ"]: Rectangle {
-                            height: 22px;
-                            width: tg-lbl.preferred-width + 12px;
-                            border-radius: 11px;
-                            property <bool> on: MeasureUi.current-change-tags[k];
-                            background: self.on ? Theme.accent-soft : (tg-ta.has-hover ? Theme.card-hover : Theme.sunken);
-                            border-width: 1px;
-                            border-color: self.on ? Theme.accent : Theme.line-strong;
-                            tg-lbl := Text {
-                                text: tg;
-                                font-size: 10px;
-                                font-weight: on ? 700 : 500;
-                                color: on ? Theme.accent : Theme.muted;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            tg-ta := TipArea {
-                                tip: "Toggle tag \"" + tg + "\" on this position";
-                                mouse-cursor: pointer;
-                                clicked => { MeasureUi.position-tag-toggled(tg); }
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 26px;
-                            border-radius: 6px;
-                            background: sys-in.has-focus ? Theme.card : Theme.sunken;
-                            border-width: 1px;
-                            border-color: sys-in.has-focus ? Theme.accent : Theme.line;
-                            sys-in := TextInput {
-                                x: 7px;
-                                width: parent.width - 14px;
-                                height: parent.height;
-                                text <=> MeasureUi.current-system-settings;
-                                font-size: 11px;
-                                color: Theme.text;
-                                single-line: true;
-                                vertical-alignment: center;
-                                edited => { MeasureUi.position-system-edited(self.text); }
-                            }
-                            if MeasureUi.current-system-settings == "": Text {
-                                x: 7px;
-                                width: parent.width - 14px;
-                                height: parent.height;
-                                text: "System / AVR (e.g. Direct, XO 80)";
-                                font-size: 10.5px;
-                                font-italic: true;
-                                color: Theme.faint;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                        }
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 26px;
-                            border-radius: 6px;
-                            background: sw-in.has-focus ? Theme.card : Theme.sunken;
-                            border-width: 1px;
-                            border-color: sw-in.has-focus ? Theme.accent : Theme.line;
-                            sw-in := TextInput {
-                                x: 7px;
-                                width: parent.width - 14px;
-                                height: parent.height;
-                                text <=> MeasureUi.current-software-settings;
-                                font-size: 11px;
-                                color: Theme.text;
-                                single-line: true;
-                                vertical-alignment: center;
-                                edited => { MeasureUi.position-software-edited(self.text); }
-                            }
-                            if MeasureUi.current-software-settings == "": Text {
-                                x: 7px;
-                                width: parent.width - 14px;
-                                height: parent.height;
-                                text: "Software / EQ (e.g. PEQ v2)";
-                                font-size: 10.5px;
-                                font-italic: true;
-                                color: Theme.faint;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                        }
-                    }
-                }
+                text: MeasureUi.next-move-title;
+                font-size: root.stacked ? 12px : 13px;
+                font-weight: 700;
+                color: Theme.text;
+                wrap: word-wrap;
             }
-            if root.wide: Rectangle {
-                width: 1px;
-                background: Theme.line;
-            }
-            if root.wide: WhyScore {
-                width: root.compact ? 290px : 375px;
-                parts: MeasureUi.parts;
-            }
-        }
-        if !root.wide: Rectangle {
-            height: 1px;
-            background: Theme.line;
-        }
-        if !root.wide: WhyScore {
-            padding: 11px;
-            parts: MeasureUi.parts;
-        }
-        }
-    }
-
-    // ---- Prioritized "What to try next" card ----
-    if MeasureUi.results-tab == 0 && MeasureUi.next-move-title != "" && !(MeasureUi.graph-tab == 3 && MeasureUi.room-move-title != "" && MeasureUi.next-move-title == MeasureUi.room-move-title): Rectangle {
-        vertical-stretch: 0;
-        border-radius: 11px;
-        clip: true;
-        background: MeasureUi.next-move-kind == 2
-            ? Theme.amber.with-alpha(Theme.dark ? 0.14 : 0.10)
-            : MeasureUi.next-move-kind == 1
-                ? Theme.green.with-alpha(Theme.dark ? 0.13 : 0.09)
-                : Theme.accent-soft;
-        border-width: 1px;
-        border-color: MeasureUi.next-move-kind == 2
-            ? Theme.amber.with-alpha(0.55)
-            : MeasureUi.next-move-kind == 1
-                ? Theme.green.with-alpha(0.5)
-                : Theme.accent.with-alpha(0.45);
-        HorizontalLayout {
-            padding: 6px;
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 10px;
-            Rectangle {
-                width: 4px;
-                border-radius: 2px;
-                background: MeasureUi.next-move-kind == 2 ? Theme.amber : MeasureUi.next-move-kind == 1 ? Theme.green : Theme.accent;
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
+            if MeasureUi.next-move-detail != "": Text {
                 min-width: 0px;
-                spacing: 3px;
-                Overline {
-                    text: "WHAT TO TRY NEXT";
-                    color: MeasureUi.next-move-kind == 2 ? Theme.amber : MeasureUi.next-move-kind == 1 ? Theme.green : Theme.accent;
-                }
-                Text {
-                    min-width: 0px;
-                    text: MeasureUi.next-move-title;
-                    font-size: 13.5px;
-                    font-weight: 700;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                if MeasureUi.next-move-detail != "": Text {
-                    min-width: 0px;
-                    text: MeasureUi.next-move-detail;
-                    font-size: 12px;
-                    color: Theme.muted;
-                    wrap: word-wrap;
-                }
+                text: MeasureUi.next-move-detail;
+                font-size: root.stacked ? 11px : 11.5px;
+                color: Theme.muted;
+                wrap: word-wrap;
             }
-            if MeasureUi.next-move-action != 0 && MeasureUi.next-move-action-label != "": VerticalLayout {
-                alignment: center;
+            if root.stacked && MeasureUi.next-move-action != 0 && MeasureUi.next-move-action-label != "": HorizontalLayout {
+                alignment: end;
+                padding-top: 2px;
                 PrimaryButton {
                     text: MeasureUi.next-move-action-label;
-                    btn-height: 30px;
+                    btn-height: 26px;
                     enabled: !MeasureUi.busy;
                     clicked => {
                         MeasureUi.next-move-action-clicked(MeasureUi.next-move-action);
@@ -402,13 +69,482 @@ export component ResultsOverviewSection inherits VerticalLayout {
                 }
             }
         }
+        if !root.stacked && MeasureUi.next-move-action != 0 && MeasureUi.next-move-action-label != "": VerticalLayout {
+            alignment: center;
+            PrimaryButton {
+                text: MeasureUi.next-move-action-label;
+                btn-height: 28px;
+                enabled: !MeasureUi.busy;
+                clicked => {
+                    MeasureUi.next-move-action-clicked(MeasureUi.next-move-action);
+                    root.request-focus();
+                }
+            }
+        }
+    }
+}
+
+// Per-speaker best placement summary card (shared between Setup rail & collapsed-rail Overview).
+export component BestPicksCard inherits Rectangle {
+    in property <bool> stacked: false;
+    callback request-focus();
+    vertical-stretch: 0;
+    border-radius: 10px;
+    background: Theme.gold.with-alpha(Theme.dark ? 0.1 : 0.09);
+    border-width: 1px;
+    border-color: Theme.gold.with-alpha(0.55);
+    VerticalLayout {
+        padding: root.stacked ? 9px : 10px;
+        spacing: root.stacked ? 6px : 7px;
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Crown { width: root.stacked ? 15px : 18px; height: root.stacked ? 15px : 18px; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: "Best of each speaker";
+                font-size: root.stacked ? 12px : 13px;
+                font-weight: 750;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if MeasureUi.combo-text != "": Text {
+            min-width: 0px;
+            text: MeasureUi.combo-text;
+            font-size: root.stacked ? 11px : 12px;
+            wrap: word-wrap;
+            color: Theme.text;
+        }
+        VerticalLayout {
+            min-width: 0px;
+            spacing: root.stacked ? 4px : 5px;
+            for b in MeasureUi.best-picks: HorizontalLayout {
+                min-width: 0px;
+                Rectangle {
+                    height: root.stacked ? 24px : 26px;
+                    min-width: 0px;
+                    preferred-width: pick-row.preferred-width;
+                    max-width: root.stacked ? 1000px : pick-row.preferred-width;
+                    horizontal-stretch: root.stacked ? 1 : 0;
+                    border-radius: self.height / 2;
+                    background: pick-touch.has-hover ? Theme.card-hover : Theme.card;
+                    border-width: 1px;
+                    border-color: b.color.with-alpha(0.6);
+                    clip: true;
+                    pick-row := HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                border-radius: 3.5px;
+                                background: b.color;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: b.label + "  →  " + b.position + "  (" + Math.round(b.score) + ")";
+                            font-size: root.stacked ? 11px : 11.5px;
+                            font-weight: 650;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    pick-touch := TipArea {
+                        tip: b.label + " → " + b.position + " (" + Math.round(b.score) + ")";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            MeasureUi.select-position(b.index);
+                            root.request-focus();
+                        }
+                    }
+                }
+                if !root.stacked: Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}
+
+export component ResultsOverviewSection inherits VerticalLayout {
+    in property <bool> wide;
+    in property <bool> compact: false;
+    in property <bool> show-guidance: true;
+    callback request-focus();
+    private property <bool> renaming: false;
+    private property <string> draft-name: "";
+    private property <bool> context-open: false;
+    private property <bool> show-next-move: MeasureUi.next-move-title != "" && !(MeasureUi.graph-tab == 3 && MeasureUi.room-move-title != "" && MeasureUi.next-move-title == MeasureUi.room-move-title);
+    spacing: 8px;
+    vertical-stretch: 0;
+
+    // ---- Hero: compact top summary row + horizontal score-breakdown grid ----
+    if MeasureUi.results-tab == 0: Card {
+        vertical-stretch: 0;
+        border-color: MeasureUi.is-best ? Theme.gold.with-alpha(0.7) : Theme.line;
+        VerticalLayout {
+            hero-row := HorizontalLayout {
+                padding: 11px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    ScoreRing {
+                        size: root.compact ? 58px : 66px;
+                        thickness: root.compact ? 6px : 6.8px;
+                        value: MeasureUi.position-score;
+                        caption: MeasureUi.position-sigma > 0 ? "± " + Math.round(MeasureUi.position-sigma * 10) / 10 : "of 100";
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        min-width: 0px;
+                        spacing: 7px;
+                        if MeasureUi.is-best && !MeasureUi.is-tied: VerticalLayout {
+                            alignment: center;
+                            Crown { width: 17px; height: 17px; }
+                        }
+                        if !root.renaming: VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            min-width: 0px;
+                            Rectangle {
+                                height: title-lbl.preferred-height;
+                                width: title-lbl.preferred-width;
+                                title-lbl := ElideText {
+                                    horizontal-stretch: 0;
+                                    text: MeasureUi.result-title;
+                                    font-size: 18px;
+                                    font-weight: 750;
+                                    text-color: Theme.text;
+                                }
+                                TipArea {
+                                    tip: "Click to rename this position";
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.draft-name = MeasureUi.result-title;
+                                        root.renaming = true;
+                                    }
+                                }
+                            }
+                        }
+                        if !root.renaming && MeasureUi.result-title != "": VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 5px;
+                                background: rn-ic.has-hover ? Theme.card-hover : transparent;
+                                Path {
+                                    width: 12px;
+                                    height: 12px;
+                                    viewbox-width: 16;
+                                    viewbox-height: 16;
+                                    stroke: rn-ic.has-hover ? Theme.text : Theme.faint;
+                                    stroke-width: 1.5px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                    commands: "M 3 13 L 3.8 9.8 L 10.8 2.8 L 13.2 5.2 L 6.2 12.2 Z M 9.5 4.1 L 11.9 6.5";
+                                }
+                                rn-ic := TipArea {
+                                    tip: "Rename position";
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.draft-name = MeasureUi.result-title;
+                                        root.renaming = true;
+                                    }
+                                }
+                            }
+                        }
+                        if root.renaming: Rectangle {
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            border-radius: 6px;
+                            background: Theme.card;
+                            border-width: 1.5px;
+                            border-color: Theme.accent;
+                            rn-in := TextInput {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: parent.height;
+                                text <=> root.draft-name;
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                single-line: true;
+                                vertical-alignment: center;
+                                init => { self.focus(); }
+                                accepted => {
+                                    MeasureUi.rename-position(-1, self.text);
+                                    root.renaming = false;
+                                    root.request-focus();
+                                }
+                            }
+                            FocusScope {
+                                key-pressed(ev) => {
+                                    if (ev.text == Key.Escape) {
+                                        root.renaming = false;
+                                        root.request-focus();
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+                        }
+                        if MeasureUi.current-is-baseline: VerticalLayout {
+                            alignment: center;
+                            Badge { text: "BASE"; tint: Theme.accent; }
+                        }
+                        if MeasureUi.current-is-imported: VerticalLayout {
+                            alignment: center;
+                            Badge { text: "EXT"; tint: Theme.muted; }
+                        }
+                        if MeasureUi.is-best: VerticalLayout {
+                            alignment: center;
+                            Badge { text: MeasureUi.is-tied ? "TIE" : "BEST SO FAR"; tint: Theme.gold; }
+                        }
+                        if MeasureUi.is-tied && !MeasureUi.is-best: VerticalLayout {
+                            alignment: center;
+                            Badge { text: "TIE"; tint: Theme.gold; }
+                        }
+                        if MeasureUi.position-has-delta: VerticalLayout {
+                            alignment: center;
+                            Delta {
+                                value: MeasureUi.position-delta;
+                                large: true;
+                            }
+                        }
+                        if MeasureUi.position-delta-ref != "": Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: MeasureUi.position-delta-ref;
+                            font-size: 12px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if MeasureUi.position-delta-ref == "": Rectangle { horizontal-stretch: 1; }
+                    }
+                    if MeasureUi.position-vs-best != "": Text {
+                        min-width: 0px;
+                        text: MeasureUi.position-vs-best;
+                        font-size: 12px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    if !root.wide: NoteField {
+                        focus-request: MeasureUi.note-focus-request;
+                        text <=> MeasureUi.current-note;
+                        enabled: !MeasureUi.busy;
+                        placeholder: MeasureUi.imperial
+                            ? "Describe this placement, e.g. \"both 12 in further from the front wall\""
+                            : "Describe this placement, e.g. \"both 30 cm further from the front wall\"";
+                        edited(t) => { MeasureUi.note-edited(t); }
+                        blurred => { root.request-focus(); }
+                    }
+                    // ---- Experiment Context: linked room revision, tags & system/software settings ----
+                    HorizontalLayout {
+                        spacing: 5px;
+                        alignment: start;
+                        if MeasureUi.current-room-rev-label != "": Rectangle {
+                            height: 22px;
+                            width: rrev-lbl.preferred-width + 14px;
+                            border-radius: 6px;
+                            background: Theme.sunken;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            rrev-lbl := Text {
+                                text: "Room: " + MeasureUi.current-room-rev-label;
+                                font-size: 10.5px;
+                                font-weight: 600;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        if MeasureUi.current-has-room-layout: GhostButton {
+                            text: "Open";
+                            tint: Theme.accent;
+                            tip: "Load this measurement's frozen floorplan into the Room Planner (Ctrl+Z to undo)";
+                            clicked => { MeasureUi.load-position-room(-1); }
+                        }
+                        if MeasureUi.current-has-room-layout: GhostButton {
+                            text: "Diff";
+                            tint: Theme.violet;
+                            tip: "Pin this measurement's frozen floorplan as Reference A in the Room Planner";
+                            clicked => { MeasureUi.compare-position-room(-1); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        GhostButton {
+                            text: root.context-open ? "Hide tags" : "Tags & settings";
+                            tip: "View or edit change tags, AVR/system settings, and software/EQ settings for this position";
+                            clicked => { root.context-open = !root.context-open; }
+                        }
+                    }
+                    if root.context-open: VerticalLayout {
+                        spacing: 5px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            for tg[k] in ["Speakers", "Seat", "Furniture", "Treatment", "System / AVR", "Software / EQ"]: Rectangle {
+                                height: 22px;
+                                width: tg-lbl.preferred-width + 12px;
+                                border-radius: 11px;
+                                property <bool> on: MeasureUi.current-change-tags[k];
+                                background: self.on ? Theme.accent-soft : (tg-ta.has-hover ? Theme.card-hover : Theme.sunken);
+                                border-width: 1px;
+                                border-color: self.on ? Theme.accent : Theme.line-strong;
+                                tg-lbl := Text {
+                                    text: tg;
+                                    font-size: 10px;
+                                    font-weight: on ? 700 : 500;
+                                    color: on ? Theme.accent : Theme.muted;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                tg-ta := TipArea {
+                                    tip: "Toggle tag \"" + tg + "\" on this position";
+                                    mouse-cursor: pointer;
+                                    clicked => { MeasureUi.position-tag-toggled(tg); }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 26px;
+                                border-radius: 6px;
+                                background: sys-in.has-focus ? Theme.card : Theme.sunken;
+                                border-width: 1px;
+                                border-color: sys-in.has-focus ? Theme.accent : Theme.line;
+                                sys-in := TextInput {
+                                    x: 7px;
+                                    width: parent.width - 14px;
+                                    height: parent.height;
+                                    text <=> MeasureUi.current-system-settings;
+                                    font-size: 11px;
+                                    color: Theme.text;
+                                    single-line: true;
+                                    vertical-alignment: center;
+                                    edited => { MeasureUi.position-system-edited(self.text); }
+                                }
+                                if MeasureUi.current-system-settings == "": Text {
+                                    x: 7px;
+                                    width: parent.width - 14px;
+                                    height: parent.height;
+                                    text: "System / AVR (e.g. Direct, XO 80)";
+                                    font-size: 10.5px;
+                                    font-italic: true;
+                                    color: Theme.faint;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 26px;
+                                border-radius: 6px;
+                                background: sw-in.has-focus ? Theme.card : Theme.sunken;
+                                border-width: 1px;
+                                border-color: sw-in.has-focus ? Theme.accent : Theme.line;
+                                sw-in := TextInput {
+                                    x: 7px;
+                                    width: parent.width - 14px;
+                                    height: parent.height;
+                                    text <=> MeasureUi.current-software-settings;
+                                    font-size: 11px;
+                                    color: Theme.text;
+                                    single-line: true;
+                                    vertical-alignment: center;
+                                    edited => { MeasureUi.position-software-edited(self.text); }
+                                }
+                                if MeasureUi.current-software-settings == "": Text {
+                                    x: 7px;
+                                    width: parent.width - 14px;
+                                    height: parent.height;
+                                    text: "Software / EQ (e.g. PEQ v2)";
+                                    font-size: 10.5px;
+                                    font-italic: true;
+                                    color: Theme.faint;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.wide: VerticalLayout {
+                    alignment: center;
+                    width: Math.min(400px, Math.max(220px, hero-row.width * 0.35));
+                    NoteField {
+                        focus-request: MeasureUi.note-focus-request;
+                        text <=> MeasureUi.current-note;
+                        enabled: !MeasureUi.busy;
+                        placeholder: MeasureUi.imperial
+                            ? "Describe this placement, e.g. \"12 in from wall, toe-in 10°\""
+                            : "Describe this placement, e.g. \"30 cm from wall, toe-in 10°\"";
+                        edited(t) => { MeasureUi.note-edited(t); }
+                        blurred => { root.request-focus(); }
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+            WhyScore {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 10px;
+                cols: root.wide ? 3 : 2;
+                parts: MeasureUi.parts;
+            }
+        }
+    }
+
+    // ---- Guidance cards inline when Setup rail is collapsed (side-by-side when wide) ----
+    if MeasureUi.results-tab == 0 && root.show-guidance && root.wide && root.show-next-move && MeasureUi.best-picks.length > 0: HorizontalLayout {
+        spacing: 8px;
+        NextMoveCard {
+            horizontal-stretch: 58;
+            stacked: false;
+            request-focus => { root.request-focus(); }
+        }
+        BestPicksCard {
+            horizontal-stretch: 42;
+            stacked: false;
+            request-focus => { root.request-focus(); }
+        }
+    }
+    if MeasureUi.results-tab == 0 && root.show-guidance && (!root.wide || MeasureUi.best-picks.length == 0) && root.show-next-move: NextMoveCard {
+        stacked: false;
+        request-focus => { root.request-focus(); }
+    }
+    if MeasureUi.results-tab == 0 && root.show-guidance && (!root.wide || !root.show-next-move) && MeasureUi.best-picks.length > 0: BestPicksCard {
+        stacked: false;
+        request-focus => { root.request-focus(); }
     }
 
     // ---- What changed since the previous placement ----
     if MeasureUi.results-tab == 0 && MeasureUi.change-hints.length > 0: Card {
         vertical-stretch: 0;
         VerticalLayout {
-            padding: 11px;
+            padding: 10px;
             spacing: 6px;
             Overline { text: "WHAT CHANGED"; }
             for h in MeasureUi.change-hints: HintLine {
@@ -417,93 +553,4 @@ export component ResultsOverviewSection inherits VerticalLayout {
             }
         }
     }
-
-
-    // ---- Best of each speaker ----
-    if MeasureUi.results-tab == 0 && MeasureUi.best-picks.length > 0: Rectangle {
-        vertical-stretch: 0;
-        border-radius: 11px;
-        background: Theme.gold.with-alpha(Theme.dark ? 0.1 : 0.09);
-        border-width: 1px;
-        border-color: Theme.gold.with-alpha(0.55);
-        HorizontalLayout {
-            padding: 11px;
-            spacing: 10px;
-            VerticalLayout {
-                alignment: start;
-                Crown { width: 22px; height: 22px; }
-            }
-            VerticalLayout {
-                spacing: 8px;
-                horizontal-stretch: 1;
-                min-width: 0px;
-                Text {
-                    min-width: 0px;
-                    text: "Best of each speaker";
-                    font-size: 13.5px;
-                    font-weight: 750;
-                    color: Theme.text;
-                }
-                Text {
-                    min-width: 0px;
-                    text: MeasureUi.combo-text;
-                    font-size: 12.5px;
-                    wrap: word-wrap;
-                    color: Theme.text;
-                }
-                VerticalLayout {
-                    min-width: 0px;
-                    spacing: 6px;
-                    for b in MeasureUi.best-picks: HorizontalLayout {
-                        min-width: 0px;
-                        Rectangle {
-                            height: 28px;
-                            min-width: 0px;
-                            preferred-width: pick-row.preferred-width;
-                            max-width: pick-row.preferred-width;
-                            border-radius: 14px;
-                            background: pick-touch.has-hover ? Theme.card-hover : Theme.card;
-                            border-width: 1px;
-                            border-color: b.color.with-alpha(0.6);
-                            clip: true;
-                            pick-row := HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 12px;
-                                spacing: 6px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 8px;
-                                        height: 8px;
-                                        border-radius: 4px;
-                                        background: b.color;
-                                    }
-                                }
-                                Text {
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                    text: b.label + "  →  " + b.position + "  (" + Math.round(b.score) + ")";
-                                    font-size: 12px;
-                                    font-weight: 650;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                            }
-                            pick-touch := TipArea {
-                                tip: b.label + " → " + b.position + " (" + Math.round(b.score) + ")";
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    MeasureUi.select-position(b.index);
-                                    root.request-focus();
-                                }
-                            }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                }
-            }
-        }
-    }
-
 }

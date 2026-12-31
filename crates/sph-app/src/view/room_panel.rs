@@ -110,8 +110,8 @@ pub(super) fn format_move_units(dx_m: f64, dy_m: f64, mirrored: bool) -> String 
         parts.push(format!("{} {dir}", sph_core::units::short(dy_m.abs())));
     }
     if dx_m.abs() >= 0.03 {
-        let dir = if mirrored { if dx_m > 0.0 { "inward (each)" } else { "outward (each)" } } else if dx_m > 0.0 { "right" } else { "left" };
-        parts.push(format!("{} {dir}", sph_core::units::short(dx_m.abs())));
+        let (neg, pos) = if mirrored { ("outward (each)", "inward (each)") } else { ("left", "right") };
+        parts.push(format!("{} {}", sph_core::units::short(dx_m.abs()), if dx_m > 0.0 { pos } else { neg }));
     }
     if parts.is_empty() {
         "Keep it where it is".to_string()

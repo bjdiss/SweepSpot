@@ -135,18 +135,17 @@ fn push_kpis(studio: &EqStudio<'_>, res: &EqResult, bypass: bool) {
     }
 
     let worst_in_band = |decays: &[sph_core::groupdelay::Ringing]| {
-        decays
-            .iter()
-            .copied()
-            .filter(|d| d.freq_hz >= 20.0 && d.freq_hz <= m.schroeder_hz && d.decay_ms > 0.0)
-            .max_by(|a, b| {
+        decays.iter().copied().filter(|d| d.freq_hz >= 20.0 && d.freq_hz <= m.schroeder_hz && d.decay_ms > 0.0).max_by(
+            |a, b| {
                 sph_core::score::fazenda_decay_ratio(a.freq_hz, a.decay_ms)
                     .total_cmp(&sph_core::score::fazenda_decay_ratio(b.freq_hz, b.decay_ms))
-            })
+            },
+        )
     };
     let ring_before = worst_in_band(&res.before_decay).or(m.worst_ring_before);
     let ring_after = worst_in_band(&res.after_decay).or(m.worst_ring_after);
-    let fb = ring_before.map_or(m.fazenda_ratio_before, |r| sph_core::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms));
+    let fb =
+        ring_before.map_or(m.fazenda_ratio_before, |r| sph_core::score::fazenda_decay_ratio(r.freq_hz, r.decay_ms));
     let fa = if bypass {
         fb
     } else {

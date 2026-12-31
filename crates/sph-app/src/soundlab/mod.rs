@@ -222,7 +222,8 @@ impl LearningCtrl {
             if !self.timer.running() {
                 self.timer.start(TimerMode::Repeated, Duration::from_millis(FRAME_MS), || {
                     ACTIVE.with(|slot| {
-                        if let Some(rc) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
+                        let rc = slot.borrow().as_ref().and_then(|w| w.upgrade());
+                        if let Some(rc) = rc {
                             rc.borrow_mut().tick(FRAME_MS as f64 / 1000.0);
                         }
                     });
@@ -586,40 +587,38 @@ fn wire_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<LearningCtrl>>) {
 }
 
 pub fn on_app_mode_changed(ui: &AppWindow, active: bool, prev_mode: Option<i32>) {
-    ACTIVE.with(|slot| {
-        if let Some(rc) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
-            let mut m = rc.borrow_mut();
-            m.st.g_dragging = false;
-            if active {
-                deep_link::on_enter_soundlab(&mut m, ui, prev_mode);
-                controls_meta::push_static_meta(ui, m.lab, m.playing, &m.pal());
-                let g = ui.global::<Learning>();
-                g.set_can_seed_from_room(room_seed::supports_room_seed(m.lab));
-                g.set_room_seed_note("".into());
-                m.push_controls(ui);
-                m.push_handles_fresh(ui);
-                m.render_frame(ui);
-                deep_link::request_scroll(ui, m.lab);
-            } else {
-                deep_link::on_leave_soundlab(&mut m, ui);
-            }
-            m.sync_timer(active);
+    let rc = ACTIVE.with(|slot| slot.borrow().as_ref().and_then(|w| w.upgrade()));
+    if let Some(rc) = rc {
+        let mut m = rc.borrow_mut();
+        m.st.g_dragging = false;
+        if active {
+            deep_link::on_enter_soundlab(&mut m, ui, prev_mode);
+            controls_meta::push_static_meta(ui, m.lab, m.playing, &m.pal());
+            let g = ui.global::<Learning>();
+            g.set_can_seed_from_room(room_seed::supports_room_seed(m.lab));
+            g.set_room_seed_note("".into());
+            m.push_controls(ui);
+            m.push_handles_fresh(ui);
+            m.render_frame(ui);
+            deep_link::request_scroll(ui, m.lab);
+        } else {
+            deep_link::on_leave_soundlab(&mut m, ui);
         }
-    });
+        m.sync_timer(active);
+    }
 }
 
 pub fn refresh_theme(ui: &AppWindow, dark: bool) {
-    ACTIVE.with(|slot| {
-        if let Some(rc) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
-            let mut m = rc.borrow_mut();
-            m.dark = dark;
-            let p = m.pal();
-            controls_meta::push_lab_list(ui, &p);
-            controls_meta::push_static_meta(ui, m.lab, m.playing, &p);
-            m.push_controls(ui);
-            if ui.get_app_mode() == 4 {
-                m.render_frame(ui);
-            }
+    let rc = ACTIVE.with(|slot| slot.borrow().as_ref().and_then(|w| w.upgrade()));
+    if let Some(rc) = rc {
+        let mut m = rc.borrow_mut();
+        m.dark = dark;
+        let p = m.pal();
+        controls_meta::push_lab_list(ui, &p);
+        controls_meta::push_static_meta(ui, m.lab, m.playing, &p);
+        m.push_controls(ui);
+        if ui.get_app_mode() == 4 {
+            m.render_frame(ui);
         }
-    });
+    }
 }

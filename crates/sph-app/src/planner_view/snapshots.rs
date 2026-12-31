@@ -54,8 +54,8 @@ pub(super) fn init_at_startup(ctrl: &Rc<RefCell<Controller>>, ui: &AppWindow) {
 
 pub(super) fn push_list_and_compare(ctrl: &Rc<RefCell<Controller>>, ui: &AppWindow) {
     let store = SnapshotStore::default_store();
-    let (rows, count, active_name, status_code, status_text, active_id_out, active_dirty, compare_diff) = {
-        let c = ctrl.borrow();
+    let (rows, count, active_name, status_code, status_text, active_id_out, active_dirty, compare_diff, tape_guides) = {
+        let mut c = ctrl.borrow_mut();
         let room_state = match store.as_ref() {
             Some(st) => detect_room_state(&c.layout, &c.snapshot_index, st),
             None => CurrentRoomState::DefaultRoom,
@@ -83,7 +83,18 @@ pub(super) fn push_list_and_compare(ctrl: &Rc<RefCell<Controller>>, ui: &AppWind
             .map(|m| m.name.clone())
             .unwrap_or_default();
         let diff = c.compare.as_ref().map(|cmp| compute_diff(cmp, &c.layout, &c.analysis, c.bass_view_mode));
-        (rows, count, active_name, status_code, status_text, highlight_id.unwrap_or_default(), active_dirty, diff)
+        let tape_guides = c.tape_measure_mode.then(|| super::prepare_guides_and_markers(&mut c));
+        (
+            rows,
+            count,
+            active_name,
+            status_code,
+            status_text,
+            highlight_id.unwrap_or_default(),
+            active_dirty,
+            diff,
+            tape_guides,
+        )
     };
     let p = ui.global::<Planner>();
     p.set_snapshots(ModelRc::new(VecModel::from(rows)));
@@ -97,10 +108,6 @@ pub(super) fn push_list_and_compare(ctrl: &Rc<RefCell<Controller>>, ui: &AppWind
         Some(d) => push_compare_ui(&p, d),
         None => clear_compare_ui(&p),
     }
-    let tape_guides = {
-        let mut c = ctrl.borrow_mut();
-        c.tape_measure_mode.then(|| super::prepare_guides_and_markers(&mut c))
-    };
     if let Some((guides, markers)) = tape_guides {
         let mut patch = super::UiPatch::empty();
         patch.guides = Some(guides);

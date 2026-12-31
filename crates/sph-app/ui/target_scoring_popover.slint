@@ -13,6 +13,7 @@ import { SubStepBtn } from "sub_crossover.slint";
 export component TargetScoringRow inherits Rectangle {
     in property <bool> from-planner: false;
     in property <bool> enabled: true;
+    in property <bool> show-header: true;
 
     property <int> shelf: root.from-planner ? Planner.bass-shelf-index : MeasureUi.bass-shelf-index;
     property <int> eq-idx: root.from-planner ? Planner.eq-index : MeasureUi.eq-plan-index;
@@ -28,7 +29,7 @@ export component TargetScoringRow inherits Rectangle {
     property <bool> customized: self.shelf != 4 || self.eq-idx != 0 || self.range-label != "Band: Auto";
 
     height: col.preferred-height;
-    border-radius: 8px;
+    border-radius: root.show-header ? 8px : 7px;
     background: ta.has-hover && root.enabled ? Theme.card-hover : Theme.sunken;
     border-width: 1px;
     border-color: root.customized
@@ -38,13 +39,13 @@ export component TargetScoringRow inherits Rectangle {
     animate background, border-color { duration: 100ms; }
 
     col := VerticalLayout {
-        padding-left: 9px;
+        padding-left: root.show-header ? 9px : 8px;
         padding-right: 8px;
-        padding-top: 7px;
-        padding-bottom: 7px;
-        spacing: 3px;
+        padding-top: root.show-header ? 7px : 5px;
+        padding-bottom: root.show-header ? 7px : 5px;
+        spacing: root.show-header ? 3px : 0px;
 
-        HorizontalLayout {
+        if root.show-header: HorizontalLayout {
             spacing: 6px;
             Text {
                 text: "Target & scoring";
@@ -67,7 +68,7 @@ export component TargetScoringRow inherits Rectangle {
             text: (root.shelf == 0 ? "Flat" : ("Harman +" + root.shelf + " dB"))
                 + " · EQ: " + root.eq-label
                 + " · " + root.range-label;
-            font-size: 10.5px;
+            font-size: root.show-header ? 10.5px : 11px;
             font-weight: root.customized ? 650 : 500;
             text-color: root.customized ? Theme.accent : Theme.muted;
         }

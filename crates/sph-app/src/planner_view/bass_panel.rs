@@ -233,7 +233,10 @@ pub(super) fn build_bass_view(
         let caption = if outside_rating {
             format!("Outside rating range ({rating_limit_label}) · room transition ≈ {schroeder_hz:.0} Hz")
         } else {
-            format!("±{:.1} dB vs +{shelf:.0} dB curve · room transition ≈ {schroeder_hz:.0} Hz", analysis.scores.rough_db)
+            format!(
+                "±{:.1} dB vs +{shelf:.0} dB curve · room transition ≈ {schroeder_hz:.0} Hz",
+                analysis.scores.rough_db
+            )
         };
         (sum_path, ACCENT_DEFAULT, "Sum".to_string(), sum_samples, String::new(), Vec::new(), caption)
     };

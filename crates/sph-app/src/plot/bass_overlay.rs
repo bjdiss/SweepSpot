@@ -83,7 +83,7 @@ pub struct BassOverlayOptions {
     pub f_max_hz: f64,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn push_overlay_reference_layers(
     bd: &BassBreakdown,
     opts: &BassOverlayOptions,
