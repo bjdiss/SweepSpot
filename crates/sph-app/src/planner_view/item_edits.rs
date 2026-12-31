@@ -1,6 +1,7 @@
 //! Pure per-item layout mutation helpers (position, centering, rotation, pinning, kind, heights,
 //! how high a wall panel hangs, the air gap behind it or above a ceiling panel).
 
+use super::guides::wall_middle;
 use super::{apply_item_move_with_locks, object_index, parse_len, Controller, WALL_MARGIN_M};
 use sph_core::object_group::{height_limits, shown_air_gap, size_limits, with_air_gap, with_height};
 use sph_core::planner::{ObjectKind, RoomObject, SpeakerKind};
@@ -114,14 +115,14 @@ pub(super) fn apply_position_for_item(c: &mut Controller, idx: usize, x: &str, y
     c.layout != before
 }
 
+/// Center item `idx` between the walls left and right of it (`axis == 0`) or in front and behind.
 pub(super) fn apply_center_for_item(c: &mut Controller, idx: usize, axis: i32) -> bool {
     let room = c.layout.room;
     let mirror = c.mirror_lock;
-    let (mx, my, mw, ml) = super::main_frame(room);
-    let (centre_x, centre_y) = (mx + 0.5 * mw, my + 0.5 * ml);
     if let Some(k) = object_index(&c.layout, idx) {
         let o = c.layout.objects[k];
         let (cx, cy) = o.centre();
+        let (centre_x, centre_y) = wall_middle(room, cx, cy);
         let (nx, ny) = if axis == 0 { (centre_x, cy) } else { (cx, centre_y) };
         let next = RoomObject { x: nx - 0.5 * o.w, y: ny - 0.5 * o.d, ..o }.clamped(room);
         c.layout.objects[k] = next;
@@ -135,6 +136,7 @@ pub(super) fn apply_center_for_item(c: &mut Controller, idx: usize, axis: i32) -
             None => return false,
         }
     };
+    let (centre_x, centre_y) = wall_middle(room, cur_x, cur_y);
     let (nx, ny) = if axis == 0 { (centre_x, cur_y) } else { (cur_x, centre_y) };
     let before = c.layout.clone();
     let maxis = c.layout.mirror_axis();

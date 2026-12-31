@@ -254,16 +254,16 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             LineTo { x: CanvasState.drag-start-x * root.ppm / 1px; y: root.height / 1px; }
         }
 
-        // Magnetic room-center snap guide (vertical centre line: x = room_w / 2).
+        // Magnetic snap guide: the middle between the walls left and right.
         if CanvasState.snapped-center-x: Rectangle {
-            x: (Planner.main-x0 + Planner.main-x1) * 0.5 * root.ppm - 0.75px;
+            x: CanvasState.center-line-x * root.ppm - 0.75px;
             y: 0px;
             width: 1.5px;
             height: root.height;
             background: Theme.violet.with-alpha(0.85);
         }
         if CanvasState.snapped-center-x: Rectangle {
-            x: (Planner.main-x0 + Planner.main-x1) * 0.5 * root.ppm - self.width / 2;
+            x: CanvasState.center-line-x * root.ppm - self.width / 2;
             y: 6px;
             width: cx-lbl.preferred-width + 10px;
             height: 16px;
@@ -279,17 +279,17 @@ export component PlannerCanvasOverlaysLayer inherits Rectangle {
             }
         }
 
-        // Magnetic room-center snap guide (horizontal centre line: y = room_l / 2).
+        // Magnetic snap guide: the middle between the walls in front and behind.
         if CanvasState.snapped-center-y: Rectangle {
             x: 0px;
-            y: (Planner.main-y0 + Planner.main-y1) * 0.5 * root.ppm - 0.75px;
+            y: CanvasState.center-line-y * root.ppm - 0.75px;
             width: root.width;
             height: 1.5px;
             background: Theme.violet.with-alpha(0.85);
         }
         if CanvasState.snapped-center-y: Rectangle {
             x: 6px;
-            y: (Planner.main-y0 + Planner.main-y1) * 0.5 * root.ppm - self.height / 2;
+            y: CanvasState.center-line-y * root.ppm - self.height / 2;
             width: cy-lbl.preferred-width + 10px;
             height: 16px;
             border-radius: 5px;

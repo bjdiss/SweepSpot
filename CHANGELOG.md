@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Center** puts the seat, a speaker, furniture or a selection in the middle between the walls on either side of it. In an L- or U-shaped room it used the middle of the whole outline with the cutout. The "Centre" line that items snap to while they are dragged goes by the same walls.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

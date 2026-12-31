@@ -3,9 +3,10 @@
 
 use super::distance_locks::{clamp_speaker_z_to_ceiling, clamp_z_to_ceiling, coupled_move_items, DistanceLocks};
 use super::group_tools::{group_offset, is_pinned, shift_items, stays_pinned};
+use super::guides::wall_reach;
 use super::item_edits::{apply_center_for_item, apply_rotate_for_item};
 use super::selection::SelectionState;
-use super::{apply_item_move_with_locks, item_count, item_locks, main_frame, object_index, Controller, WALL_MARGIN_M};
+use super::{apply_item_move_with_locks, item_count, item_locks, object_index, Controller, WALL_MARGIN_M};
 use sph_core::planner::{Layout, ObjectKind, RoomObject};
 use std::collections::{HashMap, HashSet};
 
@@ -80,6 +81,38 @@ fn selection_bounds(layout: &Layout, items: &[usize]) -> Option<[f64; 4]> {
         }
     }
     bounds
+}
+
+/// The middle between the wall beyond the first of `items` and the one beyond the last, from left
+/// to right or from front to back. Of several items side by side, the nearest wall counts.
+fn walls_middle(layout: &Layout, items: &[usize], along_x: bool) -> f64 {
+    let room = layout.room;
+    let [bx0, by0, bx1, by1] = room.main_box();
+    let (mut first, mut last) = ((f64::INFINITY, 0.0), (f64::NEG_INFINITY, 0.0));
+    for &idx in items {
+        let Some([x0, y0, x1, y1]) = selection_bounds(layout, &[idx]) else { continue };
+        let (mut x, mut y) = (0.5 * (x0 + x1), 0.5 * (y0 + y1));
+        // From inside a bay, the way across the room is that of the main room.
+        if along_x {
+            x = x.clamp(bx0, bx1);
+        } else {
+            y = y.clamp(by0, by1);
+        }
+        let [left, right, front, back] = wall_reach(room, x, y);
+        let (lo, hi, before, after) =
+            if along_x { (x0, x1, x - left, x + right) } else { (y0, y1, y - front, y + back) };
+        if lo < first.0 - 1e-6 {
+            first = (lo, before);
+        } else if lo <= first.0 + 1e-6 {
+            first.1 = f64::max(first.1, before);
+        }
+        if hi > last.0 + 1e-6 {
+            last = (hi, after);
+        } else if hi >= last.0 - 1e-6 {
+            last.1 = f64::min(last.1, after);
+        }
+    }
+    0.5 * (first.1 + last.1)
 }
 
 /// Compute aggregate capability and toggle flags for the current selection.
@@ -248,8 +281,8 @@ pub(super) fn rotate_selected(c: &mut Controller) -> bool {
     c.layout != before
 }
 
-/// Center the current selection horizontally (`axis == 0`) or vertically (`axis == 1`) on the main
-/// room's centre line. A single item centers itself; multiple items shift together so they keep
+/// Center the current selection horizontally (`axis == 0`) or vertically (`axis == 1`) between
+/// the walls on either side of it. A single item centers itself; multiple items shift together so they keep
 /// their relative arrangement and stop together at walls (skipping pinned seat/speakers).
 pub(super) fn center_selected(c: &mut Controller, axis: i32) -> bool {
     let ids = valid_unique_items(&c.layout, c.selection.items());
@@ -266,9 +299,9 @@ pub(super) fn center_selected(c: &mut Controller, axis: i32) -> bool {
     }
     let Some([x0, y0, x1, y1]) = selection_bounds(&before, &movable) else { return false };
     let room = before.room;
-    let (mx, my, mw, ml) = main_frame(room);
-    let (raw_dx, raw_dy) =
-        if axis == 0 { (mx + 0.5 * mw - 0.5 * (x0 + x1), 0.0) } else { (0.0, my + 0.5 * ml - 0.5 * (y0 + y1)) };
+    let (at_x, at_y) = (0.5 * (x0 + x1), 0.5 * (y0 + y1));
+    let (centre_x, centre_y) = (walls_middle(&before, &movable, true), walls_middle(&before, &movable, false));
+    let (raw_dx, raw_dy) = if axis == 0 { (centre_x - at_x, 0.0) } else { (0.0, centre_y - at_y) };
     let no_locks = HashMap::new();
     let (mut dx, mut dy) = group_offset(&before, &movable, None, raw_dx, raw_dy, &no_locks);
     let mut lo_x = f64::NEG_INFINITY;

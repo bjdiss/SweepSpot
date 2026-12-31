@@ -114,6 +114,27 @@ pub(crate) fn wall_reach(room: RoomDims, ix: f64, iy: f64) -> [f64; 4] {
     ]
 }
 
+/// The middle between the walls left and right of `(x, y)`, and between those in front and behind,
+/// as [`wall_reach`] sees them. Off the floor, those of the nearest place on it.
+pub(super) fn wall_middle(room: RoomDims, x: f64, y: f64) -> (f64, f64) {
+    let (x, y) = if room.contains_xy(x, y) {
+        (x, y)
+    } else {
+        let p = room.clamp(sph_core::room::Point3::new(x, y, 1.0), 0.01);
+        (p.x, p.y)
+    };
+    let across = |x: f64| {
+        let [left, right, ..] = wall_reach(room, x, y);
+        x + 0.5 * (right - left)
+    };
+    let along = |y: f64| {
+        let [_, _, front, back] = wall_reach(room, x, y);
+        y + 0.5 * (back - front)
+    };
+    // From inside a bay the way across the room goes on to its pane; from the room it does not.
+    (across(across(x)), along(along(y)))
+}
+
 pub(super) fn plain_guide(
     x1: f64,
     y1: f64,
