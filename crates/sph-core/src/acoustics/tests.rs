@@ -2,7 +2,7 @@ use super::trace::{dir_power, RAYS_LOST, RAY_ENDS};
 use super::*;
 use crate::channels::Role;
 use crate::planner::LayoutPreset;
-use crate::planner::{Layout, Panel, PlannedSpeaker, TipKind};
+use crate::planner::{Layout, Mount, Panel, PlannedSpeaker, TipKind};
 use std::f64::consts::PI;
 use std::sync::atomic::AtomicBool;
 
@@ -669,7 +669,7 @@ fn a_rug_changes_only_the_rays_it_scatters() {
     // The same room twice; in the second a rug covers the floor. At 125 Hz it absorbs what the
     // floor absorbs and scatters twice as much.
     assert_eq!(RUG.alpha[0], FLOOR.alpha[0]);
-    assert_eq!(RUG.scattering, 2.0 * FLOOR.scattering);
+    assert_eq!(RUG.scattering, FLOOR.scattering.map(|s| 2.0 * s));
     let bare = stereo(Liveliness::Bare);
     let mut rug = bare.clone();
     rug.objects.push(RoomObject::sized(ObjectKind::Rug, 0.0, 0.0, 4.5, 6.0));
@@ -698,6 +698,83 @@ fn a_rug_changes_only_the_rays_it_scatters() {
     assert!(same < 2000, "the rug scatters some rays the floor reflected");
     // The same room and seed give the same rays again.
     assert_eq!(ends(&bare), a);
+}
+
+#[test]
+fn the_scatter_draw_keeps_the_energy_of_every_band() {
+    // The same value in every band: that is the chance, and the energy is left exactly as it is.
+    let uneven = [0.0, 0.15, 0.3, 0.6, 0.9, 1.0];
+    let mut later = PathWeights::new();
+    later.step(&uneven, later.chance(&uneven), true);
+    for w in [PathWeights::new(), later] {
+        for s in [0.0, 0.05, 0.55, 1.0] {
+            let p = w.chance(&flat(s));
+            assert_eq!(p, s);
+            assert!(p == 0.0 || { w }.step(&flat(s), p, true) == flat(1.0));
+            assert!(p == 1.0 || { w }.step(&flat(s), p, false) == flat(1.0));
+        }
+    }
+    // A value per band: over every way a path can go, each band keeps its energy on average, and
+    // never counts more than NB times.
+    fn walk(w: PathWeights, chance: f64, left: u32, surfaces: &[Bands], mean: &mut Bands) {
+        assert!(w.0.iter().all(|&v| v <= NB as f64 + 1e-9), "{w:?}");
+        let Some(next) = left.checked_sub(1) else {
+            (0..NB).for_each(|b| mean[b] += chance * w.0[b]);
+            return;
+        };
+        let s = &surfaces[left as usize % surfaces.len()];
+        let p = w.chance(s);
+        for (scattered, q) in [(true, p), (false, 1.0 - p)] {
+            if q > 0.0 {
+                let mut w = w;
+                w.step(s, p, scattered);
+                walk(w, chance * q, next, surfaces, mean);
+            }
+        }
+    }
+    let mut mean = flat(0.0);
+    walk(PathWeights::new(), 1.0, 12, &[uneven, flat(0.05), [0.8, 0.8, 0.5, 0.2, 0.2, 0.1]], &mut mean);
+    assert!(mean.iter().all(|m| (m - 1.0).abs() < 1e-9), "{mean:?}");
+}
+
+#[test]
+fn each_band_scatters_by_its_own_value() {
+    // Hard shelves facing each other under a soft ceiling and over a carpet: sound mirrored
+    // between them lives on, sound they scatter soon meets something soft.
+    let mut lay = stereo(Liveliness::Bare);
+    lay.floor_covering = FloorCovering::CarpetOnUnderlay;
+    let mut ceiling = RoomObject::sized(ObjectKind::Panel15, 0.0, 0.0, 4.5, 6.0);
+    ceiling.mount = Mount::Ceiling;
+    let shelf = |x: f64| RoomObject { h: 2.3, ..RoomObject::sized(ObjectKind::Bookshelf, x, 0.0, 0.3, 6.0) };
+    lay.objects = vec![shelf(0.0), shelf(4.2), ceiling];
+    // Reflected energy per band after the first 60 ms.
+    let late = |scattering: Bands| -> Bands {
+        let mut scene = Scene::new(&lay);
+        for ob in scene.obstacles.iter_mut().filter(|ob| ob.mat.name == BOOKSHELF.name) {
+            ob.mat = Material { alpha: flat(0.02), scattering, ..ob.mat };
+        }
+        let hist = trace(
+            &scene,
+            [1.2, 0.9, 1.0],
+            [0.0, 1.0, 0.0],
+            [2.3, 3.7, 1.1],
+            20_000,
+            0.4,
+            7,
+            &dir_mean(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        std::array::from_fn(|b| hist[60..].iter().map(|e| e[b]).sum())
+    };
+    // With a value per band, a band gets what it gets when every band has that band's value.
+    let mixed = late([0.05, 0.05, 0.40, 0.90, 0.90, 0.90]);
+    let (low, high) = (late(flat(0.05)), late(flat(0.90)));
+    for (b, same, other) in [(0, &low, &high), (1, &low, &high), (3, &high, &low), (4, &high, &low), (5, &high, &low)] {
+        let (same, other) = (mixed[b] / same[b], mixed[b] / other[b]);
+        assert!((same - 1.0).abs() < 0.25, "band {b}: {same}");
+        assert!(!(0.5..=2.0).contains(&other), "band {b}: {other}");
+    }
 }
 
 #[test]

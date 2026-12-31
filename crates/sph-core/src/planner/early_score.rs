@@ -161,7 +161,7 @@ fn reflection_broadband_db(
         let f = BANDS_HZ[b];
         let d_b = crate::sim::directivity(f, theta_bounce);
         let d_d = crate::sim::directivity(f, theta_direct);
-        let spec_refl = ((1.0 - mat.alpha[b]) * (1.0 - mat.scattering)).max(1e-6);
+        let spec_refl = ((1.0 - mat.alpha[b]) * (1.0 - mat.scattering[b])).max(1e-6);
         refl_power += d_b * d_b / (path * path) * spec_refl * (-AIR_M[b] * path).exp();
         direct_power += d_d * d_d / (direct * direct) * (-AIR_M[b] * direct).exp();
     }

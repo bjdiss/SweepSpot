@@ -2,7 +2,7 @@
 //! octave-band absorption for 3D ray tracing, continuous low-frequency porous-layer absorption,
 //! Morse & Ingard position-dependent modal bass damping, and wall-reflection coverage.
 
-use crate::acoustics::Material;
+use crate::acoustics::{flat, Material};
 use crate::panel_type::{panel_type_of, PanelType};
 use crate::planner::{ObjectKind, RoomObject, Wall};
 use crate::room::{ModalModel, Point3, RoomDims};
@@ -15,19 +15,19 @@ use std::f64::consts::PI;
 
 /// Floor-to-ceiling broadband porous soffit / corner bass trap (~42 cm deep).
 pub const SOFFIT_MAT: Material =
-    Material { name: "Soffit bass trap", alpha: [0.88, 0.98, 0.99, 0.97, 0.94, 0.90], scattering: 0.15 };
+    Material { name: "Soffit bass trap", alpha: [0.88, 0.98, 0.99, 0.97, 0.94, 0.90], scattering: flat(0.15) };
 
 /// Standard 5 cm (2") porous mineral-wool / fiberglass acoustic panel.
 pub const PANEL_5_MAT: Material =
-    Material { name: "5 cm acoustic panel", alpha: [0.20, 0.55, 0.90, 0.98, 0.96, 0.94], scattering: 0.10 };
+    Material { name: "5 cm acoustic panel", alpha: [0.20, 0.55, 0.90, 0.98, 0.96, 0.94], scattering: flat(0.10) };
 
 /// Standard 10 cm (4") broadband porous acoustic panel.
 pub const PANEL_10_MAT: Material =
-    Material { name: "10 cm acoustic panel", alpha: [0.48, 0.85, 0.99, 0.99, 0.97, 0.95], scattering: 0.10 };
+    Material { name: "10 cm acoustic panel", alpha: [0.48, 0.85, 0.99, 0.99, 0.97, 0.95], scattering: flat(0.10) };
 
 /// Deep 15 cm (6") broadband / upper-bass porous acoustic panel.
 pub const PANEL_15_MAT: Material =
-    Material { name: "15 cm acoustic panel", alpha: [0.72, 0.95, 0.99, 0.99, 0.97, 0.95], scattering: 0.10 };
+    Material { name: "15 cm acoustic panel", alpha: [0.72, 0.95, 0.99, 0.99, 0.97, 0.95], scattering: flat(0.10) };
 
 /// Name of the material of a porous panel that is not 5, 10 or 15 cm thick
 /// ([`material_for_thickness`]).
