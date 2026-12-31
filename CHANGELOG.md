@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-31
+
+### Added
+
+- **Built-in & headless MCP server (`sweepspot --mcp` / `sweepspot-mcp`)**: new hardware-agnostic `sph-mcp` server over JSON-RPC 2.0 stdio exposing 35 tools, 9 resources, and 10 prompts for room planning, geometry and polygon editing, snapshots, measurements, crossover/subwoofer alignment, Room EQ / MSO / Mixed-Phase FIR / MIMO ART, setup sheets, CSV/WAV export, hardware profiles, DSP deployment, demo-room control, and PNG chart/floorplan image previews (documented in `docs/MCP.md`).
+- **In-app 1-click MCP installer (**MCP** / `Ctrl+6`)**: automatically verifies the built-in MCP server with a live JSON-RPC handshake, detects installed AI clients (Claude Desktop, Claude Code, Cursor, OpenAI Codex CLI, VS Code, Windsurf, T3 Code), supports safe atomic backup-preserving install/update/uninstall, and displays live MCP activity.
+- **Live desktop sync & file-based live reload**: AI MCP clients stay synchronized with the running SweepSpot desktop app through incremental measurement deltas, mirrored settings sync, live Planner/EQ updates, tab and view navigation, and automatic app launch or focus.
+- **Experiment tracking & room-revision linking**: link measurements to frozen Room Planner revisions (with one-click **Open** and **Diff**), tag what changed (`Speakers`, `Seat`, `Furniture`, `Treatment`, `System / AVR`, `Software / EQ`), record AVR/system and software/EQ notes, pin a baseline, filter and group positions by revision or tag, and import a reference position from another `.sphs` session.
+- **Square-room playbook & Compromise Ladder**: diagnose stacked room modes with a square-room action playbook, explore a 3-tier Compromise Ladder, use the Living-Room Auto-place preset, and generate shareable HTML/SVG Before/After floorplan comparison cards.
+- **PipeWire filter-chain exporter**: export active EQ designs directly as ready-to-load PipeWire filter-chain `.conf` files (`export_pipewire`).
+- **Measure multi-select & Sound Lab room seeding**: select multiple measurement positions for batch actions, and seed supported Sound Lab lessons directly from your active Room Planner room.
+
+### Changed
+
+- **Themed `Dropdown` picker**: replaced native OS `ComboBox` controls with SweepSpot's themed `Dropdown` picker across Measure, Room, and Tune views.
+- **Streamlined Measure workspace**: auto-fold completed Setup steps into compact summaries, add a 1-click walk-away countdown cycle chip (`Off` / `3 s` / `5 s`), allow inline position renaming from the hero header, lay out score breakdown bars in a multi-column grid, and surface live placement guidance cards (**What to try next** and **Best of each speaker**) in the Setup rail.
+- **Workspace & UI polish**: refined layouts, plots, and controls across Tune / EQ, Bass Analysis, Command Palette, Spatial views, and the Room Planner.
+
+### Fixed
+
+- **Scientific & mathematical audit fixes**: tightened accuracy and invariants across 3D room acoustics and OBB ray-tracing, EQ (MIMO ART, mixed-phase FIR, psychoacoustic smoothing, exports), crossover selection, 2D/3D modal FEM solvers, planner boundary/calibration/reflection/usable-room checks, and preference/ranking scoring, backed by quantitative regression tests (`scientific_audit_regressions.rs`).
+- **`RefCell` borrow-safety fixes**: dropped temporary `RefCell` borrows before entering UI callbacks across Room Planner, Sound Lab, and MCP views to prevent re-entrant borrow panics.
+- **CI, formatting & lint cleanup**: updated macOS CI builds to `macos-15`, cleared `clippy` lints across the workspace (including `unnecessary_lazy_evaluations`, `too_many_arguments`, `approx_constant`, and `chunks_exact_to_as_chunks`), removed unused legacy TOML installer helpers, fixed the missing `PlannerUi` match arm in `live_reload_e2e.rs`, and fixed `prepare_cards_update_tracks_all_cards_collapsed` to test with `properties_show_all = false`.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

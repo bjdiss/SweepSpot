@@ -253,7 +253,9 @@ pub fn verify_server_live(cmd: &ServerCommand, opts: &InstallOptions) -> VerifyR
 
     if let Some(mut stdin) = child.stdin.take() {
         let payload = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"sweepspot-app","version":"0.4.0"}}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"sweepspot-app","version":""#,
+            env!("CARGO_PKG_VERSION"),
+            r#""}}}"#,
             "\n",
             r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#,
             "\n",
