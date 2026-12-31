@@ -308,8 +308,9 @@ component PanelTypeDetail inherits ScrollView {
                     value: root.pattern-width;
                     tag: Planner.panel-type-edit-id;
                     // The field only keeps the width; a width typed for another type is dropped.
+                    // A click on Estimate has taken the text already when this comes.
                     commit => {
-                        if (self.edit-tag == Planner.panel-type-edit-id) {
+                        if (self.edit-tag == Planner.panel-type-edit-id && self.text != root.pattern-width) {
                             root.pattern-width = self.text;
                             root.pattern-refused = false;
                         }
@@ -320,7 +321,7 @@ component PanelTypeDetail inherits ScrollView {
             VerticalLayout {
                 alignment: start;
                 horizontal-stretch: 0;
-                padding-top: 17px;
+                padding-top: 16px;
                 PropChip {
                     width: 70px;
                     height: 25px;
