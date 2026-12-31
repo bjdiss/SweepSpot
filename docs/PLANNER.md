@@ -158,6 +158,17 @@ target reverberation time is BS.1116 / EBU Tech 3276's Tm = 0.25·(V/100 m³)^�
 200 Hz–4 kHz). Its lower limit is the standard's −0.05 s tolerance; the upper limit is relaxed
 to 2·Tm (at least 0.4 s) for living rooms.
 
+Every surface has an absorption and a scattering coefficient per octave band. A ray takes one path
+for all bands; where the bands scatter differently, each band's energy is weighted for the choice
+made, so that every band keeps its own share on average. A **panel type** can have scattering
+coefficients (ISO 17497-1) for a diffuser, typed from a test report or estimated from the width of
+its pattern: a rise from 0.10 to 0.55, halfway where the pattern is half a wavelength wide
+(Vorländer & Feistel 2022; the steepness is our own choice). Scattered sound is taken off the first
+reflection and counted in the reverberation, but not yet in the Early reflections score, which
+therefore rates a diffuser somewhat too well. A note says when the seat is closer than 3 m to a
+diffuser (Cox & D'Antonio 2009, p. 46). A diffuser that scatters in one plane only is treated as
+one that scatters in all directions.
+
 ## Known limits
 
 - Rectangular, L-shaped and U-shaped footprints with flat, single-slope, symmetric gable or 4-way
@@ -200,5 +211,8 @@ to 2·Tm (at least 0.4 s) for living rooms.
 - ITU-R BS.775, *Multichannel stereophonic sound system with and without accompanying picture*.
 - F. E. Toole, *Sound Reproduction: The Acoustics and Psychoacoustics of Loudspeakers and
   Rooms*, 3rd ed., Routledge 2018.
+- M. Vorländer, S. Feistel, "Show your scattering coefficients", *Proc. Mtgs. Acoust.* 50, 015003,
+  2022.
+- T. J. Cox, P. D'Antonio, *Acoustic Absorbers and Diffusers*, 2nd ed., Taylor & Francis 2009.
 - M. R. Schroeder, K. H. Kuttruff, "On frequency response curves in rooms", *J. Acoust. Soc.
   Am.* 34(1), 1962.

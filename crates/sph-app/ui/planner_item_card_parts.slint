@@ -23,6 +23,9 @@ export component PropField inherits VerticalLayout {
     // Enable numeric label scrubbing, arrow/wheel stepping, and invalid-length flash.
     // Turn off for non-length fields (names, absorption coefficients, small-length expressions).
     in property <bool> scrubbable: true;
+    // Only Enter takes the typed text; leaving the field drops it. For a field whose value
+    // replaces other values.
+    in property <bool> enter-only: false;
     private property <bool> invalid-flash;
     private property <bool> scrubbing;
     private property <length> scrub-origin-x;
@@ -191,7 +194,7 @@ export component PropField inherits VerticalLayout {
                     capture-key-pressed(event) => {
                         if (edit.has-focus && (event.text == Key.Tab || event.text == Key.Backtab)) {
                             let backward = event.text == Key.Backtab || event.modifiers.shift;
-                            if (root.dirty) {
+                            if (root.dirty && !root.enter-only) {
                                 root.submit-text();
                             }
                             if (backward && root.has-tab-prev) {
@@ -273,9 +276,10 @@ export component PropField inherits VerticalLayout {
         if (self.editing) {
             edit.select-all();
         } else {
-            if (root.dirty) {
+            if (root.dirty && !root.enter-only) {
                 root.submit-text();
             } else {
+                root.dirty = false;
                 edit.text = root.value;
             }
         }

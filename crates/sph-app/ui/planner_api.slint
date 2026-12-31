@@ -350,7 +350,7 @@ export struct PlannerPanelType {
 export struct PlannerPanelTypePoint {
     // "125 Hz", "1.25 kHz".
     label: string,
-    // The absorption coefficient as typed ("" = left blank).
+    // The absorption or scattering coefficient as typed ("" = left blank).
     value: string,
     required: bool,
 }
@@ -811,6 +811,8 @@ export global Planner {
     in property <[PlannerPanelTypePoint]> panel-type-points;
     // "Octave bands as calculated: 125 Hz 0.68 · 250 Hz 0.99 · …"
     in property <string> panel-type-summary;
+    // Its scattering coefficient in the six octave bands, 125 Hz to 4 kHz.
+    in property <[PlannerPanelTypePoint]> panel-type-scattering;
     // ---- Ceiling panels ----
     // The layout has a ceiling panel.
     in property <bool> has-ceiling-panels: false;
@@ -1094,6 +1096,8 @@ export global Planner {
     callback panel-type-delete(int); // id; the pieces that use it go back to the built-in values
     callback panel-type-renamed(int, string); // (id, name)
     callback panel-type-point-entered(int, int, string); // (id, position 0..20 from 50 Hz up, typed value)
+    callback panel-type-scattering-entered(int, int, string); // (id, octave band 0..5, typed value)
+    callback panel-type-pattern-entered(int, string); // (id, typed pattern width): estimate the scattering
     callback item-duplicate(int); // duplicate a specific item (speaker, sub, furniture, treatment)
     callback duplicate-selected(); // duplicate all currently selected duplicable items
     callback item-center(int, int); // (item_idx, axis: 0 X, 1 Y)

@@ -679,3 +679,120 @@ fn one_bad_entry_in_panel_types_does_not_wipe_valid_entries() {
     let names: Vec<&str> = lay.panel_types.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["Good one", "Good two"]);
 }
+
+/// A diffuser: the absorption of a hard panel, and scattering that rises with the frequency.
+fn diffuser(id: u32) -> PanelType {
+    let scattering = [0.15, 0.20, 0.40, 0.75, 0.80, 0.70].map(Some);
+    PanelType { scattering, ..PanelType::new(id, "Diffuser", [0.20, 0.25, 0.35, 0.25, 0.20, 0.20]) }
+}
+
+#[test]
+fn a_type_scatters_as_typed_and_as_its_kind_where_left_blank() {
+    let mut t = diffuser(1);
+    t.scattering[1] = None;
+    t.scattering[5] = Some(1.2);
+    let typed = left_wall_panel(Some(1));
+    let mat = material_of(&typed, std::slice::from_ref(&t)).unwrap();
+    assert_eq!(mat.scattering, [0.15, PANEL_10_MAT.scattering[1], 0.40, 0.75, 0.80, PANEL_TYPE_ALPHA_LIMIT]);
+    assert_eq!(mat.alpha, t.octave_alpha().unwrap());
+    // The first reflection off it is weaker by what each band scatters.
+    let level = |types: Vec<PanelType>| {
+        let lay = layout_with(vec![RoomObject { y: 0.0, d: 5.0, h: 2.2, ..typed }], types);
+        let a = simulate(&lay, &SimOptions::default(), &AtomicBool::new(false)).unwrap();
+        let hit = |r: &&crate::acoustics::EarlyReflection| matches!(r.surface, Surface::Object { index: 0, .. });
+        a.speakers[0].reflections.iter().find(hit).expect("a reflection off the panel").level_db
+    };
+    let (with, without) = (level(vec![t.clone()]), level(vec![PanelType { scattering: [None; NB], ..t }]));
+    for b in 0..NB {
+        let want = 10.0 * ((1.0 - mat.scattering[b]) / (1.0 - PANEL_10_MAT.scattering[b])).log10();
+        assert!((with[b] - without[b] - want).abs() < 1e-9, "band {b}: {} {} {want}", with[b], without[b]);
+    }
+}
+
+#[test]
+fn scattering_values_are_checked_as_absorption_values_are() {
+    let mut lay = layout_with(vec![], vec![PanelType::new(1, "A", [0.2; NB])]);
+    assert!(lay.set_panel_type_scattering(1, 0, Some(0.0)) && lay.set_panel_type_scattering(1, 5, Some(1.5)));
+    for bad in [-0.1, 1.51, f64::NAN, f64::INFINITY] {
+        assert!(!lay.set_panel_type_scattering(1, 0, Some(bad)), "{bad}");
+    }
+    assert!(!lay.set_panel_type_scattering(1, NB, Some(0.5)) && !lay.set_panel_type_scattering(2, 0, Some(0.5)));
+    assert_eq!(lay.panel_types[0].scattering, [Some(0.0), None, None, None, None, Some(1.5)]);
+    assert!(lay.set_panel_type_scattering(1, 0, None) && lay.panel_types[0].is_valid());
+    lay.panel_types[0].scattering[2] = Some(f64::NAN);
+    assert!(!lay.panel_types[0].is_valid());
+}
+
+#[test]
+fn scattering_is_saved_only_when_there_is_some() {
+    let mut lay = layout_with(vec![left_wall_panel(Some(1))], vec![diffuser(1), PanelType::new(2, "Plain", [0.2; NB])]);
+    lay.panel_types[0].scattering[1] = None;
+    let lay = reloaded(&lay);
+    let json = serde_json::to_string(&lay).unwrap();
+    assert!(
+        json.contains(r#""scattering":[[125.0,0.15],[500.0,0.4],[1000.0,0.75],[2000.0,0.8],[4000.0,0.7]]"#),
+        "{json}"
+    );
+    assert_eq!(json.matches("scattering").count(), 1, "{json}");
+    let loaded: Layout = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded.panel_types, lay.panel_types);
+    assert_eq!(serde_json::to_string(&loaded).unwrap(), json);
+
+    // Values that are not two numbers, not at an octave band or out of range do not fail the file.
+    let octaves = "[[125,0.2],[250,0.5],[500,0.8],[1000,0.9],[2000,0.85],[4000,0.8]]";
+    let odd = |scattering: &str| {
+        let types = format!(r#"[{{"id":1,"name":"A","points":{octaves},"scattering":{scattering}}}]"#);
+        let mut lay: Layout = serde_json::from_str(&hand_edited(&lay, &types, "1")).unwrap();
+        lay.clamp_into_room();
+        lay.panel_types[0].scattering
+    };
+    for nothing in ["null", "0.5", "\"0.5\"", "{}", "[]", "[0.5, null, [500], [315, 0.5]]"] {
+        assert_eq!(odd(nothing), [None; NB], "{nothing}");
+    }
+    assert_eq!(odd("[[500, 0.4], [1000, 7], [2000, -1]]"), [None, None, Some(0.4), Some(1.5), Some(0.0), None]);
+}
+
+#[test]
+fn scattering_can_be_estimated_from_the_width_of_the_pattern() {
+    // Halfway from 0.10 to 0.55 where the pattern is half a wavelength wide, rising throughout.
+    let half_wave = crate::SPEED_OF_SOUND / 1000.0 / 2.0;
+    let s = PanelType::scattering_of_pattern(half_wave).unwrap();
+    assert!((s[3] - 0.325).abs() <= 0.0051, "{s:?}");
+    assert!(s.windows(2).all(|w| w[1] > w[0]) && s[0] < 0.12 && s[5] > 0.50 && s[5] < 0.55, "{s:?}");
+    // A pattern twice as wide does the same an octave lower.
+    let wide = PanelType::scattering_of_pattern(2.0 * half_wave).unwrap();
+    assert_eq!(wide[..5], s[1..]);
+
+    let mut lay = layout_with(vec![], vec![diffuser(1)]);
+    for bad in [0.0, -0.1, 0.009, 2.1, f64::NAN, f64::INFINITY] {
+        assert!(!lay.estimate_panel_type_scattering(1, bad), "{bad}");
+    }
+    assert!(!lay.estimate_panel_type_scattering(2, half_wave));
+    assert_eq!(lay.panel_types[0], diffuser(1));
+    assert!(lay.estimate_panel_type_scattering(1, half_wave));
+    assert_eq!(lay.panel_types[0].scattering, s.map(Some));
+}
+
+#[test]
+fn a_seat_close_to_a_diffuser_gets_a_note() {
+    let note = |y: f64, t: PanelType, disabled: bool| {
+        // A panel in the middle of the back wall, and the seat in front of it.
+        let panel = RoomObject {
+            panel_type: Some(1),
+            disabled,
+            ..RoomObject::sized(ObjectKind::Panel10, 1.8, room().length - 0.1, 1.2, 0.1)
+        };
+        let mut lay = layout_with(vec![panel], vec![t]);
+        lay.seat.y = y;
+        let a = simulate(&lay, &SimOptions::default(), &AtomicBool::new(false)).unwrap();
+        a.tips.into_iter().find(|t| t.text.contains("diffuser ("))
+    };
+    let room_length = room().length;
+    let near = note(room_length - 1.3, diffuser(1), false).expect("a note");
+    assert!(near.text.starts_with("The seat is 120 cm from the diffuser (Diffuser). About 300 cm"), "{}", near.text);
+    assert_eq!(near.kind, crate::planner::TipKind::Info);
+    assert!(note(room_length - 1.3, diffuser(1), true).is_none(), "disabled");
+    assert!(note(room_length - 1.3, PanelType::new(1, "Plain", [0.2; NB]), false).is_none(), "not a diffuser");
+    assert!(note(room_length - 3.2, diffuser(1), false).is_none(), "far enough");
+    assert!(diffuser(1).is_diffuser() && !report_type(1).is_diffuser());
+}

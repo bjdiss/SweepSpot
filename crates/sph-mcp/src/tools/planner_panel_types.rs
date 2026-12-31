@@ -5,6 +5,7 @@ use crate::tools::helpers::{opt_length_m, opt_str, opt_usize, parse_length_m_val
 use crate::tools::planner_geometry::{parse_wall, sanitize_and_diff};
 use crate::tools::planner_items::{parse_indices, parse_opt_panel_type, parse_u32_arg};
 use serde_json::{json, Value};
+use sph_core::acoustics::{BANDS_HZ, NB};
 use sph_core::panel_type::{PANEL_TYPE_ALPHA_RANGE, PANEL_TYPE_HZ, PANEL_TYPE_OCTAVE_POINTS};
 use sph_core::planner::{Panel, PANEL_WIDTH_M};
 
@@ -53,6 +54,23 @@ fn apply_panel_type_values(state: &mut ServerState, id: u32, args: &Value) -> Re
             }
         }
     }
+    if let Some(os) = args.get("octave_scattering").and_then(Value::as_array) {
+        if os.len() != NB {
+            return Err(format!("'octave_scattering' must have {NB} entries (125..4000 Hz)"));
+        }
+        for (band, v) in os.iter().enumerate() {
+            let s = match v {
+                Value::Null => None,
+                v => Some(v.as_f64().ok_or("octave_scattering entries must be numbers or null")?),
+            };
+            if !state.layout.set_panel_type_scattering(id, band, s) {
+                return Err(format!(
+                    "scattering {s:?} out of range {PANEL_TYPE_ALPHA_RANGE:?} at {} Hz",
+                    BANDS_HZ[band]
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -71,7 +89,8 @@ fn serialize_panel_types(state: &ServerState) -> Value {
                 "users": state.layout.panel_type_users(t.id),
                 "is_valid": t.is_valid(),
                 "octave_alpha": t.octave_alpha(),
-                "points": points
+                "points": points,
+                "octave_scattering": t.scattering
             })
         })
         .collect();
@@ -244,5 +263,22 @@ mod tests {
         )
         .is_err());
         assert_eq!(s.layout, before);
+    }
+
+    #[test]
+    fn octave_scattering_is_set_listed_and_checked() {
+        let mut s = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
+        let values = json!([0.15, null, 0.4, 0.75, 0.8, 0.7]);
+        let added =
+            room_panel_types(&mut s, &json!({ "action": "add", "name": "Diffuser", "octave_scattering": values }))
+                .unwrap();
+        let id = added["added_id"].clone();
+        assert_eq!(added["panel_types"][0]["octave_scattering"], values);
+        let before = s.layout.clone();
+        for bad in [json!([0.1, 0.2]), json!([0.1, 0.2, 0.3, 0.4, 0.5, 1.6]), json!(["a", 0.2, 0.3, 0.4, 0.5, 0.6])] {
+            let args = json!({ "action": "update", "id": id, "octave_scattering": bad });
+            assert!(room_panel_types(&mut s, &args).is_err(), "{bad}");
+            assert_eq!(s.layout, before);
+        }
     }
 }

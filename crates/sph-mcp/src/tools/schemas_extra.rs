@@ -133,6 +133,7 @@ fn room_panel_types_schema() -> Value {
             "name": { "type": "string", "description": "Panel type name (must not be 'Built-in')." },
             "points": { "type": "array", "description": "Third-octave absorption points as [[freq_hz, alpha_or_null], ...] (null clears a non-octave point).", "items": { "type": "array", "items": { "type": ["number", "null"] }, "minItems": 2, "maxItems": 2 } },
             "octave_alpha": { "type": "array", "description": "Six octave-band absorption coefficients [125, 250, 500, 1000, 2000, 4000 Hz].", "items": { "type": "number" }, "minItems": 6, "maxItems": 6 },
+            "octave_scattering": { "type": "array", "description": "Optional, for diffusers: six octave-band scattering coefficients (ISO 17497-1, not the diffusion coefficient) [125, 250, 500, 1000, 2000, 4000 Hz]; null = the built-in value.", "items": { "type": ["number", "null"] }, "minItems": 6, "maxItems": 6 },
             "object_indices": { "type": "array", "description": "Treatment object indices to assign this panel type to (null id reverts to Built-in).", "items": { "type": "integer", "minimum": 0 } },
             "panel_index": { "type": "integer", "minimum": 0, "description": "Legacy wall panel index (alias: 'index')." },
             "wall": { "type": "string", "enum": ["front", "back", "left", "right"] },

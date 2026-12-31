@@ -10,6 +10,11 @@ use crate::units::len;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// How far from a diffuser a seat should be, m: "a minimum distance of 3 m is recommended", three
+/// wavelengths at the lowest frequency a diffuser for a listening room works at (Cox and
+/// D'Antonio, *Acoustic Absorbers and Diffusers*, 2nd ed., 2009, p. 46).
+const DIFFUSER_DISTANCE_M: f64 = 3.0;
+
 /// What the clarity map needs of the room: per main speaker its position and aim, and per band
 /// the Eyring reverberation time and effective absorption area `A_eff = 0.161·V/T = −S ln(1−ᾱ_s) + A_vol`, m².
 struct ClarityModel {
@@ -279,6 +284,7 @@ pub(super) fn tips(layout: &Layout, scene: &Scene, a: &Acoustics) -> Vec<Tip> {
         return Vec::new();
     }
     push_occlusion_and_furniture_tips(layout, a, &mut items);
+    push_diffuser_tip(layout, &mut items);
     push_reverb_tips(layout, scene, a, &mut items);
     items.sort_by(|a, b| b.0.total_cmp(&a.0));
     items.into_iter().take(4).map(|(_, t)| t).collect()
@@ -426,6 +432,47 @@ fn push_occlusion_and_furniture_tips(layout: &Layout, a: &Acoustics, items: &mut
         }
         items.push((85.0, tip));
     }
+}
+
+/// Says when the seat is closer than [`DIFFUSER_DISTANCE_M`] to a panel whose type is a diffuser
+/// ([`crate::panel_type::PanelType::is_diffuser`]): the nearest one.
+fn push_diffuser_tip(layout: &Layout, items: &mut Vec<(f64, Tip)>) {
+    use crate::planner::{TipAction, TipSpotlight};
+    let room = safe_room(layout.room);
+    let seat = p3(room.clamp(layout.seat, 0.05));
+    let nearest = layout
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| layout.panel_type_of(o).is_some_and(|t| t.is_diffuser()))
+        .filter_map(|(k, o)| {
+            let (lo, hi, yaw) = super::obstacle_obb(room, o)?;
+            Some((k, super::obb::obb_distance(seat, lo, hi, yaw)))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let Some((k, distance)) = nearest.filter(|&(_, d)| d < DIFFUSER_DISTANCE_M) else { return };
+    items.push((
+        52.0,
+        Tip::new(
+            TipKind::Info,
+            format!(
+                "The seat is {} from the diffuser ({}). About {} or more is recommended.",
+                len(distance),
+                object_label(layout, k),
+                len(DIFFUSER_DISTANCE_M),
+            ),
+            "Close to a diffuser the sound from its parts has not yet blended, which can colour the tone. The \
+             recommended distance is three wavelengths of the lowest frequency it scatters; a diffuser that only \
+             scatters higher frequencies can be closer.",
+        )
+        .with_topic(LabTopic::AbsorptionVsDiffusion)
+        .with_spotlight(TipSpotlight { seat: true, objects: vec![k], ..Default::default() })
+        .with_action(TipAction::SelectObject {
+            object: k,
+            open_props: true,
+            label: format!("Select {}", layout.object_display_name(k)),
+        }),
+    ));
 }
 
 fn push_reverb_tips(layout: &Layout, scene: &Scene, a: &Acoustics, items: &mut Vec<(f64, Tip)>) {

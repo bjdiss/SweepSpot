@@ -1,5 +1,5 @@
 //! Panel types in the Room planner: the chooser on a treatment piece's card and the editor that
-//! lists the types and takes their absorption coefficients.
+//! lists the types and takes their absorption and scattering coefficients.
 
 use super::{commit_edit, object_index, sync_model, Controller};
 use crate::{AppWindow, Planner, PlannerPanelType, PlannerPanelTypePoint};
@@ -7,6 +7,7 @@ use slint::{ComponentHandle, SharedString};
 use sph_core::acoustics::BANDS_HZ;
 use sph_core::panel_type::{PanelType, PANEL_TYPE_HZ};
 use sph_core::planner::Layout;
+use sph_core::units;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -25,6 +26,8 @@ pub(super) struct PanelTypesPatch {
     pub(super) edit_name: String,
     pub(super) points: Vec<PlannerPanelTypePoint>,
     pub(super) summary: String,
+    /// The scattering coefficient per octave band.
+    pub(super) scattering: Vec<PlannerPanelTypePoint>,
 }
 
 /// The type the editor shows: `wanted` if the layout has it, else the first one.
@@ -97,6 +100,15 @@ pub(super) fn build_panel_types(layout: &Layout, edit: Option<u32>) -> PanelType
             required: PanelType::is_required(i),
         })
         .collect();
+    let scattering = BANDS_HZ
+        .iter()
+        .zip(t.scattering)
+        .map(|(&hz, s)| PlannerPanelTypePoint {
+            label: hz_label(hz).into(),
+            value: s.map(point_text).unwrap_or_default().into(),
+            required: false,
+        })
+        .collect();
     PanelTypesPatch {
         choices,
         rows,
@@ -105,6 +117,7 @@ pub(super) fn build_panel_types(layout: &Layout, edit: Option<u32>) -> PanelType
         edit_name: t.name.clone(),
         points,
         summary: octave_summary(t),
+        scattering,
     }
 }
 
@@ -116,6 +129,7 @@ pub(super) fn apply_panel_types(p: &Planner<'_>, patch: PanelTypesPatch) {
     p.set_panel_type_edit_name(patch.edit_name.into());
     sync_model(p.get_panel_type_points(), |m| p.set_panel_type_points(m), patch.points);
     p.set_panel_type_summary(patch.summary.into());
+    sync_model(p.get_panel_type_scattering(), |m| p.set_panel_type_scattering(m), patch.scattering);
 }
 
 /// The panel type that entry `choice` of the chooser stands for: `Some(None)` for the built-in
@@ -165,6 +179,23 @@ pub(super) fn enter_panel_type_point(c: &mut Controller, id: u32, i: usize, text
         Ok(value) => c.layout.set_panel_type_point(id, i, value),
         Err(_) => false,
     }
+}
+
+/// A scattering coefficient typed for octave band `band` of the type `id`: blank clears it.
+/// Refused for text that is not a number from 0 to 1.5.
+pub(super) fn enter_panel_type_scattering(c: &mut Controller, id: u32, band: usize, text: &str) -> bool {
+    match PanelType::parse_point(text) {
+        Ok(value) => c.layout.set_panel_type_scattering(id, band, value),
+        Err(_) => false,
+    }
+}
+
+/// A pattern width typed for the type `id` (a small length, [`units::parse_small`]): all its
+/// scattering values become the ones estimated from it. Refused for text that is not a length
+/// from 1 cm to 2 m.
+pub(super) fn estimate_panel_type_scattering(c: &mut Controller, id: u32, text: &str) -> bool {
+    let Some(width) = units::parse_small(text, f64::NAN) else { return false };
+    c.layout.estimate_panel_type_scattering(id, width)
 }
 
 pub(super) fn connect_panel_type_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
@@ -250,6 +281,22 @@ pub(super) fn connect_panel_type_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Con
             let Some(ctrl) = weak.upgrade() else { return };
             let (Ok(id), Ok(i)) = (u32::try_from(id), usize::try_from(i)) else { return };
             commit_edit(&ctrl, None, move |c| enter_panel_type_point(c, id, i, &text));
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_panel_type_scattering_entered(move |id, band, text| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let (Ok(id), Ok(band)) = (u32::try_from(id), usize::try_from(band)) else { return };
+            commit_edit(&ctrl, None, move |c| enter_panel_type_scattering(c, id, band, &text));
+        });
+    }
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_panel_type_pattern_entered(move |id, text| {
+            let Some(ctrl) = weak.upgrade() else { return };
+            let Ok(id) = u32::try_from(id) else { return };
+            commit_edit(&ctrl, None, move |c| estimate_panel_type_scattering(c, id, &text));
         });
     }
 }

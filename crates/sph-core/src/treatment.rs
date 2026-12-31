@@ -126,19 +126,22 @@ pub fn material_for_thickness(thickness_m: f64) -> Material {
     Material { name: OTHER_THICKNESS_NAME, alpha, ..nearest }
 }
 
-/// Octave-band material of the treatment object `o`: its panel type's absorption if it has one
-/// of `types` ([`panel_type_of`]), with the name and scattering of the built-in material of its
-/// kind; else that built-in material. A ceiling panel with a thickness of its own
-/// ([`RoomObject::thickness`]) and no panel type has the material of that thickness
-/// ([`material_for_thickness`]). A ceiling panel's bands are never below the bare ceiling's.
+/// Octave-band material of the treatment object `o`: its panel type's absorption and scattering if
+/// it has one of `types` ([`panel_type_of`]), with the name of the built-in material of its kind
+/// and that material's scattering in the bands the type has none for; else that built-in
+/// material. A ceiling panel with a thickness of its own ([`RoomObject::thickness`]) and no panel
+/// type has the material of that thickness ([`material_for_thickness`]). A ceiling panel's
+/// absorption is never below the bare ceiling's.
 /// `None` for non-treatment objects.
 pub fn material_of(o: &RoomObject, types: &[PanelType]) -> Option<Material> {
     let built_in = match o.thickness_override() {
         Some(t) => material_for_thickness(t),
         None => *material_for(o.kind)?,
     };
-    let typed = panel_type_of(types, o).and_then(PanelType::octave_alpha);
-    let mut mat = typed.map_or(built_in, |alpha| Material { alpha, ..built_in });
+    let typed = panel_type_of(types, o).and_then(|t| {
+        Some(Material { alpha: t.octave_alpha()?, scattering: t.octave_scattering(built_in.scattering), ..built_in })
+    });
+    let mut mat = typed.unwrap_or(built_in);
     if o.is_ceiling_panel() {
         // A panel on the ceiling never absorbs less than the ceiling it covers: the ceiling's own
         // low-frequency absorption is still there behind a thin panel.

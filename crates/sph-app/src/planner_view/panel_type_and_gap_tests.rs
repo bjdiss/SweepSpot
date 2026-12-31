@@ -142,6 +142,46 @@ fn a_treatment_card_offers_the_panel_types_and_shows_the_one_in_use() {
 }
 
 #[test]
+fn a_panel_type_takes_scattering_values_or_an_estimate_from_the_pattern_width() {
+    let _units = test_units::imperial();
+    let mut c = test_controller(treated_layout());
+    assert!(panel_types::add_panel_type(&mut c));
+    let id = c.layout.panel_types[0].id;
+    let panel = object_item(&c.layout, 0);
+    assert!(panel_types::apply_panel_type_for_item(&mut c, panel, 1));
+    let shown = |c: &Controller| -> Vec<String> {
+        let patch = panel_types::build_panel_types(&c.layout, Some(id));
+        assert!(patch.scattering.iter().all(|p| !p.required));
+        patch.scattering.iter().map(|p| p.value.to_string()).collect()
+    };
+    let detail = |c: &Controller| build_selection_card(&c.layout, &c.analysis, Some(panel)).detail;
+    assert_eq!(shown(&c), [""; 6]);
+    assert!(!detail(&c).contains("Scattering"), "{}", detail(&c));
+
+    assert!(panel_types::enter_panel_type_scattering(&mut c, id, 3, "0,79"));
+    assert_eq!(shown(&c), ["", "", "", "0.79", "", ""]);
+    assert!(detail(&c).contains("Scattering: built-in @ 500 Hz · 0.79 @ 1 kHz"), "{}", detail(&c));
+    let before = c.layout.clone();
+    for (band, text) in [(3, "abc"), (3, "1.6"), (3, "-0.1"), (6, "0.5")] {
+        assert!(!panel_types::enter_panel_type_scattering(&mut c, id, band, text), "{band} {text:?}");
+    }
+    assert!(!panel_types::enter_panel_type_scattering(&mut c, 99, 3, "0.5"));
+    for text in ["", "wide", "0", "-6 in", "20 ft"] {
+        assert!(!panel_types::estimate_panel_type_scattering(&mut c, id, text), "{text:?}");
+    }
+    assert_eq!(c.layout, before);
+
+    // 6 is six inches here, as in the Air gap field.
+    assert!(panel_types::estimate_panel_type_scattering(&mut c, id, "6"));
+    let inches = shown(&c);
+    assert!(inches.iter().all(|v| !v.is_empty()), "{inches:?}");
+    assert!(panel_types::estimate_panel_type_scattering(&mut c, id, "15.24 cm"));
+    assert_eq!(shown(&c), inches);
+    assert!(panel_types::enter_panel_type_scattering(&mut c, id, 3, ""));
+    assert_eq!(shown(&c)[3], "");
+}
+
+#[test]
 fn deleting_a_panel_type_moves_the_editor_to_one_that_is_left() {
     let mut c = test_controller(treated_layout());
     for _ in 0..3 {
