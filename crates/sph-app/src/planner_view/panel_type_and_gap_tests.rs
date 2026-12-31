@@ -168,6 +168,7 @@ fn a_panel_type_takes_scattering_values_or_an_estimate_from_the_pattern_width() 
     assert!(!panel_types::enter_panel_type_scattering(&mut c, 99, 3, "0.5"));
     for text in ["", "wide", "0", "-6 in", "20 ft"] {
         assert!(!panel_types::estimate_panel_type_scattering(&mut c, id, text), "{text:?}");
+        assert_eq!(panel_types::pattern_width(text), None, "{text:?}");
     }
     assert_eq!(c.layout, before);
 

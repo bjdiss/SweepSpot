@@ -168,6 +168,14 @@ component TypeRow inherits Rectangle {
 component PanelTypeDetail inherits ScrollView {
     in property <bool> has-type;
     callback done-editing();
+    // The pattern width typed for the type shown, and whether Estimate could not use it.
+    property <string> pattern-width;
+    property <bool> pattern-refused: false;
+    property <int> shown-type: Planner.panel-type-edit-id;
+    changed shown-type => {
+        root.pattern-width = "";
+        root.pattern-refused = false;
+    }
 
     min-height: 0px;
     content-width: self.visible-width;
@@ -284,33 +292,57 @@ component PanelTypeDetail inherits ScrollView {
         }
 
         if root.has-type: HorizontalLayout {
-            spacing: 10px;
+            spacing: 6px;
             VerticalLayout {
-                alignment: center;
+                alignment: start;
                 horizontal-stretch: 0;
-                PropField {
-                    width: 130px;
+                pattern := PropField {
+                    width: 96px;
                     height: 44px;
                     label: "PATTERN WIDTH";
                     unit: "";
                     scrubbable: false;
-                    enter-only: true;
                     tip: Planner.imperial
-                        ? "Width after which the diffuser's pattern repeats, 0.4″ to 78.7″ (Enter to fill in the six values above; a number alone is inches; 15 cm works too)"
-                        : "Width after which the diffuser's pattern repeats, 1 cm to 2 m (Enter to fill in the six values above; a number alone is centimetres; 150 mm or 6 in work too)";
-                    value: "";
+                        ? "Width after which the diffuser's pattern repeats, 0.4″ to 78.7″ (a number alone is inches; 15 cm works too). Press Estimate to use it"
+                        : "Width after which the diffuser's pattern repeats, 1 cm to 2 m (a number alone is centimetres; 150 mm or 6 in work too). Press Estimate to use it";
+                    value: root.pattern-width;
                     tag: Planner.panel-type-edit-id;
-                    commit => { Planner.panel-type-pattern-entered(self.edit-tag, self.text); }
+                    // The field only keeps the width; a width typed for another type is dropped.
+                    commit => {
+                        if (self.edit-tag == Planner.panel-type-edit-id) {
+                            root.pattern-width = self.text;
+                            root.pattern-refused = false;
+                        }
+                    }
                     done => { root.done-editing(); }
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                horizontal-stretch: 0;
+                padding-top: 17px;
+                PropChip {
+                    width: 70px;
+                    height: 25px;
+                    label: "Estimate";
+                    tip: "Fill in the six scattering values above from the pattern width, replacing the ones there (Ctrl+Z brings them back)";
+                    clicked => {
+                        root.pattern-width = pattern.text;
+                        root.pattern-refused = !Planner.panel-type-estimate-scattering(Planner.panel-type-edit-id, pattern.text);
+                        root.done-editing();
+                    }
                 }
             }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
+                padding-left: 4px;
                 Text {
-                    text: "No test values? Type the width after which the pattern repeats and press Enter to fill in a rough estimate. It replaces the values above; a deep diffuser can scatter more than it says.";
+                    text: root.pattern-refused
+                        ? (Planner.imperial ? "Type a pattern width from 0.4″ to 78.7″ first." : "Type a pattern width from 1 cm to 2 m first.")
+                        : "Only without test values: type the width after which the pattern repeats and press Estimate for a rough estimate. It replaces the values above; a deep diffuser can scatter more than it says.";
                     font-size: 10.5px;
-                    color: Theme.muted;
+                    color: root.pattern-refused ? Theme.red : Theme.muted;
                     wrap: word-wrap;
                 }
             }

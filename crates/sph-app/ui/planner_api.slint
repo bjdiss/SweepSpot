@@ -1097,7 +1097,8 @@ export global Planner {
     callback panel-type-renamed(int, string); // (id, name)
     callback panel-type-point-entered(int, int, string); // (id, position 0..20 from 50 Hz up, typed value)
     callback panel-type-scattering-entered(int, int, string); // (id, octave band 0..5, typed value)
-    callback panel-type-pattern-entered(int, string); // (id, typed pattern width): estimate the scattering
+    // (id, typed pattern width): estimate the scattering values; false if the width cannot be used.
+    callback panel-type-estimate-scattering(int, string) -> bool;
     callback item-duplicate(int); // duplicate a specific item (speaker, sub, furniture, treatment)
     callback duplicate-selected(); // duplicate all currently selected duplicable items
     callback item-center(int, int); // (item_idx, axis: 0 X, 1 Y)

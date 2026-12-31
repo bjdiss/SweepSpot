@@ -190,11 +190,16 @@ pub(super) fn enter_panel_type_scattering(c: &mut Controller, id: u32, band: usi
     }
 }
 
-/// A pattern width typed for the type `id` (a small length, [`units::parse_small`]): all its
-/// scattering values become the ones estimated from it. Refused for text that is not a length
-/// from 1 cm to 2 m.
+/// The width in the Pattern width field (a small length, [`units::parse_small`]), if the
+/// scattering can be estimated from it: 1 cm to 2 m.
+pub(super) fn pattern_width(text: &str) -> Option<f64> {
+    units::parse_small(text, f64::NAN).filter(|&w| PanelType::scattering_of_pattern(w).is_some())
+}
+
+/// All scattering values of the type `id` become the ones estimated from the pattern width in
+/// `text` ([`pattern_width`]).
 pub(super) fn estimate_panel_type_scattering(c: &mut Controller, id: u32, text: &str) -> bool {
-    let Some(width) = units::parse_small(text, f64::NAN) else { return false };
+    let Some(width) = pattern_width(text) else { return false };
     c.layout.estimate_panel_type_scattering(id, width)
 }
 
@@ -293,10 +298,12 @@ pub(super) fn connect_panel_type_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Con
     }
     {
         let weak = Rc::downgrade(ctrl);
-        p.on_panel_type_pattern_entered(move |id, text| {
-            let Some(ctrl) = weak.upgrade() else { return };
-            let Ok(id) = u32::try_from(id) else { return };
-            commit_edit(&ctrl, None, move |c| estimate_panel_type_scattering(c, id, &text));
+        p.on_panel_type_estimate_scattering(move |id, text| {
+            let usable = pattern_width(&text).is_some();
+            if let (Some(ctrl), Ok(id), true) = (weak.upgrade(), u32::try_from(id), usable) {
+                commit_edit(&ctrl, None, move |c| estimate_panel_type_scattering(c, id, &text));
+            }
+            usable
         });
     }
 }
