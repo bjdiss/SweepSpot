@@ -10,10 +10,13 @@ use crate::units::len;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// How far from a diffuser a seat should be, m: "a minimum distance of 3 m is recommended", three
-/// wavelengths at the lowest frequency a diffuser for a listening room works at (Cox and
-/// D'Antonio, *Acoustic Absorbers and Diffusers*, 2nd ed., 2009, p. 46).
-const DIFFUSER_DISTANCE_M: f64 = 3.0;
+/// How far a seat should be from a diffuser that works from `from_hz` up, m. Cox and D'Antonio
+/// (*Acoustic Absorbers and Diffusers*, 2nd ed., 2009, p. 46) recommend at least three
+/// wavelengths, which they put at 3 m for diffusers that work from 300 to 500 Hz up. So it is 3 m
+/// up to the 500 Hz octave band, and for each octave higher half of that, as the wavelength is.
+fn diffuser_distance_m(from_hz: f64) -> f64 {
+    3.0 * (500.0 / from_hz).min(1.0)
+}
 
 /// What the clarity map needs of the room: per main speaker its position and aim, and per band
 /// the Eyring reverberation time and effective absorption area `A_eff = 0.161·V/T = −S ln(1−ᾱ_s) + A_vol`, m².
@@ -434,23 +437,25 @@ fn push_occlusion_and_furniture_tips(layout: &Layout, a: &Acoustics, items: &mut
     }
 }
 
-/// Says when the seat is closer than [`DIFFUSER_DISTANCE_M`] to a panel whose type is a diffuser
-/// ([`crate::panel_type::PanelType::is_diffuser`]): the nearest one.
+/// Says when the seat is closer than [`diffuser_distance_m`] to a panel whose type is a diffuser
+/// ([`crate::panel_type::PanelType::diffuser_from_hz`]): the one it is closest to for its
+/// distance.
 fn push_diffuser_tip(layout: &Layout, items: &mut Vec<(f64, Tip)>) {
     use crate::planner::{TipAction, TipSpotlight};
     let room = safe_room(layout.room);
     let seat = p3(room.clamp(layout.seat, 0.05));
-    let nearest = layout
+    let closest = layout
         .objects
         .iter()
         .enumerate()
-        .filter(|(_, o)| layout.panel_type_of(o).is_some_and(|t| t.is_diffuser()))
         .filter_map(|(k, o)| {
+            let from_hz = layout.panel_type_of(o)?.diffuser_from_hz()?;
             let (lo, hi, yaw) = super::obstacle_obb(room, o)?;
-            Some((k, super::obb::obb_distance(seat, lo, hi, yaw)))
+            Some((k, from_hz, super::obb::obb_distance(seat, lo, hi, yaw)))
         })
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    let Some((k, distance)) = nearest.filter(|&(_, d)| d < DIFFUSER_DISTANCE_M) else { return };
+        .filter(|&(_, from_hz, distance)| distance < diffuser_distance_m(from_hz))
+        .min_by(|a, b| (a.2 / diffuser_distance_m(a.1)).total_cmp(&(b.2 / diffuser_distance_m(b.1))));
+    let Some((k, from_hz, distance)) = closest else { return };
     items.push((
         52.0,
         Tip::new(
@@ -459,11 +464,13 @@ fn push_diffuser_tip(layout: &Layout, items: &mut Vec<(f64, Tip)>) {
                 "The seat is {} from the diffuser ({}). About {} or more is recommended.",
                 len(distance),
                 object_label(layout, k),
-                len(DIFFUSER_DISTANCE_M),
+                len(diffuser_distance_m(from_hz)),
             ),
-            "Close to a diffuser the sound from its parts has not yet blended, which can colour the tone. The \
-             recommended distance is three wavelengths of the lowest frequency it scatters; a diffuser that only \
-             scatters higher frequencies can be closer.",
+            format!(
+                "Close to a diffuser the sound from its parts has not yet blended, which can colour the tone. The \
+                 distance goes by the lowest octave band in which it scatters 0.30 or more, here {from_hz:.0} Hz: a \
+                 diffuser that only scatters higher frequencies can be closer.",
+            ),
         )
         .with_topic(LabTopic::AbsorptionVsDiffusion)
         .with_spotlight(TipSpotlight { seat: true, objects: vec![k], ..Default::default() })

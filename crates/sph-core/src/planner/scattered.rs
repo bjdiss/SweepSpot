@@ -6,6 +6,11 @@
 //! cosine law (H. Kuttruff, *Room Acoustics*, 5th ed., 2009, eqn 4.22), at the delay of its own
 //! path. The piece scatters wherever it hangs, not only where a first reflection meets it.
 //!
+//! The law sends sound into the whole half space, the same all around the normal and less towards
+//! grazing angles. A diffuser that scatters in one plane only does not, and the error matters most
+//! for early reflections (T. J. Cox, P. D'Antonio, *Acoustic Absorbers and Diffusers*, 2nd ed.,
+//! 2009, pp. 414-416); they give no correction.
+//!
 //! The small scattered share of everything else (0.05 to 0.10 for walls, floors and built-in
 //! panels) is left out, as before.
 
@@ -18,7 +23,8 @@ use std::f64::consts::PI;
 
 /// The bands of the Early reflections score: 1, 2 and 4 kHz.
 pub(super) const SCORE_BANDS: [usize; 3] = [3, 4, 5];
-/// Longest side of a patch, m, as long as a face needs no more than [`MAX_PATCHES`] of them.
+/// Longest side of a patch, m, as long as a face needs no more than [`MAX_PATCHES`] of them. Our
+/// choice: patches of 10 cm give the same score to about 0.1 of 100.
 const PATCH_M: f64 = 0.30;
 /// Most patches along one side of a face.
 const MAX_PATCHES: usize = 10;
@@ -26,7 +32,10 @@ const MAX_PATCHES: usize = 10;
 const STEP_MS: f64 = 0.25;
 /// Time steps in the window of the score.
 const STEPS: usize = (EARLY_REFLECTION_MS / STEP_MS) as usize;
-/// Time steps heard as one arrival: 1 ms.
+/// Time steps added up as one arrival: 1 ms. Our choice, not a limit of hearing. Many small
+/// reflections a few milliseconds apart act much like one of the same total energy (Kuttruff,
+/// p. 218), and ray tracing adds up 5 to 10 ms (p. 320), which is too long here, where the early
+/// part of the window ends at 5 ms.
 const ARRIVAL: usize = 4;
 /// First time step of the later part of the window: from 5 ms on.
 const LATE: usize = 20;

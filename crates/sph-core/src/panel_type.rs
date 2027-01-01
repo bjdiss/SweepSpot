@@ -31,7 +31,11 @@ pub const PANEL_TYPE_ALPHA_LIMIT: f64 = 0.99;
 const PATTERN_SCATTERING: (f64, f64) = (0.10, 0.55);
 /// Smallest and largest pattern width the scattering can be estimated from, m.
 pub const PANEL_TYPE_PATTERN_RANGE_M: (f64, f64) = (0.01, 2.0);
-/// Mean scattering from 500 Hz to 4 kHz from which a panel type counts as a diffuser.
+/// Mean scattering from 500 Hz to 4 kHz from which a panel type counts as a diffuser, and the
+/// scattering from which it works in a band. Our choice: the literature has no such limit, but
+/// smooth walls (about 0.02 to 0.1, Cox and D'Antonio,
+/// *Acoustic Absorbers and Diffusers*, 2nd ed., 2009, p. 415) lie well below it and purpose-made diffusers above it. It only
+/// decides about the note on the distance to the seat.
 const DIFFUSER_SCATTERING: f64 = 0.30;
 /// Highest id a type can have.
 pub const PANEL_TYPE_MAX_ID: u32 = i32::MAX as u32;
@@ -40,8 +44,12 @@ pub const PANEL_TYPE_MAX_ID: u32 = i32::MAX as u32;
 pub const PANEL_TYPE_BUILT_IN: &str = "Built-in";
 /// Name of the ready-made diffuser ([`Layout::add_basic_diffuser`]).
 pub const BASIC_DIFFUSER: &str = "Basic diffuser";
-/// Octave-band absorption and scattering of the ready-made diffuser: our round figures for a
-/// diffuser about 20 cm deep, a little under the test values of one such product. No measurement.
+/// Octave-band absorption and scattering of the ready-made diffuser: our round figures, no
+/// measurement, close to the maker's test values of a commercial diffuser 23 cm deep with wells
+/// (absorption within 0.03, scattering within 0.07). Cox and D'Antonio (*Acoustic Absorbers and
+/// Diffusers*, 2nd ed., 2009, p. 233) give 0.24 as the mean absorption of one 20 cm deep, with
+/// the most at 500 Hz. Published absorption differs widely, from about 0.05 to 1 (pp. 233 and
+/// 320), the highest partly from poor construction.
 const BASIC_DIFFUSER_BANDS: (Bands, Bands) =
     ([0.20, 0.25, 0.30, 0.20, 0.20, 0.20], [0.10, 0.20, 0.40, 0.70, 0.75, 0.70]);
 
@@ -473,13 +481,22 @@ impl PanelType {
         self.octave_scattering([0.0; NB])[2..].iter().sum::<f64>() / (NB - 2) as f64 >= DIFFUSER_SCATTERING
     }
 
+    /// The lowest octave band, Hz, in which a diffuser works: where it scatters at least
+    /// [`DIFFUSER_SCATTERING`]. `None` for a type that is no diffuser.
+    pub fn diffuser_from_hz(&self) -> Option<f64> {
+        let scattering = self.octave_scattering([0.0; NB]);
+        let lowest = scattering.iter().position(|&s| s >= DIFFUSER_SCATTERING)?;
+        self.is_diffuser().then_some(BANDS_HZ[lowest])
+    }
+
     /// A rough estimate of the scattering per octave band of a surface whose pattern repeats
     /// every `width_m`, for a diffuser without test values. It rises with the frequency from 0.1
     /// to 0.55 and is halfway where the pattern is half a wavelength wide: the best guess of
     /// Vorländer and Feistel, "Show your scattering coefficients" (Proc. Mtgs. Acoust. 50,
-    /// 015003, 2022), who give 0.5 to 0.6 as the upper end. They give no formula; the steepness
-    /// (most of the rise within two octaves) is ours. A deep purpose-made diffuser can scatter
-    /// more than this at high frequencies. `None` for a width out of
+    /// 015003, 2022, p. 7), who give 0.5 to 0.6 as the upper end. They give no formula; the
+    /// exponent of 3 is ours, chosen to follow the example they draw (their Fig. 9) to about
+    /// 0.04. A deep purpose-made diffuser can scatter more than this at high frequencies, and a
+    /// pattern much shallower than it is wide scatters less. `None` for a width out of
     /// [`PANEL_TYPE_PATTERN_RANGE_M`].
     pub fn scattering_of_pattern(width_m: f64) -> Option<Bands> {
         let (lo, hi) = PANEL_TYPE_PATTERN_RANGE_M;
@@ -489,7 +506,7 @@ impl PanelType {
         let (small, large) = PATTERN_SCATTERING;
         Some(BANDS_HZ.map(|f| {
             let half_waves = 2.0 * width_m * f / crate::SPEED_OF_SOUND;
-            let s = small + (large - small) / (1.0 + half_waves.powi(-2));
+            let s = small + (large - small) / (1.0 + half_waves.powi(-3));
             (100.0 * s).round() / 100.0
         }))
     }

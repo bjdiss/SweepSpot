@@ -759,6 +759,10 @@ fn scattering_can_be_estimated_from_the_width_of_the_pattern() {
     let s = PanelType::scattering_of_pattern(half_wave).unwrap();
     assert!((s[3] - 0.325).abs() <= 0.0051, "{s:?}");
     assert!(s.windows(2).all(|w| w[1] > w[0]) && s[0] < 0.12 && s[5] > 0.50 && s[5] < 0.55, "{s:?}");
+    // The example for 15 cm in Fig. 9 of the paper, read by eye at 500 Hz to 4 kHz.
+    let drawn = [0.115, 0.30, 0.48, 0.50];
+    let ours = PanelType::scattering_of_pattern(0.15).unwrap();
+    assert!(ours[2..].iter().zip(drawn).all(|(a, b)| (a - b).abs() < 0.045), "{ours:?}");
     // A pattern twice as wide does the same an octave lower.
     let wide = PanelType::scattering_of_pattern(2.0 * half_wave).unwrap();
     assert_eq!(wide[..5], s[1..]);
@@ -794,6 +798,30 @@ fn a_seat_close_to_a_diffuser_gets_a_note() {
     assert!(note(room_length - 1.3, diffuser(1), true).is_none(), "disabled");
     assert!(note(room_length - 1.3, PanelType::new(1, "Plain", [0.2; NB]), false).is_none(), "not a diffuser");
     assert!(note(room_length - 3.2, diffuser(1), false).is_none(), "far enough");
+    // One that works from 1 kHz up: 1.5 m is enough.
+    let high = || PanelType { scattering: [0.0, 0.0, 0.1, 0.6, 0.8, 0.7].map(Some), ..diffuser(1) };
+    let near = note(room_length - 1.3, high(), false).expect("a note");
+    assert!(near.text.contains("About 150 cm") && near.detail.contains("here 1000 Hz"), "{near:?}");
+    assert!(note(room_length - 1.8, high(), false).is_none() && note(room_length - 1.8, diffuser(1), false).is_some());
+    let from = |s: [f64; NB]| PanelType { scattering: s.map(Some), ..diffuser(1) }.diffuser_from_hz();
+    assert_eq!(from([0.1, 0.4, 0.5, 0.6, 0.7, 0.7]), Some(250.0));
+    assert_eq!(from([0.1, 0.1, 0.1, 0.2, 0.8, 0.6]), Some(2000.0));
+    assert_eq!(from([0.1, 0.1, 0.4, 0.2, 0.2, 0.2]), None, "no diffuser");
+    // Never more than 3 m, also for one that works from 250 Hz up.
+    let low = PanelType { scattering: [0.1, 0.4, 0.5, 0.6, 0.7, 0.7].map(Some), ..diffuser(1) };
+    assert!(note(room_length - 3.2, low, false).is_none());
+
+    // Of two, the one closer for its distance: 1.5 of 3 m rather than 1.2 of 1.5 m.
+    let piece = |id: u32, y: f64| RoomObject {
+        panel_type: Some(id),
+        ..RoomObject::sized(ObjectKind::Panel10, 1.8, y, 1.2, 0.1)
+    };
+    let types = vec![diffuser(1), PanelType { name: "High".into(), id: 2, ..high() }];
+    let mut lay = layout_with(vec![piece(1, room_length - 0.1), piece(2, room_length - 2.9)], types);
+    lay.seat.y = room_length - 1.6;
+    let a = simulate(&lay, &SimOptions::default(), &AtomicBool::new(false)).unwrap();
+    let tip = a.tips.iter().find(|t| t.text.contains("diffuser (")).unwrap();
+    assert!(tip.text.starts_with("The seat is 150 cm from the diffuser (Diffuser)"), "{}", tip.text);
     assert!(diffuser(1).is_diffuser() && !report_type(1).is_diffuser());
 }
 

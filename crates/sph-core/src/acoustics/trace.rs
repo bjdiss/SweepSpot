@@ -105,6 +105,10 @@ thread_local! {
 /// The mean over the bands is 1 along the whole path, so no band ever counts more than [`NB`]
 /// times. (Weights from a chance that did not look at the path so far would multiply from
 /// bounce to bounce without a limit, and the late decay would get noisy.)
+///
+/// That a random number decides between a mirrored and a scattered direction is a known method
+/// (T. J. Cox, P. D'Antonio, *Acoustic Absorbers and Diffusers*, 2nd ed., 2009, p. 409). The weights are our own, not from
+/// the literature: on average each band keeps exactly the share its value says.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PathWeights(pub(super) Bands);
 
