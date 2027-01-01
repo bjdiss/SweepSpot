@@ -110,6 +110,12 @@ pub fn room_panel_types(state: &mut ServerState, args: &Value) -> Result<Value, 
             out["added_id"] = json!(id);
             Ok(out)
         }
+        "add_basic_diffuser" => {
+            let id = state.layout.add_basic_diffuser();
+            let mut out = serialize_panel_types(state);
+            out["added_id"] = json!(id);
+            Ok(out)
+        }
         "update" => {
             let prev = state.layout.clone();
             let res = (|| {
@@ -263,6 +269,15 @@ mod tests {
         )
         .is_err());
         assert_eq!(s.layout, before);
+    }
+
+    #[test]
+    fn the_basic_diffuser_is_added_once() {
+        let mut s = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
+        let first = room_panel_types(&mut s, &json!({ "action": "add_basic_diffuser" })).unwrap();
+        assert_eq!(room_panel_types(&mut s, &json!({ "action": "add_basic_diffuser" })).unwrap(), first);
+        assert_eq!(first["panel_types"][0]["id"], first["added_id"]);
+        assert_eq!(s.layout.panel_types.len(), 1);
     }
 
     #[test]

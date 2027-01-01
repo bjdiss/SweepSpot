@@ -1088,7 +1088,7 @@ export global Planner {
     // the room's length, centred on the listening area instead of where they are). Returns ""
     // when done, else a note saying why nothing changed.
     callback arrange-grid(string, string, bool, bool) -> string;
-    callback item-panel-type-chosen(int, int); // (item_idx, index into panel-type-choices; 0 = built-in)
+    callback item-panel-type-chosen(int, int); // (item_idx, index into panel-type-choices; 0 = built-in, the last may add the basic diffuser)
     callback item-panel-type-edit(int); // open the panel-type editor on that item's type
     callback panel-type-picked(int); // show the panel type with this id in the editor
     callback panel-type-add();

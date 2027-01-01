@@ -38,6 +38,12 @@ pub const PANEL_TYPE_MAX_ID: u32 = i32::MAX as u32;
 /// First entry of the Panel type chooser: the absorption of the piece's kind, no panel type. A
 /// type cannot have it as its name (in any letter case).
 pub const PANEL_TYPE_BUILT_IN: &str = "Built-in";
+/// Name of the ready-made diffuser ([`Layout::add_basic_diffuser`]).
+pub const BASIC_DIFFUSER: &str = "Basic diffuser";
+/// Octave-band absorption and scattering of the ready-made diffuser: our round figures for a
+/// diffuser about 20 cm deep, a little under the test values of one such product. No measurement.
+const BASIC_DIFFUSER_BANDS: (Bands, Bands) =
+    ([0.20, 0.25, 0.30, 0.20, 0.20, 0.20], [0.10, 0.20, 0.40, 0.70, 0.75, 0.70]);
 
 /// A named set of absorption coefficients, and scattering coefficients if it has any.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -582,6 +588,30 @@ impl Layout {
         };
         let name = self.free_panel_type_name(base, None);
         self.panel_types.push(PanelType::new(id, &name, crate::treatment::PANEL_10_MAT.alpha));
+        id
+    }
+
+    /// The ready-made diffuser of the layout, as long as its name and values are as they were added.
+    pub fn basic_diffuser(&self) -> Option<u32> {
+        let (alpha, scattering) = BASIC_DIFFUSER_BANDS;
+        let same = |t: &&PanelType| {
+            let fresh = PanelType { scattering: scattering.map(Some), ..PanelType::new(t.id, &t.name, alpha) };
+            t.name.starts_with(BASIC_DIFFUSER) && **t == fresh
+        };
+        self.panel_types.iter().find(same).map(|t| t.id)
+    }
+
+    /// The id of the ready-made diffuser, a panel type with typical values for those who have no
+    /// test report. It is added if the layout does not have it, or has it with other values, and
+    /// can then be edited like any type.
+    pub fn add_basic_diffuser(&mut self) -> u32 {
+        if let Some(id) = self.basic_diffuser() {
+            return id;
+        }
+        let (alpha, scattering) = BASIC_DIFFUSER_BANDS;
+        let id = self.next_panel_type_id();
+        let name = self.free_panel_type_name(BASIC_DIFFUSER, None);
+        self.panel_types.push(PanelType { scattering: scattering.map(Some), ..PanelType::new(id, &name, alpha) });
         id
     }
 

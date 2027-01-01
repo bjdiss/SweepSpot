@@ -163,11 +163,18 @@ for all bands; where the bands scatter differently, each band's energy is weight
 made, so that every band keeps its own share on average. A **panel type** can have scattering
 coefficients (ISO 17497-1) for a diffuser, typed from a test report or estimated from the width of
 its pattern: a rise from 0.10 to 0.55, halfway where the pattern is half a wavelength wide
-(Vorländer & Feistel 2022; the steepness is our own choice). Scattered sound is taken off the first
-reflection and counted in the reverberation, but not yet in the Early reflections score, which
-therefore rates a diffuser somewhat too well. A note says when the seat is closer than 3 m to a
-diffuser (Cox & D'Antonio 2009, p. 46). A diffuser that scatters in one plane only is treated as
-one that scatters in all directions.
+(Vorländer & Feistel 2022; the steepness is our own choice). The **Basic diffuser** has typical
+values of ours, not those of a product. A note says when the seat is closer than 3 m to a diffuser
+(Cox & D'Antonio 2009, p. 46). A diffuser that scatters in one plane only is treated as one that
+scatters in all directions.
+
+Scattered sound is taken off the first reflection. The reverberation counts it for every surface.
+The Early reflections score counts it for treatment whose panel type has scattering values: the
+faces of the piece are divided into patches of about 30 cm, and each sends the seat its share after
+Lambert's cosine law (Kuttruff 2009, eqn 4.22), at its own delay. What arrives within 1 ms counts
+as one arrival, together with the strongest mirrored reflection of that time. The small scattered
+share of other surfaces is left out of this score, as are furniture reflections. A real diffuser
+sends its sound out in separate lobes, so the level at one seat can differ from this even spread.
 
 ## Known limits
 
@@ -211,6 +218,7 @@ one that scatters in all directions.
 - ITU-R BS.775, *Multichannel stereophonic sound system with and without accompanying picture*.
 - F. E. Toole, *Sound Reproduction: The Acoustics and Psychoacoustics of Loudspeakers and
   Rooms*, 3rd ed., Routledge 2018.
+- H. Kuttruff, *Room Acoustics*, 5th ed., Spon Press 2009.
 - M. Vorländer, S. Feistel, "Show your scattering coefficients", *Proc. Mtgs. Acoust.* 50, 015003,
   2022.
 - T. J. Cox, P. D'Antonio, *Acoustic Absorbers and Diffusers*, 2nd ed., Taylor & Francis 2009.

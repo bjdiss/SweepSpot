@@ -81,8 +81,8 @@ export component PanelTypeChooser inherits VerticalLayout {
 
             pick-touch := TipArea {
                 tip: root.group
-                    ? "Where the selected pieces' absorption and scattering come from: the built-in values for their kind and thickness, or a panel type with the values of a test report"
-                    : "Where this piece's absorption and scattering come from: the built-in values for its kind and thickness, or a panel type with the values of a test report";
+                    ? "Where the selected pieces' absorption and scattering come from: the built-in values for their kind and thickness, a panel type with the values of a test report, or a basic diffuser with typical values"
+                    : "Where this piece's absorption and scattering come from: the built-in values for its kind and thickness, a panel type with the values of a test report, or a basic diffuser with typical values";
                 mouse-cursor: pointer;
                 clicked => { root.open = !root.open; }
             }
@@ -350,7 +350,7 @@ component PanelTypeDetail inherits ScrollView {
         }
 
         if root.has-type: Text {
-            text: "Scattering is the share of the reflected sound that does not leave like off a mirror. Use the scattering coefficient (ISO 17497-1), not the diffusion coefficient (ISO 17497-2), which measures something else. A blank band keeps the built-in value. A diffuser also absorbs: type its absorption above. Scattered sound counts in the reverberation, not in the Early reflections score.";
+            text: "Scattering is the share of the reflected sound that does not leave like off a mirror. Use the scattering coefficient (ISO 17497-1), not the diffusion coefficient (ISO 17497-2), which measures something else. A blank band keeps the built-in value. A diffuser also absorbs: type its absorption above. Scattered sound counts in the reverberation and, for a type with scattering values, in the Early reflections score.";
             font-size: 10.5px;
             color: Theme.faint;
             wrap: word-wrap;

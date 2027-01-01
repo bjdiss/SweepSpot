@@ -796,3 +796,20 @@ fn a_seat_close_to_a_diffuser_gets_a_note() {
     assert!(note(room_length - 3.2, diffuser(1), false).is_none(), "far enough");
     assert!(diffuser(1).is_diffuser() && !report_type(1).is_diffuser());
 }
+
+#[test]
+fn the_basic_diffuser_is_added_once_and_can_be_edited() {
+    let mut lay = layout_with(Vec::new(), Vec::new());
+    let id = lay.add_basic_diffuser();
+    let t = lay.panel_type(id).unwrap().clone();
+    assert!(t.is_valid() && t.is_diffuser() && t.label() == BASIC_DIFFUSER);
+    assert_eq!((lay.add_basic_diffuser(), lay.basic_diffuser()), (id, Some(id)));
+    // Saved and read like any type.
+    let back = reloaded(&lay);
+    assert_eq!((back.panel_types.last(), back.basic_diffuser()), (Some(&t), Some(id)));
+    // With other values it is the user's own type, and the next one gets a number.
+    assert!(lay.set_panel_type_scattering(id, 3, Some(0.5)) && lay.basic_diffuser().is_none());
+    let next = lay.add_basic_diffuser();
+    assert_eq!(lay.panel_type(next).unwrap().label(), "Basic diffuser 2");
+    assert_eq!(lay.basic_diffuser(), Some(next));
+}

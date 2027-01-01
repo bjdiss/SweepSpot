@@ -14,10 +14,13 @@ use std::rc::Rc;
 /// First entry of the chooser: the absorption of the piece's kind, no panel type.
 pub(super) const BUILT_IN: &str = sph_core::panel_type::PANEL_TYPE_BUILT_IN;
 
+/// Last entry of the chooser: adds the ready-made diffuser ([`Layout::add_basic_diffuser`]).
+const ADD_BASIC: &str = "+ Basic diffuser";
+
 /// What the chooser and the editor show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct PanelTypesPatch {
-    /// [`BUILT_IN`], then the name of each type.
+    /// [`BUILT_IN`], then the name of each type, then [`ADD_BASIC`] unless the layout has it.
     pub(super) choices: Vec<SharedString>,
     pub(super) rows: Vec<PlannerPanelType>,
     /// Row and id of the type the editor shows (-1 and 0: there is none).
@@ -71,7 +74,10 @@ fn octave_summary(t: &PanelType) -> String {
 }
 
 pub(super) fn build_panel_types(layout: &Layout, edit: Option<u32>) -> PanelTypesPatch {
-    let choices = std::iter::once(BUILT_IN.into()).chain(layout.panel_types.iter().map(|t| t.label().into())).collect();
+    let choices = std::iter::once(BUILT_IN.into())
+        .chain(layout.panel_types.iter().map(|t| t.label().into()))
+        .chain(layout.basic_diffuser().is_none().then(|| ADD_BASIC.into()))
+        .collect();
     let rows = layout
         .panel_types
         .iter()
@@ -133,10 +139,14 @@ pub(super) fn apply_panel_types(p: &Planner<'_>, patch: PanelTypesPatch) {
 }
 
 /// The panel type that entry `choice` of the chooser stands for: `Some(None)` for the built-in
-/// values (entry 0), `Some(Some(id))` for a type of the layout, `None` for no entry.
-pub(super) fn chooser_type_id(layout: &Layout, choice: i32) -> Option<Option<u32>> {
+/// values (entry 0), `Some(Some(id))` for a type of the layout, `None` for no entry. The last
+/// entry ([`ADD_BASIC`]) adds its type.
+pub(super) fn chooser_type_id(layout: &mut Layout, choice: i32) -> Option<Option<u32>> {
     match usize::try_from(choice).ok()? {
         0 => Some(None),
+        n if n == layout.panel_types.len() + 1 && layout.basic_diffuser().is_none() => {
+            Some(Some(layout.add_basic_diffuser()))
+        }
         n => layout.panel_types.get(n - 1).map(|t| Some(t.id)),
     }
 }
@@ -144,7 +154,10 @@ pub(super) fn chooser_type_id(layout: &Layout, choice: i32) -> Option<Option<u32
 /// Give the treatment piece behind item `idx` the type at `choice` of the chooser (0: built-in).
 pub(super) fn apply_panel_type_for_item(c: &mut Controller, idx: usize, choice: i32) -> bool {
     let Some(k) = object_index(&c.layout, idx) else { return false };
-    let Some(id) = chooser_type_id(&c.layout, choice) else { return false };
+    if !c.layout.objects[k].kind.is_treatment() {
+        return false;
+    }
+    let Some(id) = chooser_type_id(&mut c.layout, choice) else { return false };
     c.layout.set_object_panel_type(k, id)
 }
 

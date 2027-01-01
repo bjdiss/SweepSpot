@@ -69,10 +69,11 @@ fn a_treatment_card_offers_the_panel_types_and_shows_the_one_in_use() {
     assert!(c.layout.rename_panel_type(ids[1], "Hard board"));
     let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
     let choices: Vec<&str> = patch.choices.iter().map(|s| s.as_str()).collect();
-    assert_eq!(choices, ["Built-in", "Panel type", "Hard board"]);
+    assert_eq!(choices, ["Built-in", "Panel type", "Hard board", "+ Basic diffuser"]);
     assert!(panel_types::apply_panel_type_for_item(&mut c, panel, 2));
     assert!(!panel_types::apply_panel_type_for_item(&mut c, desk, 2), "furniture has no panel type");
-    assert!(!panel_types::apply_panel_type_for_item(&mut c, panel, 3), "no such entry");
+    assert!(!panel_types::apply_panel_type_for_item(&mut c, panel, 4), "no such entry");
+    assert!(!panel_types::apply_panel_type_for_item(&mut c, desk, 3) && c.layout.panel_types.len() == 2);
     assert!(!panel_types::apply_panel_type_for_item(&mut c, 0, 1), "the seat has no panel type");
     assert_eq!(c.layout.objects[0].panel_type, Some(ids[1]));
     let shown = cards(&c);
@@ -210,11 +211,20 @@ fn deleting_a_panel_type_moves_the_editor_to_one_that_is_left() {
     assert!(panel_types::delete_panel_type(&mut c, ids[0]));
     assert_eq!((c.panel_type_edit, editor(&c)), (Some(ids[1]), (0, ids[1] as i32, 1, 21)));
 
-    // The only type: the editor shows none, and the chooser has the built-in values alone.
+    // The only type: the editor shows none, and the chooser has the built-in values and the diffuser to add.
     assert!(panel_types::delete_panel_type(&mut c, ids[1]));
     assert_eq!((c.panel_type_edit, editor(&c)), (None, (-1, 0, 0, 0)));
     let patch = panel_types::build_panel_types(&c.layout, c.panel_type_edit);
-    assert_eq!(patch.choices.len(), 1);
+    assert_eq!(patch.choices.len(), 2);
+    // Its entry adds the ready-made diffuser to the piece as one edit, and is then gone.
+    let panel = object_item(&c.layout, 0);
+    assert!(apply_edit(&mut c, |c| panel_types::apply_panel_type_for_item(c, panel, 1)));
+    let t = c.layout.panel_type_of(&c.layout.objects[0]).unwrap();
+    assert_eq!((t.label(), t.is_diffuser()), ("Basic diffuser".to_string(), true));
+    let choices = panel_types::build_panel_types(&c.layout, None).choices;
+    assert_eq!(choices.iter().map(|s| s.as_str()).collect::<Vec<_>>(), ["Built-in", "Basic diffuser"]);
+    c.undo();
+    assert!(c.layout.panel_types.is_empty() && c.layout.objects[0].panel_type.is_none());
     assert!(!panel_types::delete_panel_type(&mut c, ids[1]));
 }
 
