@@ -8,11 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- **Diffusers as panel types**: a panel type can now have a scattering coefficient per octave band next to its absorption, typed from a test report or estimated from the width of the diffuser's pattern. For those without test values, **+ Basic diffuser** in the PANEL TYPE list adds one with typical values that can be edited. The 3D acoustics uses them, and a note says when the seat is closer than 3 m (9′ 10″) to a diffuser. Types without scattering values work as before, and rooms saved without them load and save unchanged.
-
-### Changed
-
-- **Early reflections score**: the sound a diffuser scatters to the seat now counts. Before, scattered sound was taken off the reflection and counted nowhere, so a diffuser scored like an absorber. Rooms without a panel type that has scattering values keep their score.
+- **Diffusers as panel types**: a panel type can now have a scattering coefficient per octave band next to its absorption, typed from a test report or estimated from the width of the diffuser's pattern. For those without test values, **+ Basic diffuser** in the PANEL TYPE list adds one with typical values that can be edited. The 3D acoustics and the Early reflections score count the sound they scatter to the seat, and a note says when the seat is closer than 3 m (9′ 10″) to a diffuser. Types without scattering values work as before, and rooms saved without them load and save unchanged.
 
 ### Fixed
 

@@ -223,7 +223,8 @@ fn deleting_a_panel_type_moves_the_editor_to_one_that_is_left() {
     assert_eq!((t.label(), t.is_diffuser()), ("Basic diffuser".to_string(), true));
     let choices = panel_types::build_panel_types(&c.layout, None).choices;
     assert_eq!(choices.iter().map(|s| s.as_str()).collect::<Vec<_>>(), ["Built-in", "Basic diffuser"]);
-    c.undo();
+    let current = c.layout.clone();
+    c.layout = c.undo.undo(current).unwrap();
     assert!(c.layout.panel_types.is_empty() && c.layout.objects[0].panel_type.is_none());
     assert!(!panel_types::delete_panel_type(&mut c, ids[1]));
 }

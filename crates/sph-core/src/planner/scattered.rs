@@ -9,10 +9,11 @@
 //! The small scattered share of everything else (0.05 to 0.10 for walls, floors and built-in
 //! panels) is left out, as before.
 
-use super::reflections::{objects_blocking_segment, taker_material, DirectObstacle};
+use super::early_score::header_blocks_segment;
+use super::reflections::{direct_obstacles, objects_blocking_segment, taker_material, DirectObstacle};
 use super::{Layout, EARLY_REFLECTION_MS, SPEED_OF_SOUND};
 use crate::acoustics::{Material, AIR_M, BANDS_HZ};
-use crate::room::{Point3, RoomDims};
+use crate::room::{FloorBlockers, Point3, RoomDims, WallSegment};
 use std::f64::consts::PI;
 
 /// The bands of the Early reflections score: 1, 2 and 4 kHz.
@@ -38,23 +39,52 @@ struct Patch {
 }
 
 /// A treatment piece whose panel type has scattering values.
-pub(super) struct Diffuser {
+struct Diffuser {
     object: usize,
     material: Material,
     patches: Vec<Patch>,
 }
 
-/// The diffusers of `layout` in `room`.
-pub(super) fn diffusers(room: RoomDims, layout: &Layout) -> Vec<Diffuser> {
-    let scatters = |o| layout.panel_type_of(o).is_some_and(|t| t.scattering.iter().any(Option::is_some));
-    let found = layout.objects.iter().enumerate().filter(|(_, o)| !o.disabled && scatters(o));
-    found
-        .filter_map(|(object, o)| {
-            let (lo, hi, yaw) = crate::acoustics::obstacle_obb(room, o)?;
-            let material = taker_material(room, o, &layout.panel_types);
-            Some(Diffuser { object, material, patches: patches(lo, hi, yaw) })
-        })
-        .collect()
+/// The diffusers of a layout, and the walls their sound cannot pass.
+#[derive(Default)]
+pub(super) struct Diffusers {
+    pieces: Vec<Diffuser>,
+    walls: Option<FloorBlockers>,
+    /// The wall above the opening of a bay with a lower ceiling.
+    headers: Vec<(WallSegment, f64)>,
+}
+
+impl Diffusers {
+    pub(super) fn new(room: RoomDims, layout: &Layout) -> Self {
+        let scatters = |o| layout.panel_type_of(o).is_some_and(|t| t.scattering.iter().any(Option::is_some));
+        if !layout.objects.iter().any(|o| !o.disabled && scatters(o)) {
+            return Self::default();
+        }
+        let obstacles = direct_obstacles(room, &layout.objects);
+        let found = layout.objects.iter().enumerate().filter(|(_, o)| !o.disabled && scatters(o));
+        let pieces = found
+            .map(|(object, o)| {
+                // The piece itself: an air gap behind it has no faces.
+                let (lo, hi) = crate::mounting::mounting(room, o).panel;
+                let mut patches = patches(lo, hi, o.yaw_rad());
+                // What lies inside another object is covered by it.
+                patches.retain(|p| {
+                    let at = [p.at.x, p.at.y, p.at.z];
+                    !obstacles
+                        .iter()
+                        .any(|ob| ob.object != object && crate::acoustics::obb_contains(at, ob.lo, ob.hi, ob.yaw_rad))
+                });
+                Diffuser { object, material: taker_material(room, o, &layout.panel_types), patches }
+            })
+            .collect();
+        Self { pieces, walls: Some(room.floor_blockers()), headers: room.bay_headers() }
+    }
+
+    /// Whether a wall of the room stands between `a` and `b`.
+    fn walled_off(&self, a: Point3, b: Point3) -> bool {
+        self.walls.as_ref().is_some_and(|w| w.segment_blocked_2d(a.x, a.y, b.x, b.y))
+            || header_blocks_segment(&self.headers, a, b)
+    }
 }
 
 /// The six faces of the box `[lo, hi]`, turned by `yaw` about its middle, in patches.
@@ -105,14 +135,13 @@ impl Scattered {
     /// What `diffusers` scatter from a speaker at `s` that points along `axis` to `seat`; `None`
     /// if nothing of it arrives in the window.
     pub(super) fn to_seat(
-        room: RoomDims,
-        diffusers: &[Diffuser],
+        diffusers: &Diffusers,
         obstacles: &[DirectObstacle],
         s: Point3,
         axis: (f64, f64, f64),
         seat: Point3,
     ) -> Option<Self> {
-        if diffusers.is_empty() {
+        if diffusers.pieces.is_empty() {
             return None;
         }
         let angle = |p: Point3| {
@@ -129,7 +158,7 @@ impl Scattered {
             })
             .sum();
         let mut steps = [0.0; STEPS];
-        for d in diffusers {
+        for d in &diffusers.pieces {
             let share = SCORE_BANDS.map(|b| (1.0 - d.material.alpha[b]) * d.material.scattering[b]);
             for p in &d.patches {
                 let height = |q: Point3| {
@@ -141,8 +170,8 @@ impl Scattered {
                 }
                 let (r1, r2) = (s.dist(&p.at), p.at.dist(&seat));
                 let Some(step) = step_of((r1 + r2 - s.dist(&seat)) / SPEED_OF_SOUND * 1000.0) else { continue };
-                if room.segment_blocked_2d(s.x, s.y, p.at.x, p.at.y)
-                    || room.segment_blocked_2d(p.at.x, p.at.y, seat.x, seat.y)
+                if diffusers.walled_off(s, p.at)
+                    || diffusers.walled_off(p.at, seat)
                     || objects_blocking_segment(s, p.at, obstacles, Some(d.object)).next().is_some()
                     || objects_blocking_segment(p.at, seat, obstacles, Some(d.object)).next().is_some()
                 {

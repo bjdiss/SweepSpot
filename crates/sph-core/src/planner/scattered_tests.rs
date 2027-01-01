@@ -12,6 +12,10 @@ fn scattering_material(scattering: f64) -> Material {
     Material { name: "Test", alpha: flat(0.0), scattering: flat(scattering) }
 }
 
+fn only(d: Diffuser) -> Diffusers {
+    Diffusers { pieces: vec![d], ..Default::default() }
+}
+
 /// The Early reflections part of the score of `lay`, 0 to 1.
 fn quality(lay: &Layout) -> f64 {
     let obstacles = direct_obstacles(lay.room, &lay.objects);
@@ -41,7 +45,7 @@ fn a_patch_sends_sound_to_the_seat_after_lamberts_law() {
     let (s, seat) = (Point3::new(2.5, 2.5 - h, h), Point3::new(2.5, 2.5 + h, h));
     // Aimed half-way down, so that the sound to the patch and to the seat leave at the same angle.
     let axis = ((0.0), (PI / 8.0).cos(), -(PI / 8.0).sin());
-    let got = Scattered::to_seat(RoomDims::new(5.0, 5.0, 2.6), &[d], &[], s, axis, seat).unwrap();
+    let got = Scattered::to_seat(&only(d), &[], s, axis, seat).unwrap();
     let direct = 2.0 * h;
     let cosines = 0.5;
     let expected = 0.5 * cosines * 0.04 / (PI * 4.0 * 4.0) * direct * direct;
@@ -53,11 +57,10 @@ fn a_patch_sends_sound_to_the_seat_after_lamberts_law() {
 
 #[test]
 fn the_size_of_the_patches_hardly_matters() {
-    let room = RoomDims::new(6.0, 6.0, 2.6);
     let (s, seat) = (Point3::new(1.0, 1.5, 1.0), Point3::new(2.0, 4.0, 1.2));
     let energy = |lo: [f64; 3], hi: [f64; 3]| {
         let d = Diffuser { object: 0, material: scattering_material(0.7), patches: patches(lo, hi, 0.0) };
-        Scattered::to_seat(room, &[d], &[], s, AHEAD, seat).unwrap().energy()
+        Scattered::to_seat(&only(d), &[], s, AHEAD, seat).unwrap().energy()
     };
     let whole = energy([0.0, 2.0, 0.5], [0.1, 3.2, 1.7]);
     // The same piece in sixteen parts has patches a quarter as large; its inner edges face
@@ -95,13 +98,13 @@ fn only_types_with_scattering_values_change_the_score() {
     // Panels without a type, and with one that has no scattering values, scatter nothing here.
     let absorber = PanelType::new(1, "Absorber", crate::treatment::PANEL_10_MAT.alpha);
     for t in [None, Some(&absorber)] {
-        assert!(diffusers(stereo().room, &with_panels(t)).is_empty());
+        assert!(Diffusers::new(stereo().room, &with_panels(t)).pieces.is_empty());
     }
     let lay = with_panels(Some(&diffuser_type(flat(0.1), 0.7)));
-    assert_eq!(diffusers(lay.room, &lay).len(), lay.objects.len());
+    assert_eq!(Diffusers::new(lay.room, &lay).pieces.len(), lay.objects.len());
     let mut off = lay.clone();
     off.objects[0].disabled = true;
-    assert_eq!(diffusers(off.room, &off).len(), lay.objects.len() - 1);
+    assert_eq!(Diffusers::new(off.room, &off).pieces.len(), lay.objects.len() - 1);
 }
 
 #[test]
@@ -127,17 +130,43 @@ fn a_diffuser_away_from_the_reflection_points_counts_unless_something_hides_it()
     let panel = RoomObject::sized(ObjectKind::Panel10, 0.0, bounce + 0.5, 0.10, 0.60);
     lay.objects = vec![RoomObject { panel_type: Some(1), ..panel }];
     let energy = |lay: &Layout| {
-        let found = diffusers(lay.room, lay);
+        let found = Diffusers::new(lay.room, lay);
         let obstacles = direct_obstacles(lay.room, &lay.objects);
         let s = lay.speakers.iter().find(|s| s.role == crate::channels::Role::Left).unwrap().pos;
-        Scattered::to_seat(lay.room, &found, &obstacles, s, AHEAD, lay.seat).map_or(0.0, |s| s.energy())
+        Scattered::to_seat(&found, &obstacles, s, AHEAD, lay.seat).map_or(0.0, |s| s.energy())
     };
     let open = energy(&lay);
     assert!(open > 1e-4, "{open}");
-    // A tall cabinet right in front of it.
-    let cabinet = RoomObject::sized(ObjectKind::Cabinet, 0.11, bounce + 0.3, 0.3, 1.0);
-    lay.objects.push(RoomObject { h: 2.0, ..cabinet });
-    assert!(energy(&lay) < 0.1 * open, "{} {open}", energy(&lay));
+    // A tall cabinet right in front of it, or standing over it.
+    for (x, left) in [(0.11, 0.1), (0.0, 0.001)] {
+        let mut hidden = lay.clone();
+        let cabinet = RoomObject::sized(ObjectKind::Cabinet, x, bounce + 0.3, 0.4, 1.0);
+        hidden.objects.push(RoomObject { h: 2.0, ..cabinet });
+        assert!(energy(&hidden) < left * open, "{x}: {} {open}", energy(&hidden));
+    }
+}
+
+#[test]
+fn an_air_gap_adds_no_face() {
+    let area = |gap: Option<f64>| {
+        let mut lay = with_panels(Some(&diffuser_type(flat(0.1), 0.7)));
+        lay.objects.truncate(1);
+        lay.objects[0].air_gap = gap;
+        Diffusers::new(lay.room, &lay).pieces[0].patches.iter().map(|p| p.area).sum::<f64>()
+    };
+    assert!((area(Some(0.10)) - area(None)).abs() < 1e-9);
+}
+
+#[test]
+fn the_wall_above_a_low_bay_opening_stops_scattered_sound() {
+    use crate::room::{Bay, RidgeAxis, SlopeWall};
+    let room = RoomDims::gable(4.5, 6.6, 2.4, 3.6, RidgeAxis::FrontToBack).with_bay(Some(Bay::new(SlopeWall::Back)));
+    let (segment, height) = room.bay_headers()[0];
+    let mid = (0.5 * (segment.x0 + segment.x1), 0.5 * (segment.y0 + segment.y1));
+    let d = Diffusers { walls: Some(room.floor_blockers()), headers: room.bay_headers(), ..Default::default() };
+    let at = |along: f64, z: f64| Point3::new(mid.0 + along * segment.normal[0], mid.1 + along * segment.normal[1], z);
+    assert!(d.walled_off(at(0.3, height + 0.2), at(-0.3, height + 0.1)));
+    assert!(!d.walled_off(at(0.3, height - 0.2), at(-0.3, height - 0.1)));
 }
 
 #[test]

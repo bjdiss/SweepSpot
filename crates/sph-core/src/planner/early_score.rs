@@ -12,7 +12,7 @@
 use super::reflections::{
     objects_blocking_segment, taker_material, wall_material_at, window_glass, DirectObstacle, WindowGlass,
 };
-use super::scattered::{diffusers, step_of, Diffuser, Mirrored, Scattered, NONE_MIRRORED, SCORE_BANDS};
+use super::scattered::{step_of, Diffusers, Mirrored, Scattered, NONE_MIRRORED, SCORE_BANDS};
 use super::{
     speaker_axis_3d, wall_from_side, AimFrame, ObjectKind, Panel, PlannedSpeaker, RoomObject, Wall,
     EARLY_REFLECTION_MS, SPEED_OF_SOUND,
@@ -35,7 +35,7 @@ fn drawn_panel_covers(panels: &[Panel], wall: Wall, axis_coord: Option<f64>, roo
         && panels.iter().any(|p| p.covers_on_coord(wall, Some(c), room, bounce.x, bounce.y))
 }
 
-fn header_blocks_segment(headers: &[(WallSegment, f64)], a: Point3, b: Point3) -> bool {
+pub(super) fn header_blocks_segment(headers: &[(WallSegment, f64)], a: Point3, b: Point3) -> bool {
     let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
     headers.iter().any(|&(seg, h)| {
         let denom = seg.normal[0] * dx + seg.normal[1] * dy;
@@ -61,7 +61,7 @@ pub(super) struct ReflectionCache {
     pub(super) ceiling_faces: Vec<(usize, [f64; 4], f64)>,
     /// The glass of the windows, with their drapes.
     pub(super) glass: Vec<WindowGlass>,
-    pub(super) diffusers: Vec<Diffuser>,
+    pub(super) diffusers: Diffusers,
     pub(super) include: bool,
 }
 
@@ -84,7 +84,7 @@ impl ReflectionCache {
         let ceiling_faces =
             if include { crate::treatment::ceiling_panel_faces(room, &layout.objects) } else { Vec::new() };
         let glass = if include { window_glass(room, &layout.objects) } else { Vec::new() };
-        let diffusers = if include { diffusers(room, layout) } else { Vec::new() };
+        let diffusers = if include { Diffusers::new(room, layout) } else { Diffusers::default() };
         Self { room, walls, ceilings, backing, ceiling_faces, glass, diffusers, include }
     }
 
@@ -125,7 +125,7 @@ pub(super) struct ReflectionEnv<'a> {
     pub(super) backing: &'a [Option<(Wall, f64)>],
     pub(super) ceiling_faces: &'a [(usize, [f64; 4], f64)],
     pub(super) glass: &'a [WindowGlass],
-    pub(super) diffusers: &'a [Diffuser],
+    pub(super) diffusers: &'a Diffusers,
     pub(super) obstacles: &'a [DirectObstacle],
     pub(super) floor_covering: FloorCovering,
     pub(super) include: bool,
@@ -459,7 +459,7 @@ pub(super) fn eval_speaker_early_reflections(
     }
 
     // 4. What diffusers scatter.
-    if let Some(scattered) = Scattered::to_seat(room, env.diffusers, env.obstacles, s, sp_axis, seat) {
+    if let Some(scattered) = Scattered::to_seat(env.diffusers, env.obstacles, s, sp_axis, seat) {
         acc.scatter(&scattered);
     }
 
