@@ -145,7 +145,7 @@ fn room_panel_types_schema() -> Value {
     insert_live_reload_props(&mut props);
     tool_def(
         "room_panel_types",
-        "Manage custom named acoustic PanelType absorption tables (list/add/update/duplicate/delete/assign to treatment objects) and legacy wall panels on the active room layout.",
+        "Manage custom named acoustic PanelType tables of absorption and, for diffusers, scattering (list/add/update/duplicate/delete/assign to treatment objects) and legacy wall panels on the active room layout.",
         json!({ "type": "object", "properties": props, "required": ["action"] }),
         false, false, false,
     )

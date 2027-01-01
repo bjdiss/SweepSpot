@@ -841,3 +841,120 @@ fn the_basic_diffuser_is_added_once_and_can_be_edited() {
     assert_eq!(lay.panel_type(next).unwrap().label(), "Basic diffuser 2");
     assert_eq!(lay.basic_diffuser(), Some(next));
 }
+
+/// The note on the distance to a diffuser, if the layout gets one.
+fn diffuser_note(lay: &Layout) -> Option<String> {
+    let a = simulate(lay, &SimOptions::default(), &AtomicBool::new(false)).unwrap();
+    a.tips.into_iter().find(|t| t.text.contains("diffuser (")).map(|t| t.text)
+}
+
+#[test]
+fn a_ceiling_diffuser_gets_no_note_and_hides_no_other() {
+    let above = |lay: &Layout| RoomObject {
+        panel_type: Some(1),
+        ..RoomObject::ceiling_panel(ObjectKind::Panel10, lay.seat.x, lay.seat.y, true)
+    };
+    let mut lay = layout_with(vec![], vec![diffuser(1), PanelType { name: "Wall one".into(), ..diffuser(2) }]);
+    lay.objects = vec![above(&lay)];
+    assert_eq!(diffuser_note(&lay), None);
+    // One on the wall behind the seat, farther away than the one above it.
+    lay.seat.y = room().length - 2.2;
+    let wall = RoomObject::sized(ObjectKind::Panel10, 1.8, room().length - 0.1, 1.2, 0.1);
+    lay.objects = vec![above(&lay), RoomObject { panel_type: Some(2), ..wall }];
+    let text = diffuser_note(&lay).expect("a note");
+    assert!(text.starts_with("The seat is 210 cm from the diffuser (Wall one)"), "{text}");
+    // The air gap behind a panel brings its front closer.
+    lay.objects[1].air_gap = Some(0.10);
+    assert!(diffuser_note(&lay).unwrap().starts_with("The seat is 200 cm"));
+}
+
+#[test]
+fn a_diffuser_behind_a_wall_gets_no_note() {
+    use crate::room::{Bay, CutoutCorner, Footprint, RidgeAxis, SlopeWall};
+    let wall = |x: f64, w: f64, h: f64| RoomObject {
+        h,
+        ..RoomObject::sized(ObjectKind::Wall, x, room().length - 0.8, w, 0.1)
+    };
+    let behind_from = |x: f64, walls: Vec<RoomObject>| {
+        let panel = RoomObject::sized(ObjectKind::Panel10, 1.65, room().length - 0.1, 1.2, 0.1);
+        let mut objects = vec![RoomObject { panel_type: Some(1), ..panel }];
+        objects.extend(walls);
+        let mut lay = layout_with(objects, vec![diffuser(1)]);
+        (lay.seat.x, lay.seat.y) = (x, room().length - 1.6);
+        diffuser_note(&lay)
+    };
+    let behind = |walls: Vec<RoomObject>| behind_from(2.25, walls);
+    assert!(behind(vec![]).is_some());
+    assert_eq!(behind(vec![wall(0.0, 4.5, 0.0)]), None);
+    // One that is switched off, or that the seat looks over, hides nothing.
+    assert!(behind(vec![RoomObject { disabled: true, ..wall(0.0, 4.5, 0.0) }]).is_some());
+    assert!(behind(vec![wall(0.0, 4.5, 0.6)]).is_some());
+    // One that hides only the near end of it: the distance is the one to the part in view.
+    let (whole, part) = (behind_from(1.0, vec![]).unwrap(), behind_from(1.0, vec![wall(1.2, 0.3, 0.0)]).unwrap());
+    assert!(whole.starts_with("The seat is 163 cm") && part.starts_with("The seat is 178 cm"), "{whole} {part}");
+    // Two that meet in the middle leave no gap; a doorway between two shows a part of it.
+    assert_eq!(behind(vec![wall(0.0, 2.25, 0.0), wall(2.25, 2.25, 0.0)]), None);
+    assert!(behind(vec![wall(0.0, 1.9, 0.0), wall(2.1, 2.4, 0.0)]).is_some());
+    // A narrow one right in front of it leaves both ends in view.
+    let ends = behind(vec![wall(2.1, 0.3, 0.0)]).unwrap();
+    assert!(ends.starts_with("The seat is 153 cm"), "{ends}");
+
+    // In the back wing of an L-shaped room, on the side of the wall that faces the wing.
+    let in_wing = |x: f64| {
+        let panel = RoomObject::sized(ObjectKind::Panel10, 2.4, 4.0, 0.1, 1.2);
+        let mut lay = layout_with(vec![RoomObject { panel_type: Some(1), ..panel }], vec![diffuser(1)]);
+        let corner = CutoutCorner::BackRight;
+        lay.room = room().with_footprint(Footprint::LShape { corner, cut_width: 2.0, cut_length: 2.5 });
+        (lay.seat.x, lay.seat.y) = (x, 3.0);
+        diffuser_note(&lay)
+    };
+    assert!(in_wing(1.5).is_some());
+    assert_eq!(in_wing(4.0), None);
+
+    // High on the wall above the opening of a bay with a lower ceiling, on the side of the room:
+    // the wall hides it from a seat in the bay, unless it hangs low enough to be seen under it.
+    let gable = RoomDims::gable(4.5, 6.6, 2.4, 3.6, RidgeAxis::FrontToBack).with_bay(Some(Bay::new(SlopeWall::Back)));
+    let (opening, _) = gable.bay_headers()[0];
+    let above_opening = |bottom: f64, seat_from_wall: f64| {
+        let panel = RoomObject::sized(ObjectKind::Panel5, 2.05, opening.y0 - 0.05, 0.4, 0.05);
+        let panel = RoomObject { panel_type: Some(1), h: 0.2, bottom: Some(bottom), ..panel };
+        let mut lay = layout_with(vec![panel], vec![diffuser(1)]);
+        lay.room = gable;
+        (lay.seat.x, lay.seat.y) = (2.25, opening.y0 + seat_from_wall);
+        diffuser_note(&lay)
+    };
+    assert!(above_opening(3.25, -1.0).is_some());
+    assert_eq!(above_opening(3.25, 0.5), None);
+    assert!(above_opening(2.97, 0.5).is_some());
+}
+
+#[test]
+fn a_mean_scattering_of_exactly_the_limit_makes_a_diffuser() {
+    let is = |s: [f64; 4]| {
+        let scattering = [0.0, 0.0, s[0], s[1], s[2], s[3]].map(Some);
+        PanelType { scattering, ..diffuser(1) }.is_diffuser()
+    };
+    // Their sum comes out just below 1.2.
+    assert!([0.10, 0.24, 0.29, 0.57].iter().sum::<f64>() < 1.2);
+    assert!(is([0.10, 0.24, 0.29, 0.57]) && is([0.30; 4]));
+    assert!(!is([0.10, 0.24, 0.29, 0.56]));
+    // One that works only from 4 kHz up.
+    let high = PanelType { scattering: [0.1, 0.1, 0.25, 0.25, 0.25, 0.5].map(Some), ..diffuser(1) };
+    assert_eq!(high.diffuser_from_hz(), Some(4000.0));
+}
+
+#[test]
+fn a_copy_of_the_basic_diffuser_is_a_type_of_its_own() {
+    let mut lay = layout_with(Vec::new(), Vec::new());
+    let id = lay.add_basic_diffuser();
+    let copy = lay.duplicate_panel_type(id).unwrap();
+    assert_eq!(lay.panel_type(copy).unwrap().scattering, lay.panel_type(id).unwrap().scattering);
+    assert!(lay.set_panel_type_scattering(id, 3, Some(0.5)));
+    assert_eq!(lay.basic_diffuser(), None);
+    let next = lay.add_basic_diffuser();
+    assert!(next != id && next != copy);
+    assert_eq!(
+        (lay.panel_type(next).unwrap().label().as_str(), lay.basic_diffuser()),
+        ("Basic diffuser 2", Some(next))
+    );
+}

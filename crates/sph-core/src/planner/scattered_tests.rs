@@ -184,3 +184,46 @@ fn sound_within_a_millisecond_is_one_arrival_on_its_own_side_of_5_ms() {
     assert_eq!(late, (0.0, 0.0));
     assert_eq!((step_of(0.0), step_of(15.0), step_of(15.01)), (None, Some(STEPS - 1), None));
 }
+
+#[test]
+fn a_diffuser_under_the_ceiling_counts_and_an_inner_wall_hides_one() {
+    use crate::room::{CutoutCorner, Footprint};
+    let energy = |lay: &Layout| {
+        let obstacles = direct_obstacles(lay.room, &lay.objects);
+        let s = lay.speakers.iter().find(|s| s.role == crate::channels::Role::Left).unwrap().pos;
+        let found = Diffusers::new(lay.room, lay);
+        Scattered::to_seat(&found, &obstacles, s, AHEAD, lay.seat).map_or(0.0, |s| s.energy())
+    };
+    let mut lay = stereo();
+    lay.panel_types = vec![diffuser_type(flat(0.1), 0.7)];
+    let typed = |o: RoomObject| RoomObject { panel_type: Some(1), ..o };
+    let (left, seat) = (lay.speakers[0].pos, lay.seat);
+    let (x, y) = (0.5 * (left.x + seat.x), 0.5 * (left.y + seat.y));
+    lay.objects = vec![typed(RoomObject::ceiling_panel(ObjectKind::Panel10, x, y, true))];
+    assert!(energy(&lay) > 1e-4);
+
+    // On the wall beside the cutout of an L-shaped room, facing the back wing: the speaker and
+    // the seat see it from the open side and not from across the cutout.
+    let corner = CutoutCorner::BackRight;
+    lay.room = lay.room.with_footprint(Footprint::LShape { corner, cut_width: 2.0, cut_length: 2.5 });
+    let edge = (lay.room.width - 2.0, lay.room.length - 2.5);
+    lay.objects = vec![typed(RoomObject::sized(ObjectKind::Panel10, edge.0 - 0.1, edge.1 + 0.3, 0.1, 0.6))];
+    let found = Diffusers::new(lay.room, &lay);
+    let at = found.pieces[0].patches[0].at;
+    assert!(!found.walled_off(Point3::new(1.0, edge.1 - 0.5, 1.2), at));
+    assert!(found.walled_off(Point3::new(edge.0 + 1.5, edge.1 - 0.2, 1.2), at));
+}
+
+#[test]
+fn a_seat_right_at_a_diffuser_gets_a_finite_share() {
+    // The limit for a patch right at the speaker or the seat: closer in, the share of the sound
+    // does not grow without end.
+    let share = |gap: f64| {
+        let patch = Patch { at: Point3::new(2.0, 2.0, 1.0), normal: [0.0, -1.0, 0.0], area: 0.09 };
+        let d = Diffuser { object: 0, material: scattering_material(0.5), patches: vec![patch] };
+        let (s, seat) = (Point3::new(1.0, 0.0, 1.0), Point3::new(2.0, 2.0 - gap, 1.0));
+        Scattered::to_seat(&only(d), &[], s, AHEAD, seat).unwrap().energy()
+    };
+    assert!(share(0.3) > 2.0 * share(0.6));
+    assert!((share(0.01) / share(0.1) - 1.0).abs() < 0.3, "{} {}", share(0.01), share(0.1));
+}

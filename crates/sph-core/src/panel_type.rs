@@ -478,7 +478,9 @@ impl PanelType {
     /// Whether the scattering typed makes the type a diffuser: from 500 Hz to 4 kHz it scatters
     /// at least [`DIFFUSER_SCATTERING`] on average, blank bands counting as none.
     pub fn is_diffuser(&self) -> bool {
-        self.octave_scattering([0.0; NB])[2..].iter().sum::<f64>() / (NB - 2) as f64 >= DIFFUSER_SCATTERING
+        let mean = self.octave_scattering([0.0; NB])[2..].iter().sum::<f64>() / (NB - 2) as f64;
+        // The sum of values typed with two decimals can come out just below the exact one.
+        mean >= DIFFUSER_SCATTERING - 1e-9
     }
 
     /// The lowest octave band, Hz, in which a diffuser works: where it scatters at least
@@ -608,12 +610,17 @@ impl Layout {
         id
     }
 
-    /// The ready-made diffuser of the layout, as long as its name and values are as they were added.
+    /// The ready-made diffuser of the layout, as long as its name (with a number, if it got one)
+    /// and values are as they were added. A copy has a name of its own and is not it.
     pub fn basic_diffuser(&self) -> Option<u32> {
         let (alpha, scattering) = BASIC_DIFFUSER_BANDS;
+        let named = |name: &str| {
+            let number = name.strip_prefix(BASIC_DIFFUSER);
+            number.is_some_and(|n| n.is_empty() || n.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok()))
+        };
         let same = |t: &&PanelType| {
-            let fresh = PanelType { scattering: scattering.map(Some), ..PanelType::new(t.id, &t.name, alpha) };
-            t.name.starts_with(BASIC_DIFFUSER) && **t == fresh
+            named(&t.name)
+                && **t == PanelType { scattering: scattering.map(Some), ..PanelType::new(t.id, &t.name, alpha) }
         };
         self.panel_types.iter().find(same).map(|t| t.id)
     }

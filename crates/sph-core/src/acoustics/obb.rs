@@ -47,12 +47,20 @@ pub(crate) fn obb_contains(p: V3, lo: V3, hi: V3, yaw_rad: f64) -> bool {
     (0..3).all(|i| q[i] > lo[i] && q[i] < hi[i])
 }
 
-/// Distance from `p` to the nearest point of the (possibly rotated) box `[lo, hi]`, m; 0 inside it.
-pub(super) fn obb_distance(p: V3, lo: V3, hi: V3, yaw_rad: f64) -> f64 {
+/// The point of the (possibly rotated) box `[lo, hi]` nearest to `p`: `p` itself inside it.
+pub(super) fn obb_nearest(p: V3, lo: V3, hi: V3, yaw_rad: f64) -> V3 {
     let (cx, cy) = (0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]));
     let (s, c) = yaw_rad.sin_cos();
     let q = to_local_point(p, cx, cy, c, s);
-    (0..3).map(|i| (lo[i] - q[i]).max(q[i] - hi[i]).max(0.0).powi(2)).sum::<f64>().sqrt()
+    to_world_point(std::array::from_fn(|i| q[i].max(lo[i]).min(hi[i])), cx, cy, c, s)
+}
+
+/// The point of the (possibly rotated) box `[lo, hi]` at the parts `f` of its three sides: 0 at
+/// `lo`, 1 at `hi`.
+pub(super) fn obb_point(f: V3, lo: V3, hi: V3, yaw_rad: f64) -> V3 {
+    let (cx, cy) = (0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]));
+    let (s, c) = yaw_rad.sin_cos();
+    to_world_point(std::array::from_fn(|i| lo[i] + f[i] * (hi[i] - lo[i])), cx, cy, c, s)
 }
 
 /// Ray intersection against a (possibly rotated) box `[lo, hi]`: returns `(t_in, world_normal, t_out)`.

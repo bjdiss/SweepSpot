@@ -54,7 +54,8 @@ fn apply_panel_type_values(state: &mut ServerState, id: u32, args: &Value) -> Re
             }
         }
     }
-    if let Some(os) = args.get("octave_scattering").and_then(Value::as_array) {
+    if let Some(os) = args.get("octave_scattering").filter(|v| !v.is_null()) {
+        let os = os.as_array().ok_or("'octave_scattering' must be a list")?;
         if os.len() != NB {
             return Err(format!("'octave_scattering' must have {NB} entries (125..4000 Hz)"));
         }
@@ -64,10 +65,7 @@ fn apply_panel_type_values(state: &mut ServerState, id: u32, args: &Value) -> Re
                 v => Some(v.as_f64().ok_or("octave_scattering entries must be numbers or null")?),
             };
             if !state.layout.set_panel_type_scattering(id, band, s) {
-                return Err(format!(
-                    "scattering {s:?} out of range {PANEL_TYPE_ALPHA_RANGE:?} at {} Hz",
-                    BANDS_HZ[band]
-                ));
+                return Err(format!("scattering {v} out of range {PANEL_TYPE_ALPHA_RANGE:?} at {} Hz", BANDS_HZ[band]));
             }
         }
     }
@@ -294,6 +292,28 @@ mod tests {
             let args = json!({ "action": "update", "id": id, "octave_scattering": bad });
             assert!(room_panel_types(&mut s, &args).is_err(), "{bad}");
             assert_eq!(s.layout, before);
+        }
+        // Something other than a list is refused and not passed over; null is no value at all.
+        for bad in [json!(0.5), json!("0.5"), json!({ "500": 0.5 })] {
+            let args = json!({ "action": "update", "id": id, "octave_scattering": bad });
+            assert_eq!(room_panel_types(&mut s, &args).unwrap_err(), "'octave_scattering' must be a list");
+        }
+        let args = json!({ "action": "update", "id": id, "octave_scattering": null });
+        assert!(room_panel_types(&mut s, &args).is_ok());
+        assert_eq!(s.layout, before);
+        let args = json!({ "action": "update", "id": id, "octave_scattering": [0.1, 0.2, 0.3, 0.4, 0.5, 1.6] });
+        let error = room_panel_types(&mut s, &args).unwrap_err();
+        assert!(error.starts_with("scattering 1.6 out of range"), "{error}");
+    }
+
+    #[test]
+    fn adding_the_basic_diffuser_can_be_undone() {
+        let mut s = ServerState::new(ServerConfig { demo_only: true, ..Default::default() }).unwrap();
+        // Keeps to itself: no room from, and no message to, an app that is running.
+        let args = json!({ "action": "add_basic_diffuser", "sync_desktop": false, "live_reload": false });
+        for _ in 0..2 {
+            crate::tools::call_tool(&mut s, "room_panel_types", &args).unwrap();
+            assert_eq!((s.layout.panel_types.len(), s.layout_undo.len()), (1, 1));
         }
     }
 }

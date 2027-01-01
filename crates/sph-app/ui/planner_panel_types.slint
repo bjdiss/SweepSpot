@@ -9,8 +9,9 @@ import { Learning } from "soundlab_api.slint";
 import { PropField, PropChip } from "planner_item_card_parts.slint";
 import { ChoiceRow } from "planner_utils.slint";
 
-// Where a treatment piece (wall panel, ceiling panel or soffit) takes its absorption from: the built-in values of its kind or a
-// panel type. The list opens under the button, inside the card.
+// Where a treatment piece (wall panel, ceiling panel or soffit) takes its absorption and scattering
+// from: the built-in values of its kind or a panel type. The last entry adds the ready-made
+// diffuser. The list opens under the button, inside the card.
 export component PanelTypeChooser inherits VerticalLayout {
     in property <PlannerSelectedCard> card;
     // For a selection of treatment pieces instead of one piece: the choice goes to all of them.
@@ -177,6 +178,21 @@ component PanelTypeDetail inherits ScrollView {
         root.pattern-refused = false;
     }
 
+    // The type Estimate was clicked for. The estimate comes a moment after the click, so that a
+    // value still being typed, which is taken when its field loses the focus, is replaced by the
+    // estimate and not the other way round.
+    property <int> estimate-for;
+    estimate-timer := Timer {
+        interval: 20ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.estimate-for == Planner.panel-type-edit-id) {
+                root.pattern-refused = !Planner.panel-type-estimate-scattering(root.estimate-for, root.pattern-width);
+            }
+        }
+    }
+
     min-height: 0px;
     content-width: self.visible-width;
     content-height: col.preferred-height;
@@ -329,8 +345,9 @@ component PanelTypeDetail inherits ScrollView {
                     tip: "Fill in the six scattering values above from the pattern width, replacing the ones there (Ctrl+Z brings them back)";
                     clicked => {
                         root.pattern-width = pattern.text;
-                        root.pattern-refused = !Planner.panel-type-estimate-scattering(Planner.panel-type-edit-id, pattern.text);
+                        root.estimate-for = Planner.panel-type-edit-id;
                         root.done-editing();
+                        estimate-timer.running = true;
                     }
                 }
             }

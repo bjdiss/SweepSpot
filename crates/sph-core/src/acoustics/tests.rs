@@ -42,6 +42,45 @@ fn ray_box_and_clip() {
 }
 
 #[test]
+fn the_nearest_point_of_a_turned_box_is_on_it_and_nearer_than_any_other() {
+    let (lo, hi, yaw) = ([1.0, 2.0, 0.5], [1.2, 3.0, 1.5], 30.0_f64.to_radians());
+    // The middle of its long face, 1 m out along the face's normal.
+    let (s, c) = yaw.sin_cos();
+    let p = [1.1 + 1.1 * c, 2.5 + 1.1 * s, 1.0];
+    let near = obb::obb_nearest(p, lo, hi, yaw);
+    assert!((dist(p, near) - 1.0).abs() < 1e-9, "{near:?}");
+    // From other places, against a grid of the points of the box.
+    let at = |i: usize, n: usize, k: usize| lo[k] + (hi[k] - lo[k]) * i as f64 / n as f64;
+    for p in [[3.0, 1.0, 2.5], [0.0, 2.0, 0.0], [1.5, 4.5, 1.0], [1.1, 2.5, 1.9]] {
+        let n = 20;
+        let on_grid =
+            (0..=n).flat_map(|i| (0..=n).flat_map(move |j| (0..=n).map(move |k| (i, j, k)))).map(|(i, j, k)| {
+                let (x, y) = (at(i, n, 0) - 1.1, at(j, n, 1) - 2.5);
+                dist(p, [1.1 + x * c - y * s, 2.5 + x * s + y * c, at(k, n, 2)])
+            });
+        let (best, got) = (on_grid.fold(f64::MAX, f64::min), dist(p, obb::obb_nearest(p, lo, hi, yaw)));
+        assert!(got <= best + 1e-9 && got > best - 0.03, "{p:?}: {got} {best}");
+    }
+    assert!(dist([1.1, 2.5, 1.0], obb::obb_nearest([1.1, 2.5, 1.0], lo, hi, yaw)) < 1e-12);
+}
+
+#[test]
+fn typed_scattering_reaches_ceiling_panels_and_panels_with_an_air_gap() {
+    use crate::panel_type::PanelType;
+    let mut l = stereo(Liveliness::Bare);
+    let scattering = [0.1, 0.2, 0.4, 0.7, 0.8, 0.6];
+    l.panel_types = vec![PanelType { scattering: scattering.map(Some), ..PanelType::new(1, "Diffuser", [0.2; NB]) }];
+    let wall = RoomObject::sized(ObjectKind::Panel10, 0.0, 2.0, 0.10, 0.60);
+    l.objects = vec![
+        RoomObject { panel_type: Some(1), ..RoomObject::ceiling_panel(ObjectKind::Panel10, 2.2, 3.0, true) },
+        RoomObject { panel_type: Some(1), air_gap: Some(0.10), ..wall },
+    ];
+    let scene = Scene::new(&l);
+    assert_eq!(scene.obstacles.len(), 2);
+    assert!(scene.obstacles.iter().all(|o| o.mat.scattering == scattering));
+}
+
+#[test]
 fn barrier_loss_grows_with_frequency_and_detour() {
     assert_eq!(barrier_loss_db(0.0, 1000.0), 0.0);
     let lo = barrier_loss_db(0.1, 125.0);

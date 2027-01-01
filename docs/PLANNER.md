@@ -165,8 +165,9 @@ coefficients (ISO 17497-1) for a diffuser, typed from a test report or estimated
 its pattern: a rise from 0.10 to 0.55, halfway where the pattern is half a wavelength wide
 (Vorländer & Feistel 2022). The **Basic diffuser** has typical values of ours, not those of a
 product. A note says when the seat is too close to a diffuser: closer than 3 m to one that works
-from the 500 Hz octave band or lower, 1.5 m from 1 kHz, 0.75 m from 2 kHz. A diffuser that scatters
-in one plane only is treated as one that scatters in all directions.
+from the 500 Hz octave band or lower, and half of that for each octave higher (1.5 m from 1 kHz,
+0.75 m from 2 kHz). Ceiling panels get no such note, and neither does a diffuser behind a wall. A
+diffuser that scatters in one plane only is treated as one that scatters in all directions.
 
 Scattered sound is taken off the first reflection. The reverberation counts it for every surface.
 The Early reflections score counts it for treatment whose panel type has scattering values: the
@@ -188,7 +189,7 @@ Full titles are under *References*; Kuttruff here is the 5th edition.
 | One ray path for all bands | A random number decides between a mirrored and a scattered direction (Cox & D'Antonio, p. 409) | The weights per band; each band keeps its share on average |
 | Estimate from the pattern width | Start, end and midpoint (Vorländer & Feistel, p. 7) | The exponent of 3, which follows their example curve (Fig. 9) to about 0.04. The depth of the pattern is not considered: a shallow one scatters less |
 | Basic diffuser | Close to the maker's test values of a commercial diffuser 23 cm deep. Mean absorption 0.24 for one 20 cm deep (Cox & D'Antonio, p. 233); published absorption runs from about 0.05 to 1 (pp. 233, 320), the highest partly from poor construction | The round figures |
-| Distance of the seat | Three wavelengths, or 3 m for diffusers that work from 300 to 500 Hz up (Cox & D'Antonio, p. 46) | Half the distance for each octave higher; a diffuser works in a band from a scattering of 0.30 |
+| Distance of the seat | Three wavelengths, or 3 m for diffusers that work from 300 to 500 Hz up (Cox & D'Antonio, p. 46) | Half the distance for each octave higher; a diffuser works in a band from a scattering of 0.30. No note for a ceiling panel, as the seat cannot be moved away from it: the book gives no exception for the ceiling, but does place diffusers above the listeners (p. 47) |
 | What counts as a diffuser | No limit given | A mean scattering of 0.30 or more from 500 Hz to 4 kHz; it only decides about the note |
 
 ## Known limits
