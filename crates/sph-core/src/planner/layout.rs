@@ -5,6 +5,65 @@ use crate::channels::Role;
 use crate::room::{Point3, RoomDims, SlopeWall};
 use std::f64::consts::SQRT_2;
 
+/// The rectangle of floor to arrange a layout facing `anchor` in, so that speakers and seat never
+/// land inside the cutout of an L- or U-shaped room (for a rectangular room it is the whole of it).
+pub(super) fn arrange_rect(room: RoomDims, anchor: Anchor) -> [f64; 4] {
+    let (w, l) = (room.width, room.length);
+    let d = anchor.dir();
+    let main = room.main_rect();
+    let rect_area = |r: &[f64; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+    let main_area = rect_area(&main);
+    let rects = room.maximal_rects();
+    match anchor.wall() {
+        Some(wall) => rects
+            .iter()
+            .copied()
+            .filter(|r| match wall {
+                Wall::Front => r[1] <= 1e-6,
+                Wall::Back => (r[3] - l).abs() <= 1e-6,
+                Wall::Left => r[0] <= 1e-6,
+                Wall::Right => (r[2] - w).abs() <= 1e-6,
+            })
+            .filter(|r| rect_area(r) >= 0.75 * main_area)
+            .max_by(|a, b| rect_area(a).total_cmp(&rect_area(b)))
+            .unwrap_or(main),
+        None => {
+            let cx = if d.0 < 0.0 { 0.0 } else { w };
+            let cy = if d.1 < 0.0 { 0.0 } else { l };
+            rects
+                .iter()
+                .copied()
+                .filter(|r| {
+                    let tx = if d.0 < 0.0 { r[0] <= 1e-6 } else { (r[2] - cx).abs() <= 1e-6 };
+                    let ty = if d.1 < 0.0 { r[1] <= 1e-6 } else { (r[3] - cy).abs() <= 1e-6 };
+                    tx && ty
+                })
+                .filter(|r| rect_area(r) >= 0.75 * main_area)
+                .max_by(|a, b| rect_area(a).total_cmp(&rect_area(b)))
+                .unwrap_or(main)
+        }
+    }
+}
+
+/// Half the Left–Right spacing [`Layout::arrange`] uses in a corner of a floor `rw` × `rl`.
+pub(super) fn corner_half_spacing(rw: f64, rl: f64) -> f64 {
+    let short = rw.min(rl);
+    // Keep the seat at least 0.5 m from the two far walls.
+    let h_fit = ((short - 0.5) * SQRT_2 - CORNER_GAP_M * SQRT_2) / (1.0 + 3.0_f64.sqrt());
+    1.0_f64.min(0.22 * short).min(h_fit).max(0.3)
+}
+
+/// How far round from straight ahead a surround or rear speaker stands, degrees.
+pub(super) fn surround_angle(role: Role) -> Option<f64> {
+    match role {
+        Role::SurroundLeft => Some(-110.0),
+        Role::SurroundRight => Some(110.0),
+        Role::RearLeft => Some(-150.0),
+        Role::RearRight => Some(150.0),
+        _ => None,
+    }
+}
+
 impl Default for Layout {
     /// Stereo + sub in a 4.5 × 6 m living room.
     fn default() -> Self {
@@ -142,46 +201,11 @@ impl Layout {
     /// around the seat; subwoofers and extra full-range speakers stay where they are.
     pub fn arrange(&self, anchor: Anchor) -> Layout {
         let room = self.room.normalized();
-        let (w, l) = (room.width, room.length);
         let d = anchor.dir();
         let n = (-d.0, -d.1); // from the anchor into the room
         let lv = left_of(d);
 
-        // Pick the best interior rectangle for L/U-shaped rooms so speakers and seat never land
-        // inside a missing cutout (for rectangular rooms this is simply `[0, 0, w, l]`).
-        let main = room.main_rect();
-        let rect_area = |r: &[f64; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
-        let main_area = rect_area(&main);
-        let rects = room.maximal_rects();
-        let [rx0, ry0, rx1, ry1] = match anchor.wall() {
-            Some(wall) => rects
-                .iter()
-                .copied()
-                .filter(|r| match wall {
-                    Wall::Front => r[1] <= 1e-6,
-                    Wall::Back => (r[3] - l).abs() <= 1e-6,
-                    Wall::Left => r[0] <= 1e-6,
-                    Wall::Right => (r[2] - w).abs() <= 1e-6,
-                })
-                .filter(|r| rect_area(r) >= 0.75 * main_area)
-                .max_by(|a, b| rect_area(a).total_cmp(&rect_area(b)))
-                .unwrap_or(main),
-            None => {
-                let cx = if d.0 < 0.0 { 0.0 } else { w };
-                let cy = if d.1 < 0.0 { 0.0 } else { l };
-                rects
-                    .iter()
-                    .copied()
-                    .filter(|r| {
-                        let tx = if d.0 < 0.0 { r[0] <= 1e-6 } else { (r[2] - cx).abs() <= 1e-6 };
-                        let ty = if d.1 < 0.0 { r[1] <= 1e-6 } else { (r[3] - cy).abs() <= 1e-6 };
-                        tx && ty
-                    })
-                    .filter(|r| rect_area(r) >= 0.75 * main_area)
-                    .max_by(|a, b| rect_area(a).total_cmp(&rect_area(b)))
-                    .unwrap_or(main)
-            }
-        };
+        let [rx0, ry0, rx1, ry1] = arrange_rect(room, anchor);
         let rw = (rx1 - rx0).max(0.5);
         let rl = (ry1 - ry0).max(0.5);
 
@@ -203,10 +227,7 @@ impl Layout {
                 let ay = if d.1 < 0.0 { ry0 } else { ry1 };
                 // Each speaker CORNER_GAP_M from its nearer wall: (s - h) / sqrt(2) = gap.
                 let gap_diag = CORNER_GAP_M * SQRT_2;
-                let short = rw.min(rl);
-                // Keep the seat at least 0.5 m from the two far walls.
-                let h_fit = ((short - 0.5) * SQRT_2 - gap_diag) / (1.0 + 3.0_f64.sqrt());
-                let h = 1.0_f64.min(0.22 * short).min(h_fit).max(0.3);
+                let h = corner_half_spacing(rw, rl);
                 let s = h + gap_diag;
                 (ax, ay, s, h, s + h * 3.0_f64.sqrt())
             }
@@ -225,11 +246,7 @@ impl Layout {
                 Role::Left => at(s, h, z),
                 Role::Right => at(s, -h, z),
                 Role::Center => at(s, 0.0, z),
-                Role::SurroundLeft => around(room, seat, d, -110.0, radius, z),
-                Role::SurroundRight => around(room, seat, d, 110.0, radius, z),
-                Role::RearLeft => around(room, seat, d, -150.0, radius, z),
-                Role::RearRight => around(room, seat, d, 150.0, radius, z),
-                Role::Sub | Role::Other => sp.pos,
+                role => surround_angle(role).map_or(sp.pos, |angle| around(room, seat, d, angle, radius, z)),
             };
         }
         out.clamp_into_room();

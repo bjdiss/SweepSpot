@@ -170,7 +170,7 @@ pub(super) fn active_lr(layout: &Layout) -> Option<(usize, usize)> {
 
 /// The square of the distance across the floor at which two speakers the same way off, `za` and `zb`
 /// above the seat, are `d` from it on average.
-fn floor_dist_sq(d: f64, za: f64, zb: f64) -> f64 {
+pub(super) fn floor_dist_sq(d: f64, za: f64, zb: f64) -> f64 {
     let (a, b) = (za * za, zb * zb);
     d * d - 0.5 * (a + b) + (a - b).powi(2) / (16.0 * d * d).max(1e-9)
 }

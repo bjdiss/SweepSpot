@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Square-room playbook buttons**: **45° Corner**, **Offset**, **Seat only** and **+2nd Sub** no longer close the app.
+- **Square-room playbook layouts**: the four moves go by the walls of the room, also of an L- or U-shaped one, and keep clear of furniture. Pinned items and locked distances stay as they are, and a move there is no space for now says so and changes nothing. Before, **45° Corner** could put both speakers and the seat in one place.
 - **Auto-place and interior walls**: Auto-place now treats an interior wall as a wall of the room. The speakers and the seat stay together on the side where the speakers are, and keep clear of the wall like any other. Before, it could put one speaker behind it. A wall lower than the speakers and your ears parts nothing; the seat keeps clear of it and the way to the seat goes round it.
 - **Auto-place and wall openings**: the way to walk to the seat is now kept free from each wall opening too, not only from each door.
 - **Thick panels stay where they hang**: Auto-place no longer takes a thick wall panel that hangs a little off the wall for one that hangs on no wall, and moves it only where that helps.

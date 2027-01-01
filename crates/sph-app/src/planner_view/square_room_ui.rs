@@ -78,15 +78,28 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
         let Some(ctrl) = weak.upgrade() else { return };
         let Some(action) = SquarePlaybookAction::from_id(action_id) else { return };
         finish_move(&ctrl);
-        let start = ctrl.borrow().layout.clone();
-        let Some((target, msg)) = build_playbook_layout(&start, action) else {
-            show_toast(&ctrl, 2, "Add Left and Right speakers first to preview this layout.");
-            return;
+        let (start, keep) = {
+            let c = ctrl.borrow();
+            // The room is still being solved: these moves need its modes.
+            if c.modes_pending {
+                return;
+            }
+            (c.layout.clone(), KeepDistances { lr: c.lr_distance_lock, head: c.head_distance_lock })
+        };
+        let (target, msg) = match build_playbook_layout(&start, action, keep) {
+            Ok(found) => found,
+            Err(why) => return show_toast(&ctrl, 2, why),
         };
         let (ui, patch) = {
             let mut c = ctrl.borrow_mut();
             let opt_stopped = c.cancel_optimize();
             snapshots::stash_auto_place_before(&mut c, &start);
+            // A new subwoofer comes before the furniture: what is selected or locked stays so.
+            if target.speakers.len() > start.speakers.len() {
+                let new_item = 1 + start.speakers.len();
+                shift_axis_locks_inserted(&mut c.axis_locks, new_item);
+                c.selection.on_item_inserted(new_item);
+            }
             let mut p = UiPatch::empty();
             if opt_stopped {
                 p.optimizing = Some(false);
@@ -97,10 +110,7 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             patch.apply(&ui);
         }
         start_move_animation(&ctrl, target, AUTO_PLACE_ANIM_MS, None);
-        if let Some(ui) = ctrl.borrow().ui.upgrade() {
-            snapshots::activate_auto_place_compare(&ctrl);
-            snapshots::push_list_and_compare(&ctrl, &ui);
-        }
+        snapshots::activate_auto_place_compare(&ctrl);
         show_toast(&ctrl, 1, format!("{msg} — Ctrl+Z to undo."));
     });
 
