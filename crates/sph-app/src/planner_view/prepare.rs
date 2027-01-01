@@ -4,13 +4,15 @@ use super::*;
 
 pub(super) fn prepare_items_update(c: &mut Controller) -> ItemsUpdate {
     let rows = build_items_with_locks(&c.layout, &c.selection, &c.axis_locks);
-    if rows.len() == c.items_model.row_count() {
-        ItemsUpdate::InPlace { model: c.items_model.clone(), rows }
+    let rows = if rows.len() == c.items_model.row_count() {
+        ItemRows::InPlace { model: c.items_model.clone(), rows }
     } else {
         let model = Rc::new(VecModel::from(rows));
         c.items_model = model.clone();
-        ItemsUpdate::Replace(model)
-    }
+        ItemRows::Replace(model)
+    };
+    let ppm = pill_layout::effective_ppm(c.canvas_ppm, c.layout.room);
+    ItemsUpdate { rows, handles: bay::handles_of(&c.layout, ppm), hold_handles: c.resize_start_layout.is_some() }
 }
 
 /// Where the room modes stop ruling, Hz: from the 3D simulation's reverb time at that frequency

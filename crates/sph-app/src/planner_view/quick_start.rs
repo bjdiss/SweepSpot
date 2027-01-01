@@ -310,6 +310,12 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
                 pg.set_room_shape_open(false);
             }
 
+            // A move still shown ends first, so that this is what undo goes back to.
+            finish_move(&ctrl);
+            let before = {
+                let c = ctrl.borrow();
+                (c.layout.clone(), distance_locks::locks_of(&c))
+            };
             commit_edit(&ctrl, None, |c| {
                 c.layout = next_layout;
                 c.selection.clear();
@@ -326,6 +332,8 @@ pub(super) fn connect(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
             if let Some(store) = super::snapshots_store::SnapshotStore::default_store() {
                 let _ = store.save_index(&ctrl.borrow().snapshot_index);
             }
+            distance_locks::locks_after_new_room(&mut ctrl.borrow_mut(), before);
+            distance_ops::redraw_locks(&ctrl);
             if let Some(ref ui) = ui {
                 super::snapshots::push_list_and_compare(&ctrl, ui);
             }

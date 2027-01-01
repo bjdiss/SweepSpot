@@ -330,6 +330,13 @@ export component RoomPlanner inherits Rectangle {
             }
         }
     }
+    // However these close, the keys (Ctrl+Z) go back to the plan.
+    private property <bool> dialog-open: Planner.show-intro || Planner.snapshots-open;
+    changed dialog-open => {
+        if (!self.dialog-open) {
+            planner-focus.focus();
+        }
+    }
     changed focus-request => {
         if (self.focus-request > 0) {
             planner-focus.focus();

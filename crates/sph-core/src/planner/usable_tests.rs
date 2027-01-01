@@ -90,7 +90,7 @@ fn the_seat_is_on_the_sofa_or_clear_of_it_and_off_the_walls() {
         l.objects = sofa.into_iter().collect();
         let room = safe_room(l.room);
         // Facing the front wall.
-        let usable = Usable::new(&l, room, RoomRules::default(), (0, 1), (true, true));
+        let usable = Usable::new(&l, room, RoomRules::default(), (0, 1), (true, true), l.seat);
         put(&mut l.seat, x, y);
         usable.seat_fits(&l, room)
     };
@@ -113,7 +113,7 @@ fn the_way_from_the_door_to_the_seat_stays_open() {
         RoomObject::sized(ObjectKind::Cabinet, 0.0, 3.0, 3.6, 0.4),
     ];
     let room = safe_room(lay.room);
-    let walk = Walk::new(&lay, room, (0, 1), 0.9144).expect("a door and a way");
+    let walk = Walk::new(&lay, room, (0, 1), 0.9144, lay.seat).expect("a door and a way");
     assert!(walk.is_clear(&lay, false));
     let sub = lay.speakers.iter().position(|s| s.role.is_sub()).unwrap();
     put(&mut lay.speakers[sub].pos, 4.3, 3.2);
@@ -124,11 +124,11 @@ fn the_way_from_the_door_to_the_seat_stays_open() {
     let (out, how) = run(&blocked);
     assert!(how != SpacingFound::NoRoom && walk.is_clear(&out, true), "{how:?} {:?}", out.speakers);
     // Not looked at, no door, or a way that the furniture closes by itself: nothing to keep open.
-    assert!(Walk::new(&blocked, room, (0, 1), 0.0).is_none());
+    assert!(Walk::new(&blocked, room, (0, 1), 0.0, blocked.seat).is_none());
     blocked.objects[1] = RoomObject::sized(ObjectKind::Cabinet, 0.0, 2.0, 5.0, 2.5);
-    assert!(Walk::new(&blocked, room, (0, 1), 0.9144).is_none());
+    assert!(Walk::new(&blocked, room, (0, 1), 0.9144, blocked.seat).is_none());
     lay.objects.remove(0);
-    assert!(Walk::new(&lay, room, (0, 1), 0.9144).is_none());
+    assert!(Walk::new(&lay, room, (0, 1), 0.9144, lay.seat).is_none());
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn a_low_table_before_the_sofa_does_not_drive_one_off_it() {
     ];
     put(&mut lay.seat, 2.75, 4.85);
     let room = safe_room(lay.room);
-    let walk = Walk::new(&lay, room, (0, 1), 0.9144).unwrap();
+    let walk = Walk::new(&lay, room, (0, 1), 0.9144, lay.seat).unwrap();
     assert!((walk.half - 0.4572).abs() < 1e-9 && walk.is_clear(&lay, false));
     // A speaker before the door still counts.
     put(&mut lay.speakers[0].pos, 0.8, 0.75);
@@ -211,7 +211,7 @@ fn a_door_that_furniture_closes_does_not_count_and_the_others_do() {
         RoomObject::sized(ObjectKind::Door, 4.1, 5.5, 0.9, 0.9),
         RoomObject::sized(ObjectKind::Cabinet, 3.0, 4.8, 2.0, 2.2),
     ];
-    let walk = Walk::new(&lay, safe_room(lay.room), (0, 1), 0.9144).unwrap();
+    let walk = Walk::new(&lay, safe_room(lay.room), (0, 1), 0.9144, lay.seat).unwrap();
     assert_eq!(walk.doors.len(), 1);
 }
 
@@ -225,7 +225,7 @@ fn subwoofers_leave_the_way_from_the_door() {
     let sub = lay.speakers.iter().position(|s| s.role.is_sub()).unwrap();
     put(&mut lay.speakers[sub].pos, 0.7, 5.05);
     let room = safe_room(lay.room);
-    let walk = Walk::new(&lay, room, (0, 1), 0.9144).unwrap();
+    let walk = Walk::new(&lay, room, (0, 1), 0.9144, lay.seat).unwrap();
     assert!(!walk.is_clear(&lay, true));
     for start in [lay.clone(), lay.arrange(Anchor::FrontRight)] {
         let (out, _) = run(&start);
@@ -321,7 +321,7 @@ fn a_subwoofer_dragged_into_the_way_leaves_it_again() {
     let (mut placed, _) = run(&lay);
     let sub = placed.speakers.iter().position(|s| s.role.is_sub()).unwrap();
     put(&mut placed.speakers[sub].pos, 0.7, 5.35);
-    let walk = Walk::new(&placed, safe_room(placed.room), (0, 1), 0.9144).unwrap();
+    let walk = Walk::new(&placed, safe_room(placed.room), (0, 1), 0.9144, placed.seat).unwrap();
     assert!(!walk.is_clear(&placed, true));
     let (out, how) = run(&placed);
     assert!(walk.is_clear(&out, true) && how == SpacingFound::Set, "{how:?} {:?}", out.speakers[sub].pos);
@@ -490,4 +490,233 @@ fn a_locked_distance_holds_with_the_speakers_at_different_heights() {
         mean(&out),
         mean(&lay)
     );
+}
+
+fn placed(lay: &Layout) -> Layout {
+    let rules = Some(SpacingRules::default());
+    auto_place_keeping(lay, ALL, true, FREE, rules, &AtomicBool::new(false)).unwrap().layout
+}
+
+/// A pair and a seat in the left 4 m of a room 6 m wide, with an interior wall from `y` to `y + d`
+/// beside them.
+fn beside_a_wall(y: f64, d: f64) -> Layout {
+    let mut lay = Layout::preset(RoomDims::new(6.0, 5.0, 2.6), LayoutPreset::Stereo);
+    put(&mut lay.speakers[0].pos, 0.7, 0.9);
+    put(&mut lay.speakers[1].pos, 3.3, 0.9);
+    put(&mut lay.seat, 2.0, 3.3);
+    lay.objects = vec![RoomObject::sized(ObjectKind::Wall, 4.0, y, 0.12, d)];
+    lay
+}
+
+#[test]
+fn an_interior_wall_ends_the_room() {
+    // Right across the room, and with a way through at the back.
+    for d in [5.0, 3.9] {
+        let lay = beside_a_wall(0.0, d);
+        let out = placed(&lay);
+        let (l, r) = (out.speakers[0].pos, out.speakers[1].pos);
+        assert!(l.x < 4.0 && r.x < 4.0 && out.seat.x < 4.0, "{d}: {l:?} {r:?} {:?}", out.seat);
+        assert!((l.x - (4.0 - r.x)).abs() <= 0.31, "{d}: {l:?} {r:?}");
+        assert!(4.0 - out.seat.x >= 0.6096 - 1e-6, "{d}: {:?}", out.seat);
+    }
+    // One that is switched off is not there.
+    let mut lay = beside_a_wall(0.0, 5.0);
+    lay.objects[0].disabled = true;
+    assert_eq!(interior_walls(&lay).len(), 0);
+}
+
+#[test]
+fn a_seat_dragged_behind_an_interior_wall_comes_back_to_the_speakers() {
+    let mut lay = beside_a_wall(0.0, 5.0);
+    put(&mut lay.seat, 5.2, 3.0);
+    let out = placed(&lay);
+    assert!(out.speakers[..2].iter().all(|s| s.pos.x < 4.0) && out.seat.x < 4.0, "{:?}", out.seat);
+}
+
+#[test]
+fn an_interior_wall_behind_one_speaker_does_not_make_the_room_shorter() {
+    // It stands out from the side wall, far behind the left speaker only.
+    let mut lay = Layout::preset(RoomDims::new(4.5, 7.0, 2.6), LayoutPreset::Stereo);
+    let before = placed(&lay);
+    lay.objects = vec![RoomObject::sized(ObjectKind::Wall, 0.0, 5.0, 1.0, 0.12)];
+    let (_, how) = optimize_spaced(&before, ALL, FREE, None, &AtomicBool::new(false)).unwrap();
+    assert_eq!(how, SpacingFound::Kept);
+    let with_wall = Layout { objects: lay.objects.clone(), ..before };
+    let room = safe_room(with_wall.room);
+    let rules = SpacingRules::default();
+    let limits = optimize::limits_of(&with_wall, ALL, FREE, rules, None, None, None).unwrap();
+    assert!(limits.allow(&with_wall, room));
+}
+
+#[test]
+fn the_way_from_a_wall_opening_is_kept_free() {
+    let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::StereoSub);
+    lay.objects = vec![RoomObject::sized(ObjectKind::Opening, 0.0, 0.4, 0.12, 0.9).clamped(lay.room)];
+    let lr = optimize::active_lr(&lay).unwrap();
+    let clear = |l: &Layout| Walk::new(l, safe_room(l.room), lr, 0.9144, l.seat).unwrap().is_clear(l, true);
+    let sub = lay.speakers.iter().position(|s| s.role.is_sub()).unwrap();
+    put(&mut lay.speakers[sub].pos, 0.4, 0.9);
+    assert!(!clear(&lay));
+    let out = placed(&lay);
+    assert!(clear(&out), "{:?}", out.speakers);
+}
+
+#[test]
+fn auto_place_finds_the_middle_of_the_part_of_the_room_it_is_in() {
+    let check = |name: &str, lay: &Layout, x: (f64, f64), y: (f64, f64)| {
+        let rules = Some(SpacingRules::default());
+        let p = auto_place_keeping(lay, ALL, true, FREE, rules, &AtomicBool::new(false)).unwrap();
+        let (l, r, seat) = (p.layout.speakers[0].pos, p.layout.speakers[1].pos, p.layout.seat);
+        assert!(matches!(p.spacing, SpacingFound::Set | SpacingFound::Narrower), "{name}: {:?}", p.spacing);
+        for q in [l, r, seat] {
+            assert!(q.x > x.0 && q.x < x.1 && q.y > y.0 && q.y < y.1, "{name}: {l:?} {r:?} {seat:?}");
+        }
+        let gaps = (l.x.min(r.x) - x.0, x.1 - l.x.max(r.x));
+        assert!((gaps.0 - gaps.1).abs() <= 0.31, "{name}: {l:?} {r:?}");
+    };
+    let wall = |x: f64, y: f64, w: f64, d: f64| RoomObject::sized(ObjectKind::Wall, x, y, w, d);
+    // The preset as it is, in the middle of the whole room, with a wall drawn to one side.
+    let mut lay = Layout::preset(RoomDims::new(6.0, 5.0, 2.6), LayoutPreset::Stereo);
+    lay.objects = vec![wall(4.8, 0.0, 0.12, 5.0)];
+    check("off centre", &lay, (0.0, 4.8), (0.0, 5.0));
+    // In the smaller part, with the only door in the larger one, or beyond a gap too narrow to walk.
+    for d in [5.0, 4.7] {
+        let mut lay = Layout::preset(RoomDims::new(7.0, 5.0, 2.6), LayoutPreset::Stereo);
+        put(&mut lay.speakers[0].pos, 0.7, 0.8);
+        put(&mut lay.speakers[1].pos, 2.3, 0.8);
+        put(&mut lay.seat, 1.5, 2.6);
+        let door = RoomObject::sized(ObjectKind::Door, 6.9, 2.0, 0.1, 0.9).clamped(lay.room);
+        lay.objects = vec![wall(3.1, 0.0, 0.12, d), door];
+        check("door beyond", &lay, (0.0, 3.1), (0.0, 5.0));
+    }
+    // Turned askew in the smaller part: it stays in that part.
+    let mut lay = Layout::preset(RoomDims::new(8.0, 5.0, 2.6), LayoutPreset::Stereo);
+    put(&mut lay.speakers[0].pos, 1.0, 1.6);
+    put(&mut lay.speakers[1].pos, 2.6, 0.4);
+    put(&mut lay.seat, 3.0, 2.6);
+    lay.objects = vec![wall(3.8, 0.0, 0.12, 5.0)];
+    check("askew", &lay, (0.0, 3.8), (0.0, 5.0));
+    // Behind a wall right across the room.
+    let mut lay = Layout::preset(RoomDims::new(10.0, 8.0, 2.6), LayoutPreset::Stereo);
+    put(&mut lay.speakers[0].pos, 1.2, 4.9);
+    put(&mut lay.speakers[1].pos, 3.6, 4.9);
+    put(&mut lay.seat, 2.4, 7.0);
+    lay.objects = vec![wall(0.0, 4.0, 10.0, 0.12), wall(4.0, 4.12, 0.12, 3.88)];
+    check("behind a cross wall", &lay, (0.0, 4.0), (4.12, 8.0));
+}
+
+#[test]
+fn a_corner_pair_keeps_clear_of_an_interior_wall_beside_it() {
+    let mut lay = Layout::preset(RoomDims::new(6.0, 5.0, 2.6), LayoutPreset::Stereo);
+    put(&mut lay.speakers[0].pos, 0.61, 3.01);
+    put(&mut lay.speakers[1].pos, 3.01, 0.61);
+    put(&mut lay.seat, 3.9, 3.9);
+    let open = spacing(&lay).unwrap().sides;
+    lay.objects = vec![RoomObject::sized(ObjectKind::Wall, 3.3, 0.0, 0.12, 1.2)];
+    let beside = spacing(&lay).unwrap().sides;
+    assert!((open.1 - 0.61).abs() < 1e-6 && (beside.1 - 0.29).abs() < 1e-6, "{open:?} {beside:?}");
+    assert_eq!(open.0, beside.0);
+}
+
+#[test]
+fn a_short_wall_between_the_speakers_does_not_part_them_from_the_seat() {
+    let mut lay = Layout::preset(RoomDims::new(6.0, 5.0, 2.6), LayoutPreset::Stereo);
+    put(&mut lay.speakers[0].pos, 1.2, 0.4);
+    put(&mut lay.speakers[1].pos, 4.8, 0.4);
+    put(&mut lay.seat, 3.0, 3.9);
+    lay.objects = vec![RoomObject::sized(ObjectKind::Wall, 2.25, 0.8, 1.5, 0.1)];
+    let rules = Some(SpacingRules::default());
+    let p = auto_place_keeping(&lay, ALL, true, FREE, rules, &AtomicBool::new(false)).unwrap();
+    assert!(!matches!(p.spacing, SpacingFound::NoRoom | SpacingFound::Narrower), "{:?}", p.spacing);
+}
+
+#[test]
+fn a_door_behind_an_interior_wall_is_no_way_in() {
+    let mut lay = Layout::preset(RoomDims::new(6.0, 5.0, 2.6), LayoutPreset::Stereo);
+    put(&mut lay.speakers[0].pos, 0.65, 0.7);
+    put(&mut lay.speakers[1].pos, 3.35, 0.7);
+    put(&mut lay.seat, 2.0, 3.2);
+    let door = RoomObject::sized(ObjectKind::Door, 4.12, 0.0, 0.9, 0.9).clamped(lay.room);
+    lay.objects = vec![RoomObject::sized(ObjectKind::Wall, 4.0, 0.0, 0.12, 5.0), door];
+    assert!(Walk::new(&lay, safe_room(lay.room), (0, 1), 0.9144, lay.seat).is_none());
+}
+
+#[test]
+fn a_speaker_does_not_stand_in_a_wall_opening() {
+    // On either side wall, with room for someone thin to pass between the speaker and the front wall.
+    for x in [0.0, 4.38] {
+        let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+        put(&mut lay.speakers[0].pos, 0.76, 1.35);
+        put(&mut lay.speakers[1].pos, 3.74, 1.35);
+        put(&mut lay.seat, 2.25, 4.0);
+        lay.objects = vec![RoomObject::sized(ObjectKind::Opening, x, 0.4, 0.12, 1.1).clamped(lay.room)];
+        let out = placed(&lay);
+        let beside = out.speakers[usize::from(x > 1.0)];
+        // Half the way and the speaker clear of the middle of the opening, to within a cell.
+        assert!((beside.pos.y - 0.95).abs() >= 0.45, "{:?}", beside.pos);
+    }
+}
+
+#[test]
+fn a_low_interior_wall_ends_no_room_but_is_not_walked_through() {
+    let mut lay = beside_a_wall(0.0, 5.0);
+    let same_as_none = Layout { objects: Vec::new(), ..lay.clone() };
+    let sides = |l: &Layout| spacing(l).unwrap().sides;
+    let high = sides(&lay);
+    for (h, ends) in [(0.6, false), (0.9, false), (1.5, true), (0.0, true)] {
+        lay.objects[0].h = h;
+        assert_eq!(tall_walls(&lay).is_empty(), !ends, "{h}");
+        assert_eq!(sides(&lay), if ends { high } else { sides(&same_as_none) }, "{h}");
+        assert_eq!(interior_walls(&lay).len(), 4);
+    }
+    // The seat still keeps off it, and a door beyond it is no way in.
+    lay.objects[0].h = 0.6;
+    let out = placed(&lay);
+    let off = lay.objects[0].gap(out.seat.x, out.seat.y);
+    assert!(off >= 0.6096 - 1e-6, "{:?}", out.seat);
+    lay.objects.push(RoomObject::sized(ObjectKind::Door, 5.0, 0.0, 0.9, 0.9).clamped(lay.room));
+    assert!(Walk::new(&lay, safe_room(lay.room), (0, 1), 0.9144, lay.seat).is_none());
+}
+
+#[test]
+fn a_wall_opening_in_no_wall_is_no_way_in() {
+    let mut lay = Layout::preset(RoomDims::new(4.5, 6.0, 2.6), LayoutPreset::Stereo);
+    let walk = |l: &Layout| Walk::new(l, safe_room(l.room), (0, 1), 0.9144, l.seat);
+    lay.objects = vec![RoomObject::sized(ObjectKind::Opening, 0.0, 0.4, 0.12, 1.1)];
+    assert!(walk(&lay).is_some());
+    lay.objects[0].x = 0.6;
+    assert!(walk(&lay).is_none());
+    let without = Layout { objects: Vec::new(), ..lay.clone() };
+    let (a, b) = (placed(&lay), placed(&without));
+    assert_eq!((a.seat, a.speakers[0].pos), (b.seat, b.speakers[0].pos));
+}
+
+#[test]
+fn a_short_wall_out_of_the_way_changes_nothing() {
+    let lay = Layout::preset(RoomDims::new(6.0, 5.0, 2.6), LayoutPreset::Stereo);
+    let without = placed(&lay);
+    for (x, y, w) in [(0.0, 4.4, 1.0), (0.0, 2.5, 0.5), (5.2, 4.38, 0.8)] {
+        let objects = vec![RoomObject::sized(ObjectKind::Wall, x, y, w, 0.12)];
+        let out = placed(&Layout { objects, ..lay.clone() });
+        assert_eq!(out.speakers, without.speakers, "{x} {y}");
+        assert_eq!(out.seat, without.seat, "{x} {y}");
+    }
+}
+
+#[test]
+fn a_low_wall_that_leaves_no_room_across_it_parts_the_room() {
+    // Near the middle of the room, and right across a wide one with the only door on this side.
+    let door = RoomObject::sized(ObjectKind::Door, 0.0, 3.6, 0.9, 0.9);
+    for (w, at, right, door) in [(6.0, 3.5, 2.8, None), (8.0, 3.0, 2.4, Some(door))] {
+        let mut lay = Layout::preset(RoomDims::new(w, 5.0, 2.6), LayoutPreset::Stereo);
+        put(&mut lay.speakers[0].pos, 0.6, 0.9);
+        put(&mut lay.speakers[1].pos, right, 0.9);
+        put(&mut lay.seat, 0.5 * (0.6 + right), 2.7);
+        let wall = RoomObject { h: 0.9, ..RoomObject::sized(ObjectKind::Wall, at, 0.0, 0.12, 5.0) };
+        lay.objects = std::iter::once(wall).chain(door.map(|d| d.clamped(lay.room))).collect();
+        let (out, how) = run(&lay);
+        assert_ne!(how, SpacingFound::NoRoom, "{w}");
+        assert!(out.speakers[..2].iter().all(|s| s.pos.x < at) && out.seat.x < at, "{w}: {:?}", out.seat);
+        assert_eq!(out.objects, lay.objects);
+    }
 }

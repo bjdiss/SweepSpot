@@ -472,6 +472,8 @@ pub(super) struct Controller {
     pub(super) snapshot_index: snapshots::SnapshotIndex,
     pub(super) compare: Option<snapshots_compare::ActiveCompare>,
     last_snapshot_switch: Option<snapshots_guard::SnapshotSwitchRecord>,
+    /// The steps that changed the locks too, for undo and redo.
+    lock_switches: Vec<distance_locks::LockSwitch>,
     toast_action: Option<item_ops::ToastAction>,
     pub(super) auto_place_before: Option<SavedPlanner>,
     pub(super) auto_place_offer_compare: bool,
@@ -686,6 +688,7 @@ impl Controller {
     pub(super) fn push_undo_step(&mut self, previous: Layout) {
         if previous != self.layout {
             self.undo.push(previous);
+            distance_locks::forget_undone(&mut self.lock_switches);
         }
     }
 

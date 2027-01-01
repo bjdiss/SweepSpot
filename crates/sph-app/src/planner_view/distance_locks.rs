@@ -1,6 +1,6 @@
 //! Distance-lock kinematics for dragging and nudging speakers and the listening group.
 
-use super::{clamp_xy, object_index, WALL_MARGIN_M};
+use super::{clamp_xy, object_index, Controller, WALL_MARGIN_M};
 use sph_core::channels::Role;
 use sph_core::planner::{clamp_speaker_pos, AimFrame, Layout, PlannedSpeaker, RoomObject};
 use sph_core::room::{Point3, RoomDims};
@@ -15,6 +15,91 @@ pub(super) struct DistanceLocks {
     pub(super) lr: bool,
     /// Lock Head ↔ Speakers distance (drag Seat to move the group; drag L/R to orbit or move group if L–R also locked).
     pub(super) head: bool,
+}
+
+/// The mirror lock and the distance locks.
+pub(super) type Locks = (bool, DistanceLocks);
+
+/// A step that replaced the room and its locks: undo and redo, which only know layouts, bring the
+/// locks back with it.
+#[derive(Clone, Debug)]
+pub(super) struct LockSwitch {
+    before: (Layout, Locks),
+    after: (Layout, Locks),
+    undone: bool,
+}
+
+/// How many [`LockSwitch`]es are remembered: as many as steps that can be undone.
+const MAX_LOCK_SWITCHES: usize = 100;
+
+pub(super) fn locks_of(c: &Controller) -> Locks {
+    (c.mirror_lock, c.distance_locks())
+}
+
+/// Remember that the step from `before` to the layout now shown changed the locks.
+pub(super) fn remember_locks(c: &mut Controller, before: (Layout, Locks)) {
+    let after = (c.layout.clone(), locks_of(c));
+    if before.0 != after.0 {
+        c.lock_switches.push(LockSwitch { before, after, undone: false });
+        let extra = c.lock_switches.len().saturating_sub(MAX_LOCK_SWITCHES);
+        c.lock_switches.drain(..extra);
+    }
+}
+
+/// After a new room replaced the one in `before` and turned the distance locks off: remember that
+/// for undo. If it is the same room as before, there is no step to undo, and the locks stay on.
+pub(super) fn locks_after_new_room(c: &mut Controller, before: (Layout, Locks)) -> Locks {
+    if before.0 == c.layout {
+        (c.mirror_lock, c.lr_distance_lock, c.head_distance_lock) = (before.1 .0, before.1 .1.lr, before.1 .1.head);
+    } else {
+        remember_locks(c, before);
+    }
+    locks_of(c)
+}
+
+/// A new step: what was undone cannot be redone any more.
+pub(super) fn forget_undone(steps: &mut Vec<LockSwitch>) {
+    steps.retain(|s| !s.undone);
+}
+
+/// After undo or redo from `was` to the layout now shown: if that step had changed the locks, put
+/// them back, and keep those it had for the way back.
+pub(super) fn locks_on_history(c: &mut Controller, was: &Layout, is_undo: bool) {
+    // Settings that change without a step of their own.
+    let same = |a: &Layout, b: &Layout| {
+        *a == Layout { rating_limits: a.rating_limits, bass_shelf_db: a.bass_shelf_db, ..b.clone() }
+    };
+    let now = locks_of(c);
+    let (steps, shown) = (&mut c.lock_switches, &c.layout);
+    let found = if is_undo {
+        // The last one that is not undone yet.
+        steps.iter_mut().rev().find(|s| !s.undone && same(was, &s.after.0) && same(shown, &s.before.0)).map(|s| {
+            (s.after.1, s.undone) = (now, true);
+            s.before.1
+        })
+    } else {
+        steps.iter_mut().find(|s| s.undone && same(was, &s.before.0) && same(shown, &s.after.0)).map(|s| {
+            (s.before.1, s.undone) = (now, false);
+            s.after.1
+        })
+    };
+    if let Some((mirror, locks)) = found {
+        (c.mirror_lock, c.lr_distance_lock, c.head_distance_lock) = (mirror, locks.lr, locks.head);
+    }
+}
+
+/// The locked distance that differs between `before` and `after`, by the name the plan uses.
+pub(super) fn locked_distance_changed(before: &Layout, after: &Layout, locks: DistanceLocks) -> Option<&'static str> {
+    const TOL_M: f64 = 0.01;
+    let differs = |a: f64, b: f64| (a - b).abs() > TOL_M;
+    let apart = |l: &Layout| lr_indices(l).map(|(li, ri)| l.speakers[li].pos.dist(&l.speakers[ri].pos));
+    if locks.lr && apart(before).zip(apart(after)).is_some_and(|(a, b)| differs(a, b)) {
+        return Some("L–R");
+    }
+    let to_head = |l: &Layout, i: usize| l.speakers[i].pos.dist(&l.seat);
+    let head =
+        locks.head && head_group_speakers(before).iter().any(|&i| differs(to_head(before, i), to_head(after, i)));
+    head.then_some("Head–Spk")
 }
 
 /// Indices of the primary `(Left, Right)` speaker pair, if both exist.

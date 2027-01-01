@@ -67,7 +67,15 @@ pub(super) struct UiPatch {
     pub(super) wall_editor: Option<(RoomDims, wall_editor::WallEditState)>,
 }
 
-pub(super) enum ItemsUpdate {
+/// The items on the plan, and the wall resize handles, which make way for them.
+pub(super) struct ItemsUpdate {
+    pub(super) rows: ItemRows,
+    pub(super) handles: [[f64; 2]; 3],
+    /// While a wall is dragged by its handle, the handle stays with the pointer.
+    pub(super) hold_handles: bool,
+}
+
+pub(super) enum ItemRows {
     InPlace { model: Rc<VecModel<PlannerItem>>, rows: Vec<PlannerItem> },
     Replace(Rc<VecModel<PlannerItem>>),
 }
@@ -142,15 +150,24 @@ impl UiPatch {
             wall_editor::push_wall_editor(&p, r, &st);
         }
         if let Some(upd) = self.items_update {
-            match upd {
-                ItemsUpdate::InPlace { model, rows } => {
+            let [right, back, corner] = upd.handles.map(|p| p.map(|v| v as f32));
+            p.set_handle_right_x(right[0]);
+            if !upd.hold_handles {
+                p.set_handle_right_y(right[1]);
+                p.set_handle_back_x(back[0]);
+            }
+            p.set_handle_back_y(back[1]);
+            p.set_handle_corner_x(corner[0]);
+            p.set_handle_corner_y(corner[1]);
+            match upd.rows {
+                ItemRows::InPlace { model, rows } => {
                     for (i, row) in rows.into_iter().enumerate() {
                         if model.row_data(i).as_ref() != Some(&row) {
                             model.set_row_data(i, row);
                         }
                     }
                 }
-                ItemsUpdate::Replace(model) => {
+                ItemRows::Replace(model) => {
                     p.set_items(ModelRc::from(model));
                 }
             }

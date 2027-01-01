@@ -33,7 +33,7 @@ pub(super) fn optimize_ruled(
     rules: Option<SpacingRules>,
     cancel: &AtomicBool,
 ) -> Option<Layout> {
-    let kept = KeptLengths::of(measured, keep, rules);
+    let kept = KeptLengths::of(measured, keep, rules).with_home(optimize::home_of(measured, what));
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
@@ -80,7 +80,7 @@ pub(super) fn optimize_ruled(
         Some(Frame::Front) => optimize_front(layout, what, kept, cancel),
         Some(frame) => {
             let canon = frame.layout_to(layout);
-            let out = optimize_front(&canon, what, kept, cancel)?;
+            let out = optimize_front(&canon, what, kept.seen_from(frame, layout), cancel)?;
             Some(frame.layout_from(&out, layout))
         }
         None => optimize_diagonal(layout, what, kept, cancel),
@@ -311,7 +311,8 @@ fn front_seat_grid(
     }
     let usable = kept.limits().and_then(|l| l.usable.as_ref());
     if let Some(usable) = usable.filter(|_| what.seat && !lock_seat_x) {
-        for x in usable.middles(room, &seat_xs) {
+        let home = kept.limits().filter(|l| !l.inside.is_empty()).map(|l| l.home[0]);
+        for x in usable.middles(room, &seat_xs, home) {
             push_unique(&mut seat_xs, x, 0.3, room.width - 0.3, 1e-3);
         }
     }
@@ -619,8 +620,12 @@ pub(super) fn optimize_front(
         || groups.front_lr.is_none_or(|(l, r)| {
             (0.5 * (layout.speakers[l].pos.x + layout.speakers[r].pos.x) - room.width * 0.5).abs() <= 0.05
         });
-    let lock_seat_x =
-        room.is_rectangular() && mains_centered && (layout.seat.x - room.width * 0.5).abs() <= 0.05 && !seat_blocked;
+    let divided = kept.limits().is_some_and(|l| l.moves_the_middle(room));
+    let lock_seat_x = !divided
+        && room.is_rectangular()
+        && mains_centered
+        && (layout.seat.x - room.width * 0.5).abs() <= 0.05
+        && !seat_blocked;
     let seat_grid = front_seat_grid(layout, room, what, lock_seat_x, &kept);
 
     let mut seeds: Vec<(f64, Layout)> = vec![(base_score, layout.clone())];

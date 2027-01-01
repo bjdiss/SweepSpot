@@ -548,6 +548,8 @@ pub(super) fn connect_pill_layout_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Co
             let (guides, markers) = prepare_guides_and_markers(&mut c);
             patch.guides = Some(guides);
             patch.markers = Some(markers);
+            // The wall handles are as long on the screen at any scale.
+            patch.items_update = Some(super::prepare_items_update(&mut c));
             (c.ui.upgrade(), patch)
         };
         if let Some(ui) = ui {

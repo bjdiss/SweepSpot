@@ -482,24 +482,39 @@ fn set_single_speaker_or_seat_distance(
     DistanceEditOutcome { changed: *layout != before, clamped_note }
 }
 
-fn update_distance_locks(ctrl: &Rc<RefCell<Controller>>, lr: bool, head: bool) {
-    let (ui, patch, changed) = {
+/// Show the locks as they are after a step that changed them.
+pub(super) fn show_locks(ui: &AppWindow, (mirror, locks): super::distance_locks::Locks) {
+    let pg = ui.global::<Planner>();
+    pg.set_mirror_lock(mirror);
+    pg.set_lr_distance_lock(locks.lr);
+    pg.set_head_distance_lock(locks.head);
+}
+
+/// Show the locks as they are now, and draw the distance lines on the plan to match.
+pub(super) fn redraw_locks(ctrl: &Rc<RefCell<Controller>>) {
+    let (ui, patch, locks) = {
         let mut c = ctrl.borrow_mut();
-        let changed = c.lr_distance_lock != lr || c.head_distance_lock != head;
-        c.lr_distance_lock = lr;
-        c.head_distance_lock = head;
         let mut patch = UiPatch::empty();
         let (guides, markers) = prepare_guides_and_markers(&mut c);
         patch.guides = Some(guides);
         patch.markers = Some(markers);
-        (c.ui.upgrade(), patch, changed)
+        (c.ui.upgrade(), patch, super::distance_locks::locks_of(&c))
     };
     if let Some(ui) = ui {
-        let pg = ui.global::<Planner>();
-        pg.set_lr_distance_lock(lr);
-        pg.set_head_distance_lock(head);
+        show_locks(&ui, locks);
         patch.apply(&ui);
     }
+}
+
+fn update_distance_locks(ctrl: &Rc<RefCell<Controller>>, lr: bool, head: bool) {
+    let changed = {
+        let mut c = ctrl.borrow_mut();
+        let changed = c.lr_distance_lock != lr || c.head_distance_lock != head;
+        c.lr_distance_lock = lr;
+        c.head_distance_lock = head;
+        changed
+    };
+    redraw_locks(ctrl);
     if changed {
         // A search that is running keeps to the locks as they were.
         item_ops::cancel_auto_place(ctrl);

@@ -67,6 +67,7 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         snapshot_index: snapshots::SnapshotIndex::default(),
         compare: None,
         last_snapshot_switch: None,
+        lock_switches: Vec::new(),
         toast_action: None,
         auto_place_before: None,
         auto_place_offer_compare: false,
@@ -133,7 +134,6 @@ pub fn setup(ui: &AppWindow, rating_limits: sph_core::freq_limits::RatingFreqLim
         let (patch, mirror_lock, lr_lock, head_lock, show_reflections, show_ceiling, show_ends) = {
             let mut c = ctrl.borrow_mut();
             let mut patch = prepare_full_patch(&mut c, true);
-            patch.items_update = None; // already set above
             patch.optimizing = Some(false);
             patch.sync_options = Some((
                 c.layout.area as i32,

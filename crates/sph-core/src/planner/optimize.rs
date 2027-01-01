@@ -110,9 +110,21 @@ pub(super) struct KeptLengths {
     centre: Option<f64>,
     /// How far apart the pair and the seat must stand, for what is not locked.
     rules: Option<SpacingRules>,
+    /// Where the pair and the seat were ([`home_of`]), if not where the search starts.
+    home: Option<Home>,
 }
 
 impl KeptLengths {
+    /// These for a search from `start`, `layout` as seen from `frame`.
+    pub(super) fn seen_from(self, frame: Frame, layout: &Layout) -> Self {
+        let seen = |p: Point3| frame.layout_to(&Layout { seat: p, ..layout.clone() }).seat;
+        Self { home: self.home.map(|home| home.map(seen)), ..self }
+    }
+
+    pub(super) fn with_home(self, home: Option<Home>) -> Self {
+        Self { home, ..self }
+    }
+
     pub(super) fn head(&self) -> Option<f64> {
         self.head
     }
@@ -130,6 +142,7 @@ impl KeptLengths {
             head: keep.head.then(|| 0.5 * (l.dist(&seat) + r.dist(&seat))),
             centre: centre.filter(|_| keep.head).map(|c| c.pos.dist(&seat)),
             rules,
+            home: None,
         }
     }
 
@@ -177,6 +190,7 @@ pub(super) fn limits_of(
     rules: SpacingRules,
     head: Option<f64>,
     spacing: Option<f64>,
+    home: Option<Home>,
 ) -> Option<SpacingLimits> {
     let lr = active_lr(layout)?;
     let (pair_moves, seat_moves) = moves(layout, what);
@@ -193,7 +207,8 @@ pub(super) fn limits_of(
     if let Some(sp) = spacing {
         start.apart = sp;
     }
-    let usable = |r: RoomRules| Usable::new(layout, room, r, lr, (pair_moves, seat_moves));
+    let home = home.or_else(|| home_of(layout, what))?;
+    let usable = |r: RoomRules| Usable::new(layout, room, r, lr, (pair_moves, seat_moves), home[0]);
     (pair_moves || seat_moves).then(|| SpacingLimits {
         rules,
         lr,
@@ -203,7 +218,30 @@ pub(super) fn limits_of(
         start,
         head: keep.head,
         usable: rules.room.map(usable),
+        inside: usable::tall_walls(layout),
+        home,
     })
+}
+
+/// Places on the side of the interior walls that Left, Right and the seat are on: the seat has to
+/// be in sight of one of them. The first is the likeliest.
+pub(super) type Home = [Point3; 3];
+
+/// The [`Home`] of `layout`: Left, Right and the seat if both speakers have the seat in sight; else
+/// the middle of the pair, with those it has in sight. A seat that stays is its own.
+pub(super) fn home_of(layout: &Layout, what: OptimizeWhat) -> Option<Home> {
+    let (li, ri) = active_lr(layout)?;
+    let (l, r, seat) = (layout.speakers[li].pos, layout.speakers[ri].pos, layout.seat);
+    if !moves(layout, what).1 {
+        return Some([seat; 3]);
+    }
+    let inside = usable::tall_walls(layout);
+    let apart = |a: Point3, b: Point3| usable::wall_between(&inside, a, b);
+    if !apart(l, seat) && !apart(r, seat) {
+        return Some([l, r, seat]);
+    }
+    let middle = Point3 { x: 0.5 * (l.x + r.x), y: 0.5 * (l.y + r.y), ..seat };
+    Some([middle, l, r].map(|p| if apart(middle, p) { middle } else { p }))
 }
 
 /// The listening triangle a search keeps: [`KeptLengths`] for the layout it searches, whose
@@ -228,11 +266,12 @@ pub(super) struct KeptTriangle {
 impl KeptTriangle {
     pub(super) fn new(layout: &Layout, lengths: KeptLengths, groups: &SpeakerGroups, what: OptimizeWhat) -> Self {
         let keep = KeepDistances { lr: lengths.spacing.is_some(), head: lengths.head.is_some() };
-        let limits =
-            lengths.rules.and_then(|rules| limits_of(layout, what, keep, rules, lengths.head, lengths.spacing));
+        let limits = lengths
+            .rules
+            .and_then(|rules| limits_of(layout, what, keep, rules, lengths.head, lengths.spacing, lengths.home));
         let room = safe_room(layout.room);
         let ways = lengths.rules.and_then(|r| r.room).filter(|_| limits.is_none()).zip(active_lr(layout));
-        let ways = ways.map(|(r, lr)| Usable::new(layout, room, r, lr, (false, false)));
+        let ways = ways.map(|(r, lr)| Usable::new(layout, room, r, lr, (false, false), layout.seat));
         let bare = Self { rules: lengths.rules, limits, ways, ..Self::default() };
         if !keep.lr && !keep.head {
             return bare;

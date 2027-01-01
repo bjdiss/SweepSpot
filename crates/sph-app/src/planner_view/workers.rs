@@ -654,7 +654,7 @@ pub(super) fn on_optimize_finished(
                     panels_moved_text(panels_moved, others_too, reflections_drop_db, old_score, new_score)
                 } else if way_cleared && !matches!(found, SpacingFound::Set | SpacingFound::Narrower) {
                     format!(
-                        "Auto-place moved a subwoofer out of the way from the door: score {old_score:.0} → {new_score:.0}."
+                        "Auto-place moved a subwoofer out of the way to the seat: score {old_score:.0} → {new_score:.0}."
                     )
                 } else if new_score.round() > old_score.round() {
                     format!("Auto-place raised the score from {old_score:.0} to {new_score:.0}.")
@@ -710,9 +710,10 @@ pub(super) fn on_optimize_finished(
 pub(super) fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) {
     // A move still shown becomes the last step first: undo then takes it back.
     finish_move(ctrl);
-    let (ui, patch) = {
+    let (ui, patch, locks) = {
         let mut c = ctrl.borrow_mut();
         let current = c.layout.clone();
+        let was = current.clone();
         let restored = if is_undo { c.undo.undo(current) } else { c.undo.redo(current) };
         let Some(next) = restored else { return };
         let opt_stopped = c.cancel_optimize();
@@ -724,6 +725,7 @@ pub(super) fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) 
         c.orient_drag_start_layout = None;
         c.set_layout_preserving_prefs(next);
         snapshots_guard::sync_active_on_history(&mut c);
+        distance_locks::locks_on_history(&mut c, &was, is_undo);
         c.sync_active_walls();
         let n = item_count(&c.layout);
         c.selection.clamp_to_count(n);
@@ -739,9 +741,10 @@ pub(super) fn apply_history_step(ctrl: &Rc<RefCell<Controller>>, is_undo: bool) 
         if opt_stopped {
             patch.optimizing = Some(false);
         }
-        (c.ui.upgrade(), patch)
+        (c.ui.upgrade(), patch, distance_locks::locks_of(&c))
     };
     if let Some(ui) = ui {
+        distance_ops::show_locks(&ui, locks);
         patch.apply(&ui);
     }
     request_heatmap(ctrl, false, true);
