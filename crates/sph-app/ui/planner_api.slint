@@ -562,6 +562,11 @@ export struct PlannerCompromiseTier {
     active: bool,
 }
 
+export struct WallMiddle {
+    x: float,
+    y: float,
+}
+
 export global Planner {
     // ---- Room ----
     in-out property <float> room-w: 4.5;
@@ -1191,6 +1196,8 @@ export global Planner {
     callback confirm-chosen(bool); // true: the confirm button; false: Cancel, Escape or a click beside it
     callback confirm-alt-chosen(); // optional middle action (e.g. Load anyway / Discard edits)
     in-out property <bool> cvd-palette: false;
+    // The middle between the walls left and right of a point (x) and in front and behind it (y), m.
+    pure callback wall-middle(float, float) -> WallMiddle;
     pure callback step-field(string, string, int, bool) -> string;
     pure callback parse-float-clamped(string, float, float, float, float) -> float;
     callback cvd-palette-toggled(bool);

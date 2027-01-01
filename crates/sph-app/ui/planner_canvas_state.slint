@@ -35,6 +35,9 @@ export global CanvasState {
     in-out property <int> active-drag-axis: 0;
     in-out property <bool> snapped-center-x: false;
     in-out property <bool> snapped-center-y: false;
+    // Where those centre lines are, m.
+    in-out property <float> center-line-x: 0;
+    in-out property <float> center-line-y: 0;
     in-out property <length> press-off-x: 0px;
     in-out property <length> press-off-y: 0px;
     in-out property <length> press-start-px-x: 0px;
@@ -114,14 +117,15 @@ export global CanvasState {
         let cy = (axis == 1 || axis == 3) ? self.drag-start-y : raw-y;
 
         let snap-tol = Math.min(0.12, 10px / Math.max(12px, ppm));
-        let mid-x = (Planner.main-x0 + Planner.main-x1) * 0.5;
-        let mid-y = (Planner.main-y0 + Planner.main-y1) * 0.5;
-        let snap-x = !alt-held && axis != 2 && axis != 3 && Math.abs(cx - mid-x) <= snap-tol;
-        let snap-y = !alt-held && axis != 1 && axis != 3 && Math.abs(cy - mid-y) <= snap-tol;
+        let mid = Planner.wall-middle(cx, cy);
+        let snap-x = !alt-held && axis != 2 && axis != 3 && Math.abs(cx - mid.x) <= snap-tol;
+        let snap-y = !alt-held && axis != 1 && axis != 3 && Math.abs(cy - mid.y) <= snap-tol;
 
         self.snapped-center-x = snap-x;
         self.snapped-center-y = snap-y;
-        self.drag-x = snap-x ? mid-x : cx;
-        self.drag-y = snap-y ? mid-y : cy;
+        self.center-line-x = mid.x;
+        self.center-line-y = mid.y;
+        self.drag-x = snap-x ? mid.x : cx;
+        self.drag-y = snap-y ? mid.y : cy;
     }
 }

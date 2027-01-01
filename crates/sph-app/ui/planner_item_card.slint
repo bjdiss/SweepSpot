@@ -963,14 +963,14 @@ export component PlannerItemCard inherits Rectangle {
                         horizontal-stretch: 1;
                         label: "Center";
                         trailing-icon: Icons.arrows-h;
-                        tip: "Center horizontally on the room's left–right centre line";
+                        tip: "Center between the walls to the left and right";
                         clicked => { Planner.item-center(root.card.item-index, 0); }
                     }
                     if root.card.can-center-y: PropChip {
                         horizontal-stretch: 1;
                         label: "Center";
                         trailing-icon: Icons.arrows-v;
-                        tip: "Center front-to-back on the room's centre line";
+                        tip: "Center between the walls in front and behind";
                         clicked => { Planner.item-center(root.card.item-index, 1); }
                     }
                     PropChip {
@@ -995,14 +995,14 @@ export component PlannerItemCard inherits Rectangle {
                         horizontal-stretch: 1;
                         label: "Center";
                         trailing-icon: Icons.arrows-h;
-                        tip: "Snap horizontally to the room's centre line";
+                        tip: "Center between the walls to the left and right";
                         clicked => { Planner.item-center(root.card.item-index, 0); }
                     }
                     if root.card.can-center-y: PropChip {
                         horizontal-stretch: 1;
                         label: "Center";
                         trailing-icon: Icons.arrows-v;
-                        tip: "Snap front-to-back to the room's centre line";
+                        tip: "Center between the walls in front and behind";
                         clicked => { Planner.item-center(root.card.item-index, 1); }
                     }
                     PropChip {

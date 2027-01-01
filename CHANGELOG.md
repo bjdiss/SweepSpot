@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Dragging a new window or wall opening** no longer resizes the room: the handle that sizes the room moves along its wall to make way for a window, wall opening or panel there. A window or opening can also be grabbed where it is drawn, in the wall.
 - **`Ctrl+Z` after Quick Start, loading a snapshot or New blank room** works at once, without a click on the plan first.
 - **Rotate 90° on interior walls**: Rotate (right-click menu, the buttons and `R`) now turns an interior wall by 90°, as it says, not by 45°. For 45° and 135°, use the angle buttons in Properties.
+- **Center** puts the seat, a speaker, furniture or a selection in the middle between the walls on either side of it. In an L- or U-shaped room it used the middle of the whole outline with the cutout. The "Centre" line that items snap to while they are dragged goes by the same walls.
 
 ## [0.5.0] - 2026-12-31
 

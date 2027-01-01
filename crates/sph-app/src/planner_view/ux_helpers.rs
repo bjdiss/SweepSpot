@@ -63,6 +63,15 @@ pub(super) fn parse_float_clamped_value(text: &str, fallback: f32, min: f32, max
 
 pub(super) fn connect_ux_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<Controller>>) {
     let p = ui.global::<Planner>();
+    {
+        let weak = Rc::downgrade(ctrl);
+        p.on_wall_middle(move |x, y| {
+            let Some(ctrl) = weak.upgrade() else { return crate::WallMiddle { x, y } };
+            let room = ctrl.borrow().layout.room;
+            let (x, y) = guides::wall_middle(room, f64::from(x), f64::from(y));
+            crate::WallMiddle { x: x as f32, y: y as f32 }
+        });
+    }
     p.on_step_field(|text, unit, steps, coarse| step_field_value(text.as_str(), unit.as_str(), steps, coarse).into());
     p.on_parse_float_clamped(|text, fallback, min, max, step| {
         parse_float_clamped_value(text.as_str(), fallback, min, max, step)

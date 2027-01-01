@@ -344,3 +344,108 @@ fn duplicating_wall_panels_on_matching_walls_keeps_spacing_and_wall_flush() {
     assert!(fa.y.abs() < 1e-9 && fb.y.abs() < 1e-9);
     assert!((fa.x - front_a.x + 0.25).abs() < 1e-9 && (fb.x - front_b.x + 0.25).abs() < 1e-9);
 }
+
+#[test]
+fn center_goes_by_the_walls_beside_the_item_not_the_outline() {
+    use sph_core::room::{CutoutCorner, Footprint, RoomDims};
+    // The front part is 4 to 9.5 m across, the back part 0 to 9.5 m.
+    let l_shape = Footprint::LShape { corner: CutoutCorner::FrontLeft, cut_width: 4.0, cut_length: 6.0 };
+    let room = RoomDims::new(9.5, 10.0, 2.7).with_footprint(l_shape);
+    for room in [room, room.to_polygon()] {
+        let mut lay = base_layout();
+        lay.room = room;
+        lay.seat = sph_core::room::Point3::new(5.0, 5.0, 1.1);
+        lay.speakers.truncate(2);
+        lay.speakers[0].pos = sph_core::room::Point3::new(4.6, 1.5, 1.0);
+        lay.speakers[1].pos = sph_core::room::Point3::new(7.0, 1.5, 1.0);
+        lay.objects = vec![RoomObject::sized(ObjectKind::Rug, 4.2, 3.0, 2.0, 1.0)];
+        let rug = object_item(&lay, 0);
+
+        // The seat, a rug, and the two speakers together: the middle between the walls beside them.
+        for (items, at) in [(vec![0], 6.75), (vec![rug], 6.75), (vec![1, 2], 6.75)] {
+            let mut c = ctrl_with(lay.clone(), &items);
+            assert!(center_selected(&mut c, 0));
+            let l = &c.layout;
+            let x = match items[0] {
+                0 => l.seat.x,
+                1 => 0.5 * (l.speakers[0].pos.x + l.speakers[1].pos.x),
+                _ => l.objects[0].centre().0,
+            };
+            assert!((x - at).abs() < 1e-6, "{items:?} {x}");
+            assert!(!center_selected(&mut c, 0), "{items:?} moved again");
+        }
+        // Front to back that part goes the whole way; the part behind the cutout does not.
+        let mut c = ctrl_with(lay.clone(), &[0]);
+        assert!(!center_selected(&mut c, 1) && c.layout.seat.y == 5.0);
+        lay.seat = sph_core::room::Point3::new(2.0, 9.0, 1.1);
+        let mut c = ctrl_with(lay.clone(), &[0]);
+        assert!(center_selected(&mut c, 1));
+        assert!((c.layout.seat.y - 8.0).abs() < 1e-6, "{:?}", c.layout.seat);
+        assert!(center_selected(&mut c, 0));
+        assert!((c.layout.seat.x - 4.75).abs() < 1e-6, "{:?}", c.layout.seat);
+    }
+}
+
+#[test]
+fn center_across_a_cutout_out_of_a_bay_and_beside_a_wall() {
+    use crate::planner_view::guides::wall_middle;
+    use sph_core::room::{Bay, CutoutCorner, Footprint, Point3, RoomDims, SlopeWall};
+    // One item behind the cutout and one beside it: the middle between the walls beyond them.
+    let l_shape = Footprint::LShape { corner: CutoutCorner::FrontLeft, cut_width: 4.0, cut_length: 6.0 };
+    let mut lay = base_layout();
+    lay.room = RoomDims::new(9.5, 10.0, 2.7).with_footprint(l_shape);
+    lay.seat = Point3::new(1.0, 7.0, 1.1);
+    lay.speakers.truncate(1);
+    lay.speakers[0].pos = Point3::new(5.0, 1.0, 1.0);
+    lay.objects.clear();
+    let mut c = ctrl_with(lay, &[0, 1]);
+    assert!(center_selected(&mut c, 0));
+    assert!((0.5 * (c.layout.seat.x + c.layout.speakers[0].pos.x) - 4.75).abs() < 1e-6);
+    assert!(!center_selected(&mut c, 0));
+
+    c.layout.seat = Point3::new(0.5, 9.0, 1.1);
+    c.layout.speakers[0].pos = Point3::new(4.5, 2.0, 1.0);
+    assert!(center_selected(&mut c, 0));
+    assert!((0.5 * (c.layout.seat.x + c.layout.speakers[0].pos.x) - 4.75).abs() < 1e-6);
+    assert!(!center_selected(&mut c, 0));
+    // One item in each arm of a U: the middle between the outer walls.
+    let mut lay = base_layout();
+    lay.room = RoomDims::new(6.0, 6.0, 2.6).with_footprint(Footprint::UShape {
+        side: SlopeWall::Front,
+        notch_width: 2.0,
+        notch_depth: 2.0,
+        notch_offset: 0.0,
+    });
+    lay.speakers.truncate(2);
+    lay.speakers[0].pos = Point3::new(0.5, 1.0, 1.0);
+    lay.speakers[1].pos = Point3::new(5.3, 1.0, 1.0);
+    lay.objects.clear();
+    let mut c = ctrl_with(lay, &[1, 2]);
+    assert!(center_selected(&mut c, 0));
+    assert!((c.layout.speakers[0].pos.x - 0.6).abs() < 1e-6, "{:?}", c.layout.speakers[0].pos);
+    assert!(!center_selected(&mut c, 0));
+
+    // The same on either side of a chimney breast off the middle, whatever part their middle is in.
+    for (x, moves) in [(4.5, false), (4.3, true)] {
+        c.layout.room = RoomDims::new(5.0, 6.0, 2.6)
+            .with_notch_on(SlopeWall::Front, Some(sph_core::room::WallNotch { width: 1.4, depth: 0.5, offset: -0.8 }));
+        c.layout.speakers[0].pos = Point3::new(0.5, 0.4, 1.0);
+        c.layout.speakers[1].pos = Point3::new(x, 0.4, 1.0);
+        assert_eq!(center_selected(&mut c, 0), moves);
+        let middle = 0.5 * (c.layout.speakers[0].pos.x + c.layout.speakers[1].pos.x);
+        assert!((middle - 2.5).abs() < 1e-6, "{middle}");
+        assert!(!center_selected(&mut c, 0));
+    }
+
+    // From inside a bay, the middle is that of the main room at once.
+    let room = RoomDims::new(4.5, 6.0, 2.6).with_bay(Some(Bay::new(SlopeWall::Back)));
+    let [_, y0, _, y1] = room.main_box();
+    let (_, y) = wall_middle(room, 2.25, y1 + 0.2);
+    assert!((y - 0.5 * (y0 + y1)).abs() < 1e-6, "{y}");
+
+    // Just past a wall the middle is the one of the floor beside it.
+    let room = RoomDims::new(9.5, 10.0, 2.7).with_footprint(l_shape);
+    let (_, y) = wall_middle(room, 3.95, 3.0);
+    assert!((y - 5.0).abs() < 1e-6, "{y}");
+    assert!((wall_middle(room, 2.0, 5.95).0 - 4.75).abs() < 1e-6);
+}
